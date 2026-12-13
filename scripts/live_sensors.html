@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniMac · Robot telemetry</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1015;--panel:#11191f;--edge:#243139;--muted:#98acba;--mint:#69f2c9;--amber:#ffbd70;--blue:#93acf9;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#edf3f6;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+main,header{width:min(1190px,94%);margin:auto}
+nav{border-bottom:1px solid var(--edge);background:#0e151a}
+header,.line,.group,button,a,.brand,.legend,.status,.key{display:flex;align-items:center;gap:12px}
+header,.line{justify-content:space-between}
+header{min-height:66px}.brand{font-weight:650;font-size:18px;letter-spacing:-.55px}.brand span{font-weight:430;font-size:15px;color:var(--muted);border-left:1px solid #33414c;padding-left:14px;letter-spacing:0}
+button,select,a{font:inherit;font-weight:520;letter-spacing:inherit;color:#dbe5eb;background:#18232b;border:1px solid #30404b;padding:8px 14px;text-decoration:none;border-radius:8px;cursor:pointer;font-size:13px;justify-content:center;transition:background .15s}
+button:hover,select:hover,a:hover{background:#25323c}
+button:disabled{opacity:.5;cursor:default}
+a.primary{background:var(--mint);border-color:var(--mint);color:#0a342b;font-weight:650;gap:7px}a.primary:hover{background:#96fcdd}
+svg{flex-shrink:0}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-1px;font-weight:610;line-height:1.3}h2{font-size:16px;letter-spacing:-.3px;font-weight:580}
+.hero{margin:27px 0 18px}.status{color:var(--mint);font:11px var(--mono);text-transform:uppercase;letter-spacing:1px;background:#112b27;padding:6px 9px;border-radius:5px;gap:7px}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}.status.idle{background:#292922;color:var(--amber)}
+.subtle,footer,.legend,.small{color:var(--muted);font-size:12px}
+.subtle{font-size:13px;margin-top:5px}.small{font-family:var(--mono)}
+#learning{background:none;border:none;font-size:14px;padding-inline:5px;margin-right:6px;gap:9px}
+#learning i{width:32px;height:18px;background:#546371;border-radius:16px;padding:3px}#learning i:before{content:"";display:block;border-radius:50%;width:12px;height:12px;background:white}
+#learning[aria-checked=true] i{background:var(--mint)}#learning[aria-checked=true] i:before{transform:translateX(14px);background:#133d35}
+#restart{font:20px/1 var(--mono);padding:8px 11px}
+#pause{min-width:100px;gap:8px}
+#progress{height:3px;border-radius:3px;background:#23323b;overflow:hidden}
+#progress div{height:100%;background:var(--mint);transition:width .2s linear}
+.stats,.charts{display:grid;gap:15px;margin-top:16px}
+.stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+section,article{background:var(--panel);border:1px solid var(--edge);border-radius:13px;min-width:0}
+article{padding:16px 20px}article .label{color:#b3c3cb;font-size:13px}
+.value{display:block;font-size:30px;letter-spacing:-1.1px;font-weight:550;padding:3px 0 1px}
+.mint{color:var(--mint)}.amber{color:var(--amber)}.blue{color:var(--blue)}
+.charts{grid-template-columns:minmax(0,1fr) minmax(0,1.83fr)}
+section{padding:18px 21px}
+.legend{gap:16px;margin:10px 0 2px;flex-wrap:wrap}
+.key{gap:7px}.key:before{content:"";display:inline-block;width:13px;height:3px;border-radius:3px;background:var(--mint)}.fixed:before{background:var(--amber)}.hold:before{background:var(--blue)}
+canvas{display:block;width:100%;height:228px;margin:10px 0}
+#sensorPlot{height:255px;margin:8px 0}
+.details{color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:12px;padding-top:12px;border-top:1px solid var(--edge)}
+.details b{display:block;font-weight:510;color:#e2ebf0;font-size:14px}
+#comparison{font-size:12px;padding:5px 10px}
+#impact{font-size:13px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:43px}
+#impact strong{font-size:15px;font-weight:550}
+#weightPlot{height:112px;margin-top:4px}
+.bottom{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+table{width:100%;border-spacing:0;font:12px/1.4 var(--mono);margin-top:12px}td,th{text-align:right;border-top:1px solid var(--edge);padding:6px 0}th{border:0;color:var(--muted);font:12px -apple-system,sans-serif}td:first-child,th:first-child{text-align:left}
+footer{margin:16px 0 26px;display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
+#disconnected{padding:10px 15px;background:#422619;color:#fec89b;margin-top:15px;border-radius:7px}
+dialog{background:var(--panel);color:inherit;width:min(740px,94%);border:1px solid #38505e;border-radius:15px;padding:20px}
+dialog::backdrop{background:#060a10ba}pre{border:1px solid var(--edge);padding:16px;overflow:auto;background:var(--bg);max-height:50vh;font:13px/1.55 var(--mono);border-radius:10px}
+#showData{background:none;color:var(--mint);border:0;padding-inline:4px}
+@media(max-width:500px){header{flex-wrap:wrap;gap:4px;padding:10px 0}.brand{font-size:16px}.brand svg{width:27px}.brand{gap:6px}header .group{flex-wrap:wrap}header a,header button{font-size:12px}}
+@media(max-width:950px){.stats{grid-template-columns:repeat(2,1fr)}.charts,.bottom{grid-template-columns:1fr 1fr}.hero{flex-wrap:wrap;gap:15px}.hero .group{flex-wrap:wrap}#sensorPlot{height:248px}}
+@media(max-width:720px){header{min-height:60px}.brand span{display:none}.charts,.bottom{grid-template-columns:1fr}.charts,.stats{gap:10px;margin-top:10px}article,section{padding:14px}main,header{width:94%}.value{font-size:24px}.group{gap:7px}.hero{margin-top:20px}h1{font-size:24px}header a,button,select{padding:7px 10px}article .small{font-size:10px}#learning{margin:0}#pause{min-width:74px}#restart{padding:7px 9px}.break{flex-basis:100%;height:0}#sensorPlot{height:230px}#comparison{max-width:47%}}
+</style>
+</head>
+<body>
+<nav><header>
+<div class="brand"><svg viewBox="0 0 36 36" width="33" height="33" aria-hidden="true"><rect width="36" height="36" fill="#69f2c9" rx="10"/><path d="M6 19h5l4-10 5 18 4-11 2 3h4" fill="none" stroke="#093d31" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>MiniMac <span>Robot telemetry</span></div>
+<div class="group"><a href="http://127.0.0.1:7450/">3D world</a><button id="showData">Inspect</button><a href="/weights.json" download>Weights</a><a href="/audit.json" class="primary" download><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>Export JSON</a></div>
+</header></nav>
+<main>
+<p id="disconnected" role="alert" hidden>Connection lost. Showing the last received data while reconnecting.</p>
+<div class="line hero">
+<div><div class="group"><h1>Online learning</h1><span class="status" id="status">Connecting</span></div><p class="subtle" id="sourceInfo">Connecting to the local sensor stream…</p></div>
+<div class="group">
+<button id="learning" role="switch" aria-checked="false" disabled><i></i>Learning</button>
+<select aria-label="Recording" id="source" disabled><option value="sonar">SCITOS G5</option><option value="wrench">Assembly</option></select>
+<select aria-label="Playback speed" id="speed" disabled><option value="1x">1×</option><option value="12x">12×</option></select>
+<button id="restart" title="Restart from original weights" aria-label="Restart replay" disabled>↻</button>
+<button id="pause" disabled>Pause</button>
+</div></div>
+<div id="progress"><div id="bar" style="width:0"></div></div>
+<div class="stats">
+<article><div class="label" id="scoreLabel">Movement accuracy</div><span class="value mint" id="score">—</span><div class="small" id="refScore">Waiting for labels</div></article>
+<article><div class="label">Next reading MAE · last 90</div><span class="value" id="error">—</span><div class="small" id="refError">Waiting for feedback</div></article>
+<article><div class="label">Weight updates</div><span class="value" id="updates">—</span><div class="small" id="revision">No changes yet</div></article>
+<article><div class="label">Model time · p95</div><span class="value" id="latency">—</span><div class="small" id="window">Last 90 frames</div></article>
+</div>
+<div class="charts">
+<section><div class="line"><h2 id="sensorTitle">Sonar scan</h2><span class="small" id="seq">—</span></div>
+<canvas id="sensorPlot" role="img" aria-label="Current sensor values"></canvas>
+<div class="details"><div><span id="predLabel">Predicted movement</span><b id="prediction">—</b></div><div><span id="actualLabel">Recorded movement</span><b id="observed">—</b></div></div></section>
+<section><div class="line"><h2>Model comparison</h2>
+<select id="comparison" aria-label="Chart metric"><option value="motion">Movement accuracy</option><option value="error">Forecast error</option></select></div>
+<div class="legend"><span class="key">Adaptive</span><span class="key fixed">Frozen</span><span id="holdKey" class="key hold" hidden>Last reading</span><span id="average"></span></div>
+<canvas id="trace" role="img" aria-label="Rolling model performance by frame"></canvas>
+<div id="impact" class="details"><strong id="comparisonSummary">Awaiting feedback</strong><span class="small" id="comparisonWindow"></span></div></section>
+</div>
+<div class="charts bottom">
+<section><div class="line"><h2>Weight change per frame</h2><span class="small mint" id="delta">—</span></div>
+<canvas id="weightPlot" role="img" aria-label="Size of each weight update"></canvas>
+<div class="details"><span id="distance">L2 distance from frozen weights</span><span id="params"></span></div>
+</section>
+<section><div class="line"><h2>Forecast coefficients</h2><span class="small" id="channel">—</span></div>
+<table><thead><tr><th id="coeffTitle">Action</th><th>Latest change</th><th>Prior change</th></tr></thead><tbody id="rows"></tbody></table>
+</section></div>
+<footer><span id="health">Local observer · No actuator connection</span><span id="notice"></span></footer>
+</main>
+<dialog id="inspector" aria-labelledby="dataTitle">
+<div class="line"><h2 id="dataTitle">Model snapshot</h2><button id="closeDialog">Close</button></div>
+<p class="subtle" id="snapshotInfo"></p>
+<pre id="jsonPreview" tabindex="0"></pre>
+<div class="group"><button id="viewState">View weights</button><button id="viewMetrics">View audit summary</button></div>
+</dialog>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const put=(id,value)=>{$(id).textContent=value};
+const fmt=(n,d=3)=>n==null?"—":n.toFixed(d);
+const pct=n=>n==null?"—":fmt(100*n,1)+"%";
+const count=n=>n.toLocaleString("en-US");
+const action=x=>x?x.replaceAll("-"," "):"Unlabelled";
+const mint="#69f2c9", amber="#ffbd70", blue="#93acf9", muted="#90a6b6", grid="#293640";
+const moves=["Move forward","Slight left","Slight right","Sharp right","No label"];
+const axes=["Fx","Fy","Fz","Tx","Ty","Tz"];
+let latest=null, busy=false, generation=0;
+function canvas(id){
+  const el=$(id), w=el.clientWidth,h=el.clientHeight,dpr=window.devicePixelRatio||1;
+  el.width=Math.round(w*dpr);el.height=Math.round(h*dpr);
+  const c=el.getContext("2d");c.scale(dpr,dpr);c.font="11px ui-monospace,monospace";c.lineJoin="round";
+  c.lineCap="round";c.textBaseline="middle";c.textAlign="center";
+  return {c,w,h};
+}
+function line(c,x,y,u,v,color,width=1){
+  c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=width;c.stroke();
+}
+function sensors(data,sonar){
+  const {c,w,h}=canvas("sensorPlot"),cx=w/2,cy=h/2;
+  c.fillStyle=muted;
+  if(!data){c.fillText("Waiting for a frame",cx,cy);return}
+  if(!sonar){
+    const limit=Math.max(1,...data.map(Math.abs));
+    line(c,cx,0,cx,h,grid);
+    data.forEach((v,i)=>{
+      const y=(i+.5)*h/6;
+      c.textAlign="left";c.fillStyle=muted;c.fillText(axes[i],1,y);
+      const x=(cx-54)*v/limit;
+      line(c,cx,y,cx+x,y,v>=0?mint:blue,9);
+      c.textAlign="right";c.fillStyle="#dbe7eb";c.fillText(String(v),w-1,y);
+    });return
+  }
+  const r=Math.min(w-74,h-36)/2;
+  const pos=(i,n)=>[cx+Math.sin(i*Math.PI/12)*n,cy-Math.cos(i*Math.PI/12)*n];
+  for(let ring=1;ring<=6;ring++){
+    c.beginPath();c.arc(cx,cy,r*ring/6,0,Math.PI*2);c.strokeStyle=grid;c.stroke();
+  }
+  data.forEach((v,i)=>{
+    const [x,y]=pos(i,r);line(c,cx,cy,x,y,grid);
+    const [u,t]=pos(i,r*v/6);line(c,cx,cy,u,t,"#348579",1.4);
+  });
+  c.beginPath();
+  data.forEach((v,i)=>{const [x,y]=pos(i,r*v/6);c.lineTo(x,y)});
+  c.closePath();c.fillStyle="#69f2c920";c.fill();c.strokeStyle=mint;c.lineWidth=1.6;c.stroke();
+  c.fillStyle=mint;
+  data.forEach((v,i)=>{const [x,y]=pos(i,r*v/6);c.beginPath();c.arc(x,y,2.55,0,2*Math.PI);c.fill()});
+  c.fillStyle=muted;
+  for(const [i,label] of [[0,"FRONT"],[6,"R"],[12,"REAR"],[18,"L"]]){
+    const [x,y]=pos(i,r+12);c.fillText(label,x,y);
+  }
+  c.fillStyle="#eafff9";c.beginPath();c.moveTo(cx,cy-6);c.lineTo(cx+4,cy+4);c.lineTo(cx-4,cy+4);c.fill();
+}
+function average(rows,key){
+  return rows.map((row,i)=>{
+    const values=rows.slice(Math.max(0,i-11),i+1).map(r=>r[key]).filter(v=>v!=null);
+    return values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
+  });
+}
+function chart(rows,motion,bars){
+  const {c,w,h}=canvas(bars?"weightPlot":"trace");
+  const start=46, end=w-17, top=11, bottom=h-24;
+  const sets=bars?[rows.map(r=>r[4])]:(motion?[5,6]:[1,2,3]).map(k=>average(rows,k));
+  const hi=motion?1:Math.max(.01,...sets.flat().filter(v=>v!=null))*1.09;
+  const x=i=>start+(end-start)*i/Math.max(rows.length-1,1),y=v=>bottom-(bottom-top)*v/hi;
+  c.textAlign="right";c.fillStyle=muted;
+  const ticks=bars?2:4;
+  for(let t=0;t<=ticks;t++){
+    const n=hi*t/ticks;line(c,start,y(n),end,y(n),grid);
+    c.fillText(motion?Math.round(100*n)+"%":fmt(n,hi<1?3:1),start-8,y(n));
+  }
+  if(!rows.length)return;
+  c.textAlign="center";
+  const labels=Math.min(rows.length-1,w>470?5:3);
+  for(let i=0;i<=labels;i++){
+    const j=Math.round((rows.length-1)*i/Math.max(labels,1));
+    c.fillText(String(rows[j][0]),x(j),h-8);
+  }
+  if(bars){
+    const width=Math.max(1,Math.min(6,(end-start)/rows.length*.62));
+    sets[0].forEach((v,i)=>{if(v>0)line(c,x(i),bottom,x(i),y(v),mint,width)});
+    return
+  }
+  for(let j=sets.length-1;j>=0;j--){
+    const color=[mint,amber,blue][j];
+    c.beginPath();let started=false;
+    sets[j].forEach((v,i)=>{
+      if(v===null){started=false;return}
+      if(started)c.lineTo(x(i),y(v));else c.moveTo(x(i),y(v));
+      started=true;
+    });
+    c.strokeStyle=color;c.lineWidth=j===0?2.4:1.9;c.setLineDash(j===1?[5,4]:[]);c.stroke();c.setLineDash([]);
+    const last=sets[j].at(-1);
+    if(last!=null){c.beginPath();c.arc(end,y(last),3,0,2*Math.PI);c.fillStyle=color;c.fill()}
+  }
+}
+function render(s){
+  const m=s.window, e=s.last, sonar=s.source==="sonar", replay=s.recording;
+  const canCompare=sonar&&(replay||m.labels>0);
+  if(!latest||latest.session!==s.session||!latest.window.labels&&m.labels>0)
+    $("comparison").value=canCompare?"motion":"error";
+  if(!canCompare)$("comparison").value="error";
+  $("comparison").options[0].disabled=!canCompare;
+  const motion=$("comparison").value==="motion";
+  latest=s;
+  const stale=!replay&&(!e||Date.now()-Number(e.received_ns)/1e6>2000);
+  put("status",s.ended?(replay?"Replay complete":"Input ended"):s.paused?"Paused":stale?"Waiting":replay?s.warming?"Warm-up":"Replay":"Live input");
+  $("status").classList.toggle("idle",s.ended||s.paused||stale);
+  put("sourceInfo",(sonar?"24 ultrasonic sensors":"6 force and torque channels")+"  ·  "+
+      (replay?(s.warming?"Warm-up":"Comparison")+"  ·  "+s.hz+" Hz playback  ·  "+count(s.count)+" / "+count(s.length):"Local stream  ·  "+count(s.count))+" frames");
+  $("progress").hidden=!replay;
+  if(replay)$("bar").style.width=(100*s.count/s.length)+"%";
+  $("source").value=s.source;
+  $("speed").value=s.speed+"x";
+  for(const name of ["source","speed","restart","pause"]){$(name).hidden=!replay;$(name).disabled=busy}
+  $("learning").setAttribute("aria-checked",String(s.learning));$("learning").disabled=busy||s.ended||s.warming;
+  $("learning").title=s.warming?"Both models start with the same warm-up. Learning can be switched off during comparison.":"Enable or freeze training while observations continue.";
+  put("pause",s.ended?"Replay":s.paused?"Resume":"Pause");
+  $("restart").hidden=!replay||s.ended;
+  const accuracy=sonar&&(replay||s.labels>0);
+  put("scoreLabel",accuracy?"Movement accuracy · run":"Last reading MAE · last 90");
+  put("score",accuracy?pct(s.labels?s.correct/s.labels:null):fmt(m.hold_error));
+  put("refScore",accuracy?"Frozen  "+pct(s.labels?s.frozen_correct/s.labels:null):"Repeat previous frame");
+  put("error",fmt(m.error,sonar?5:3));put("refError","Frozen  "+fmt(m.frozen_error,sonar?5:3));
+  put("updates",count(s.revision-s.warm_revision));put("revision","Revision "+count(s.revision));
+  put("latency",m.p95_us==null?"—":fmt(m.p95_us/1000,3)+" ms");put("window","Last "+m.frames+" frames");
+  put("seq",e?"#"+e.seq:"—");put("sensorTitle",sonar?"Sonar scan":"Force and torque");
+  put("predLabel",sonar?"Predicted movement":"Predicted Fz");put("actualLabel",sonar?"Recorded movement":"Observed Fz");
+  put("prediction",sonar?(e?action(e.predicted_action):"—"):fmt(e?.expected[2],1));
+  put("observed",sonar?(e?action(e.action):"—"):fmt(e?.sensors[2],1));
+  $("holdKey").hidden=motion;put("average","12-frame average");
+  const diff=motion?m.accuracy-m.frozen_accuracy:m.frozen_error-m.error;
+  const hasScore=motion?m.labels:m.transitions;
+  const message=motion?fmt(Math.abs(diff)*100,1)+" pp "+(diff>0?"above":"below")+" frozen":
+      fmt(Math.abs(diff),sonar?5:3)+(diff>0?" lower":" higher")+" MAE than frozen";
+  put("comparisonSummary",!hasScore?"Awaiting feedback":!diff?"Tied with frozen":message);
+  $("comparisonSummary").className=diff>0?"mint":diff<0?"amber":"";
+  put("comparisonWindow",motion?m.labels+" labels":m.transitions+" transitions");
+  put("delta","Δ L2  "+fmt(e?.delta,5));put("distance","L2 from frozen   "+fmt(s.distance,4));
+  put("params",s.base_sha256?"292 word weights + 10 forecast weights":s.parameters+" forecast weights");put("channel","2 time lags");
+  put("coeffTitle",sonar?"Movement":"Channel");
+  const rows=s.response.map((pair,i)=>{
+    const row=document.createElement("tr");
+    row.insertCell().textContent=(sonar?moves:axes)[i];
+    pair.forEach((v,j)=>{
+      const cell=row.insertCell();cell.textContent=fmt(v,4);
+      cell.title="Frozen "+fmt(s.frozen_response[i][j],4);
+      if(v!==s.frozen_response[i][j])cell.className="mint";
+    });return row
+  });
+  $("rows").replaceChildren(...rows);
+  sensors(e?.sensors,sonar);chart(s.series,motion,false);chart(s.series,false,true);
+  put("health","Local observer  ·  No actuator connection  ·  "+s.rejected+" rejected  ·  "+m.gaps+" gaps in window");
+  put("notice",replay?s.warming?"UCI robot recording  ·  Training the shared starting model":"UCI robot recording  ·  Switching or restarting resets weights and history.":"Export covers the current segment of up to 8,192 frames.");
+}
+async function refresh(){
+  const g=generation;
+  try{
+    const response=await fetch("/state.json",{cache:"no-store",signal:AbortSignal.timeout(3500)});
+    if(!response.ok)throw new Error("Server unavailable");
+    const s=await response.json();
+    if(g===generation){
+      const equal=latest&&["session","source","speed","count","revision","rejected","warming","paused","ended","learning"].every(k=>latest[k]===s[k]);
+      if(!equal||!s.recording||!$("disconnected").hidden)render(s);
+      $("disconnected").hidden=true;
+    }
+  }catch(err){$("disconnected").hidden=false;put("status","Offline");$("status").classList.add("idle")}
+}
+async function command(cmd){
+  if(busy||!latest)return;
+  generation++;busy=true;
+  try{
+    const response=await fetch("/control",{method:"POST",headers:{"X-MiniMac":"1","Content-Type":"application/json"},
+      body:JSON.stringify(cmd),signal:AbortSignal.timeout(3500)});
+    if(!response.ok)throw new Error("Control failed");
+  }catch(err){$("disconnected").hidden=false}
+  finally{busy=false;await refresh()}
+}
+$("learning").onclick=()=>command(latest.learning?"freeze":"learn");
+$("pause").onclick=()=>command(latest.ended?latest.source:latest.paused?"play":"pause");
+$("restart").onclick=()=>command(latest.source);
+$("source").onchange=e=>command(e.target.value);
+$("speed").onchange=e=>command(e.target.value);
+$("comparison").onchange=()=>{if(latest)render(latest)};
+let reading=false;
+async function inspect(summary){
+  if(reading)return;
+  reading=true;
+  const dialog=$("inspector");
+  if(!dialog.open)dialog.showModal();
+  put("snapshotInfo","Reading the local model…");put("jsonPreview","");
+  try{
+    const response=await fetch(summary?"/audit.json":"/weights.json",{cache:"no-store",signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw new Error("Snapshot unavailable");
+    const record=await response.json(), current=summary?record.final.active:record.active;
+    put("snapshotInfo",(current.source==="sonar"?"SCITOS G5":"Assembly")+"  ·  Revision "+count(current.revision)+"  ·  "+
+      (summary?"Summary and latest event. Export JSON includes the full segment.":"Active and frozen weights at the time of inspection."));
+    const preview=summary?{phase:record.phase,warmup:record.warmup?.metrics,metrics:record.metrics,last:record.events.at(-1)}:record;
+    put("jsonPreview",JSON.stringify(preview,null,2));$("jsonPreview").scrollTop=0;
+  }catch(err){put("snapshotInfo","Could not load this snapshot. Check the local connection.")}
+  finally{reading=false}
+}
+$("showData").onclick=$("viewState").onclick=()=>inspect(false);
+$("viewMetrics").onclick=()=>inspect(true);
+$("closeDialog").onclick=()=>$("inspector").close();
+window.addEventListener("resize",()=>{if(latest)render(latest)});
+async function tick(){if(!busy)await refresh();setTimeout(tick,document.hidden||latest?.ended||latest?.paused?1000:latest?.speed===12?130:220)}
+tick();
+</script>
+</body>
+</html>

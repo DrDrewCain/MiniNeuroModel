@@ -1,5 +1,7 @@
 # MiniMacLLM
 
+[Run the interactive 3D robot lab and live sensor dashboard](ROBOT_LAB.md)
+
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/DrDrewCain/MiniMacLLM?utm_source=oss&utm_medium=github&utm_campaign=DrDrewCain%2FMiniMacLLM&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
 
 **A continual learning LLM with byte-level BPE tokenization and modern architecture optimized for Apple Silicon**
@@ -152,6 +154,174 @@ python scripts/generate.py \
   --prompt "Your prompt here" \
   --max_tokens 100
 ```
+
+### Motion prediction and online feedback
+
+See [local training on Apple silicon](STREAM.md) for the checkpoint 06 and 07 data mixtures,
+cross-backend checks, training and comparison commands.
+See [the edge experiment](EDGE.md) for inference, voice confirmation, feedback,
+the replay comparison and its limitations. Each training command creates
+a new output directory. From the repository root, with the local text data
+and first language checkpoint available, the main training stages are
+
+```bash
+MODEL_ROOT="$HOME/Custom_ML_Agent"
+TOKENIZER="$MODEL_ROOT/data/tokenizers/wikitext_8k_byte_level"
+python -m scripts.train_world --local-fit --device cpu --output checkpoints/world-new
+python -m scripts.ground_world --world checkpoints/world-new --tokenizer "$TOKENIZER" \
+  --language checkpoints/general-next-token-07/model.pt --output checkpoints/grounded-new \
+  --balance-axes --fit-query
+python -m scripts.adapt_world --world checkpoints/world-new --tokenizer "$TOKENIZER" \
+  --language checkpoints/general-next-token-07/model.pt --adapter checkpoints/grounded-new/language-adapter.pt \
+  --data "$MODEL_ROOT/data/training/general/wikitext.txt" "$MODEL_ROOT/data/training/general/fineweb-edu.txt" \
+  --replay-size 1 --output checkpoints/online-new
+python -m scripts.train_reader --run online-new --tokenizer "$TOKENIZER" --output checkpoints/online-new/reader
+python -m scripts.distill_planner --run online-new --tokenizer "$TOKENIZER" --output checkpoints/online-new/policy
+python -m scripts.reason_edge --run online-new --tokenizer "$TOKENIZER" \
+  --instruction "move left then go home" --record demo.json
+python -m scripts.verify_edge demo.json
+```
+
+The motion and grounding trainers accept `--device cuda` for an available
+CUDA device. The online experiment is CPU-only. Initial grounding trains a
+readout over fixed models. The online stage updates the language and motion
+weights after each observed action.
+
+### Continue a local checkpoint
+
+Run from the repository root with Python 3.12 and PyTorch 2.9. Point
+`MODEL_ROOT` at the local directory holding your checkpoint, its matching
+byte-level tokenizer and the UTF-8 training files. The output directory
+must be new.
+
+```bash
+MODEL_ROOT="$HOME/Custom_ML_Agent"
+python -m scripts.continue_local \
+  --checkpoint "$MODEL_ROOT/checkpoints/medium_200m/epoch_2/checkpoint.pt" \
+  --tokenizer "$MODEL_ROOT/data/tokenizers/wikitext_8k_byte_level" \
+  --data "$MODEL_ROOT/data/training/general/wikitext.txt" "$MODEL_ROOT/data/training/general/fineweb-edu.txt" \
+  --steps 384 --length 256 --output checkpoints/general-next-token-03
+
+python -m scripts.generate --device cpu \
+  --model checkpoints/general-next-token-03/model.pt \
+  --tokenizer "$MODEL_ROOT/data/tokenizers/wikitext_8k_byte_level" \
+  --prompt "The history of science" --max_tokens 24
+```
+
+Each CPU step uses one sequence per input file. This updates all weights
+with a fresh AdamW optimizer. The corrected pretraining objective pairs
+each input with its immediate successor. Loss is averaged over valid target
+tokens, including the last partial accumulation group. Earlier runs that
+shifted targets twice used a different objective.
+
+The script reserves the last 10% of each file by byte offset for evaluation,
+scoring the same 32 sequences per file before training and after reloading
+`model.pt`. The parent may already have seen this material. `metrics.json`
+records scores, file paths, checkpoint hashes and one greedy sample. Treat
+the paths and generated output as local data. Repeating the command in a
+fresh directory uses the same text again.
+
+Compare checkpoints with the same tokenizer on separate local files using
+the first 32 sequences of 256 targets from each file. This reads the
+checkpoints without updating them and prints a JSON comparison.
+
+```bash
+python -m scripts.compare_local \
+  --tokenizer "$MODEL_ROOT/data/tokenizers/wikitext_8k_byte_level" \
+  --data "$MODEL_ROOT/data/external/gutenberg/gutenberg_11.txt" \
+  --checkpoints "$MODEL_ROOT/checkpoints/medium_200m/epoch_2/checkpoint.pt" \
+                checkpoints/general-next-token-03/model.pt
+```
+
+### Routed experts that must earn their parameters
+
+`scripts/train_sparse.py` continues a dense or routed checkpoint with AdamW
+at a constant learning rate (betas 0.9/0.95, weight decay 0.1, gradient
+norm clipped at 1, the dense trainer's settings). There is no parameter
+ceiling, and no option adds experts on request. Each token still runs one
+expert per layer, so total parameters can grow while active parameters stay
+close to the dense model. AdamW holds two moments per parameter, so training
+needs about three more copies of the weights in memory (gradients and the
+two moments); the run refuses to start when that memory is not available.
+
+When validation loss on the first `--validation-rows` of each validation
+source stops improving by `--min-gain` over `--patience` validations, the
+script starts a trial instead of growing. From the same weights and the same
+optimizer state, on the same next batches and at the same learning rate, it
+trains a candidate with one expert split into two identical copies, then a
+control at the current size. The copy starts with its donor's AdamW moments,
+so the split changes neither the function nor the optimizer's trajectory at
+the moment it happens. A trial lasts one plateau window (`--patience` times
+`--interval` steps) unless `--trial-steps` says otherwise.
+
+Both branches are scored token by token on the next `--trial-rows` rows of
+a held-out pool: `validation_wide` when the data file has it, otherwise the
+validation rows after the plateau rows. The pool is interleaved by source,
+must not share a row with the plateau rows, and is spent in order: a cursor
+moves past each trial's rows and carries over to child runs, and a trial is
+refused once the pool is used up. Stream-08's 512 wide rows cover 16 trials
+of 32 rows. The candidate is kept only if all four checks pass:
+
+- its mean paired loss improvement exceeds `--z` (2) standard errors, using
+  the larger of the per-token and per-row errors;
+- the improvement pays for the added parameters. By default an
+  expert-sized block must beat the control by `--min-gain` over one plateau
+  window, which is the improvement that would have counted as not stalled;
+  the charge scales with the added parameters and with the trial length.
+  `--price` sets an explicit rate in nats per token per million parameters;
+- the new expert receives at least `--min-share` (half) of an even share of
+  its layer's held-out tokens and differs from its donor;
+- sending its tokens back to the donor raises held-out loss by more than
+  `--z` standard errors.
+
+A rejected candidate is discarded and training continues from the control,
+so the trial steps still count. Each consecutive rejection doubles the
+plateau length needed for the next trial, up to eight times `--patience`,
+and moves the next proposal to another layer. An acceptance resets both. A
+child run inherits the rejection count, the validations since the last trial
+and the held-out cursor from its parent's `metrics.json`. The `trials` list
+records both branches, the paired benefit and its errors at a quarter, half,
+three quarters and the end of the trial (only the end decides), every number
+behind the four checks, the proposal and the back-off state; `trial_status`
+shows the phase, branch and step while a trial runs. A trial is refused, with
+the reason recorded, when the output disk cannot hold two snapshots of the
+weights and moments or free memory cannot be measured or cannot hold the
+added expert.
+
+The dense run that produces `checkpoints/general-next-token-08` trains on
+every row of stream-08, so this continuation reuses rows. Its `model.pt` is
+the best validation step: rows from `8 * best_step` (in that run's
+`status.json`) onward were never seen by those weights. Pass that number as
+`--offset` when at least 4,096 rows (512 steps of 8) remain before row
+196,608; otherwise pass `--offset 0`.
+
+```bash
+python -m scripts.train_sparse --parent checkpoints/general-next-token-08/model.pt \
+  --tokenizer checkpoints/minimac-13/tokenizer --data data/stream-08/batches.pt \
+  --output checkpoints/minimac-14 --steps 512 --rows 8 --interval 32 \
+  --validation-rows 32 --trial-rows 32 --offset OFFSET
+```
+
+After saving, every tensor in `model.pt` and in the reloaded model must be
+bit-identical to the trained model, both configs must match and the reloaded
+embeddings must stay tied. Logits on a fixed probe must agree within 1e-5 of
+the largest logit. On Apple Accelerate a one-row matrix product rounds
+differently depending on where the weights sit in memory, which moves the
+logits by about 2.5e-5. A token that is alone in its expert takes that path.
+
+### Local programming completions
+
+See [the optional programming adapter](CODE.md) for answer-only training,
+held-out results and replay. A previous comparison included binary content
+from a damaged Stack Overflow capture. Disregard that source and the
+combined external score. New evaluations isolate Gutenberg volume 11.
+
+### Two-input sensor formulas
+
+See [the formula decoder](FORMULAS.md) for the small arithmetic model,
+example-based selection, training instructions and the reproducible
+comparison with adapter 08. Its output is an untrusted JSON suggestion.
+The tool never executes generated Python or sends commands to hardware.
 
 ### Python API
 

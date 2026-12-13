@@ -1,0 +1,2 @@
+# Optional training backend for the local Apple silicon experiment.
+mlx==0.32.5

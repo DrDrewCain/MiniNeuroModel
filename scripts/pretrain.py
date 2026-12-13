@@ -91,13 +91,21 @@ def collate_fn(batch):
     }
 
 
+def token_loss(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    """Sum negative log likelihood for pre-shifted targets, excluding padding."""
+    return F.cross_entropy(logits.flatten(0, 1), labels.flatten(), ignore_index=-1, reduction="sum")
+
+
 def train_epoch(model, dataloader, optimizer, device, epoch, grad_accumulation_steps=1,
                 use_autonomous_lr=False, learning_controller=None):
     """Train for one epoch with optional autonomous learning rate."""
+    if grad_accumulation_steps < 1:
+        raise ValueError("grad_accumulation_steps must be positive")
     model.train()
-    total_loss = 0
-    num_batches = 0
-    accumulated_loss = None
+    optimizer.zero_grad(set_to_none=True)
+    total_loss = 0.0
+    total_tokens = group_tokens = 0
+    group_loss = torch.zeros((), device=device)
 
     progress = tqdm(dataloader, desc=f"Epoch {epoch}")
 
@@ -108,63 +116,44 @@ def train_epoch(model, dataloader, optimizer, device, epoch, grad_accumulation_s
         # Forward pass
         logits, _, _ = model(input_ids)
 
-        # Compute loss (cross-entropy on next-token prediction)
-        shift_logits = logits[..., :-1, :].contiguous()
-        shift_labels = labels[..., 1:].contiguous()
-
-        loss = F.cross_entropy(
-            shift_logits.view(-1, shift_logits.size(-1)),
-            shift_labels.view(-1),
-            ignore_index=-1
-        )
-
-        # Scale loss by accumulation steps
-        loss = loss / grad_accumulation_steps
-
-        # Track unscaled loss for adaptive optimizer
-        if accumulated_loss is None:
-            accumulated_loss = loss.clone()
-        else:
-            accumulated_loss += loss.clone()
-
-        # Backward
+        loss = token_loss(logits, labels)
+        tokens = int((labels != -1).sum().item())
+        if not tokens or not torch.isfinite(loss):
+            raise ValueError("batch needs valid targets and a finite loss")
+        group_loss += loss.detach()
+        group_tokens += tokens
+        total_loss += loss.item()
+        total_tokens += tokens
         loss.backward()
 
-        # Update weights every grad_accumulation_steps
-        if (batch_idx + 1) % grad_accumulation_steps == 0:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-
-            if use_autonomous_lr:
-                if isinstance(optimizer, EPropOptimizer):
-                    # E-prop needs loss for autonomous LR and neuromodulation
-                    optimizer.step(loss=accumulated_loss * grad_accumulation_steps)
-                elif isinstance(optimizer, AdaptiveOptimizer):
-                    # Adaptive optimizer needs loss for autonomous LR
-                    optimizer.step(loss=accumulated_loss * grad_accumulation_steps)
-                else:
-                    optimizer.step()
+        if (batch_idx + 1) % grad_accumulation_steps == 0 or batch_idx + 1 == len(dataloader):
+            for param in model.parameters():
+                if param.grad is not None:
+                    param.grad.div_(group_tokens)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
+            if use_autonomous_lr and isinstance(optimizer, (EPropOptimizer, AdaptiveOptimizer)):
+                optimizer.step(loss=group_loss / group_tokens)
             else:
                 optimizer.step()
-
-            optimizer.zero_grad()
-            accumulated_loss = None
-
-        total_loss += loss.item() * grad_accumulation_steps
-        num_batches += 1
+            optimizer.zero_grad(set_to_none=True)
+            group_loss.zero_()
+            group_tokens = 0
 
         # Update progress bar with more info
         if use_autonomous_lr and learning_controller:
             dynamics = learning_controller.get_learning_dynamics()
             current_lr = learning_controller.lr_history[-1]['lr'] if learning_controller.lr_history else learning_controller.config.base_sensitivity
             progress.set_postfix({
-                'loss': total_loss / num_batches,
+                'loss': total_loss / total_tokens,
                 'lr': f'{current_lr:.2e}',
                 'success': f'{dynamics["success_rate"]:.0%}'
             })
         else:
-            progress.set_postfix({'loss': total_loss / num_batches})
+            progress.set_postfix({'loss': total_loss / total_tokens})
 
-    return total_loss / num_batches
+    if not total_tokens:
+        raise ValueError("empty training dataset")
+    return total_loss / total_tokens
 
 
 def main():
@@ -290,7 +279,7 @@ def main():
         collate_fn=collate_fn
     )
 
-    # Create optimizer
+    optimizer: torch.optim.Optimizer
     if args.use_autonomous_lr:
         print("Using autonomous learning rate (emergent from mathematical principles)")
         autonomous_config = AutonomousLearningConfig(
@@ -376,7 +365,7 @@ def main():
     print(f"Training complete! Time: {elapsed/60:.2f} minutes")
 
     # Print autonomous learning summary if used
-    if args.use_autonomous_lr and learning_controller.lr_history:
+    if learning_controller is not None and learning_controller.lr_history:
         print("\nAutonomous Learning Rate Summary:")
         print(f"  Initial LR: {learning_controller.lr_history[0]['lr']:.6f}")
         print(f"  Final LR: {learning_controller.lr_history[-1]['lr']:.6f}")
