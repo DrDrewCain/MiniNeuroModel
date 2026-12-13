@@ -1,0 +1,460 @@
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import math
+import shutil
+import subprocess
+from collections.abc import Iterator
+from http.client import HTTPConnection
+from pathlib import Path
+from threading import Thread
+
+import pytest
+
+from scripts import model_gallery
+from scripts.model_select import choose
+
+ROOT = Path(__file__).resolve().parents[2]
+MODELS = ROOT / "assets" / "models"
+FAMILIES = {"painted_metal", "bare_metal", "galvanised", "rubber", "plastic", "wood", "cardboard", "concrete", "masonry",
+            "fabric", "glass", "emissive", "hazard", "label"}
+TAGS = {"wall", "column", "rack", "pallet", "crate", "tote_stack", "locker", "bench", "machine", "cabinet", "desk",
+        "container", "vehicle", "fence", "barrier", "door_frame"}
+PARTS = {"paint", "metal", "galvanised", "wood", "plastic", "rubber", "fabric", "foliage", "cardboard", "concrete",
+         "masonry", "hazard", "label", "glass", "clear", "glow"}
+SIM_BOXES = [(1.06, 1.06, h) for h in (.68, .94, 1.18, 1.46)] + [
+    (1.55, 1.35, 1.15), (1.25, 1.4, .92), (1.25, 1.35, .9), (1.4, 1.4, .88), (1.35, 1.55, 1.22), (1.3, 1.15, .85),
+    (1.15, 1.2, .75)]
+FILL_TOLERANCE = .045
+SLICES = (.03, .06, .2, .32, .42)
+LIGHT_GAIN = 6.
+
+Json = dict[str, object]
+
+
+def load(path: Path) -> Json:
+    raw = path.read_bytes()
+    data = json.loads(gzip.decompress(raw) if path.suffix == ".gz" else raw)
+    assert isinstance(data, dict)
+    return data
+
+
+def dicts(value: object) -> list[Json]:
+    assert isinstance(value, list)
+    out = []
+    for item in value:
+        assert isinstance(item, dict)
+        out.append(item)
+    return out
+
+
+def floats(value: object) -> list[float]:
+    assert isinstance(value, list)
+    out = []
+    for item in value:
+        assert isinstance(item, (int, float)) and not isinstance(item, bool)
+        out.append(float(item))
+    return out
+
+
+def ints(value: object) -> list[int]:
+    assert isinstance(value, list)
+    out = []
+    for item in value:
+        assert isinstance(item, int) and not isinstance(item, bool)
+        out.append(item)
+    return out
+
+
+def field(data: Json, name: str) -> Json:
+    value = data[name]
+    assert isinstance(value, dict)
+    return value
+
+
+def text(data: Json, name: str) -> str:
+    value = data[name]
+    assert isinstance(value, str)
+    return value
+
+
+def num(data: Json, name: str) -> float:
+    value = data[name]
+    assert isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value)
+
+
+MANIFEST = load(MODELS / "manifest.json")
+ENTRIES = dicts(MANIFEST["models"])
+NAMES = [text(e, "name") for e in ENTRIES]
+BY_NAME = {text(e, "name"): e for e in ENTRIES}
+
+
+def tier(entry: Json, detail: str) -> Json:
+    if detail == "room":
+        return load(MODELS / text(entry, "file"))
+    return load(MODELS / text(field(entry, detail), "file"))
+
+
+ROOMS = {name: tier(BY_NAME[name], "room") for name in NAMES}
+
+
+def triangles(data: Json) -> Iterator[tuple[tuple[float, float, float], ...]]:
+    p = floats(data["position"])
+    index = ints(data["index"])
+    for t in range(0, len(index), 3):
+        yield tuple((p[3 * i], p[3 * i + 1], p[3 * i + 2]) for i in index[t:t + 3])
+
+
+def obstacles() -> list[str]:
+    return [n for n in NAMES if BY_NAME[n]["category"] == "obstacle"]
+
+
+def test_manifest_lists_every_tier_with_matching_hashes() -> None:
+    assert MANIFEST["format"] == "minimac-model-library" and MANIFEST["version"] == 3
+    families = MANIFEST["families"]
+    assert isinstance(families, list) and set(families) == FAMILIES
+    joined = ""
+    for entry in ENTRIES:
+        name = text(entry, "name")
+        files = [(text(entry, "file"), text(entry, "sha256"))]
+        files += [(text(field(entry, d), "file"), text(field(entry, d), "sha256")) for d in ("far", "hero")]
+        for file, digest in files:
+            assert hashlib.sha256((MODELS / file).read_bytes()).hexdigest() == digest, file
+        assert files[0][0] == f"{name}.json" and files[1][0] == f"far/{name}.json" and files[2][0] == f"hero/{name}.json.gz"
+        joined += f"{name}:{files[0][1]}:{files[1][1]}:{files[2][1]};"
+    assert MANIFEST["library_sha256"] == hashlib.sha256(joined.encode()).hexdigest()
+    assert len(set(NAMES)) == len(NAMES)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_tier_follows_the_format(name: str) -> None:
+    entry = BY_NAME[name]
+    for detail in ("room", "far", "hero"):
+        data = ROOMS[name] if detail == "room" else tier(entry, detail)
+        assert data["format"] == "minimac-model" and data["version"] == 3 and data["detail"] == detail
+        n = len(floats(data["position"])) // 3
+        assert len(floats(data["position"])) == 3 * n == len(ints(data["normal"])) == len(ints(data["color"]))
+        index = ints(data["index"])
+        assert len(index) % 3 == 0 and min(index) >= 0 and max(index) < n
+        assert all(-127 <= v <= 127 for v in ints(data["normal"])) and all(0 <= v <= 255 for v in ints(data["color"]))
+        end = 0
+        for part in dicts(data["parts"]):
+            assert part["start"] == end and num(part, "count") % 3 == 0
+            assert part["material"] in FAMILIES and part["name"] in PARTS
+            end += int(num(part, "count"))
+        assert end == len(index)
+        assert data["triangles"] == len(index) // 3
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_tiers_meet_their_budgets(name: str) -> None:
+    entry = BY_NAME[name]
+    budgets = field(MANIFEST, "budgets")
+    room = ROOMS[name]
+    far = field(entry, "far")
+    hero = field(entry, "hero")
+    assert num(room, "triangles") <= num(budgets, text(entry, "category"))
+    assert num(far, "triangles") <= 900
+    assert num(hero, "triangles") <= num(MANIFEST, "hero_cap")
+    if entry["category"] in ("obstacle", "structure", "robot"):
+        assert num(hero, "triangles") >= 8 * num(room, "triangles") or num(hero, "triangles") >= 40000, name
+        assert num(hero, "triangles") >= 30000, name
+
+
+@pytest.mark.parametrize("name", obstacles())
+def test_obstacles_stay_inside_their_box_in_every_tier(name: str) -> None:
+    entry = BY_NAME[name]
+    w, d, h = floats(entry["box"])
+    for detail in ("room", "far", "hero"):
+        data = ROOMS[name] if detail == "room" else tier(entry, detail)
+        lo, hi = (floats(b) for b in dicts_or_lists(data["bounds"]))
+        assert lo[0] >= -w / 2 - 1e-4 and hi[0] <= w / 2 + 1e-4, detail
+        assert lo[2] >= -d / 2 - 1e-4 and hi[2] <= d / 2 + 1e-4, detail
+        assert lo[1] >= -1e-4 and hi[1] <= h + 1e-4, detail
+
+
+def dicts_or_lists(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def slice_segments(data: Json, y: float) -> list[tuple[float, float, float, float]]:
+    out = []
+    for tri in triangles(data):
+        above = [p for p in tri if p[1] > y]
+        below = [p for p in tri if p[1] <= y]
+        if not above or not below:
+            continue
+        cuts = []
+        for a in above:
+            for b in below:
+                t = (y - b[1]) / (a[1] - b[1])
+                cuts.append((b[0] + (a[0] - b[0]) * t, b[2] + (a[2] - b[2]) * t))
+        xs = [c[0] for c in cuts]
+        zs = [c[1] for c in cuts]
+        out.append((min(xs), max(xs), min(zs), max(zs)))
+    return out
+
+
+def depth_from(side: str, segments: list[tuple[float, float, float, float]], s: float, w: float, d: float) -> float:
+    best = math.inf
+    for x0, x1, z0, z1 in segments:
+        if side in ("front", "back") and x0 - 1e-6 <= s <= x1 + 1e-6:
+            best = min(best, z0 + d / 2 if side == "front" else d / 2 - z1)
+        if side in ("left", "right") and z0 - 1e-6 <= s <= z1 + 1e-6:
+            best = min(best, x0 + w / 2 if side == "left" else w / 2 - x1)
+    return best
+
+
+@pytest.mark.parametrize("name", obstacles())
+def test_obstacles_fill_their_box_at_sensor_heights(name: str) -> None:
+    entry = BY_NAME[name]
+    w, d, h = floats(entry["box"])
+    low, high = floats(field(entry, "scale")["h"])
+    room = ROOMS[name]
+    for world in SLICES:
+        for factor in (low, high):
+            y = world / factor
+            if y >= h - .01:
+                continue
+            segments = slice_segments(room, y)
+            hits = total = 0
+            for side, span in (("front", w), ("back", w), ("left", d), ("right", d)):
+                samples = [-span / 2 + span * (k + .5) / 24 for k in range(24)]
+                good = [depth_from(side, segments, s, w, d) <= FILL_TOLERANCE for s in samples]
+                assert any(good), f"{name} has no surface on its {side} at y={y:.3f}"
+                hits += sum(good)
+                total += len(good)
+            assert hits >= .9 * total, f"{name} fills {hits}/{total} at y={y:.3f}"
+
+
+def margin(rgb: tuple[int, int, int]) -> float:
+    def lin(c: float) -> float:
+        c /= 255
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+
+    r, g, b = (lin(c) for c in rgb)
+    need = max(lin(201) / max(r, 1e-9), lin(136) / max(b, 1e-9))
+    ceiling = min(LIGHT_GAIN, lin(94) / g) if g > 0 else LIGHT_GAIN
+    return need / ceiling
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_colour_can_be_lit_into_the_marker_range(name: str) -> None:
+    entry = BY_NAME[name]
+    for detail in ("room", "far", "hero"):
+        data = ROOMS[name] if detail == "room" else tier(entry, detail)
+        c = ints(data["color"])
+        colours = {(c[i], c[i + 1], c[i + 2]) for i in range(0, len(c), 3)}
+        for part in dicts(data["parts"]):
+            if isinstance(part["emissive"], str):
+                e = text(part, "emissive")
+                colours.add((int(e[1:3], 16), int(e[3:5], 16), int(e[5:7], 16)))
+        worst = min(margin(rgb) for rgb in colours)
+        assert worst >= 2.5, f"{name} {detail} margin {worst:.2f}"
+
+
+def test_robot_fits_its_radius_and_the_dock_keeps_clear() -> None:
+    robot = ROOMS["robot"]
+    p = floats(robot["position"])
+    assert max(math.hypot(p[i], p[i + 2]) for i in range(0, len(p), 3)) <= .32 + 1e-4
+    dock = ROOMS["dock"]
+    p = floats(dock["position"])
+    for i in range(0, len(p), 3):
+        assert math.hypot(p[i], p[i + 2]) <= .42 + 1e-4
+        assert p[i + 1] <= .035 + 1e-4 or p[i + 1] >= .95 - 1e-4
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_collision_boxes_lie_inside_bounds_and_cover_the_mass(name: str) -> None:
+    entry = BY_NAME[name]
+    collision = field(entry, "collision")
+    boxes = [floats(b) for b in dicts_or_lists(collision["boxes"])]
+    room = ROOMS[name]
+    lo, hi = (floats(b) for b in dicts_or_lists(room["bounds"]))
+    for cx, cy, cz, sx, sy, sz in boxes:
+        for c, s, a, b in ((cx, sx, lo[0], hi[0]), (cy, sy, lo[1], hi[1]), (cz, sz, lo[2], hi[2])):
+            assert c - s / 2 >= a - .02 and c + s / 2 <= b + .02, name
+    if entry["category"] not in ("obstacle", "structure", "module", "robot"):
+        assert not boxes or entry["category"] == "dock"
+        return
+    assert boxes, name
+    inside = total = 0
+    for tri in triangles(room):
+        x = sum(p[0] for p in tri) / 3
+        y = sum(p[1] for p in tri) / 3
+        z = sum(p[2] for p in tri) / 3
+        total += 1
+        if any(abs(x - b[0]) <= b[3] / 2 + .05 and abs(y - b[1]) <= b[4] / 2 + .05 and abs(z - b[2]) <= b[5] / 2 + .05
+               for b in boxes):
+            inside += 1
+    assert inside >= .97 * total, f"{name}: {inside}/{total} triangles inside collision boxes"
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_winding_agrees_with_normals(name: str) -> None:
+    room = ROOMS[name]
+    normals = ints(room["normal"])
+    index = ints(room["index"])
+    agree = total = 0
+    for t, tri in enumerate(triangles(room)):
+        a, b, c = tri
+        u = [b[k] - a[k] for k in range(3)]
+        v = [c[k] - a[k] for k in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        if math.hypot(*n) < 1e-10:
+            continue
+        i = index[3 * t]
+        total += 1
+        agree += n[0] * normals[3 * i] + n[1] * normals[3 * i + 1] + n[2] * normals[3 * i + 2] > 0
+    assert agree >= .995 * total
+
+
+def test_tags_have_three_variants_with_natural_ranges() -> None:
+    tags = {text(e, "tag") for e in ENTRIES if isinstance(e["tag"], str)}
+    assert tags <= TAGS
+    for entry in ENTRIES:
+        scale, size = field(entry, "scale"), field(entry, "range")
+        for k, n in zip("wdh", floats(entry["box"])):
+            assert floats(size[k]) == pytest.approx([n * v for v in floats(scale[k])], abs=2e-4)
+        if entry["category"] == "obstacle" and entry["repeat"] is None:
+            assert all(max(floats(scale[k])) <= num(MANIFEST, "max_stretch") + 1e-6 for k in "wdh")
+    counts = {tag: sum(1 for e in ENTRIES if e["tag"] == tag) for tag in TAGS}
+    missing = {tag: c for tag, c in counts.items() if c < 3}
+    assert not missing, f"tags without three variants: {missing}"
+
+
+def test_repeat_rules_name_real_pieces() -> None:
+    for entry in ENTRIES:
+        rule = entry["repeat"]
+        if rule is None:
+            continue
+        assert isinstance(rule, dict) and rule["axis"] == "w" and num(rule, "pitch") > 0
+        assert floats(entry["box"])[0] == pytest.approx(num(rule, "pitch"), abs=1e-4)
+        for end in ("start", "end"):
+            if rule.get(end) is not None:
+                assert rule[end] in BY_NAME
+
+
+def profile(data: Json, axis: int, plane: float, lateral: int) -> set[tuple[float, float]]:
+    p = floats(data["position"])
+    return {(round(abs(p[i + lateral]), 3), round(p[i + 1], 3)) for i in range(0, len(p), 3)
+            if abs(p[i + axis] - plane) < 2e-4}
+
+
+def test_modules_butt_together_at_their_pitch() -> None:
+    profiles: dict[str, set[tuple[float, float]]] = {}
+    for entry in ENTRIES:
+        rule = entry["module"]
+        if rule is None:
+            continue
+        assert isinstance(rule, dict)
+        pitch = floats(rule["pitch"])
+        room = ROOMS[text(entry, "name")]
+        lo, hi = (floats(b) for b in dicts_or_lists(room["bounds"]))
+        assert lo[0] == pytest.approx(-pitch[0] / 2, abs=2e-4) and hi[0] == pytest.approx(pitch[0] / 2, abs=2e-4)
+        assert lo[2] == pytest.approx(-pitch[1] / 2, abs=2e-4) and hi[2] == pytest.approx(pitch[1] / 2, abs=2e-4)
+        for join in rule.get("joins", []):
+            assert join in ("-x", "+x", "-z", "+z")
+            axis = 0 if join[1] == "x" else 2
+            plane = (pitch[0] if axis == 0 else pitch[1]) / 2 * (1 if join[0] == "+" else -1)
+            found = profile(room, axis, plane, 2 if axis == 0 else 0)
+            name = text(rule, "profile")
+            assert found, f"{entry['name']} has no section on {join}"
+            assert profiles.setdefault(name, found) == found, f"{entry['name']} {join} differs from profile {name}"
+
+
+def test_selection_fills_every_simulator_box_and_is_deterministic() -> None:
+    for w, d, h in SIM_BOXES:
+        box = (0., 0., w, d, h)
+        first = choose(MANIFEST, None, box, 7)
+        assert first.name is not None, box
+        assert first == choose(MANIFEST, None, box, 7)
+        entry = BY_NAME[first.name]
+        assert field(entry, "collision")["flat_sim_safe"] is True
+        assert first.stretch <= math.log(num(MANIFEST, "max_stretch")) + 1e-9
+    for tag in ("crate", "tote_stack", "locker"):
+        for w, d, h in SIM_BOXES:
+            pick = choose(MANIFEST, tag, (0., 0., w, d, h), 11)
+            assert pick.name is not None and pick.stretch <= math.log(num(MANIFEST, "max_stretch")) + 1e-9, (tag, w, d, h)
+            assert BY_NAME[pick.name]["tag"] == tag
+    picked = {choose(MANIFEST, "crate", (x * 1.1, 0., 1.06, 1.06, .94), 3).name for x in range(-4, 5)}
+    assert len(picked) >= 2
+    assert choose(MANIFEST, "crate", (0., 0., 9., .2, .1), 1).name is None
+
+
+NODE_SELECT = """
+import {readFileSync} from "node:fs";
+import {choose} from "%s";
+const input = JSON.parse(readFileSync(0, "utf8"));
+const out = input.cases.map(([tag, box, seed, flat]) => {
+  const c = choose(input.manifest, tag, box, seed, flat);
+  return [c.name, c.turn, c.count, c.scale.map(v => Math.round(v * 1e6)),
+          c.placements.map(p => [p.name, Math.round(p.x * 1e6), Math.round(p.z * 1e6), p.turn])];
+});
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def test_browser_and_python_selection_agree() -> None:
+    node = shutil.which("node") or shutil.which("node", path="/opt/homebrew/bin")
+    if node is None:
+        pytest.skip("node is not installed")
+        return
+    boxes = [(0., 0., w, d, h) for w, d, h in SIM_BOXES] + [
+        (1.1, -2.2, 1.06, 1.06, 1.18), (2., 3., 12., 1.1, 4.5), (0., 0., 9., .2, .1), (0., 0., .6, 2.4, 1.),
+        (4.4, -1.1, 8., .25, 4.), (-7.7, 3.3, 2.2, 1.3, .9)]
+    tags = [None, "crate", "tote_stack", "locker", "wall", "rack", "fence", "pallet", "bench"]
+    cases = [(tag, box, seed, flat) for box in boxes for tag in tags for seed in (0, 7, 2147483647)
+             for flat in (True, False)]
+    script = NODE_SELECT % (ROOT / "scripts" / "model_select.js").as_uri()
+    run = subprocess.run([node, "--input-type=module", "-e", script], input=json.dumps(
+        {"manifest": MANIFEST, "cases": cases}), capture_output=True, text=True, timeout=120, check=True)
+    browser = json.loads(run.stdout)
+    for case, theirs in zip(cases, browser):
+        c = choose(MANIFEST, case[0], case[1], case[2], case[3])
+        mine = [c.name, c.turn, c.count, [round(v * 1e6) for v in c.scale],
+                [[p.name, round(p.x * 1e6), round(p.z * 1e6), p.turn] for p in c.placements]]
+        assert mine == theirs, case
+    assert len(browser) == len(cases)
+
+
+def test_gallery_whitelists_manifest_files_and_refuses_foreign_hosts() -> None:
+    three = (ROOT / "data" / "robots-10" / "three.module.min.js").read_bytes()
+    table = model_gallery.live(three)
+    server = model_gallery.serve(table, 0)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_port
+    try:
+        def get(path: str, host: str = f"127.0.0.1:{port}") -> tuple[int, dict[str, str], bytes]:
+            conn = HTTPConnection("127.0.0.1", port, timeout=10)
+            conn.request("GET", path, headers={"Host": host})
+            r = conn.getresponse()
+            body = r.read()
+            conn.close()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, body
+
+        before = text(load(MODELS / "manifest.json"), "library_sha256")
+        status, _, body = get("/models/manifest.json")
+        served = json.loads(body)
+        assert isinstance(served, dict) and status == 200
+        assert text(served, "library_sha256") in (before, text(load(MODELS / "manifest.json"), "library_sha256"))
+        entry = dicts(served["models"])[0]
+        name = text(entry, "name")
+        status, headers, body = get(f"/models/hero/{name}.json.gz")
+        assert status == 200 and headers["content-encoding"] == "gzip"
+        assert hashlib.sha256(body).hexdigest() == text(field(entry, "hero"), "sha256")
+        assert get(f"/models/far/{name}.json")[0] == 200
+        assert get("/model_select.js")[0] == 200 and get("/model_loader.js")[0] == 200
+        assert get("/models/../manifest.json")[0] == 404
+        assert get("/assets/models/manifest.json")[0] == 404
+        assert get("/models/manifest.json", "localhost")[0] == 403
+        assert get("/layout.json?scenario=cargo&seed=7")[0] == 200
+        assert get("/layout.json?scenario=nope&seed=7")[0] == 400
+    finally:
+        server.shutdown()
+        server.server_close()

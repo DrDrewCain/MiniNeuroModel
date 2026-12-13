@@ -108,3 +108,9 @@ temp/
 # IDE
 *.sublime-*
 .vscode/
+
+# Local map layers and Blender build output
+/assets/blender/models/
+/assets/models/
+/assets/blender/synevyr.json
+/assets/places.json

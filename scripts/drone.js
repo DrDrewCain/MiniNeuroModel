@@ -1,0 +1,127 @@
+import {airspace,packagesFor,parcels,labelCells,readLabel,createFleet,formation} from "./flight.js";
+export {valley,expedition,regions,worldRequest} from "./flight.js";
+
+function aircraft(T,block,cyl,asset,index) {
+  const body=new T.Group(),rotors=[];
+  if(asset){
+    const mesh=new T.Mesh(asset.geometry,asset.materials);
+    mesh.castShadow=mesh.receiveShadow=true;
+    mesh.position.y=-.18;body.add(mesh);
+    const light=new T.MeshBasicMaterial({color:[0x58ffcf,0xffb74e,0x51ceff,0xff7956,0xf8f09b,0xb39bff][index]});
+    block(body,0,.096,0,.084,.01,.174,light);
+    for(const sx of [-1,1])for(const sz of [-1,1]){
+      const blade=block(body,.228*sx,.08,.228*sz,.317,.008,.031,0x192630);
+      rotors.push([blade,sx*sz]);
+    }
+    return {body,rotors};
+  }
+  const black=0x13242f,white=0xe8f0ec;
+  const lights=[0x00ffc6,0xff7c42].map(color=>new T.MeshBasicMaterial({color}));
+  block(body,0,0,0,.36,.12,.215,black);
+  block(body,-.02,.075,0,.31,.048,.195,white);
+  block(body,.03,.102,0,.025,.008,.19,lights[0]);
+  for(let i=0;i<5;i++)block(body,-.138+i*.024,.102,0,.012,.01,.132,black);
+  cyl(body,.119,-.082,0,.069,.09,black);
+  cyl(body,.119,-.133,0,.044,.016,lights[0]);
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    const x=.228*sx,z=.228*sz;
+    block(body,x/2,0,z/2,.326,.049,.05,white).rotation.y=-sx*sz*Math.PI/4;
+    cyl(body,x,.016,z,.05,.102,black);
+    cyl(body,x,.035,z,.051,.014,lights[sx>0?0:1]);
+    const guard=new T.Mesh(new T.TorusGeometry(.171,.009,6,40),new T.MeshStandardMaterial({color:black}));
+    guard.rotation.x=Math.PI/2;guard.position.set(x,.08,z);body.add(guard);
+    const blade=block(body,x,.08,z,.314,.009,.032,black);
+    rotors.push([blade,sx*sz]);
+    cyl(body,x,.09,z,.022,.015,white);
+    block(body,.09*sx,-.11,.096*sz,.022,.16,.02,black);
+  }
+  for(const s of [-1,1])block(body,0,-.19,s*.096,.32,.02,.029,white);
+  return {body,rotors};
+}
+
+function addParcel(T,root,block,{x,z,top,color:[,color,id]}) {
+  block(root,x,top-.15,z,.54,.30,.5,color);
+  block(root,x,top-.15,z,.07,.304,.504,0xf0e5cf);
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=96;
+  const ctx=canvas.getContext("2d");
+  labelCells(id).forEach((c,i)=>{
+    ctx.fillStyle=c;
+    ctx.fillRect((i%6)*16,Math.floor(i/6)*16,16,16);
+  });
+  const map=new T.CanvasTexture(canvas);
+  map.colorSpace=T.SRGBColorSpace;map.magFilter=map.minFilter=T.NearestFilter;
+  const label=new T.Mesh(new T.PlaneGeometry(.34,.34),new T.MeshBasicMaterial({map,fog:false,toneMapped:false}));
+  label.rotation.x=-Math.PI/2;label.position.set(x,top+.006,z);
+  root.add(label);
+}
+
+export function createDrone({T,block,cyl,scene,site,pose,random,report,record,asset,count=6,order="survey"}) {
+  const root=new T.Group(),body=new T.Group(),ring=new T.Group();
+  const packages=packagesFor(site,random);
+  for(const parcel of packages)addParcel(T,root,block,parcel);
+  root.add(body,ring);scene.add(root);
+  const space=airspace(site,packages);
+  const currentLines=[];
+  if(site.kind==="valley"||site.kind==="camp"){
+    const foam=new T.MeshBasicMaterial({color:0xb0f2e8,transparent:true,opacity:.68,depthWrite:false});
+    for(let i=0;i<36;i++){
+      const line=block(root,0,-.079,0,.045,.004,.12+random()*.35,foam);
+      line.castShadow=line.receiveShadow=false;
+      currentLines.push({line,offset:random()*1.55-.775,phase:random()*28,rate:.65+random()*.42});
+    }
+  }
+  const inventory=parcels.slice(0,packages.length).map(([c])=>c+" parcel");
+  const homes=formation(space,space.home,count);
+  const agents=homes.map((p,index)=>{
+    const actor=aircraft(T,block,cyl,asset,index);
+    body.add(actor.body);
+    const halo=new T.Mesh(new T.RingGeometry(.53,.57,48),new T.MeshBasicMaterial({color:0x6dffdf,side:T.DoubleSide}));
+    halo.rotation.x=-Math.PI/2;halo.visible=false;ring.add(halo);
+    const state=Object.assign(index===0?pose:{},p,{yaw:pose.yaw});
+    return {...actor,pose:state,index,halo};
+  });
+  const poses=agents.map(a=>a.pose);
+  const fleet=createFleet(space,poses,record,report);
+  function tick(dt){
+    fleet.tick(dt);
+    for(const current of currentLines){
+      current.phase=(current.phase+dt*current.rate)%28;
+      const z=current.phase-14,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
+      current.line.position.set(x*site.scale,-.079,z*site.scale);
+      current.line.rotation.y=Math.atan(-.6435*Math.cos(z*.39)-.44*Math.sin(z*.55));
+    }
+    for(const a of agents){
+      for(const [blade,direction] of a.rotors)blade.rotation.y+=dt*direction*51;
+      const p=a.pose;
+      a.body.position.set(p.x,p.y,p.z);a.body.rotation.y=-p.yaw;
+      a.halo.visible=fleet.highlighted(a.index);a.halo.position.set(p.x,p.y-.33,p.z);
+    }
+  }
+  function camera(cam,p=fleet.focus){
+    cam.position.set(p.x,p.y-.12,p.z);
+    cam.up.set(0,0,-1);cam.lookAt(p.x,0,p.z);cam.updateMatrixWorld();
+  }
+  function reset(){
+    agents.forEach((a,i)=>Object.assign(a.pose,homes[i],{yaw:site.start[2]??0}));
+    fleet.reset(order);tick(0);
+  }
+  function dispose(){
+    scene.remove(root);
+    root.traverse(o=>{
+      if(!o.isMesh||o.geometry===asset?.geometry)return;
+      if(o.geometry.type!=="BoxGeometry")o.geometry.dispose();
+      if(o.material.map||o.material.isMeshBasicMaterial||o.geometry.type==="TorusGeometry"){
+        o.material.map?.dispose();o.material.dispose();
+      }
+    });
+  }
+  tick(0);fleet.send(order);fleet.status();
+  return {
+    body,ring,inventory,space,tick,reset,dispose,camera,poses,
+    send:fleet.send,go:fleet.go,stop:fleet.stop,status:fleet.status,observe:fleet.observe,follow:fleet.follow,
+    get focus(){return fleet.focus;},get targets(){return fleet.targets;},
+    get held(){return fleet.held;},get resumable(){return fleet.resumable;},
+    get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;}
+  };
+}
