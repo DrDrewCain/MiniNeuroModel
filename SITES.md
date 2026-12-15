@@ -122,7 +122,7 @@ After preparing the library and lake data in [the model guide](assets/MODELS.md)
 rebuild the outdoor assets and export an editable example with
 
 ```sh
-blender -b --factory-startup --python-exit-code 1 --python assets/blender/build_models.py -- --family expedition,field
+blender -b --factory-startup -t 4 --python-exit-code 1 --python assets/blender/build_models.py -- --family expedition,field
 node scripts/valley_layout.mjs 11 canyon > Copper-Basin.json
 blender -b --factory-startup --python-exit-code 1 --python assets/blender/assemble_valley.py -- Copper-Basin.json Copper-Basin.blend
 ```

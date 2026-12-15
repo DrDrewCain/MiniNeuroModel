@@ -176,6 +176,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <script type="module">
 import * as T from "/three.js";
 import * as LW from "/living_world.js";
+import {geometry as modelBuffers,dressed,textureSource} from "/model_loader.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
@@ -229,7 +230,7 @@ const startGround=params.get("vehicle")==="rover" || params.has("check") || para
 const randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]>>>1;
 const initialSeed=Number(params.get("siteSeed")??(startGround?11:randomSeed()));
 const initialLook=Number(params.get("look")??(startGround?1:LW.hash(initialSeed,"weather")));
-const LINEAR = Float32Array.from({length: 256}, (_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+const modelMaps = textureSource(T, {base: "/models/"});
 const W = 160, H = 96, CHUNK = 12;
 const COLORS = {steel: 0x344655, ink: 0x172531, black: 0x0b141c, white: 0xdde7ed, glow: 0x6effd2, paint: 0xe4ebe0, floor: 0x8599a8, slab: 0x172531, panel: 0x435a6c};
 const SHADES = [0xf7a745, 0x708ca4, 0x488599, 0x67859a, 0xe9a04e, 0x6385a3, 0x519594];
@@ -676,7 +677,7 @@ async function loadLibrary(layout=site) {
     const key = [digest, layout.kind, layout.size, layout.seed].join("/");
     if (key === library.digest) return false;
     library.manifest = JSON.parse(text);
-    const wanted = new Set(["robot","dock","survey_quad"]);
+    const wanted = new Set(["robot","dock","delivery_quad"]);
     if(layout.shell==="field"){
       wanted.add(layout.terrain??"river_valley");
       wanted.add("field_swift");
@@ -698,6 +699,7 @@ async function loadLibrary(layout=site) {
       const data = await res.json();
       data.stamp = stamp;
       const model = modelGeometry(data);
+      if (data.textures) model.maps = await dressed(entry.name, model.materials, data.parts, data.textures, modelMaps);
       if (farWanted && entry.far?.file) {
         const far = await fetch("/models/far/" + entry.name + ".json", {cache: "no-store"});
         if (far.ok) model.far = modelGeometry(await far.json());
@@ -714,14 +716,7 @@ async function loadLibrary(layout=site) {
 }
 
 function modelGeometry(data) {
-  const n = data.position.length / 3;
-  const g = new T.BufferGeometry();
-  g.setAttribute("position", new T.Float32BufferAttribute(data.position, 3));
-  g.setAttribute("normal", new T.BufferAttribute(new Int8Array(data.normal), 3, true));
-  g.setAttribute("color", new T.BufferAttribute(Float32Array.from(data.color, v => LINEAR[v]), 3));
-  g.setIndex(n > 65535 ? new T.Uint32BufferAttribute(data.index, 1) : new T.Uint16BufferAttribute(data.index, 1));
-  data.parts.forEach((p, i) => g.addGroup(p.start, p.count, i));
-  g.computeBoundingBox(); g.computeBoundingSphere();
+  const g = modelBuffers(T, data);
   const colors = g.getAttribute("color"), index = g.getIndex();
   const materials = data.parts.map(p => {
     let sum = 0;
@@ -734,7 +729,7 @@ function modelGeometry(data) {
     return m;
   });
   const dominant = data.parts.reduce((best, p) => p.count > best.count ? p : best, data.parts[0]);
-  return {geometry: g, materials, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
+  return {geometry: g, materials, maps: false, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
 }
 
 const MOVERS={
@@ -1212,7 +1207,7 @@ function initVehicle(){
   };
   record({event:"ready",fleet:agentCount,place:site.place??droneModule.regions[site.kind]??site.kind,tagged:inventory.filter(v=>v.materials.length).length});
   const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
-  drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("survey_quad"),chargerAsset,count:agentCount,
+  drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
   drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
   $("instruction").value="";

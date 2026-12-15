@@ -5,6 +5,7 @@ export function check(data,detail){
  if(detail&&data.detail!==detail)throw Error(`Expected the ${detail} tier of ${data.name}`);
  const n=data.position.length/3;
  if(!Number.isInteger(n)||data.normal.length!==n*3||data.color.length!==n*3||data.index.length%3)throw Error("Malformed model "+data.name);
+ if(data.uv!==undefined&&(!Array.isArray(data.uv)||data.uv.length!==n*2))throw Error("Malformed UVs in "+data.name);
  let end=0;for(const p of data.parts){if(p.start!==end)throw Error("Parts of "+data.name+" are not contiguous");end+=p.count}
  if(end!==data.index.length)throw Error("Parts of "+data.name+" do not cover its index");
  return n
@@ -14,18 +15,57 @@ export function geometry(T,data){
  g.setAttribute("position",new T.Float32BufferAttribute(data.position,3));
  g.setAttribute("normal",new T.BufferAttribute(new Int8Array(data.normal),3,true));
  g.setAttribute("color",new T.BufferAttribute(Float32Array.from(data.color,v=>LINEAR[v]),3));
+ if(data.uv)g.setAttribute("uv",new T.Float32BufferAttribute(data.uv,2));
  g.setIndex(n>65535?new T.Uint32BufferAttribute(data.index,1):new T.Uint16BufferAttribute(data.index,1));
  data.parts.forEach((p,i)=>g.addGroup(p.start,p.count,i));
  g.computeBoundingBox();g.computeBoundingSphere();
  return g
 }
 export function path(entry,detail){return detail==="room"?entry.file:entry[detail].file}
-export function createLibrary(T,{base="/models/",fetcher=globalThis.fetch.bind(globalThis)}={}){
- const data=new Map(),geometries=new Map(),materials=new Map(),pending=new Map();
+export const MAP_KINDS=["colour","normal","orm"];
+export function mapFiles(p,maps){return maps&&!p.emissive?MAP_KINDS.map(k=>typeof maps[k]==="string"?maps[k]:""):["","",""]}
+export function applyMaps(m,[colour,normal,orm]){
+ if(colour)m.map=colour;
+ if(normal)m.normalMap=normal;
+ if(orm){m.aoMap=m.roughnessMap=m.metalnessMap=orm;m.roughness=1;m.metalness=1}
+ m.needsUpdate=true;
+ return m
+}
+export const BITMAP={imageOrientation:"flipY",premultiplyAlpha:"none",colorSpaceConversion:"none"};
+export async function bitmapTexture(T,url,fetcher=globalThis.fetch.bind(globalThis)){
+ const r=await fetcher(url,{cache:"no-store"});
+ if(!r.ok)throw Error(`Missing ${url}`);
+ const made=new T.Texture(await createImageBitmap(await r.blob(),BITMAP));
+ made.flipY=false;made.needsUpdate=true;
+ return made
+}
+export function textureSource(T,{base="/models/",load=null,fetcher=globalThis.fetch.bind(globalThis)}={}){
+ const cache=new Map();
+ const fetchOne=load??(url=>bitmapTexture(T,url,fetcher));
+ return {
+  texture(file,kind){
+   if(!cache.has(file))cache.set(file,Promise.resolve(fetchOne(base+file)).then(t=>{if(kind==="colour")t.colorSpace=T.SRGBColorSpace;return t}));
+   return cache.get(file)
+  },
+  dispose(){cache.forEach(made=>made.then(t=>{t.dispose();t.image?.close?.()},()=>null));cache.clear()}
+ }
+}
+export async function dress(materials,parts,maps,source){
+ const wanted=parts.map(p=>mapFiles(p,maps));
+ if(!wanted.some(files=>files.some(Boolean)))return false;
+ const loaded=await Promise.all(wanted.map(files=>Promise.all(files.map((file,i)=>file?source.texture(file,MAP_KINDS[i]):null))));
+ loaded.forEach((textures,i)=>applyMaps(materials[i],textures));
+ return true
+}
+export function dressed(name,materials,parts,maps,source){
+ return dress(materials,parts,maps,source).catch(error=>{console.warn(`Maps for ${name} were not loaded: ${error?.message??error}`);return false})
+}
+export function createLibrary(T,{base="/models/",fetcher=globalThis.fetch.bind(globalThis),texture=null}={}){
+ const data=new Map(),geometries=new Map(),materials=new Map(),pending=new Map(),source=textureSource(T,{base,load:texture,fetcher});
  let manifest=null;
  const id=(name,detail)=>detail+":"+name;
- function material(p,wire=false){
-  const key=[p.material,p.roughness,p.metalness,p.emissive||"",p.opacity,wire].join("|");
+ function material(p,wire=false,maps=null){
+  const key=[p.material,p.roughness,p.metalness,p.emissive||"",p.opacity,wire,...mapFiles(p,maps)].join("|");
   if(!materials.has(key)){
    const m=new T.MeshStandardMaterial({vertexColors:true,roughness:p.roughness,metalness:p.metalness,wireframe:wire});
    m.userData.family=p.material;
@@ -34,6 +74,10 @@ export function createLibrary(T,{base="/models/",fetcher=globalThis.fetch.bind(g
    materials.set(key,m)
   }
   return materials.get(key)
+ }
+ function surfaces(mesh,raw){
+  mesh.userData.maps=dressed(raw.name,mesh.material,raw.parts,raw.textures,source);
+  mesh.castShadow=mesh.receiveShadow=true;mesh.userData.model=raw.name;mesh.userData.detail=raw.detail;return mesh
  }
  async function json(url){const r=await fetcher(url,{cache:"no-store"});if(!r.ok)throw Error(`Missing ${url}`);return r.json()}
  const api={
@@ -63,13 +107,11 @@ export function createLibrary(T,{base="/models/",fetcher=globalThis.fetch.bind(g
   geometry:(name,detail="room")=>geometries.get(id(name,detail)),
   create(name,detail="room",{wire=false}={}){
    const k=id(name,detail),raw=data.get(k);if(!raw)return null;
-   const mesh=new T.Mesh(geometries.get(k),raw.parts.map(p=>material(p,wire)));
-   mesh.castShadow=mesh.receiveShadow=true;mesh.userData.model=name;mesh.userData.detail=detail;return mesh
+   return surfaces(new T.Mesh(geometries.get(k),raw.parts.map(p=>material(p,wire,raw.textures))),raw)
   },
   instanced(name,count,detail="room"){
    const k=id(name,detail),raw=data.get(k);if(!raw)return null;
-   const mesh=new T.InstancedMesh(geometries.get(k),raw.parts.map(p=>material(p)),count);
-   mesh.castShadow=mesh.receiveShadow=true;mesh.userData.model=name;mesh.userData.detail=detail;return mesh
+   return surfaces(new T.InstancedMesh(geometries.get(k),raw.parts.map(p=>material(p,false,raw.textures)),count),raw)
   },
   matrix(entry,placement,y=0){
    const [nw,nd,nh]=entry.box,s=placement.scale??[1,1,1];
@@ -78,7 +120,7 @@ export function createLibrary(T,{base="/models/",fetcher=globalThis.fetch.bind(g
   },
   place(mesh,entry,placement){mesh.matrixAutoUpdate=true;mesh.position.set(placement.x,0,placement.z);mesh.rotation.set(0,placement.turn*Math.PI/2,0);const s=placement.scale??[1,1,1];mesh.scale.set(s[0],s[1],s[2]);return mesh},
   release(name,detail){const k=id(name,detail);geometries.get(k)?.dispose();geometries.delete(k);data.delete(k)},
-  dispose(){geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());data.clear();geometries.clear();materials.clear();pending.clear()}
+  dispose(){geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());source.dispose();data.clear();geometries.clear();materials.clear();pending.clear()}
  };
  return api
 }
