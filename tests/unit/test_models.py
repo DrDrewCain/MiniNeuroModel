@@ -25,7 +25,7 @@ FAMILIES = {"painted_metal", "bare_metal", "galvanised", "rubber", "plastic", "w
 TAGS = {"wall", "column", "rack", "pallet", "crate", "tote_stack", "locker", "bench", "machine", "cabinet", "desk",
         "container", "vehicle", "fence", "barrier", "door_frame"}
 PARTS = {"paint", "metal", "galvanised", "wood", "plastic", "rubber", "fabric", "foliage", "cardboard", "concrete",
-         "masonry", "hazard", "label", "glass", "clear", "glow"}
+         "masonry", "hazard", "label", "glass", "clear", "glow", "lamp"}
 SIM_BOXES = [(1.06, 1.06, h) for h in (.68, .94, 1.18, 1.46)] + [
     (1.55, 1.35, 1.15), (1.25, 1.4, .92), (1.25, 1.35, .9), (1.4, 1.4, .88), (1.35, 1.55, 1.22), (1.3, 1.15, .85),
     (1.15, 1.2, .75)]
@@ -1147,3 +1147,233 @@ def test_stair_entry_lies_in_the_open_end_and_the_other_sides_are_closed(detail:
             assert cast(detail, (x0 - 1., h, z), (1., 0., 0.), foot[0] - .1 - (x0 - 1.)) == math.inf, (z, h)
     for origin, direction in closed_side_rays(x0, z0, x1, z1, o0, o1):
         assert cast(detail, origin, direction, .85) <= .85, (origin, direction)
+
+
+PLATFORM = sorted(("chicago_l_platform_rail", "chicago_l_platform_rail_short", "chicago_l_platform_rail_end",
+                   "chicago_l_platform_rail_gap", "chicago_l_platform_edge", "chicago_l_platform_canopy",
+                   "chicago_l_platform_canopy_start", "chicago_l_platform_canopy_end", "chicago_l_platform_lamp",
+                   "chicago_l_platform_bench", "chicago_l_platform_windbreak", "chicago_l_platform_sign",
+                   "chicago_l_platform_heater", "chicago_l_stair_post", "chicago_l_stair_newel",
+                   "chicago_l_stair_portal", "chicago_l_platform_deck", "chicago_l_platform_stool"))
+DETAILS = ("room", "far", "hero")
+PORTAL = "chicago_l_stair_portal"
+UNDER_THE_DECK = ("chicago_l_platform_deck", "chicago_l_platform_stool")
+RAIL_END = "chicago_l_platform_rail_end"
+RAIL_GAP = "chicago_l_platform_rail_gap"
+EDGE_MODULE = "chicago_l_platform_edge"
+SIGN = "chicago_l_platform_sign"
+BAYS = ("chicago_l_platform_canopy", "chicago_l_platform_canopy_start", "chicago_l_platform_canopy_end")
+LIT_PIECES = sorted(BAYS + ("chicago_l_platform_lamp", SIGN, "chicago_l_platform_heater", PORTAL))
+POST_SLACK = .045
+BAR_SLACK = .075
+SHEET_STAIR = (.183, .28)
+EDGE_EPS = 1e-3
+ABOVE_PLATES = .02
+
+
+def piece_tier(name: str, detail: str) -> Json:
+    return ROOMS[name] if detail == "room" else tier(BY_NAME[name], detail)
+
+
+def piece_source(name: str) -> Json:
+    return field(BY_NAME[name], "source")
+
+
+def first_number(name: str, key: str) -> float:
+    return float(text(piece_source(name), key).split()[0])
+
+
+def vertices(data: Json) -> list[Point]:
+    p = floats(data["position"])
+    return [(p[i], p[i + 1], p[i + 2]) for i in range(0, len(p), 3)]
+
+
+def extent(data: Json) -> tuple[Point, Point]:
+    return span_of(tuple(vertices(data)))
+
+
+def band_extent(data: Json, low: float, high: float) -> tuple[Point, Point]:
+    return span_of(tuple(p for tri in triangles(data)
+                         if min(q[1] for q in tri) < high and max(q[1] for q in tri) > low for p in tri))
+
+
+def three_scales(name: str) -> list[Point]:
+    scale = field(BY_NAME[name], "scale")
+    w, d, h = floats(scale["w"]), floats(scale["d"]), floats(scale["h"])
+    return [(w[k], h[k], d[k]) for k in (0, 1)]
+
+
+def strings(value: object) -> list[str]:
+    assert isinstance(value, list)
+    return [str(v) for v in value]
+
+
+def site_box(value: str) -> tuple[Point, Point]:
+    v = numbers(value)
+    return span_of(((v[0], v[1], v[2]), (v[3], v[4], v[5])))
+
+
+def lamp_triangles(data: Json) -> list[Triangle]:
+    p = floats(data["position"])
+    index = ints(data["index"])
+    found: list[Triangle] = []
+    for part in dicts(data["parts"]):
+        if part["name"] != "lamp":
+            continue
+        start, count = int(num(part, "start")), int(num(part, "count"))
+        for t in range(start, start + count, 3):
+            found.append(tuple((p[3 * i], p[3 * i + 1], p[3 * i + 2]) for i in index[t:t + 3]))
+    return found
+
+
+def lit_sites(name: str) -> list[Point]:
+    source = piece_source(name)
+    found = [as_point(v) for v in strings(source.get("lamps", []))]
+    for site in strings(source.get("label_sites", [])):
+        a, b = site_box(site)
+        found.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2))
+    return found
+
+
+def holds(box: tuple[Point, Point], point: Point, reach: float) -> bool:
+    lo, hi = box
+    return all(lo[k] - reach <= point[k] <= hi[k] + reach for k in range(3))
+
+
+def section(data: Json, plane: float) -> set[tuple[float, float]]:
+    return profile(data, 0, plane, 2)
+
+
+def tread_under(x: float, riser: float, going: float) -> float:
+    return 0. if x < 0 else (math.floor(x / going) + 1) * riser
+
+
+def test_l_platform_pieces_are_dressing_with_no_collision() -> None:
+    for name in PLATFORM:
+        entry = BY_NAME[name]
+        assert (entry["family"], entry["category"], entry["theme"]) == ("l_platform", "dressing", "chicago"), name
+        assert field(entry, "collision")["boxes"] == [], name
+
+
+@pytest.mark.parametrize("name", PLATFORM)
+def test_l_platform_pieces_keep_to_the_deck_side_of_their_edge_through_the_stretch(name: str) -> None:
+    for sx, sy, sz in three_scales(name):
+        assert all(1 / num(MANIFEST, "max_stretch") - 1e-9 <= s <= num(MANIFEST, "max_stretch") + 1e-9
+                   for s in (sx, sy, sz))
+        for detail in DETAILS:
+            points = vertices(piece_tier(name, detail))
+            if name != PORTAL:
+                assert max(z * sz for _, _, z in points) <= EDGE_EPS, (detail, sz)
+            if name not in UNDER_THE_DECK:
+                assert min(y * sy for _, y, _ in points) >= -EDGE_EPS, (detail, sy)
+
+
+@pytest.mark.parametrize("name", PLATFORM)
+def test_l_platform_lights_are_named_lamp(name: str) -> None:
+    for detail in DETAILS:
+        for part in dicts(piece_tier(name, detail)["parts"]):
+            assert (part["emissive"] is not None) == (part["name"] == "lamp"), (detail, part["name"])
+
+
+@pytest.mark.parametrize("name", ["chicago_l_platform_rail", "chicago_l_platform_rail_short"])
+def test_l_platform_rail_post_and_bars_close_inside_a_newel(name: str) -> None:
+    half = first_number(name, "pitch") / 2
+    top = first_number(name, "top")
+    for detail in DETAILS:
+        lo, hi = band_extent(piece_tier(name, detail), ABOVE_PLATES, math.inf)
+        body_lo, body_hi = band_extent(piece_tier(RAIL_END, detail), ABOVE_PLATES, top)
+        body = min(body_hi[0], -body_lo[0])
+        post = -half - lo[0]
+        assert hi[0] == pytest.approx(half, abs=1e-4) and 0 < post < .05, detail
+        assert post + POST_SLACK <= body + 1e-4 and BAR_SLACK <= body + 1e-4, detail
+        assert body_lo[2] <= lo[2] and hi[1] == pytest.approx(top, abs=1e-4), detail
+        assert top < extent(piece_tier(RAIL_END, detail))[1][1], detail
+
+
+def test_l_platform_rail_gap_leaves_its_clear_width() -> None:
+    clear = first_number(RAIL_GAP, "clear_width")
+    for detail in DETAILS:
+        nearest = min(abs(x) for x, y, _ in vertices(piece_tier(RAIL_GAP, detail)) if y > ABOVE_PLATES)
+        assert nearest == pytest.approx(clear / 2, abs=1e-4), detail
+
+
+@pytest.mark.parametrize("detail", DETAILS)
+def test_l_platform_canopy_bays_join_on_the_same_section(detail: str) -> None:
+    half = first_number(BAYS[0], "pitch") / 2
+    post_x, _, _ = as_point(text(piece_source(BAYS[0]), "post"))
+    depth = first_number(BAYS[0], "depth")
+    assert post_x == pytest.approx(-half)
+    for left in BAYS[:2]:
+        for right in (BAYS[0], BAYS[2]):
+            ends = section(piece_tier(left, detail), half)
+            starts = section(piece_tier(right, detail), -half)
+            assert len(ends) >= 6 and ends <= starts, (left, right)
+            ridge = max(y for _, y in ends)
+            assert ridge == pytest.approx(first_number(left, "ridge"), abs=1e-3)
+            extra = [(lateral, y) for lateral, y in starts - ends if y >= ridge or not 0 <= lateral <= depth]
+            assert not extra, (left, right, extra[:4])
+
+
+@pytest.mark.parametrize("name", ["chicago_l_stair_post", "chicago_l_stair_newel"])
+def test_l_stair_posts_stand_on_their_foot(name: str) -> None:
+    top = first_number(name, "top")
+    for detail in DETAILS:
+        lo, hi = extent(piece_tier(name, detail))
+        assert lo[1] == pytest.approx(0., abs=1e-4) and hi[2] == pytest.approx(0., abs=1e-4), detail
+        assert lo[0] == pytest.approx(-hi[0], abs=1e-4) and hi[1] == pytest.approx(top, abs=1e-4), detail
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_l_stair_portal_keeps_headroom_over_a_steep_stair(detail: str) -> None:
+    data = piece_tier(PORTAL, detail)
+    tris = list(triangles(data))
+    lo, hi = extent(data)
+    clear = first_number(PORTAL, "clear_width")
+    rooms = []
+    for x in marks_between(lo[0] + .01, hi[0] - .01, .05):
+        floor = tread_under(x, *SHEET_STAIR)
+        for z in marks_between(-clear / 2 + .05, clear / 2 - .05, .25):
+            hit = min((ray_hit((x, floor + .01, z), UP, tri) for tri in tris), default=math.inf)
+            rooms.append(hit + .01)
+    assert min(rooms) >= HEADROOM_M
+    assert min(rooms) == pytest.approx(first_number(PORTAL, "headroom"), abs=.01)
+
+
+@pytest.mark.parametrize("name", [SIGN, PORTAL])
+def test_l_platform_label_sites_cover_the_lit_sign_faces(name: str) -> None:
+    data = ROOMS[name]
+    bounds = extent(data)
+    lit = [p for tri in lamp_triangles(data) for p in tri]
+    sites = strings(piece_source(name)["label_sites"])
+    assert sites
+    for site in sites:
+        a, b = site_box(site)
+        assert holds(bounds, a, 1e-3) and holds(bounds, b, 1e-3), site
+        flat = [k for k in range(3) if b[k] - a[k] < 1e-6]
+        assert len(flat) == 1, site
+        face = [p for p in lit if abs(p[flat[0]] - a[flat[0]]) < 1e-3]
+        assert face, site
+        assert all(holds((a, b), p, 1e-3) for p in face), site
+
+
+@pytest.mark.parametrize("name", LIT_PIECES)
+def test_l_platform_far_tiers_keep_every_lamp_and_sign_face_lit(name: str) -> None:
+    sites = lit_sites(name)
+    assert sites
+    for detail in DETAILS:
+        boxes = [span_of(tri) for tri in lamp_triangles(piece_tier(name, detail))]
+        dark = [site for site in sites if not any(holds(box, site, .02) for box in boxes)]
+        assert not dark, (detail, dark)
+
+
+def test_l_platform_edge_module_matches_the_strip_the_page_draws() -> None:
+    source = piece_source(EDGE_MODULE)
+    width, top = float(text(source, "strip_width")), float(text(source, "strip_top"))
+    for detail in DETAILS:
+        lo, hi = extent(piece_tier(EDGE_MODULE, detail))
+        assert lo[2] == pytest.approx(-width, abs=1e-4) and hi[2] == pytest.approx(0., abs=1e-4), detail
+        assert lo[1] == pytest.approx(0., abs=1e-4), detail
+        if detail == "hero":
+            assert hi[1] > top + .004
+            continue
+        assert hi[1] == pytest.approx(top, abs=1e-4), detail

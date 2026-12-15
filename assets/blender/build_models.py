@@ -348,7 +348,7 @@ def colour_at(room: Model, bm: bmesh.types.BMesh, tree: BVHTree, origin: Vector,
     part, hexcode = room.keys[face.material_index]
     rgb = worn(hexcode, part, face[bm.faces.layers.int["edge"]] == 1, hit[0].z, face[bm.faces.layers.int["piece"]],
                room.dirt)
-    return rgb, {"glow": "plastic", "clear": "glass"}.get(part, part)
+    return rgb, {"glow": "plastic", "lamp": "plastic", "clear": "glass"}.get(part, part)
 
 
 def hull(spec: Spec, room: Model) -> Model:

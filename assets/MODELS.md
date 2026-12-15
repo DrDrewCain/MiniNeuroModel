@@ -94,6 +94,8 @@ opts in to nothing exports byte for byte what it did before (`tests/unit/test_ex
 `material` names one of the material families: `painted_metal`, `bare_metal`, `galvanised`, `rubber`,
 `plastic`, `wood`, `cardboard`, `concrete`, `masonry`, `fabric`, `glass`, `emissive`, `hazard` or `label`.
 The Blender materials carry the same family as the custom property `minimac_material`.
+Two part names are emissive: `glow` (indicators, beacons and older lit parts) and `lamp` (light fittings and lit
+signs, so the page can treat them differently by day; used from the 'L' platform kit on).
 
 ## Manifest entry
 
@@ -626,3 +628,173 @@ do not read the source back.
 - **Footprint.** Every ground vertex in all three tiers lies inside the footprint.
 - **Entry and sides.** The entry opening is clear from the street to the first riser, and the other sides are
   closed at ground level.
+
+## Chicago 'L' platform kit (`families/l_platform.py`)
+
+Pieces that dress a platform deck the page draws from a station's mapped outline: guard rails, canopy bays,
+furniture, stair rail posts and a lit portal for the stair foot. A fallback deck and its stool cover a station
+with no mapped platform. Every piece is category `dressing`, theme `chicago` and family `l_platform`. None carries
+collision boxes, so the rails stop no one; drones and robots keep off platforms under the fleet's own rules.
+
+### Frame
+
+A piece belongs to one edge of the deck: the **track edge** (the inner edge, at the train) or the **outer
+edge** (the street side and the platform ends).
+- **Origin:** on the deck top, at that edge, mid-length of the piece.
+- **Axes:** +x runs along the edge, +y is up and +z points off the deck across that edge.
+- **Rule:** nothing lies at z > 0, so a piece never overhangs its edge. Only the fallback deck and its stool go
+  below y 0.
+- **No assumed shape:** no piece assumes a deck height, a deck width or a straight edge. The page places each piece
+  by arc length along the outline. It turns the piece so that +z is the outward normal of the edge at that point,
+  which is a yaw of atan2(−dz, dx) for an edge traversed along (dx, dz).
+- **Traversal direction:** outer edges and platform ends are traversed with the deck on the left. The track edge is
+  traversed the other way, so that +z still points at the track.
+- **Stretch:** run pieces stretch along x by 0.870 to 1.15, the kit's log-symmetric limit (1/1.15 to 1.15). Canopy
+  bays also stretch in depth, and the portal stretches in width.
+
+### Pieces
+
+| Model | What it is | Size x × y × z (m) | Room / far / hero |
+| --- | --- | --- | --- |
+| `chicago_l_platform_rail` | 2 m guard rail module: post at −x, top, mid and bottom rails, pickets | 2.03 × 1.07 × 0.07 | 144 / 12 / 300 |
+| `chicago_l_platform_rail_short` | The 1 m module that makes up a run's odd metre | 1.03 × 1.07 × 0.07 | 96 / 12 / 168 |
+| `chicago_l_platform_rail_end` | Newel that closes a rail run | 0.17 × 1.15 × 0.16 | 24 / 12 / 36 |
+| `chicago_l_platform_rail_gap` | Two newels 2 m apart, in place of a module where a stair arrives | 2.17 × 1.15 × 0.16 | 48 / 24 / 72 |
+| `chicago_l_platform_edge` | 2 m tactile edge module with domes (hero tier only) | 2.00 × 0.006 × 0.61 | 12 / 12 / 2412 |
+| `chicago_l_platform_canopy` | 5 m canopy bay on its own post at −x, two lamp rows | 5.22 × 3.27 × 3.65 | 252 / 60 / 408 |
+| `chicago_l_platform_canopy_start` | First bay of a row, with a gable at −x | 5.22 × 3.27 × 3.65 | 260 / 68 / 416 |
+| `chicago_l_platform_canopy_end` | Last bay, with a second post and a gable at +x | 5.20 × 3.26 × 3.65 | 284 / 80 / 500 |
+| `chicago_l_platform_lamp` | 4 m lamp post with its head over the deck | 0.30 × 4.07 × 1.40 | 112 / 48 / 152 |
+| `chicago_l_platform_bench` | Wood-slat bench on steel ends | 1.80 × 0.86 × 0.50 | 72 / 24 / 132 |
+| `chicago_l_platform_windbreak` | Three-sided glass windbreak with a leaning rail | 2.46 × 2.22 × 0.94 | 120 / 36 / 120 |
+| `chicago_l_platform_sign` | Station name sign, lit on both faces | 3.00 × 2.75 × 0.10 | 468 / 60 / 468 |
+| `chicago_l_platform_heater` | Glass heater shelter with push-button heat lamps and a bench | 2.80 × 2.40 × 1.35 | 264 / 48 / 324 |
+| `chicago_l_stair_post` | Stair guard post | 0.12 × 1.07 × 0.10 | 24 / 12 / 36 |
+| `chicago_l_stair_newel` | Stair newel | 0.20 × 1.24 × 0.20 | 36 / 12 / 36 |
+| `chicago_l_stair_portal` | Roof over the stair foot, with a lit name sign facing the street | 3.01 × 3.92 × 2.70 | 324 / 96 / 324 |
+| `chicago_l_platform_deck` | Fallback 4 m deck module, 3.6 m deep | 4.12 × 0.58 × 3.60 | 396 / 24 / 468 |
+| `chicago_l_platform_stool` | Steel stool that carries the fallback deck on the beam top | 0.32 × 0.67 × 3.02 | 128 / 12 / 200 |
+
+The far tier of each piece keeps its silhouette, and no far tier falls back to a hull.
+
+### Placement rules
+
+**Tactile strip.** The page draws the strip along the track edge as a material band, not as a model:
+- colour `#d8b23a`;
+- 0.61 m wide from the edge;
+- top 0.006 m above the deck;
+- roughness 0.60.
+
+`chicago_l_platform_edge` adds the 28 mm truncated domes on 100 mm centres. Use it only in the hero tier, and lay
+it in place of the strip, never on top of it, because the two are coplanar.
+
+**Guard rails.**
+- **Newels.** Each run lies between newels. A `rail_end` goes at each end of a run and at every outline corner
+  sharper than 10°. A `rail_gap` replaces one module where a stair arrives through the outer edge.
+- **Filling a run.** A run of length L between newel centres takes T whole metres of modules: 2 m modules plus at
+  most one `rail_short`, all stretched alike by L / T within 0.870 to 1.15. T metres fit when
+  0.870 T − 0.12 ≤ L ≤ 1.15 T + 0.12.
+- **Run ends.** The first module's post may sit up to 0.045 m either side of its newel's centre. The last module's
+  bars may end up to 0.075 m either side of theirs. Both stay inside the newel's body, under its cap.
+- **Runs that cannot be filled.** Runs of 1.27 to 1.62 m and of 2.42 to 2.49 m cannot be filled as one run. Give
+  them a `rail_end` at mid-run.
+- **Short runs.** A run under 0.25 m needs no module, because its newels leave less than 0.10 m open. A run that
+  still cannot be filled (0.25 to 0.75 m, or 1.27 to 1.50 m) is merged with its neighbour: leave out the newel
+  at the gentler of its two corners and fill the merged run.
+- **End fences** across the platform ends start at the tactile strip, not at the track edge, because a newel
+  reaches 0.085 m along x.
+- **Clear width** of a `rail_gap`: 1.83 m between the newel caps (1.59 to 2.10 m stretched).
+
+**Heights.**
+
+| Rail | Height |
+| --- | --- |
+| Platform guard top | 1.07 m above the deck |
+| Mid rail | 0.53 to 0.56 m |
+| Bottom rail | 0.08 to 0.11 m |
+| Pickets | 0.016 m, at 0.10 m in the hero tier and 0.25 m in the room tier |
+| Newel cap top | 1.15 m |
+
+**Canopy bays.**
+- Bays sit on the track edge at a 5 m pitch: `canopy_start`, then `canopy` bays, then `canopy_end`. Each bay
+  joins the next at x ±2.5. A 0.12 m flashing over the +x joint covers the seam.
+- The posts stand 1.90 m from the track edge, which leaves 1.19 m between the strip and the post line. A post's
+  foot needs 2.10 m from the track edge.
+- Eaves are 2.65 m high over the track edge and 2.70 m high 3.70 m in. The ridge is 3.26 m, over the post line.
+- On a narrower deck, scale z (across the deck; the manifest's `d` axis) by (deck width − 0.05) / 3.70 within
+  0.870 to 1.15, so that the outer eave stays inside the outer rail. That factor is 0.96 on the fallback deck.
+- Leave the canopy out on decks narrower than 3.27 m.
+
+**Furniture.** The lamp, bench, windbreak, sign and heater shelter stand on the outer edge. Keep an accessible
+route at least 0.92 m wide between each piece and the tactile strip or the canopy post line.
+
+**Stair rails.** The page draws flights from the map, so it also draws the stair rails, as tubes between posts:
+- **Posts:** `chicago_l_stair_post` at most 1.50 m apart along each flight.
+- **Newels:** `chicago_l_stair_newel` at each end of a flight and at each landing.
+- **Origin:** the foot of the post, on the stringer top at the stair's side edge, 0.06 m below the nosing line.
+  +x runs along the flight; both pieces are symmetric in x. +z points off the stair.
+- **Handrail:** a 0.042 m tube, its top 0.90 m above the nosing line and 0.10 m inboard of the posts.
+- **Guard rail:** a 0.06 × 0.04 m bar at the post top, 1.07 m above the post foot (1.01 m above the nosing).
+- **Infill:** pickets 0.016 m at 0.10 m, or a mesh band, in `#3e4a44`.
+
+**Portal.**
+- **Origin:** on the sidewalk, at the centre of the first riser's front edge. +x runs up the stair.
+- **Clear width:** 2.20 m between the posts (1.91 to 2.53 m stretched).
+- **Headroom:** 2.10 m over a 0.183 / 0.280 stair, and 2.13 m over a 0.178 / 0.280 stair.
+- **Sign:** the name sign faces the street, above the roof at −x.
+
+**Fallback deck.**
+- `chicago_l_platform_deck` is 3.6 m deep on a 4 m pitch, joining at x ±2. A 0.12 m cover plate closes the
+  joint.
+- Its bearer rests on `chicago_l_platform_stool`. The stool reaches 1.24 m down to the beam top, so it needs a
+  beam half width of at least the edge offset + 3.31 m.
+- On a narrower beam, a bracket that carries the bearer box can replace the stool.
+
+### Lamps
+
+Lit parts are named `lamp` (material `emissive`), so the page can tell a lamp from an indicator. They are:
+- the canopy's two lamp rows;
+- the lamp post's lens;
+- the portal's roof lamp;
+- the letters and line chips on every sign face;
+- the heater bars.
+
+The far tier keeps every lamp row, lens and roof lamp, and the name letters on each face. It drops only the line
+chips. The pink and purple chips use the stair head's `#d59fc0` and `#3f2d9f`.
+
+### Source fields
+
+| Field | Pieces | Value |
+| --- | --- | --- |
+| `origin`, `axes`, `edge_plane`, `edge` | all | The frame above. `edge` is `track edge` or `outer edge`. |
+| `pitch` | rails, edge, canopy, deck | The module length (`2.000`, `1.000`, `5.000`, `4.000`). |
+| `top` | rails, newels, stair post and newel | The guard or cap height. |
+| `run`, `run_ends`, `fill` | rails | The fill rule above. |
+| `clear_width` | `rail_gap`, portal | The clear width, with its stretched range. |
+| `strip_colour`, `strip_width`, `strip_top`, `strip_roughness`, `domes` | edge | The tactile strip the page draws. |
+| `joins`, `post`, `eave`, `ridge`, `depth`, `deck_width`, `cover` | canopy | The joins, the post foot point, the heights and the rule for scaling across the deck. |
+| `lamps` | canopy, lamp, heater, portal | Three-space points on the lit lenses. |
+| `label_sites` | sign, portal | Rectangles `x0,y0,z0,x1,y1,z1` on each lit face, covering the letters and chips. |
+| `keep_clear` | furniture | The 0.92 m route. |
+| `spacing`, `rails_drawn_by_page` | stair post, newel | The post spacing and the rails the page draws. |
+| `headroom` | portal | As above. |
+| `role`, `bearer`, `support`, `bears_on`, `needs` | deck, stool | How the fallback deck is carried. |
+
+### Tests
+
+The tests are in `test_models.py`.
+- **Library entries.** All 18 pieces are present as dressing, in family `l_platform`, with no collision boxes.
+- **Frame.** At both ends of the stretch range, nothing in any tier lies at z > 0 (except on the portal), and
+  nothing lies below y 0 (except on the deck and stool).
+- **Lamps.** Exactly the emissive parts are named `lamp`.
+- **Rail ends.** Each rail module's post is at −x and its bars end at +x, and both fit inside the newel's body
+  at the stated slack. The rail top matches `top`.
+- **Rail gap.** The clear width of `rail_gap` matches its source.
+- **Canopy joins.** Every point of a bay's +x section is matched on the next bay's −x section. The only extra
+  points there are the post and its braces, which stay under the ridge.
+- **Stair posts.** The post and newel stand on their foot at the origin.
+- **Portal headroom.** Over a 0.183 / 0.280 stair, rays cast up through the clear width find at least 2.03 m, and
+  the least of them matches `headroom`.
+- **Label sites.** Each label site lies on a lit sign face and covers its letters.
+- **Far tiers.** Every lamp point and label site is still lit in every tier.
+- **Edge module.** It matches the strip's width and top.

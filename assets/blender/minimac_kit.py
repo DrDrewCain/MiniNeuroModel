@@ -35,6 +35,7 @@ PARTS: dict[str, dict[str, float | bool | str]] = {
     "glass": dict(roughness=.08, metalness=.2, material="glass"),
     "clear": dict(roughness=.05, metalness=0., opacity=.32, material="glass"),
     "glow": dict(roughness=.45, metalness=0., emissive=True, material="emissive"),
+    "lamp": dict(roughness=.45, metalness=0., emissive=True, material="emissive"),
 }
 WORN = frozenset(("paint", "metal", "galvanised", "plastic", "wood", "concrete", "masonry", "hazard"))
 JITTER = {"wood": .16, "cardboard": .1, "fabric": .08, "concrete": .07, "masonry": .1}
