@@ -1,3 +1,5 @@
+import {skyState, skyColours, sunVector, exposedWeather} from "./sky.js";
+
 export const VERSION = "living-world-3";
 export const FAMILIES = Object.freeze(["painted_metal", "bare_metal", "galvanised", "rubber", "plastic", "wood", "cardboard", "concrete", "masonry", "fabric", "glass", "emissive", "hazard", "label"]);
 export const PART_FAMILY = Object.freeze({paint: "painted_metal", metal: "bare_metal", galvanised: "galvanised", wood: "wood", plastic: "plastic", rubber: "rubber", fabric: "fabric", foliage: "fabric", cardboard: "cardboard", concrete: "concrete", masonry: "masonry", hazard: "hazard", label: "label", paper: "label", glass: "glass", clear: "glass", glow: "emissive"});
@@ -355,7 +357,7 @@ export function scales(mode) {
 
 export const rangeOf = (mode, range) => range === "wide" || range === "plausible" ? range : MODE_RANGE[mode] ?? "plausible";
 
-export function look(seed, tick, mode = "drift", over = null, range = null) {
+export function look(seed, tick, mode = "drift", over = null, range = null, sky = null) {
   seed >>>= 0;
   tick = Math.max(0, Math.floor(Number(tick) || 0));
   if (!(mode in SCALES)) return {seed, tick, mode: "plain", range: "plausible", plain: true};
@@ -384,12 +386,41 @@ export function look(seed, tick, mode = "drift", over = null, range = null) {
     haze: {density: hazeBase * (0.35 + 1.3 * noise1(hash(es, "haze"), tick / S.haze)), falloff: 0.35},
     sign: {glyph: hash(es, Math.floor(tick / S.sign), "sign") % 9973},
   };
+  if (sky) applySky(out, skyState(sky, tick, over?.sky ?? null));
   applyGlobal(out, over);
   out.sun.color = kelvin(out.sun.kelvin);
   out.hemi.sky = kelvin(out.hemi.kelvin);
   out.hemi.groundColor = kelvin(4800).map(v => v * out.hemi.ground);
   out.haze.color = mixRgb(out.hemi.sky, out.sun.color, 0.4).map(v => v * (0.18 + 0.42 * out.daylight) * out.exposure);
   return out;
+}
+
+export const SHADOW_FLOOR = 0.24;
+
+function skyLightDirection(sun) {
+  const s = Math.sin(sun.elevation);
+  const day = sunVector({elevation: Math.max(sun.elevation, SHADOW_FLOOR), azimuth: sun.azimuth});
+  const moon = sunVector({elevation: 0.8, azimuth: sun.azimuth + Math.PI});
+  const t = smooth(-0.1, 0, s);
+  const v = day.map((d, i) => moon[i] + (d - moon[i]) * t);
+  const length = Math.hypot(...v) || 1;
+  return v.map(c => c / length);
+}
+
+function applySky(out, state) {
+  const s = Math.sin(state.sun.elevation), cloud = state.cloud;
+  const sunUp = smooth(-0.02, 0.22, s) * (0.6 + 0.4 * Math.min(1, Math.max(0, s) / 0.7));
+  const moonUp = 1 - smooth(-0.12, 0, s);
+  const sunKelvin = mixNum(1900 + 3900 * smooth(-0.02, 0.6, s), 6500, cloud * 0.7);
+  out.day = state.hour / 24;
+  out.daylight = state.daylight;
+  out.sun.dir = skyLightDirection(state.sun);
+  out.sun.kelvin = mixNum(9500, sunKelvin, smooth(-0.06, 0.02, s));
+  out.sun.intensity = (2.7 * sunUp * (1 - 0.8 * cloud) + 0.3 * moonUp * (1 - 0.7 * cloud)) * out.exposure;
+  out.hemi.kelvin = mixNum(12000, mixNum(8500, 6800, cloud), state.daylight);
+  out.hemi.intensity = (0.42 + 1.18 * state.daylight * (1 - 0.1 * cloud) + 2.2 * state.flash) * out.exposure;
+  out.sky = state;
+  out.skyColours = skyColours(state);
 }
 
 function applyGlobal(out, over) {
@@ -1087,7 +1118,7 @@ export function createLivingWorld(T, options) {
   let rangeChoice = options.range ?? null;
   let base = (options.seed ?? 1) >>> 0, layout = "", seed = hash(base, layout);
   let tick = Math.max(0, Math.floor(options.tick ?? 0)), speed = options.speed ?? 1, quality = options.quality in QUALITY ? options.quality : "medium";
-  let overrides = null, paused = false, current = null, zoneStates = [], timer = 0, last = null, acc = 0;
+  let overrides = null, paused = false, current = null, zoneStates = [], timer = 0, last = null, acc = 0, place = null;
   let clock = 0, batch = 0, bakes = 0, siteMaskInfo = null;
   const plainLights = {sunColor: sun.color.clone(), sunIntensity: sun.intensity, sunPosition: sun.position.clone(), hemiColor: hemi.color.clone(), hemiGround: hemi.groundColor.clone(), hemiIntensity: hemi.intensity, shadow: sun.shadow.mapSize.x, camera: {left: sun.shadow.camera.left, right: sun.shadow.camera.right, top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom, near: sun.shadow.camera.near, far: sun.shadow.camera.far}};
   const focusPoint = new T.Vector3();
@@ -1453,7 +1484,7 @@ export function createLivingWorld(T, options) {
 
   function refresh() {
     clock++;
-    current = look(seed, tick, mode, overrides, range());
+    current = look(seed, tick, mode, overrides, range(), place);
     if (current.plain) {
       for (const binding of bindings) binding.object.material = binding.plain;
       applyPlainLights();
@@ -1513,6 +1544,7 @@ export function createLivingWorld(T, options) {
     if (next.speed != null) speed = Math.max(0, Math.floor(next.speed));
     if (next.paused != null) paused = Boolean(next.paused);
     if ("over" in next) overrides = next.over ?? null;
+    if ("sky" in next) place = next.sky ?? null;
     if (next.quality != null && next.quality in QUALITY) { quality = next.quality; shared.lwE1.value.z = QUALITY[quality].level; }
     refresh();
     return state();
@@ -1547,6 +1579,6 @@ export function createLivingWorld(T, options) {
 
   refresh();
   return {set, setSite, zoneAt, bind, release, withPlain, update, start, stop, focus, state, recipes, dispose, refresh, flush,
-    get motionRate() { return paused || mode === "plain" ? 0 : speed; },
+    get motionRate() { return paused || mode === "plain" ? 0 : speed; }, get sky() { return current?.sky ?? null; }, get weather() { return current?.sky ? exposedWeather(current.sky) : null; }, get place() { return place; },
     get look() { return current; }, get zones() { return zones; }, get zoneStates() { return zoneStates; }, get materials() { return pool; }, get siteMask() { return shared.lwSite.value; }};
 }

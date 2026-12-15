@@ -171,7 +171,9 @@ import * as LW from "/living_world.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
+import {placeFor,createSkyDome,writeSkyUniforms,TICK_SECONDS,SKY_RATE} from "/sky.js";
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null);
+const cityIndex=fetch("/cities.json").then(r=>r.ok?r.json():{}).then(d=>d.cities??[]).catch(()=>[]);
 setupViews();
 let inventory=[],recipeMeshes=[],inventoryKey="";
 function refreshInventory(){
@@ -245,6 +247,10 @@ sun.shadow.normalBias = 0.016;
 sun.shadow.bias = -0.0003;
 scene.add(sun);
 scene.add(sun.target);
+const skyDome = createSkyDome(T);
+scene.add(skyDome.mesh);
+const skyLayers = [skyDome.mesh];
+let skyPlace = null, skylightBase = 1.54;
 const unit = new T.BoxGeometry(1, 1, 1);
 const plainCache = new Map();
 function plainMaterial(color, extra = {}) {
@@ -750,7 +756,8 @@ function build(preserve=false) {
     credit.replaceChildren(caption+" · ",source);
   }
   $("inspection").hidden=true;
-  skylight.intensity=site.kind==="spider"?.72:1.54;
+  skylightBase=site.kind==="spider"?.72:1.54;
+  skylight.intensity=skylightBase;
   skylight.color.setHex(site.kind==="spider"?0xbba1ff:0xf7fbff);
   buildObstacles(siteRoot);
   const motionRandom=LW.rng(LW.hash(site.seed,"motion")),parcelRandom=LW.rng(LW.hash(site.seed,"parcels"));
@@ -775,7 +782,7 @@ function build(preserve=false) {
   viewBounds.max.y=Math.max(viewBounds.max.y,terrain?(site.district?43:22):drone?17:2);
   viewBounds.expandByScalar(1);
   dock.visible=marker.visible=!drone;
-  world.set({layout: [site.kind, site.size, site.seed].join(":")});
+  world.set({layout: [site.kind, site.size, site.seed].join(":"), sky: terrain ? skyPlace : null});
   const [x0, x1, z0, z1] = site.extent;
   if(!preserve) {
     trackRobot=true;
@@ -853,13 +860,20 @@ async function loadSiteData(data) {
   return true;
 }
 
+async function skyFor(kind, seed, request) {
+  const where = placeFor({kind, label: request.label, profile: request.profile}, await cityIndex, new Date().getTimezoneOffset());
+  return {...where, seed: LW.hash(seed, kind), start: Date.now() - world.state().tick * TICK_SECONDS * SKY_RATE * 1000};
+}
+
 async function loadSite(kind, seed, size, request={}) {
+  skyPlace = null;
   put("status", "Loading " + kind + " " + size + " …");
   if(droneModule&&Object.hasOwn(droneModule.regions,kind)){
     if(!Number.isInteger(seed)||seed<0||seed>=2**31){put("status","Use an integer seed from 0 to 2147483647");return false;}
     const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
     const layout=droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile);
     if(request.label)layout.place=request.label;
+    skyPlace=await skyFor(kind,seed,request);
     await loadSiteData(layout);
     put("status","");return true;
   }
@@ -1384,6 +1398,8 @@ const hiddenInCamera = () => {
 };
 
 function aimFront(pose) {
+  const far = drone ? 240 : EYE.far;
+  if (front.far !== far) { front.far = far; front.updateProjectionMatrix(); }
   if(drone)drone.camera(front,pose);else robotEye(pose, front);
 }
 
@@ -1394,7 +1410,7 @@ function renderFront(pose, rgb, depth, label = null, async = false) {
     reads.push(renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H, buffer));
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   };
-  const hidden = hiddenInCamera(), flags = hidden.map(o => o.visible), badge = marker.visible;
+  const hidden = hiddenInCamera(), flags = hidden.map(o => o.visible), badge = marker.visible, skyFlags = skyLayers.map(o => o.visible);
   aimFront(pose);
   lod(pose, 16);
   try {
@@ -1402,6 +1418,7 @@ function renderFront(pose, rgb, depth, label = null, async = false) {
     renderer.setRenderTarget(rgbTarget);
     renderer.render(scene, front);
     if (rgb) read(rgbTarget, rgb);
+    skyLayers.forEach(o => { o.visible = false; });
     if (depth) {
       marker.visible = false;
       scene.overrideMaterial = depthPass;
@@ -1426,6 +1443,7 @@ function renderFront(pose, rgb, depth, label = null, async = false) {
   } finally {
     scene.overrideMaterial = null;
     hidden.forEach((o, i) => { o.visible = flags[i]; });
+    skyLayers.forEach((o, i) => { o.visible = skyFlags[i]; });
     marker.visible = badge;
     renderer.setRenderTarget(null);
   }
@@ -1533,6 +1551,7 @@ function frame(now) {
   lastFrame = now;
   stepRobot(dt);
   if(siteRoot.userData.motion&&world.motionRate>0&&dt)siteRoot.userData.motion.tick(dt*world.motionRate);
+  updateSky(now, dt);
   if(panKeys.size)pan(620*dt*(Number(panKeys.has("a"))-Number(panKeys.has("d"))),
                       620*dt*(Number(panKeys.has("w"))-Number(panKeys.has("s"))));
   const robotKey = robotState.x.toFixed(3) + robotState.z.toFixed(3) + robotState.yaw.toFixed(3)+(robotState.y??0).toFixed(3);
@@ -1563,6 +1582,15 @@ function frame(now) {
     if(!$("diagnostics").hidden)drawMap();
     showState();
   }
+}
+
+function updateSky(now, dt) {
+  const look = world.look, sky = look?.sky;
+  skyDome.mesh.visible = Boolean(sky);
+  if (!sky) return;
+  skyDome.update(look, now / 1000, dt * world.motionRate);
+  writeSkyUniforms(sky);
+  skylight.intensity = skylightBase * (0.14 + 0.86 * sky.daylight) * (1 - 0.2 * sky.cloud);
 }
 
 function showState() {
