@@ -145,9 +145,11 @@ class LocalHandler(BaseHTTPRequestHandler):
                 and self.headers.get("Origin", "http://" + host) == "http://" + host
                 and (self.path == "/" or self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")))
 
-    def send(self, data: bytes, mime: str, filename: str = "") -> None:
+    def send(self, data: bytes, mime: str, filename: str = "", *, encoding: str = "") -> None:
         self.send_response(200)
         self.send_header("Content-Type", mime)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")

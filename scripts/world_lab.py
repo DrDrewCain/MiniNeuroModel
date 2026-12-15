@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import importlib
 import importlib.util
 import json
@@ -29,7 +30,11 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = Path(__file__).with_name("world_lab.html")
 ENGINE = Path(__file__).with_name("living_world.js")
 CHECKS = Path(__file__).with_name("world_checks.js")
+SCRIPTS = Path(__file__).resolve().parent
+MODULE = re.compile(r"[a-z][a-z0-9_]{0,63}\.js")
+FIXED_MODULES = frozenset(("three.js", "living_world.js", "world_checks.js"))
 MODELS = ROOT / "assets" / "models"
+CITIES = ROOT / "assets" / "cities"
 THREE = ROOT / "data" / "robots-10" / "three.module.min.js"
 THREE_HASH = "f7cee3c7533449a1505cc12cb5128b89e3d4fd3d7ea62b05f9f5464a217472ee"
 CAMERA = ROOT / "checkpoints" / "camera-11" / "camera.npz"
@@ -39,6 +44,7 @@ REPORT_NAMES = frozenset(("vision_gate", "readout_score", "bench", "calibration"
 PORT = 7463
 RESERVED = frozenset(range(7448, 7453)) | {7461, 7462}
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
+SLUG = re.compile(r"[a-z][a-z0-9-]{0,47}")
 SITE = re.compile(r"kind=([a-z][a-z0-9_]{0,23})&seed=([0-9]{1,10})&size=([a-z0-9][a-z0-9_.]{0,15})")
 FREE_SIZE = re.compile(r"[0-9]{2,3}(\.[0-9])?x[0-9]{2,3}(\.[0-9])?")
 MAX_BOXES = 20000
@@ -89,6 +95,59 @@ class Library:
         except OSError:
             return None
         return data if sha256(data).hexdigest() == entry["sha256"] else None
+
+
+class Cities:
+    def __init__(self, directory: Path = CITIES):
+        self.directory = directory
+
+    def index(self) -> bytes | None:
+        try:
+            raw = (self.directory / "index.json").read_bytes()
+            data = json.loads(raw)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("cities"), list):
+            return None
+        return raw
+
+    def layer(self, slug: str) -> bytes | None:
+        raw = self.index()
+        if raw is None or not SLUG.fullmatch(slug):
+            return None
+        entries = json.loads(raw)["cities"]
+        entry = next((c for c in entries if isinstance(c, dict) and c.get("slug") == slug), None)
+        if not isinstance(entry, dict) or entry.get("file") != f"{slug}.json.gz" or not isinstance(entry.get("sha256"), str):
+            return None
+        try:
+            data = (self.directory / f"{slug}.json.gz").read_bytes()
+        except OSError:
+            return None
+        return data if sha256(data).hexdigest() == entry["sha256"] else None
+
+
+def script_module(scripts: Path, request: str) -> bytes | None:
+    name = request[1:]
+    if not request.startswith("/") or not MODULE.fullmatch(name) or name in FIXED_MODULES:
+        return None
+    folder = scripts.resolve()
+    target = (folder / name).resolve()
+    if target.parent != folder or not target.is_file():
+        return None
+    try:
+        return target.read_bytes()
+    except OSError:
+        return None
+
+
+def accepts_gzip(header: str) -> bool:
+    for offer in header.lower().split(","):
+        coding, _, params = offer.partition(";")
+        if coding.strip() not in ("gzip", "*"):
+            continue
+        quality = re.fullmatch(r"\s*q=(0(\.[0-9]{0,3})?|1(\.0{0,3})?)\s*", params)
+        return not params.strip() or (quality is not None and float(quality[1]) > 0)
+    return False
 
 
 def room_graph(boxes: list[list[float]]) -> tuple[list[list[float]], list[list[int]]]:
@@ -376,11 +435,12 @@ def write_report(directory: Path, name: str, data: bytes) -> None:
 
 class Lab:
     def __init__(self, three: bytes, library: Library, reports: Path = REPORTS, camera: Model | None = None,
-                 frames: Path = FRAMES, snapshots: Path | None = None):
+                 frames: Path = FRAMES, snapshots: Path | None = None, cities: Path = CITIES):
         if sha256(three).hexdigest() != THREE_HASH:
             raise ValueError("Expected the local Three.js 0.169.0 module")
         self.three = three
         self.library = library
+        self.cities = Cities(cities)
         self.reports = reports
         self.camera = camera
         self.frames = frames
@@ -413,7 +473,8 @@ class Lab:
         return encode(track._asdict())
 
 
-def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = CHECKS) -> type[LocalHandler]:
+def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = CHECKS,
+            scripts: Path = SCRIPTS) -> type[LocalHandler]:
     class Handler(LocalHandler):
         local_fonts = True
 
@@ -452,11 +513,10 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 self.send((ROOT / "assets/blender/synevyr.json").read_bytes(), JSON)
             elif self.path == "/places.json":
                 self.send((ROOT / "assets/places.json").read_bytes(), JSON)
-            elif self.path in ("/site_drive.js", "/model_select.js", "/flight.js", "/drone.js",
-                               "/lab_controls.js", "/field_detail.js", "/places.js"):
-                self.send(PAGE.with_name(self.path[1:]).read_bytes(), "text/javascript")
             elif self.path == "/world_checks.js" and checks.is_file():
                 self.send(checks.read_bytes(), "text/javascript")
+            elif (module := script_module(scripts, self.path)) is not None:
+                self.send(module, "text/javascript")
             elif self.path == "/sites.json":
                 self.send(encode(catalogue()), JSON)
             elif self.path == "/frames/cases.json":
@@ -475,6 +535,20 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                     self.send_error(404)
                 else:
                     self.send(found, JSON)
+            elif self.path == "/cities.json":
+                index = lab.cities.index()
+                if index is None:
+                    self.send_error(404)
+                else:
+                    self.send(index, JSON)
+            elif parts.path.startswith("/city/") and parts.path.endswith(".json") and not parts.query:
+                layer = lab.cities.layer(parts.path[len("/city/"):-len(".json")])
+                if layer is None:
+                    self.send_error(404)
+                elif accepts_gzip(self.headers.get("Accept-Encoding", "")):
+                    self.send(layer, JSON, encoding="gzip")
+                else:
+                    self.send(gzip.decompress(layer), JSON)
             elif parts.path == "/site.json":
                 data = site(parts.query)
                 if data is None:
