@@ -121,6 +121,25 @@ export function drawnSolids(area,hidden=new Set()){
 
 export const elevatedRail=area=>area.rail.filter(r=>r.e&&!r.t);
 
+const PILLAR_SPACING=15,PILLAR_OFFSET=1,PILLAR_HALF=.09,DECK_DEPTH=.32;
+
+export function railPillars(area){
+  const pillars=[],spacing=PILLAR_SPACING*area.scale;
+  let bent=0;
+  elevatedRail(area).forEach((r,rail)=>{
+    for(let segment=0;segment+1<r.line.length;segment++){
+      const [px,pz]=r.line[segment],[qx,qz]=r.line[segment+1],length=Math.hypot(qx-px,qz-pz);
+      if(length<1e-6)continue;
+      const ux=(qx-px)/length,uz=(qz-pz)/length;
+      for(let t=spacing/2;t<length;t+=spacing,bent++){
+        for(const side of [-1,1])pillars.push({x:px+ux*t-uz*PILLAR_OFFSET*side,z:pz+uz*t+ux*PILLAR_OFFSET*side,
+          hx:PILLAR_HALF,hz:PILLAR_HALF,turn:0,top:r.y-DECK_DEPTH,rail,segment,bent});
+      }
+    }
+  });
+  return pillars;
+}
+
 export function createGrid([x0,x1,z0,z1],cell=GRID_CELL,Type=Float32Array){
   const cols=Math.max(1,Math.ceil((x1-x0)/cell-1e-9)),rows=Math.max(1,Math.ceil((z1-z0)/cell-1e-9));
   return {x0,z0,cell,cols,rows,data:new Type(cols*rows)};
@@ -573,8 +592,28 @@ function heightBandFacade(metres){
   return [3.1,2.3,.44];
 }
 
-export function facadeOf(b,scale,storefront){
-  const mark=(textSeed(b.id)%997)/997+(storefront?1:0);
+export const FACADE_STYLES=["plaster","brick","stone","concrete","glass","metal"];
+const MATERIAL_STYLE={plaster:"plaster",plastered:"plaster",render:"plaster",wood:"plaster",brick:"brick",masonry:"stone",stone:"stone",limestone:"stone",
+  sandstone:"stone",marble:"stone",granite:"stone",concrete:"concrete",cement_block:"concrete",glass:"glass",metal:"metal",steel:"metal",aluminium:"metal"};
+const KIND_STYLE={church:"stone",cathedral:"stone",temple:"stone",government:"stone",civic:"stone",public:"stone",train_station:"stone",
+  house:["brick","brick","plaster"],detached:["brick","plaster"],terrace:["brick","brick","plaster"],residential:["brick","brick","plaster","concrete"],
+  apartments:["brick","concrete","plaster","brick"],industrial:["brick","metal","concrete"],warehouse:["brick","metal","concrete"]};
+const HEIGHT_STYLE=[[150,["glass","glass","glass","glass","concrete","stone","metal"]],[60,["glass","glass","concrete","concrete","stone","stone","brick","metal"]],
+  [20,["concrete","stone","stone","brick","brick","glass","plaster"]],[0,["brick","brick","brick","plaster","plaster","stone","concrete"]]];
+
+const KIND_STYLE_LIMIT=60;
+
+export function facadeStyle(b,scale){
+  if(MATERIAL_STYLE[b.m])return MATERIAL_STYLE[b.m];
+  const seed=textSeed(b.id+":style");
+  const kind=KIND_STYLE[b.k],metres=b.h/scale;
+  if(typeof kind==="string")return kind;
+  const choices=kind&&metres<=KIND_STYLE_LIMIT?kind:HEIGHT_STYLE.find(([floor])=>metres>floor)[1];
+  return choices[seed%choices.length];
+}
+
+export function facadeOf(b,scale,storefront,styled=false){
+  const mark=(textSeed(b.id)%997)/997+(storefront?1:0)+(styled?2*FACADE_STYLES.indexOf(facadeStyle(b,scale)):0);
   const tall=b.h/scale;
   if(NO_WINDOWS.has(b.k)||tall-(b.mh??0)/scale<2.2)return [3,2,0,mark];
   const [kindFloor,kindBay,kindGlass]=KIND_FACADE[b.k]??heightBandFacade(tall);
@@ -928,5 +967,14 @@ export function cityLookup(area,{aliases=[]}={}){
     return [...new Set([tallest&&nameOf(tallest),sight?.name,park?.name,tower[0]?.name].filter(Boolean))].slice(0,count);
   }
 
-  return {at,place,card,examples};
+  function groundAt(x,z){
+    const here=index.near(x,z),under=kind=>here.some(e=>e.kind===kind&&insideRings(e.f.rings,x,z));
+    if(under("building")||under("part"))return "building";
+    if(under("water"))return "water";
+    if(here.some(e=>e.kind==="street"&&segmentGap(x,z,e.f.line[e.i-1],e.f.line[e.i])<=e.f.w/2+.25))return "paved";
+    if(here.some(e=>["plaza","pier","bridge"].includes(e.kind)&&insideRings(e.f.rings,x,z)))return "paved";
+    return under("park")?"park":"paved";
+  }
+
+  return {at,groundAt,place,card,examples};
 }

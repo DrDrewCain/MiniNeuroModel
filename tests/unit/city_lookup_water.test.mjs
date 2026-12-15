@@ -41,3 +41,11 @@ test("the point reported as river beside the Jackson Boulevard bridgehouse is on
   const river=area.water.find(w=>w.n==="South Branch Chicago River");
   assert.equal(Math.round(edgeGap(river.rings[0],-401.8,65.3)/area.scale),17);
 });
+
+test("the cheap ground test agrees with the full lookup on what lies under a point",()=>{
+  const kinds=new Map([["building","building"],["part","building"],["water","water"],["park","park"]]);
+  for(let x=-420;x<=200;x+=13.7)for(let z=-300;z<=300;z+=11.3){
+    const full=lookup.at(x,z).kind;
+    assert.equal(lookup.groundAt(x,z),kinds.get(full)??"paved",x+","+z+" "+full);
+  }
+});

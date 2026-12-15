@@ -1,4 +1,4 @@
-import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,CITY_CREDIT} from "./city_layer.js";
+import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,CITY_CREDIT} from "./city_layer.js";
 import {skyUniforms,SKY_COLOURS} from "./sky.js";
 import {landmarksFor} from "./city_landmarks.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
@@ -415,30 +415,23 @@ function groundLayers(T,group,area,materials){
   return meanTone([s.land,s.green,s.surface,s.road,s.path]);
 }
 
-function columns(s,[px,pz],[qx,qz],offset,top,spacing,color){
-  const length=Math.hypot(qx-px,qz-pz);
-  if(length<1e-6)return;
-  const ux=(qx-px)/length,uz=(qz-pz)/length,nx=-uz,nz=ux;
-  for(let t=spacing/2;t<length;t+=spacing){
-    const cx=px+ux*t,cz=pz+uz*t;
-    for(const side of [-1,1]){
-      const x=cx+nx*offset*side,z=cz+nz*offset*side;
-      box(s,x-.09,x+.09,0,top,z-.09,z+.09,color);
-    }
-    beam(s,[cx-nx*offset,cz-nz*offset],[cx+nx*offset,cz+nz*offset],.1,top-.22,top,color);
+function pillarsInto(s,area,color){
+  for(const pair of Map.groupBy(railPillars(area),p=>p.bent).values()){
+    for(const p of pair)box(s,p.x-p.hx,p.x+p.hx,0,p.top,p.z-p.hz,p.z+p.hz,color);
+    const [a,b]=pair;
+    beam(s,[a.x,a.z],[b.x,b.z],.1,a.top-.22,a.top,color);
   }
 }
-
 function elevated(T,group,area,material){
-  const s=sink(),steel=new T.Color(STEEL),dark=new T.Color(RAILS),half=1.2,spacing=15*area.scale;
+  const s=sink(),steel=new T.Color(STEEL),dark=new T.Color(RAILS),half=1.2;
   for(const r of elevatedRail(area)){
     for(let i=1;i<r.line.length;i++){
       const p=r.line[i-1],q=r.line[i],[nx,nz]=segmentNormal(p,q);
       beam(s,p,q,half,r.y-.32,r.y,steel);
       for(const side of [-.36,.36])beam(s,[p[0]+nx*side,p[1]+nz*side],[q[0]+nx*side,q[1]+nz*side],.04,r.y,r.y+.06,dark);
-      columns(s,p,q,half-.2,r.y-.32,spacing,steel);
     }
   }
+  pillarsInto(s,area,steel);
   if(!s.position.length)return null;
   const mesh=new T.Mesh(geometryOf(T,s),material);
   mesh.name="City elevated rail";
