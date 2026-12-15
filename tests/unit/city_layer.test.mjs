@@ -5,6 +5,7 @@ import {gunzipSync} from "node:zlib";
 import {decodeLine,decodePolygon,signedArea,frameAt,insideRings,cityArea,cityWorld,drawnSolids,createGrid,fillRings,
   gridAt,gridMax,gridBoxes,unitRing,WORLD_SCALE,GRID_CELL} from "../../scripts/city_layer.js";
 import {landmarksFor} from "../../scripts/city_landmarks.js";
+import {readCity} from "./city_file.mjs";
 
 const chicago=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 const loop=cityArea(chicago,0);
@@ -252,7 +253,7 @@ test("short names in Han or Hangul script, place names starting with a fleet wor
   const {cityLookup}=await import("../../scripts/city_layer.js");
   const beijing=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/beijing.json.gz",import.meta.url)))),0);
   assert.equal(cityLookup(beijing).place("太庙",{x:0,z:0})?.name,"太庙");
-  const york=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/new-york.json.gz",import.meta.url)))),1);
+  const york=cityArea(readCity("new-york"),1);
   assert.equal(cityLookup(york).place("Home Insurance Plaza",{x:0,z:0})?.name,"Home Insurance Plaza");
   assert.equal(cityLookup(loop).place("go home",{x:0,z:0}),null);
   const bean=landmarksFor("chicago-downtown").find(l=>l.name==="Cloud Gate");

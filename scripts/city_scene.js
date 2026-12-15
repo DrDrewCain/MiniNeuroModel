@@ -1,4 +1,4 @@
-import {WORLD_SCALE,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,facadeStyle,CITY_CREDIT} from "./city_layer.js";
+import {WORLD_SCALE,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
@@ -53,7 +53,7 @@ function hintFor(names){
   return names.length?"I couldn’t match that. Try "+names.map(n=>"“"+n+"”").join(", ")+" or “Find the red parcel”.":"I couldn’t match that.";
 }
 
-async function fetchLayer(slug){
+async function fetchFile(slug){
   for(let attempt=0;attempt<2;attempt++){
     const response=await fetch("/city/"+encodeURIComponent(slug)+".json");
     if(response.ok)return response.json();
@@ -61,6 +61,12 @@ async function fetchLayer(slug){
     await new Promise(resolve=>setTimeout(resolve,600));
   }
   throw Error("Map layer unavailable for "+slug);
+}
+
+async function fetchLayer(slug){
+  const base=await fetchFile(slug);
+  if(!Array.isArray(base.pieces))return base;
+  return mergePieces(base,await Promise.all(base.pieces.map(fetchFile)));
 }
 
 export function cityCaption(site){

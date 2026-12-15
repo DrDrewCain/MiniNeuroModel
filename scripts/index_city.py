@@ -25,6 +25,11 @@ MAPS = ROOT / "data" / "maps"
 OUTPUT = ROOT / "assets" / "cities"
 INDEX = "index.json"
 SCHEMA = "minimac.city.v1"
+PIECE_LIMIT = 900_000
+MAX_PIECES = 32
+PIECE_FILE = re.compile(r"-piece-[1-9][0-9]*\.json\.gz$")
+PIECE_KEYS = ("buildings", "parts", "roads", "paths", "rail", "stations", "water", "waterways", "green", "surfaces",
+              "trees", "landmarks", "places")
 CREDIT = {
     "copyright": "© OpenStreetMap contributors",
     "license": "ODbL 1.0",
@@ -1942,12 +1947,95 @@ def atomic_write(path: Path, data: bytes) -> None:
     temporary.replace(path)
 
 
-def write_city(city: City, out: Path) -> Json:
+def pack(data: Json) -> tuple[Json, bytes, bytes]:
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    return data, raw, gzip.compress(raw, compresslevel=9, mtime=0)
+
+
+def piece_slug(slug: str, number: int) -> str:
+    return f"{slug}-piece-{number}"
+
+
+def share(items: object, part: int, count: int) -> list[object]:
+    if not isinstance(items, list):
+        return []
+    size = len(items)
+    return items[size * part // count:size * (part + 1) // count]
+
+
+def area_list(layer: Json) -> list[Json]:
+    areas = layer.get("areas")
+    return [a for a in areas if isinstance(a, dict)] if isinstance(areas, list) else []
+
+
+def piece_area(found: Json, part: int, count: int) -> Json:
+    taken = {key: share(found.get(key), part, count) for key in PIECE_KEYS}
+    return {key: items for key, items in taken.items() if items}
+
+
+def split_layer(layer: Json, slug: str, count: int) -> list[Json]:
+    names = [piece_slug(slug, number) for number in range(1, count)]
+    kept = [{**found, **{key: share(found[key], 0, count) for key in PIECE_KEYS if key in found}}
+            for found in area_list(layer)]
+    pieces: list[Json] = [{"schema": SCHEMA, "type": "piece", "city": slug, "slug": name,
+                           "areas": [piece_area(found, number, count) for found in area_list(layer)]}
+                          for number, name in enumerate(names, start=1)]
+    return [{**layer, "areas": kept, "pieces": names}, *pieces]
+
+
+def merge_pieces(base: Json, pieces: Sequence[Json]) -> Json:
+    areas = [dict(found) for found in area_list(base)]
+    for piece in pieces:
+        for found, extra in zip(areas, area_list(piece)):
+            for key, items in extra.items():
+                held = found.get(key)
+                found[key] = [*(held if isinstance(held, list) else []), *(items if isinstance(items, list) else [])]
+    return {**{k: v for k, v in base.items() if k != "pieces"}, "areas": areas}
+
+
+def layer_parts(layer: Json, slug: str, limit: int) -> list[tuple[Json, bytes, bytes]]:
+    whole = pack(layer)
+    if len(whole[2]) <= limit:
+        return [whole]
+    for count in range(2, MAX_PIECES + 1):
+        parts = [pack(part) for part in split_layer(layer, slug, count)]
+        if all(len(packed) <= limit for _, _, packed in parts):
+            return parts
+    raise ValueError(f"{slug} does not fit in {MAX_PIECES} pieces of {limit} bytes")
+
+
+def write_piece(out: Path, piece: Json, packed: bytes) -> Json:
+    name = f"{piece['slug']}.json.gz"
+    atomic_write(out / name, packed)
+    return {"slug": piece["slug"], "file": name, "bytes": len(packed), "sha256": hashlib.sha256(packed).hexdigest()}
+
+
+def drop_stale_pieces(out: Path, slug: str, keep: AbstractSet[str]) -> None:
+    for path in out.glob(f"{slug}-piece-*.json.gz"):
+        if PIECE_FILE.fullmatch(path.name.removeprefix(slug)) and path.name not in keep:
+            path.unlink()
+
+
+def layer_slugs(folder: Path) -> list[str]:
+    return sorted(p.name.removesuffix(".json.gz") for p in folder.glob("*.json.gz") if not PIECE_FILE.search(p.name))
+
+
+def read_layer(folder: Path, slug: str) -> Json:
+    base = json.loads(gzip.decompress((folder / f"{slug}.json.gz").read_bytes()))
+    names = base.get("pieces") if isinstance(base, dict) else None
+    if not isinstance(names, list):
+        return base if isinstance(base, dict) else {}
+    pieces = [json.loads(gzip.decompress((folder / f"{name}.json.gz").read_bytes())) for name in names]
+    return merge_pieces(base, [p for p in pieces if isinstance(p, dict)])
+
+
+def write_city(city: City, out: Path, limit: int = PIECE_LIMIT) -> Json:
     out.mkdir(parents=True, exist_ok=True)
-    raw = json.dumps(city.layer, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
-    packed = gzip.compress(raw, compresslevel=9, mtime=0)
+    (_, raw, packed), *rest = layer_parts(city.layer, city.slug, limit)
     name = f"{city.slug}.json.gz"
     atomic_write(out / name, packed)
+    pieces = [write_piece(out, piece, piece_bytes) for piece, _, piece_bytes in rest]
+    drop_stale_pieces(out, city.slug, {str(p["file"]) for p in pieces})
     areas = city.layer["areas"]
     first = areas[0] if isinstance(areas, list) and areas else {}
     entry: Json = {
@@ -1961,6 +2049,7 @@ def write_city(city: City, out: Path) -> Json:
         "bytes": len(packed),
         "rawBytes": len(raw),
         "sha256": hashlib.sha256(packed).hexdigest(),
+        **({"pieces": pieces} if pieces else {}),
         "fingerprint": city.fingerprint,
     }
     entries = [e for e in read_index(out) if e.get("slug") != city.slug] + [entry]

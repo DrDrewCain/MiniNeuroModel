@@ -269,9 +269,17 @@
     "tagged": 0.0058
    },
    "file": "barcelona.json.gz",
-   "bytes": 1520546,
-   "rawBytes": 6427564,
-   "sha256": "5e8940c1a2ce90379dad4d1d81b9743aec8dd3307277b6152ee0076dc6543abc",
+   "bytes": 826844,
+   "rawBytes": 3354079,
+   "sha256": "94e66d9284cb26856f53bbf3d34193bc6b7eac001d04beafcd48ef49245b5cb1",
+   "pieces": [
+    {
+     "slug": "barcelona-piece-1",
+     "file": "barcelona-piece-1.json.gz",
+     "bytes": 698186,
+     "sha256": "282b01ff12b3762183507686b736b1f339e2c8d3795559879be1efe85795579a"
+    }
+   ],
    "fingerprint": "c988d25d0fcdf24db40607e286e796c308e57bb7cf6ebb725d2ef8b995c30093"
   },
   {
@@ -2111,9 +2119,17 @@
     "tagged": 0.8835
    },
    "file": "new-york.json.gz",
-   "bytes": 1170289,
-   "rawBytes": 5050806,
-   "sha256": "3b8395331c79c90a7b2e2007c4c5264bbd7a04426c6ccb6e0abd34325e45bfa0",
+   "bytes": 645665,
+   "rawBytes": 2600247,
+   "sha256": "966588960c0bfc4da0f4203dcb55d66b7af650d314e0434f38e0df60c06039c0",
+   "pieces": [
+    {
+     "slug": "new-york-piece-1",
+     "file": "new-york-piece-1.json.gz",
+     "bytes": 534161,
+     "sha256": "083f09db9c76b31cb37a60294be5c410fa5df0f89b7b5e9cf2d15ac5417a7e4b"
+    }
+   ],
    "fingerprint": "7ebd687ea891dacb5798b9583cf5b3d90af543d2c8a26d06877c5f104bfb5586"
   },
   {
@@ -2241,9 +2257,17 @@
     "tagged": 0.0151
    },
    "file": "paris.json.gz",
-   "bytes": 1216343,
-   "rawBytes": 4515496,
-   "sha256": "f8b3a70c4ac6fc163d98cd9754b74670d19212692d294d74277e776229a4c0f9",
+   "bytes": 654699,
+   "rawBytes": 2366291,
+   "sha256": "07116b22b627793eb8fed008bb1336c45cdbf1d3042b4a944858d8b2fdb00726",
+   "pieces": [
+    {
+     "slug": "paris-piece-1",
+     "file": "paris-piece-1.json.gz",
+     "bytes": 570213,
+     "sha256": "b19abd2c007a1f911c21ab29a5a5e42cfba0559a10fbd8fe9d7a7202ece29bbe"
+    }
+   ],
    "fingerprint": "d08768d694a7a356aca8da07fd099283a82872aae37b25143f8c6d8217727733"
   },
   {

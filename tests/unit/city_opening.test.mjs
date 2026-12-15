@@ -1,10 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
-import {gunzipSync} from "node:zlib";
 import {citySite,cityArea,drawnSolids,footprintArea,gridAt,gridMax} from "../../scripts/city_layer.js";
-
-const layerOf=slug=>JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/"+slug+".json.gz",import.meta.url))));
+import {readCity as layerOf} from "./city_file.mjs";
 
 function volumeNear(area,[x,z],radius){
   const {outlines,parts}=drawnSolids(area,new Set());

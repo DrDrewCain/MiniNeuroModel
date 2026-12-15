@@ -135,7 +135,9 @@ class Cities:
         if raw is None or not SLUG.fullmatch(slug):
             return None
         entries = json.loads(raw)["cities"]
-        entry = next((c for c in entries if isinstance(c, dict) and c.get("slug") == slug), None)
+        cities = [c for c in entries if isinstance(c, dict)]
+        listed = cities + [p for c in cities if isinstance(c.get("pieces"), list) for p in c["pieces"] if isinstance(p, dict)]
+        entry = next((c for c in listed if c.get("slug") == slug), None)
         if not isinstance(entry, dict) or entry.get("file") != f"{slug}.json.gz" or not isinstance(entry.get("sha256"), str):
             return None
         try:

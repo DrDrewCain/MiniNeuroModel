@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import gzip
-import json
 import math
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +17,8 @@ from matplotlib.collections import LineCollection, PatchCollection
 from matplotlib.colors import Normalize
 from matplotlib.patches import PathPatch
 from matplotlib.path import Path as Outline
+
+from scripts.index_city import layer_slugs, read_layer
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYERS = ROOT / "assets" / "cities"
@@ -205,9 +205,8 @@ def main() -> None:
     parser.add_argument("--layers", type=Path, default=LAYERS)
     parser.add_argument("--out", type=Path, default=PREVIEWS)
     args = parser.parse_args()
-    paths = [args.layers / f"{s}.json.gz" for s in args.slugs] or sorted(args.layers.glob("*.json.gz"))
-    for path in paths:
-        layer = json.loads(gzip.decompress(path.read_bytes()))
+    for slug in args.slugs or layer_slugs(args.layers):
+        layer = read_layer(args.layers, slug)
         target = args.out / f"{layer['slug']}.png"
         render(layer, target)
         print(target, flush=True)
