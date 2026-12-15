@@ -1449,8 +1449,10 @@ function flightPhase({tracks},index){
   return phase;
 }
 
-export function createFleet(space,poses,record,report){
+export function createFleet(space,poses,record,report,{energy=null}={}){
   const count=poses.length;
+  const pins=new Map();
+  let slots=null,spentAt=null;
   const homes=poses.map(({x,y,z})=>({x,y,z}));
   const velocities=poses.map(()=>({x:0,y:0,z:0}));
   const checks=new Set();
@@ -1497,21 +1499,21 @@ export function createFleet(space,poses,record,report){
     const steps=2*points.reduce((sum,p,i)=>sum+Math.hypot(p.x-poses[i].x,p.y-poses[i].y,p.z-poses[i].z),0)/(cruiseSpeed*flightStep);
     return Math.min(300,Math.max(15,Math.ceil(3*steps/frameSteps)));
   }
-  function later(points,label,flying){
+  function later(points,label,flying,purpose,quiet){
     const previous=flying?{tracks:state.plan.tracks,index:frameAt(state.clock)}:null;
     const window=planningWindow(points);
     const prefix=headStart(space,poses,points,velocities,2*window)??heldTracks(previous,poses,2*window);
     const ahead=prefix.map(track=>stateAt(track,window));
     const steps=routeSteps(space,ahead.map(a=>a.pose),points,ahead.map(a=>a.velocity));
     const planning=thousandths(window*flightStep);
-    if(flying)log("redirect",{command:label,from:poses.map(xyz),to:points.map(xyz),planning});
-    else log("assignment",{objective:label,targets:points.map(xyz),planning});
+    if(!quiet&&flying)log("redirect",{command:label,from:poses.map(xyz),to:points.map(xyz),planning});
+    else if(!quiet)log("assignment",{objective:label,targets:points.map(xyz),planning});
     const end=Math.max(...prefix.map(track=>track.end));
-    state={kind:"transit",plan:{tracks:prefix,end,adaptation:null},points,clock:0,pending:{steps,window,label,prefix}};
+    state={kind:"transit",plan:{tracks:prefix,end,adaptation:null},points,clock:0,purpose,pending:{steps,window,label,prefix,announce:flying&&!quiet}};
     checks.clear();
   }
   function refine(dt){
-    const {steps,window,label,prefix}=state.pending,index=frameAt(state.clock);
+    const {steps,window,label,prefix,announce}=state.pending,index=frameAt(state.clock);
     let finished;
     try{finished=working(steps,index>=window-1?Infinity:frameSteps*Math.max(1,Math.round(dt/flightStep)));}
     catch{
@@ -1519,7 +1521,7 @@ export function createFleet(space,poses,record,report){
       state.plan=routeFleet(space,ahead.map(a=>a.pose),state.points,ahead.map(a=>a.velocity),{tracks:prefix,index});
       state.clock-=index*flightStep;
       state.pending=null;
-      log("route",{command:label,...state.plan.adaptation});
+      if(announce)log("route",{command:label,...state.plan.adaptation});
       return;
     }
     if(!finished)return;
@@ -1528,9 +1530,9 @@ export function createFleet(space,poses,record,report){
     state.next=finished.plan;
     state.switchAt=window;
     state.pending=null;
-    log("route",{command:label,headingAfter:later(headingAfter),extraDistance,arrivalAfter:later(arrivalAfter)});
+    if(announce)log("route",{command:label,headingAfter:later(headingAfter),extraDistance,arrivalAfter:later(arrivalAfter)});
   }
-  function depart(points,label=order.label){
+  function depart(points,label=order.label,purpose="order",quiet=purpose==="energy"){
     const flying=state.kind==="transit";
     let started;
     try{started=begun(points);}
@@ -1539,27 +1541,26 @@ export function createFleet(space,poses,record,report){
       throw error;
     }
     if(!started){
-      later(points,label,flying);
+      later(points,label,flying,purpose,quiet);
       return;
     }
     const {plan}=started;
-    if(flying)log("redirect",{command:label,from:poses.map(xyz),to:points.map(xyz),...plan.adaptation});
-    else log("assignment",{objective:label,targets:points.map(xyz)});
-    state={kind:"transit",plan,points,clock:0};
+    if(!quiet&&flying)log("redirect",{command:label,from:poses.map(xyz),to:points.map(xyz),...plan.adaptation});
+    else if(!quiet)log("assignment",{objective:label,targets:points.map(xyz)});
+    state={kind:"transit",plan,points,clock:0,purpose};
     checks.clear();
   }
   function dispatch(){
     pass++;
     const angle=pass*.74;
     if(order.type==="fly"){
-      if(order.label==="Home")depart(homes);
-      else depart(assign(poses,formation(space,order.to,count,angle,pass%2?2.5:3.5),0));
+      slots=order.label==="Home"?homes:spread(formation(space,order.to,count,angle,pass%2?2.5:3.5));
+      depart(withPins(slots));
       return;
     }
-    // Each search uses only the unlabelled pad map. A reporting drone stays
-    // with its parcel until its own camera loses the label.
-    const pads=space.pads,points=Array(count).fill(null);
-    if(lock)points[lock.index]=lock.point;
+    const free=freeDrones(),pads=space.pads,points=Array(free.length).fill(null);
+    const fixed=lock?free.indexOf(lock.index):-1;
+    if(fixed>=0)points[fixed]=lock.point;
     const inspect=pass%2===1||(order.type==="search"&&!lock);
     const candidates=[];
     if(inspect&&pads.length){
@@ -1570,7 +1571,7 @@ export function createFleet(space,poses,record,report){
       for(let i=0;i<coverage.length;i++)candidates.push(coverage[(i+start)%coverage.length]);
     }
     const place=p=>{
-      if(points.some(q=>q&&distance(p,q)<1.3))return;
+      if([...points,...pins.values()].some(q=>q&&distance(p,q)<1.3))return;
       const index=points.indexOf(null);
       if(index>=0)points[index]=p;
     };
@@ -1579,10 +1580,27 @@ export function createFleet(space,poses,record,report){
       for(const p of formation(space,space.home,count+6,angle,2.2))place(p);
     }
     if(points.includes(null))throw Error("No separated survey positions");
-    depart(assign(poses,points,lock?.index));
+    depart(assignFree(free,points,fixed));
+  }
+  function freeDrones(){
+    return poses.map((_,i)=>i).filter(i=>!pins.has(i));
+  }
+  function withPins(points){
+    return points.map((p,i)=>pins.get(i)??p);
+  }
+  function assignFree(free,points,fixed){
+    const chosen=assign(free.map(i=>poses[i]),points,fixed),out=withPins(Array(count).fill(null));
+    free.forEach((i,k)=>{out[i]=chosen[k];});
+    return out;
+  }
+  function spread(spots){
+    const free=freeDrones(),out=assignFree(free,spots,free.indexOf(0));
+    const left=spots.filter(p=>!free.some(i=>out[i]===p));
+    return out.map((p,i)=>pins.has(i)?left.shift():p);
   }
   function begin(next){
     order=next;pass=visits=matches=focus=cursor=0;lock=null;
+    spentAt=energy?.used??null;
     log("command",{command:order.label,agents:count});
     dispatch();
   }
@@ -1602,9 +1620,13 @@ export function createFleet(space,poses,record,report){
     try{fn();}catch(error){hold(error.message);log("rejected",{message:error.message});}
   }
   function watch(){state={kind:"watch",remaining:3};}
-  function arrived(points){
+  function arrived(points,purpose){
+    if(purpose==="energy"){
+      if(order.type==="fly")state=order.label==="Home"?{kind:"hold"}:{kind:"station"};
+      return;
+    }
     if(order.type==="fly"){
-      log("arrived",{command:order.label,xyz:xyz(poses[0])});
+      log("arrived",{command:order.label,xyz:xyz(poses[0]),...spent()});
       if(order.label==="Home"){state={kind:"hold"};report("Fleet home");return;}
       state={kind:"station"};return;
     }
@@ -1630,10 +1652,43 @@ export function createFleet(space,poses,record,report){
       const index=frameAt(state.clock);
       state.plan.tracks.forEach((track,i)=>place(i,track,index));
       if(index<state.plan.end)return;
-      const {points}=state;
+      const {points,purpose}=state;
       watch();
-      arrived(points);
+      arrived(points,purpose);
     }
+  }
+  function spent(){
+    if(!energy||!spentAt)return {};
+    return {energy:energy.used.map((value,i)=>thousandths(value-spentAt[i]))};
+  }
+  function covering(index){
+    const free=freeDrones().filter(i=>i!==index);
+    if(!free.length)return -1;
+    const near=free.reduce((a,b)=>distance(poses[b],poses[index])<distance(poses[a],poses[index])?b:a);
+    if(lock?.index===index){lock.index=near;focus=near;}
+    return near;
+  }
+  function regrouped(){
+    if(state.kind==="station")return {points:withPins(slots),purpose:"energy"};
+    const base=state.kind==="transit"?state.points:poses.map(({x,y,z})=>({x,y,z}));
+    const points=withPins(base);
+    if(lock)points[lock.index]=lock.point;
+    return {points,purpose:state.kind==="transit"?state.purpose:"energy"};
+  }
+  function energize(dt){
+    energy.step(poses,dt);
+    if(!order||state.kind==="scan"||state.kind==="hold")return;
+    const {leave,back}=energy.due(poses,dt);
+    for(const {index,bay} of leave)pins.set(index,bay);
+    for(const index of back)pins.delete(index);
+    for(const {index,charge,charger} of leave){
+      const cover=covering(index);
+      log("charge",{drone:index+1,charge:Math.round(charge),charger,covering:cover>=0?cover+1:null});
+    }
+    for(const index of back)log("charged",{drone:index+1,charge:Math.round(energy.charge(index))});
+    if(!leave.length&&!(back.length&&state.kind==="station"))return;
+    const {points,purpose}=regrouped();
+    depart(points,order.label,purpose,true);
   }
   function place(i,{data,end},index){
     const k=Math.min(index,end)*stride,pose=poses[i],velocity=velocities[i];
@@ -1666,16 +1721,18 @@ export function createFleet(space,poses,record,report){
   }
   function status(){
     if(state.kind==="hold"||!order)return;
-    const phase=state.kind==="transit"?flightPhase(state.plan,frameAt(state.clock)):state.kind==="scan"?"Reading labels":order.type==="fly"?"On station":"Monitoring";
-    const summary=lock?"D"+(lock.index+1)+" · ID "+order.id+" confirmed ×"+matches:
-      "Pass "+pass+" · "+visits+" checks"+(matches?" · reacquiring":"");
+    const moving=state.kind==="transit"&&!(state.purpose==="energy"&&order.type==="fly");
+    const phase=moving?flightPhase(state.plan,frameAt(state.clock)):state.kind==="scan"?"Reading labels":order.type==="fly"?"On station":"Monitoring";
+    const charging=[...pins.keys()].map(i=>"D"+(i+1)).join(" ");
+    const summary=(lock?"D"+(lock.index+1)+" · ID "+order.id+" confirmed ×"+matches:
+      "Pass "+pass+" · "+visits+" checks"+(matches?" · reacquiring":""))+(charging?" · "+charging+" charging":"");
     const activity=order.type==="survey"?"Surveying":
       order.type==="search"?(lock?"Watching ":"Finding ")+order.label:
       (phase==="On station"?"On station · ":"Flying to ")+order.label;
     report(activity,phase+" · "+summary);
   }
   return {
-    tick:dt=>attempt(()=>advance(dt)),observe,status,stop:hold,
+    tick:dt=>attempt(()=>{advance(dt);if(energy)energize(dt);}),observe,status,stop:hold,
     send(text){
       let next;
       try{ next=command(space,poses[0],text); }

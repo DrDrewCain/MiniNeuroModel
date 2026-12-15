@@ -1,5 +1,7 @@
 import {airspace,packagesFor,parcels,labelCells,readLabel,createFleet,formation} from "./flight.js";
+import {createEnergy} from "./energy.js";
 export {valley,expedition,regions,worldRequest} from "./flight.js";
+export {placeChargers} from "./energy.js";
 
 function aircraft(T,block,cyl,asset,index) {
   const body=new T.Group(),rotors=[];
@@ -83,7 +85,8 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     return {...actor,pose:state,index,halo};
   });
   const poses=agents.map(a=>a.pose);
-  const fleet=createFleet(space,poses,record,report);
+  const energy=createEnergy(space,count);
+  const fleet=createFleet(space,poses,record,report,{energy});
   function tick(dt){
     fleet.tick(dt);
     for(const current of currentLines){
@@ -123,6 +126,7 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     send:fleet.send,go:fleet.go,stop:fleet.stop,status:fleet.status,observe:fleet.observe,follow:fleet.follow,
     get focus(){return fleet.focus;},get targets(){return fleet.targets;},
     get held(){return fleet.held;},get resumable(){return fleet.resumable;},
-    get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;}
+    get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;},
+    get energy(){return energy.snapshot(poses);}
   };
 }

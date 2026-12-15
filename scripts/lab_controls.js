@@ -45,6 +45,10 @@ function describe(row){
     case "queued":return "Queued · "+row.command;
     case "command":return "Order · "+row.command;
     case "resumed":return "Resumed · "+row.command;
+    case "redirect":return "Changing course · "+row.command;
+    case "route":return "Course set · "+row.command;
+    case "charge":return d+" at "+row.charge+"%, heading to charge"+(row.covering?"; D"+row.covering+" covering":"");
+    case "charged":return d+" charged to "+row.charge+"%, back to work";
     default:return row.event;
   }
 }
