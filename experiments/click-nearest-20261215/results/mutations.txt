@@ -1,0 +1,89 @@
+Mutations of scripts/pointing.js, each run against tests/unit/pointing.test.mjs in a scratch mirror of the tree at f2d40e8
+
+drag-per-move
+  change: Math.hypot(event.clientX - pointer.originX, event.clientY - pointer.originY) > DRAG_SLOP  ->  Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > DRAG_SLOP
+  red: a drag, even a slow one in one-pixel steps, is not a click
+shift-not-rotate
+  change: Boolean(event.shiftKey || event.ctrlKey || event.button === 2)  ->  Boolean(event.ctrlKey || event.button === 2)
+  red: shift-drag, right button, control-click and pinch are not clicks
+pinch-not-marked
+  change: for (const pointer of pointers.values()) pointer.moved = true;  ->  (removed)
+  red: shift-drag, right button, control-click and pinch are not clicks
+blur-keeps-pointers
+  change: pointers.clear();  ->  (removed)
+  red: a pointer never pressed, cancelled or cleared on blur is not a click
+building-aims-at-centroid
+  change: if (item?.kind === "building" && hit) return {x: hit.x, y: hit.y, z: hit.z};  ->  (removed)
+  red: a building click aims at the clicked spot, objects at their centre, open ground where clicked
+rows-by-count
+  change: const newest = log[0];   run();   const end = newest === undefined ? log.length : log.indexOf(newest);  ->  const before = log.length;   run();   const end = log.length - before;
+  red: rows the fleet logged during a send are read from a newest-first, capped log
+no-same-place-check
+  change: if (current?.handle === handle && flat(current.aim, aim) < SAME_PLACE && live(handle)) return refresh();     const earlier = clickNear(handle.errands, aim);  ->  const earlier = null;
+  red: a second click on a spot whose errand has ended sends again
+first-click-keeps-readout
+  change: flat(current.aim, aim) < SAME_PLACE && live(handle)) return refresh();  ->  live(handle)) return refresh();
+  red: a click low on a tower face says the drone holds above it, clear of the building | a click that replaces an earlier one still on its way says so | the latest click is the one the readout and marker describe
+dedupe-even-when-ended
+  change: < SAME_PLACE && live(handle)) return refresh();  ->  < SAME_PLACE) return refresh();
+  red: a reason the fleet gives instead of flying is shown as it is, and a later click on the spot sends | a second click on a spot whose errand has ended sends again
+outbid-not-checked
+  change: const outbid = Number.isFinite(offer.value) && Number.isFinite(taken?.value) && offer.value > taken.value;  ->  const outbid = true;
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
+pin-on-clicked-surface
+  change: const pin = going && target ? {...target}  ->  const pin = going && target ? {...current.aim}
+  red: the marker stays where the drone will stop over the clicked point until it arrives, then goes | when the fleet moves a click off another drone's spot the marker follows and the readout says so
+refusal-ignored
+  change: if (error) { current.refused = error; return refresh(); }  ->  (removed)
+  red: a point the fleet cannot fly to is refused in plain words and sends nothing | a reason the fleet gives instead of flying is shown as it is, and a later click on the spot sends
+quote-straight-line
+  change: current.quote = quoteOf(dispatch, scale());  ->  current.quote = {metres: flat(machine.pose(), aim) / scale(), seconds: dispatch?.bid?.seconds ?? null};
+  red: the distance shown is the route the fleet quoted, not the straight line
+late-taker-quote-dropped
+  change: const assignedLater = current.index !== null || current.reason !== null;  ->  const assignedLater = false;
+  red: a drone that frees up later takes the waiting click and the readout follows
+waiting-pin-dropped
+  change: : state === "waiting" ? {...current.aim} : null;  ->  : null;
+  red: when no drone can go the click waits, says the fleet's reason as it is, and keeps the marker
+arrival-ignored
+  change: if (errand.arrived) current.arrived = true;  ->  (removed)
+  red: a second click on a spot whose errand has ended sends again | the marker stays where the drone will stop over the clicked point until it arrives, then goes
+held-ignored
+  change: if (handle.held) return view("held", machine);  ->  (removed)
+  red: a drone named as sent that does not move is not called on its way
+still-ignored
+  change: if (!current.moved && clock() - current.since > STILL_AFTER) return view("still", machine);  ->  (removed)
+  red: a drone named as sent that does not move is not called on its way
+fleet-reason-replaced
+  change: if (offer?.reason) return offer.reason;  ->  if (offer?.reason) return nearest.id + " is nearer but busy";
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
+carrying-guessed
+  change: entry.errand.carrying ? "carrying an order" : "collecting an order"  ->  "carrying an order"
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
+always-name-nearer
+  change: if (lead < NEARER_BY) return null;  ->  (removed)
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
+stand-not-followed
+  change: flat(errand.point, click.aim) <= STAND_REACH  ->  flat(errand.point, click.aim) < SAME_PLACE
+  red: when the fleet moves a click off another drone's spot the marker follows and the readout says so
+stand-not-said
+  change: Number.isFinite(view.shifted) ? "Stops " + distanceWords(view.shifted) + " off the spot: another drone is there" :  ->  Number.isFinite(view.shifted) ? null :
+  red: when the fleet moves a click off another drone's spot the marker follows and the readout says so
+height-note-dropped
+  change: above: target && target.y - current.aim.y > HOLDS_ABOVE ? (target.y - current.aim.y) / scale() : null};  ->  above: null};
+  red: a click low on a tower face says the drone holds above it, clear of the building
+refusal-titled-as-bad-place
+  change: if (view.state === "refused") return {title: "Not sent"  ->  if (view.state === "refused") return {title: "Can’t fly here"
+  red: a point the fleet cannot fly to is refused in plain words and sends nothing | a reason the fleet gives instead of flying is shown as it is, and a later click on the spot sends
+done-shown-as-there
+  change: return view(current.arrived ? "done" : "ended", machine);  ->  return view(current.arrived ? "there" : "ended", machine);
+  red: a second click on a spot whose errand has ended sends again
+replacement-not-shown
+  change: current.replaced = rows.filter(  ->  current.replaced = null && rows.filter(
+  red: a click that replaces an earlier one still on its way says so
+listed-reason-ignored
+  change: if (listed) return listedReason(nearest, listed, sent, lead);  ->  (removed)
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
+sooner-said-as-cheaper
+  change: " nearer, but " + sent + " gets there sooner"  ->  " nearer, but " + sent + " costs less to fly"
+  red: the nearer-drone sentence uses the fleet's own reason and stays quiet when the sent drone is the nearest
