@@ -199,3 +199,52 @@ Landing surfaces are flat. Copper rails and rings stand 1.5 mm proud and painted
   materials across meshes, so recolour only the clone.
 - The base colour is near-white, so the emissive you set decides the look.
 - The status part is present in all three tiers.
+
+### Drop points, pickup points and parcels
+
+Every point below is in the model's own Three.js frame. To find it in the world, apply the instance's
+position and rotation. Hand-over shelves and landing decks are flat. A "drone point" has open sky above it;
+a "front point" is reached from the +z side at the given height. In the wall-mounted models the wall's
+street face is the plane z = 0 and the building is behind it (−z); the origin is the centre of the opening
+at ground level. Every other model has its origin at the centre of its footprint.
+
+#### Drop points (where an order is left)
+
+| Model | What it is | Footprint x × z | Height | Set-down point (x, y, z) | Approach and moving parts |
+| --- | --- | --- | --- | --- | --- |
+| `delivery_locker_column` | One 0.72 m column of a parcel-locker bank: five slots with a screen, keypad and scanner. `repeat` builds a bank and finishes it with `delivery_locker_end`. | 0.72 × 0.66 | 2.08 | Each slot floor is at y0 + 0.006. Slots y0–y1: 0.12–0.66, 0.66–1.04, 1.04–1.42, 1.42–1.67, 1.67–1.92. Clear width x ±0.33, depth z −0.305 to 0.29. | Front point (courier). Doors are separate models: `delivery_locker_door_large` (bottom slot), `_medium` (next two) and `_small` (top two), hinged at (−0.33, y0 + 0.014, 0.29). Rotate about y by −105° to open. |
+| `delivery_rooftop_pad` | Rooftop drop pad: 3 × 3 m deck on legs with a parcel hatch at its centre, edge lights and a windsock. | 3.04 × 3.04 | 1.72 | Deck y 0.330. The hatch centre (0, 0.33, 0) leads to a well floor at (0, 0.08, 0). | Drone point. Place `delivery_pad_hatch` at (−0.31, 0.33, 0); open it with rotation.z from 0 to +100°. |
+| `delivery_pole_mailbox` | Drone mailbox on a 3.25 m pole, with a parcel cabinet at its foot. | 0.92 × 0.92 | 3.43 | Landing deck y 3.250, with the hatch at its centre (0, 3.25, 0). | Drone point. Same hatch: `delivery_pad_hatch` at (−0.31, 3.25, 0). |
+| `delivery_courtyard_mat` | Ground landing mat with a target ring, sandbag weights and a drop bin. | 2.61 × 1.80 | 0.64 | Mat target (−0.42, 0.018, 0). Bin floor (0.90, 0.13, 0); bin opening ±0.36 at y 0.64. | Drone point (mat or bin). |
+| `delivery_balcony_shelf` | Fold-out landing tray on a balcony railing. | 1.62 × 0.80 | 1.17 | Tray (0, 1.10, 0), clear ±0.45 × ±0.40. | Drone point. |
+| `delivery_doorstep_box` | Doorstep parcel box with a tip-out hopper flap above a keypad door. | 0.68 × 0.63 | 1.05 | Hopper mouth (0, 0.78, 0.30). The flap spans y 0.62–0.95 and is hinged at its bottom edge. | Front point. The lid is pitched, so a drone cannot land on it. Rover stop (inferred): origin (0, 0, 0.75), heading 0. |
+| `delivery_curbside_pod` | Kerbside pickup pod. Customer window and screen on +z, rover port on −z. | 1.42 × 1.24 | 2.10 | Rover port: rollers top at y 0.72, shelf z −0.45 to −0.59, opening x ±0.28. Customer shelf top y 0.83 at z 0.46–0.65. | Rover stop: origin (0, 0, −1.09), heading −90° (facing +z, towards the port). |
+| `delivery_concierge_hatch` | Wall hatch with a glass canopy, intercom and sill. | 2.06 × 0.93 | 2.58 | Sill top (0, 0.72, 0.13), clear x ±0.41, z 0–0.26. | Front point. The canopy covers z 0–0.50 at y 1.24–1.34, so there is no vertical drone descent onto the sill. |
+
+#### Pickup points (where an order is collected)
+
+| Model | What it is | Footprint x × z | Height | Hand-over point (x, y, z) | Approach |
+| --- | --- | --- | --- | --- | --- |
+| `delivery_restaurant_window` | Takeaway window in a brick wall, with a striped awning, heat lamps and a blade sign. | 2.46 × 1.24 | 3.08 | Counter top (0, 1.02, 0.13), clear x ±0.65, z 0–0.26. | Front point. The awning runs from y 2.45 at the wall down to 2.05 at z 0.90; its scallops reach y 1.93. |
+| `delivery_food_truck` | Food truck. Serving hatch on +z with the flap propped open; gas bottles at the rear (−x); cab at +x. | 6.48 × 3.28 | 3.47 | Counter top (−0.5, 1.42, 1.30), clear x −1.70 to 0.70, z 1.15–1.45. | Front point. The flap overhangs the counter. |
+| `delivery_pharmacy_hatch` | Pharmacy pass-through drawer with a lit cross sign and frosted window. | 2.06 × 0.88 | 2.88 | Drawer tray (0, 1.02, 0.10), clear x ±0.27, z −0.20 to 0.22. | Front point. A lamp hood covers z 0–0.25 at y 1.30. |
+| `delivery_grocery_hub` | Small grocery fulfilment hub: clad shed with racks of totes, a roller-door bay and a roller conveyor. | 4.10 × 3.65 | 3.90 | Conveyor end (1.40, 0.72, 2.00), clear width 0.38 between the rails. | Rover stop (as previewed): origin (1.40, 0, 2.60), heading 90° (facing −z). For the door, place `delivery_roller_door` at (0, 2.40, 1.55). |
+| `delivery_roller_door` | Roller shutter curtain for the hub bay. | 1.96 × 0.06 | 2.41 | Origin at the top centre of the opening; the curtain hangs to y −2.40. | To open, scale y from 1 towards 0.03. |
+| `delivery_dark_kitchen_pod` | Clad delivery-kitchen pod. Pass window on +z, rover port on +x, flue and condenser on the roof. | 2.63 × 2.31 | 3.62 | Rover shelf top (1.30, 0.72, 0), clear z ±0.30. Pass counter top (−0.20, 1.02, 1.14). | Rover stop: origin (1.90, 0, 0), heading 180° (facing −x). |
+
+The 0.72 m port height is an invention. It sits just above the rover's lid hinge (0.70). The rover
+has no lift, and no transfer mechanism is modelled.
+
+#### Parcels (dressing; origin at the bottom centre)
+
+| Model | Size x × y × z | Label or seal site |
+| --- | --- | --- |
+| `delivery_carton_small`, `_medium`, `_large` | 0.36 × 0.22 × 0.30, 0.54 × 0.30 × 0.50, 0.64 × 0.46 × 0.54 | Top centre. |
+| `delivery_food_bag` | 0.30 × 0.40 × 0.18 | Tamper seal over the top fold, at (0, 0.40, 0). |
+| `delivery_pizza_stack` | 0.42 × 0.16 × 0.42 (three boxes) | Paper band along z over the top, at (0, 0.16, 0). |
+| `delivery_cooler_tote` | 0.56 × 0.32 × 0.40 (handles to 0.41) | Clear label pocket on the lid, at (0, 0.32, 0). |
+| `delivery_pharmacy_tote` | 0.44 × 0.26 × 0.34 | Seal tag on the lid, at (0, 0.263, 0). |
+
+The rover's bay floor is at (0, 0.366, 0) in rover space. Its lid is `delivery_rover_lid`, hinged at
+(−0.44, 0.70, 0); open it with rotation.z (100° looks fully open). The winch hook's saddle is at
+(0, −0.447, 0) below its origin.

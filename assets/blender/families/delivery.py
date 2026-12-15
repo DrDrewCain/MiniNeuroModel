@@ -142,6 +142,48 @@ MAST_CABINET = 1.0
 MAST_LAND = 4.2
 MAST_RADIUS = .45
 KERB_FACE = .11
+TOTE_FABRIC = "#3c4a5a"
+TOTE = "#5b6f7d"
+HUB_WALL = "#8f9ba3"
+PALE_BRICK = "#b9a48e"
+FROSTED = "#d8e0e2"
+CROSS_INK = "#3f7d4e"
+DOORSTEP = (.31, .28, 1.05)
+POD = (.65, .45, 2.1)
+POD_PORT = .72
+POD_SHELF = .14
+CONCIERGE = (1.0, .4, 2.5)
+CONCIERGE_OPENING = (-.35, .35, .72, 1.12)
+CONCIERGE_SILL = .26
+RESTAURANT = (1.2, .3, 3.0)
+RESTAURANT_WINDOW = (-.6, .6, 1.0, 1.75)
+RESTAURANT_SHELF = .26
+RESTAURANT_AWNING = (.9, .4, 2.45)
+TRUCK = (3.0, 1.15)
+TRUCK_CAB = 1.7
+TRUCK_ROOF = 3.0
+TRUCK_WHEEL = (.42, .28)
+TRUCK_HATCH = (-1.6, .6, 1.4, 2.2)
+TRUCK_COUNTER = .3
+PHARMACY = (1.0, .35, 2.8)
+PHARMACY_DRAWER = (-.3, .3, 1.0, 1.24)
+PHARMACY_WINDOW = (-.45, .45, 1.45, 2.0)
+PHARMACY_REACH = .22
+PHARMACY_SIGN_X = .72
+HUB = (2.0, 1.5, 3.2)
+HUB_DOOR = (1.0, 2.4)
+HUB_PORT = (1.15, 1.65, .6, 1.05)
+HUB_BELT = .72
+HUB_CONVEYOR = .6
+KITCHEN = (1.2, 1.0, 2.6)
+KITCHEN_WINDOW = (-.7, .3, 1.0, 1.7)
+KITCHEN_COUNTER = .28
+KITCHEN_PORT = (-.3, .3, .72, 1.0)
+KITCHEN_SHELF = .2
+FOOD_BAG = (.30, .18, .40)
+PIZZA_STACK = (.42, .42, .16)
+COOLER_TOTE = (.56, .40, .32)
+PHARMACY_TOTE = (.44, .34, .26)
 CHARGE_DECK = (-1.85, 2.55, .65)
 CHARGE_LAND = .6
 CHARGE_BAY = 1.1
@@ -408,16 +450,8 @@ def brick_spans(a: float, b: float, zb: float, zt: float,
 
 def wall_with_holes(m: Model, x0: float, x1: float, z0: float, z1: float, y0: float, y1: float,
                     holes: Sequence[Tuple[float, float, float, float]], color: str, part: str) -> None:
-    cuts = sorted({x0, x1, *[h[0] for h in holes], *[h[1] for h in holes]})
-    for a, b in zip(cuts, cuts[1:]):
-        mid = (a + b) / 2
-        spans = [(z0, z1)]
-        for hx0, hx1, hz0, hz1 in holes:
-            if not hx0 <= mid <= hx1:
-                continue
-            spans = [piece for lo, hi in spans for piece in ((lo, min(hi, hz0)), (max(lo, hz1), hi)) if piece[1] - piece[0] > 1e-6]
-        for lo, hi in spans:
-            cuboid(m, (a, y0, lo), (b, y1, hi), color, part)
+    for a, b, lo, hi in wall_pieces(x0, x1, z0, z1, holes):
+        cuboid(m, (a, y0, lo), (b, y1, hi), color, part)
 
 
 def corrugated(m: Model, x0: float, x1: float, z0: float, z1: float, y: float, facing: float, color: str,
@@ -434,6 +468,18 @@ def corrugated(m: Model, x0: float, x1: float, z0: float, z1: float, y: float, f
                      (a + step * .62, y)]
     outline += [(x1, y), (x1, y - facing * .004), (x0, y - facing * .004)]
     m.prism(outline, z0, z1, color, "paint")
+    cladding_screws(m, [x0 + (k + .81) * step for k in range(count)], z0, z1, y, facing)
+
+
+def cladding_screws(m: Model, valleys: Sequence[float], z0: float, z1: float, y: float, facing: float) -> None:
+    if not m.hero or z1 - z0 < .14:
+        return
+    rows = max(1, math.ceil((z1 - z0 - .12) / .75))
+    normal = Vector((0., facing, 0.))
+    for r in range(rows + 1):
+        z = z0 + .06 + r * (z1 - z0 - .12) / rows
+        for x in valleys:
+            m.screw(Vector((x, y, z)), normal, shade(GALV, .9))
 
 
 def louvre(m: Model, side: Side, u0: float, v0: float, u1: float, v1: float, count: int, frame: str = CHARCOAL) -> None:
@@ -1894,6 +1940,860 @@ def kerb_charger(m: Model, w: float, d: float, h: float) -> None:
     solid(m, (-.2, -.18, 0.), (KERB_FACE, .18, 1.04))
 
 
+def fine(m: Model, a: Vec3, b: Vec3, color: str, part: str = "paint", dents: int = 2) -> None:
+    lo = (min(a[0], b[0]), min(a[1], b[1]), min(a[2], b[2]))
+    hi = (max(a[0], b[0]), max(a[1], b[1]), max(a[2], b[2]))
+    m.slab(lo, hi, color, part, m.pick(.003, 0.), dents=dents, dent_depth=.002, step=m.pick(.02, .04))
+
+
+def keypad(m: Model, side: Side, u: float, v: float, pitch: float = .03) -> None:
+    if not m.hero:
+        m.plate(side, u - pitch * 1.5, v - pitch * 2, u + pitch * 1.5, v + pitch * 2, -.004, 0., STAINLESS, "metal")
+        return
+    for row in range(4):
+        for col in range(3):
+            a, b = u + (col - 1) * pitch, v + (row - 1.5) * pitch
+            m.plate(side, a - pitch * .38, b - pitch * .38, a + pitch * .38, b + pitch * .38, -.006, 0., STAINLESS, "metal",
+                    .0015)
+
+
+def doorstep_body(m: Model) -> None:
+    hx, hy, h = DOORSTEP
+    for corner in ((-1., -1.), (1., -1.), (-1., 1.), (1., 1.)):
+        x, y = corner[0] * (hx - .04), corner[1] * (hy - .04)
+        m.box((x - .03, y - .03, 0.), (x + .03, y + .03, .03), TYRE, "rubber", m.pick(.004, 0.))
+    m.box((-hx + .01, -hy + .01, .03), (hx - .01, hy - .01, .07), CHARCOAL, "paint", m.pick(.004, 0.))
+    for sign in (-1., 1.):
+        fine(m, (sign * hx, -hy, .07), (sign * (hx - .015), hy, h - .05), FOREST)
+    fine(m, (-hx + .015, hy - .015, .07), (hx - .015, hy, h - .05), FOREST)
+    fine(m, (-hx + .015, -hy, .07), (hx - .015, -hy + .015, h - .05), FOREST, dents=1)
+    m.prism([(-hy - .03, h - .06), (hy + .03, h - .06), (hy + .03, h - .04), (0., h), (-hy - .03, h - .04)], -hx - .03,
+            hx + .03, CHARCOAL, "paint", axis="X", bevel=m.pick(.003, 0.))
+    m.box((-hx + .02, -hy - .004, .56), (hx - .02, -hy, .6), CHARCOAL, "paint")
+
+
+def doorstep_front(m: Model) -> None:
+    hx, hy, h = DOORSTEP
+    front = -hy - .012
+    fine(m, (-hx + .04, front, .62), (hx - .04, -hy, h - .1), shade(FOREST, 1.08), dents=1)
+    fine(m, (-hx + .04, front, .1), (hx - .04, -hy, .54), shade(FOREST, 1.08), dents=1)
+    m.box((-.18, front - .03, h - .15), (.18, front - .01, h - .13), STAINLESS, "metal", m.pick(.004, 0.))
+    for x in (-.18, .18):
+        m.box((x - .01, front - .03, h - .15), (x + .01, front, h - .13), STAINLESS, "metal")
+    m.box((hx - .1, front - .025, .26), (hx - .08, front, .42), STAINLESS, "metal", m.pick(.004, 0.))
+    if m.far:
+        return
+    door = face((0., front, 0.), "-y")
+    icon_parcel(m, door, 0., .82, .14, OFF_WHITE, FOREST)
+    icon_arrow(m, door, 0., .7, .07, OFF_WHITE)
+    keypad(m, door, hx - .17, .38, .026)
+    m.box((hx - .21, front - .004, .47), (hx - .13, front, .51), DARK, "glass")
+    m.box((hx - .2, front - .005, .49), (hx - .19, front - .004, .5), SIGNAL, "glow")
+    for x in (-hx + .1, hx - .1):
+        m.cylinder((x, front - .004, .62), "X", .008, .06, STAINLESS, "metal", m.seg(12, 6))
+    for z in (.15, .48):
+        m.cylinder((-hx + .05, front - .004, z), "Z", .008, .05, STAINLESS, "metal", m.seg(12, 6))
+    if m.hero:
+        for k in range(6):
+            x = -hx + .06 + k * (2 * hx - .12) / 5
+            for z in (.09, h - .07):
+                m.rivet(Vector((x, front, z)), Vector((0., -1., 0.)))
+
+
+def doorstep_box(m: Model, w: float, d: float, h: float) -> None:
+    doorstep_body(m)
+    doorstep_front(m)
+    hx, hy, top = DOORSTEP
+    solid(m, (-hx - .03, -hy - .04, 0.), (hx + .03, hy + .03, top))
+
+
+def pod_shell(m: Model) -> None:
+    hx, hy, h = POD
+    seg = m.seg(12, 4)
+    m.box((-hx - .05, -hy - .05, 0.), (hx + .05, hy + .05, .1), CONCRETE, "concrete", m.pick(.012, 0.))
+    loft(m, [(.1, hx, hy, .2), (h - .1, hx, hy, .2), (h - .08, hx - .01, hy - .01, .19)], seg, WHITE, "plastic")
+    loft(m, [(.62, hx + .004, hy + .004, .2), (.7, hx + .004, hy + .004, .2)], seg, SAGE, "plastic")
+    loft(m, [(h - .08, hx + .06, hy + .06, .24), (h - .02, hx + .06, hy + .06, .24), (h, hx + .04, hy + .04, .22)], seg,
+         CHARCOAL, "paint")
+    m.box((-hx + .2, -hy - .066, h - .06), (hx - .2, -hy - .06, h - .04), COOL, "glow")
+    pod_panels(m)
+
+
+def pod_panels(m: Model) -> None:
+    hx, hy, h = POD
+    proud, tone = .004, shade(WHITE, .97)
+    for sign in (-1., 1.):
+        y = sign * hy
+        for z0, z1 in ((.12, .6), ((1.54, 1.98) if sign < 0 else (1.0, 1.98))):
+            fine(m, (-hx + .22, y, z0), (hx - .22, y + sign * proud, z1), tone, "plastic")
+        x = sign * hx
+        for z0, z1 in ((.12, .6), (.72, 1.98)):
+            fine(m, (x, -hy + .22, z0), (x + sign * proud, hy - .22, z1), tone, "plastic")
+    fine(m, (.24, -hy, .72), (hx - .22, -hy - proud, 1.52), tone, "plastic")
+
+
+def pod_window(m: Model) -> None:
+    hx, hy, h = POD
+    front = -hy
+    m.box((-.42, front - .012, .82), (.22, front, 1.5), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((-.38, front - .016, .86), (.18, front - .012, 1.46), GLASS, "glass")
+    m.box((-.42, front - .2, .8), (.22, front - .012, .83), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((-.42, front - .2, .83), (.22, front - .19, .86), STAINLESS, "metal")
+    m.box((.27, front - .01, 1.0), (.41, front, 1.3), DARK, "plastic", m.pick(.004, 0.))
+    m.box((.285, front - .012, 1.12), (.395, front - .01, 1.28), SCREEN, "glass")
+    if m.far:
+        return
+    m.box((-.105, front - .017, .86), (-.095, front - .016, 1.46), STAINLESS, "metal")
+    screen = face((0., front - .012, 0.), "-y")
+    icon_parcel(m, screen, .34, 1.2, .06, COOL, SCREEN)
+    m.box((.31, front - .013, 1.04), (.37, front - .01, 1.08), SIGNAL, "glow")
+    for sign, facing in ((-1., "-x"), (1., "+x")):
+        side = face((sign * (hx + .004), 0., 0.), facing)
+        icon_parcel(m, side, 0., 1.35, .36, SAGE, WHITE)
+        icon_rover(m, side, 0., .95, .22, SAGE, WHITE)
+
+
+def pod_port(m: Model) -> None:
+    hx, hy, h = POD
+    back = hy
+    m.box((-.32, back - .01, POD_PORT - .04), (.32, back + .012, POD_PORT + .24), GRAPHITE, "plastic", m.pick(.006, 0.))
+    m.box((-.28, back + .012, POD_PORT), (.28, back + .014, POD_PORT + .2), DARK, "plastic")
+    m.box((-.3, back, POD_PORT - .04), (.3, back + POD_SHELF, POD_PORT - .02), STAINLESS, "metal", m.pick(.003, 0.))
+    for x in (-.3, .3):
+        m.box((x - .012, back, POD_PORT - .02), (x + .012, back + POD_SHELF, POD_PORT + .03), GRAPHITE, "rubber")
+    if m.far:
+        return
+    for k in range(6):
+        y = back + .015 + k * (POD_SHELF - .03) / 5
+        m.cylinder((0., y, POD_PORT - .01), "X", .01, .56, STEEL, "metal", m.seg(16, 6))
+    m.box((-.32, back + .012, POD_PORT + .25), (.32, back + .016, POD_PORT + .27), SIGNAL, "glow")
+    icon_rover(m, face((0., back, 0.), "+y"), 0., POD_PORT + .42, .2, GRAPHITE, WHITE)
+
+
+def curbside_pod(m: Model, w: float, d: float, h: float) -> None:
+    pod_shell(m)
+    pod_window(m)
+    pod_port(m)
+    hx, hy, top = POD
+    solid(m, (-hx - .06, -hy - .2, 0.), (hx + .06, hy + .06, top))
+    solid(m, (-.32, hy, POD_PORT - .05), (.32, hy + POD_SHELF, POD_PORT + .28))
+
+
+def wall_slab(m: Model, x0: float, x1: float, z0: float, z1: float, depth: float,
+              holes: Sequence[Tuple[float, float, float, float]], color: str, facing: str = BRICK) -> None:
+    wall_with_holes(m, x0, x1, z0, z1, .006, depth, holes, facing if m.far else color, "masonry")
+    if m.far:
+        return
+    if not m.hero:
+        wall_with_holes(m, x0, x1, z0, z1, .0, .006, holes, facing, "masonry")
+        return
+    wall_with_holes(m, x0, x1, z0, z1, .004, .006, holes, MORTAR, "masonry")
+    bricks(m, x0, x1, z0, z1, .0, holes, facing)
+
+
+def wall_trim(m: Model, half: float, depth: float, plinth: float, top: float, stone: str = STONE) -> None:
+    m.box((-half - .02, -.03, 0.), (half + .02, depth + .02, plinth), stone, "concrete", m.pick(.006, 0.))
+    m.box((-half - .03, -.04, top), (half + .03, depth + .03, top + .08), stone, "concrete", m.pick(.008, 0.))
+
+
+def opening_frame(m: Model, x0: float, x1: float, z0: float, z1: float, depth: float, color: str = STAINLESS) -> None:
+    t = .04
+    for a, b in (((x0 - t, z0 - t), (x1 + t, z0)), ((x0 - t, z1), (x1 + t, z1 + t)), ((x0 - t, z0), (x0, z1)),
+                 ((x1, z0), (x1 + t, z1))):
+        m.box((a[0], -.012, a[1]), (b[0], .01, b[1]), color, "metal", m.pick(.003, 0.))
+    for a, b in (((x0, z0), (x0 + .006, z1)), ((x1 - .006, z0), (x1, z1)), ((x0, z1 - .006), (x1, z1))):
+        m.box((a[0], .01, a[1]), (b[0], depth, b[1]), shade(color, .85), "metal")
+
+
+def concierge_hatch(m: Model, w: float, d: float, h: float) -> None:
+    half, depth, top = CONCIERGE
+    x0, x1, z0, z1 = CONCIERGE_OPENING
+    wall_slab(m, -half, half, .3, top, depth, [(x0 - .04, x1 + .04, z0 - .04, z1 + .04)], CONCRETE)
+    wall_trim(m, half, depth, .3, top)
+    opening_frame(m, x0, x1, z0, z1, depth)
+    m.box((x0, depth - .05, z0), (x1, depth - .04, z1), DARK, "paint")
+    m.box((x0 + .01, .02, z0), (x1 - .01, .04, z1), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((x0 - .06, -CONCIERGE_SILL, z0 - .03), (x1 + .06, .0, z0), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((x0 - .06, -CONCIERGE_SILL, z0), (x1 + .06, -CONCIERGE_SILL + .015, z0 + .03), STAINLESS, "metal")
+    concierge_canopy(m)
+    if not m.far:
+        concierge_details(m)
+    solid(m, (-half - .03, -.04, 0.), (half + .03, depth + .03, top + .08))
+    solid(m, (x0 - .06, -CONCIERGE_SILL, z0 - .1), (x1 + .06, 0., z0 + .03))
+    solid(m, (x0 - .2, -.5, z1 + .1), (x1 + .2, 0., z1 + .42))
+
+
+def concierge_canopy(m: Model) -> None:
+    x0, x1, z0, z1 = CONCIERGE_OPENING
+    for sign in (-1., 1.):
+        bar(m, (sign * (x1 + .14), .0, z1 + .4), (sign * (x1 + .14), -.48, z1 + .158), .03, .012, (1., 0., 0.), STEEL,
+            "metal")
+    m.prism([(0., z1 + .22), (0., z1 + .2), (-.5, z1 + .12), (-.5, z1 + .14)], x0 - .2, x1 + .2, RAIL_GLASS, "clear",
+            axis="X")
+
+
+def concierge_details(m: Model) -> None:
+    x0, x1, z0, z1 = CONCIERGE_OPENING
+    wall = face((0., -.012, 0.), "-y")
+    m.box((x0 + .05, .0, z0 + .2), (x1 - .05, .02, z1 - .08), GLASS, "glass")
+    m.box((-.15, -.03, z1 - .16), (.15, .0, z1 - .14), STAINLESS, "metal", m.pick(.003, 0.))
+    panel_x = x1 + .26
+    m.box((panel_x - .09, -.03, 1.05), (panel_x + .09, .0, 1.45), STAINLESS, "metal", m.pick(.004, 0.))
+    side = face((0., -.03, 0.), "-y")
+    keypad(m, side, panel_x, 1.17, .028)
+    lens(m, (panel_x, -.03, 1.38), (0., -1., 0.), .014)
+    m.cylinder((panel_x, -.036, 1.3), "Y", .016, .008, SIGNAL, "glow", m.seg(16, 8))
+    icon_parcel(m, wall, 0., z1 + .38, .16, CHARCOAL, CONCRETE)
+    lamp_x = x0 - .3
+    m.box((lamp_x - .06, -.1, z1 + .02), (lamp_x + .06, .0, z1 + .1), CHARCOAL, "metal", m.pick(.004, 0.))
+    m.box((lamp_x - .05, -.095, z1 + .005), (lamp_x + .05, -.005, z1 + .02), WARM, "glow")
+
+
+def wall_pieces(x0: float, x1: float, z0: float, z1: float,
+                holes: Sequence[Tuple[float, float, float, float]]) -> List[Tuple[float, float, float, float]]:
+    cuts = sorted({x0, x1, *[min(max(h[0], x0), x1) for h in holes], *[min(max(h[1], x0), x1) for h in holes]})
+    pieces: List[Tuple[float, float, float, float]] = []
+    for a, b in zip(cuts, cuts[1:]):
+        mid = (a + b) / 2
+        spans = [(z0, z1)]
+        for hx0, hx1, hz0, hz1 in holes:
+            if not hx0 <= mid <= hx1:
+                continue
+            spans = [piece for lo, hi in spans for piece in ((lo, min(hi, hz0)), (max(lo, hz1), hi)) if piece[1] - piece[0] > 1e-6]
+        pieces.extend((a, b, lo, hi) for lo, hi in spans)
+    return pieces
+
+
+def corrugated_wall(m: Model, x0: float, x1: float, z0: float, z1: float, y: float, facing: float, color: str,
+                    holes: Sequence[Tuple[float, float, float, float]] = ()) -> None:
+    for a, b, lo, hi in wall_pieces(x0, x1, z0, z1, holes):
+        if b - a > .02 and hi - lo > .02:
+            corrugated(m, a, b, lo, hi, y, facing, color)
+
+
+def side_wall(m: Model, x: float, facing: float, length: float, span: Flat, color: str,
+              holes: Sequence[Tuple[float, float, float, float]] = ()) -> None:
+    turn = Matrix.Translation((x, 0., 0.)) @ Matrix.Rotation(math.pi / 2, 4, "Z")
+    posed(m, turn, lambda: corrugated_wall(m, -length / 2, length / 2, span[0], span[1], 0., facing, color, holes))
+
+
+def awning(m: Model, width: float, reach: float, drop: float, top: float) -> None:
+    slope = math.hypot(reach, drop)
+    pose = Matrix.Translation((0., 0., top)) @ Matrix.Rotation(math.atan2(drop, reach), 4, "X")
+    stripes = 10
+
+    def fabric() -> None:
+        for k in range(stripes):
+            a = -width / 2 + k * width / stripes
+            m.box((a, -slope, 0.), (a + width / stripes, 0., .006), MAROON if k % 2 == 0 else CREAM, "fabric")
+
+    posed(m, pose, fabric)
+    lip = top - drop
+    for k in range(stripes):
+        a = -width / 2 + k * width / stripes
+        b, c = a + width / stripes, a + width / stripes / 2
+        points = [(a, lip), (b, lip)] + disc(c, lip - .12, width / stripes / 2, m.seg(8, 3), 0., -math.pi)[:-1] + [(a, lip - .12)]
+        m.prism(points, -reach - .006, -reach, MAROON if k % 2 == 0 else CREAM, "fabric", axis="Y")
+    m.cylinder((0., -reach + .02, lip + .01), "X", .022, width + .04, STEEL, "metal", m.seg(16, 8))
+    m.box((-width / 2 - .03, -.16, top - .02), (width / 2 + .03, 0., top + .14), CHARCOAL, "paint", m.pick(.006, 0.))
+    if m.far:
+        return
+    for sign in (-1., 1.):
+        x = sign * (width / 2 - .04)
+        m.rod((x, -.02, top - .45), (x, -reach + .05, lip - .02), .014, STEEL, "metal", m.seg(10, 6))
+        m.box((x - .03, -.02, top - .5), (x + .03, 0., top - .4), CHARCOAL, "metal")
+
+
+def restaurant_window(m: Model, w: float, d: float, h: float) -> None:
+    half, depth, top = RESTAURANT
+    x0, x1, z0, z1 = RESTAURANT_WINDOW
+    wall_slab(m, -half, half, .3, top, depth, [(x0 - .04, x1 + .04, z0 - .04, z1 + .04)], CREAM)
+    wall_trim(m, half, depth, .3, top, CONCRETE)
+    opening_frame(m, x0, x1, z0, z1, depth)
+    m.box((x0, depth - .03, z0), (x1, depth - .02, z1), INTERIOR, "paint")
+    m.box((x0, .02, z0 - .01), (x1, depth - .03, z0 + .02), STAINLESS, "metal")
+    m.box((x0 + .02, .02, z0 + .02), ((x0 + x1) / 2, .028, z1 - .02), RAIL_GLASS, "clear")
+    m.box((x0 - .05, -RESTAURANT_SHELF, z0 - .01), (x1 + .05, 0., z0 + .02), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((x0 - .05, -RESTAURANT_SHELF, z0 + .02), (x1 + .05, -RESTAURANT_SHELF + .012, z0 + .045), STAINLESS, "metal")
+    awning(m, 2 * half - .1, RESTAURANT_AWNING[0], RESTAURANT_AWNING[1], RESTAURANT_AWNING[2])
+    if not m.far:
+        restaurant_details(m)
+    solid(m, (-half - .03, -.04, 0.), (half + .03, depth + .03, top + .08))
+    solid(m, (x0 - .05, -RESTAURANT_SHELF, z0 - .25), (x1 + .05, 0., z0 + .05))
+    reach, drop, awning_top = RESTAURANT_AWNING
+    solid(m, (-half, -reach - .03, awning_top - drop - .26), (half, 0., awning_top + .14))
+    solid(m, (-half + .2, -.47, 2.6), (-half + .3, 0., 3.02))
+
+
+def restaurant_details(m: Model) -> None:
+    half, depth, top = RESTAURANT
+    x0, x1, z0, z1 = RESTAURANT_WINDOW
+    for x in (x0 + .1, x1 - .1):
+        bar(m, (x, .0, z0 - .22), (x, -RESTAURANT_SHELF + .03, z0 - .012), .03, .01, (1., 0., 0.), STAINLESS, "metal")
+    for x in (-.25, .25):
+        m.box((x - .07, .05, z1 - .12), (x + .07, .12, z1 - .06), STAINLESS, "metal", m.pick(.003, 0.))
+        m.box((x - .06, .055, z1 - .125), (x + .06, .115, z1 - .12), WARM, "glow")
+    m.box((x0, -.014, z1 + .01), (x1, -.012, z1 + .03), SIGNAL, "glow")
+    m.cylinder((x1 + .12, -.008, z0 + .2), "Y", .02, .012, STAINLESS, "metal", m.seg(16, 8))
+    m.cylinder((x1 + .12, -.016, z0 + .2), "Y", .011, .006, AMBER, "glow", m.seg(16, 8))
+    sign_x = -half + .25
+    m.box((sign_x - .015, -.46, 2.62), (sign_x + .015, -.06, 2.98), MAROON, "paint", m.pick(.004, 0.))
+    m.rod((sign_x, 0., 3.0), (sign_x, -.46, 3.0), .01, CHARCOAL, "metal", 8)
+    for sign, facing in ((-1., "-x"), (1., "+x")):
+        icon_bowl(m, face((sign_x + sign * .015, -.26, 0.), facing), 0., 2.8, .22, CREAM)
+
+
+def truck_wheels(m: Model) -> None:
+    r, w = TRUCK_WHEEL
+    for x in (-1.9, 2.15):
+        for sign in (-1., 1.):
+            y = sign * (TRUCK[1] - w / 2 - .02)
+            m.cylinder((x, y, r), "Y", r, w, TYRE, "rubber", m.seg(40, 16), bevel=m.pick(.03, 0.))
+            if m.far:
+                continue
+            m.cylinder((x, y + sign * (w / 2), r), "Y", .24, .02, STEEL, "metal", m.seg(32, 12))
+            m.cylinder((x, y + sign * (w / 2 + .012), r), "Y", .08, .02, GRAPHITE, "metal", m.seg(20, 8))
+            if m.hero:
+                for k in range(8):
+                    a = math.tau * k / 8
+                    m.bolt(Vector((x + .14 * math.cos(a), y + sign * (w / 2 + .01), r + .14 * math.sin(a))),
+                           Vector((0., sign, 0.)), STEEL, 1.4)
+
+
+def truck_body(m: Model) -> None:
+    rear, cab = TRUCK[0], TRUCK_CAB
+    hy = TRUCK[1]
+    x0, x1, z0, z1 = TRUCK_HATCH
+    m.box((-rear + .1, -.5, .45), (cab + 1.1, .5, .65), CHARCOAL, "metal")
+    sheet(m, (-rear, -hy, .9), (cab, hy, .95), CHARCOAL, dents=0)
+    for a, b, lo, hi in wall_pieces(-rear, cab, .95, TRUCK_ROOF, [(x0, x1, z0, z1)]):
+        sheet(m, (a, -hy, lo), (b, -hy + .02, hi), SAND, dents=2)
+    sheet(m, (-rear, hy - .02, .95), (cab, hy, TRUCK_ROOF), SAND, dents=2)
+    sheet(m, (-rear, -hy + .02, .95), (-rear + .02, hy - .02, TRUCK_ROOF), SAND, dents=2)
+    sheet(m, (cab - .02, -hy + .02, .95), (cab, hy - .02, TRUCK_ROOF), SAND, dents=1)
+    sheet(m, (-rear, -hy, TRUCK_ROOF), (cab, hy, TRUCK_ROOF + .03), OFF_WHITE, dents=1)
+    for sign in (-1., 1.):
+        m.box((-rear, sign * hy - .004, 1.05), (cab, sign * hy + .004, 1.25), MAROON, "paint")
+        for a, b in ((-rear + .05, -2.38), (-1.42, 1.65)):
+            m.box((a, sign * (hy - .05) - .04, .55), (b, sign * (hy - .05) + .04, .9), CHARCOAL, "paint")
+    m.box((x0, -hy + .02, z0 - .01), (x1, hy - .3, z0 + .02), STAINLESS, "metal")
+    m.box((x0, hy - .32, z0), (x1, hy - .3, z1), INTERIOR, "paint")
+    m.box((x0, -hy + .02, z1 - .01), (x1, hy - .3, z1 + .01), INTERIOR, "paint")
+    for x in (x0, x1):
+        m.box((x - .01, -hy + .02, z0), (x + .01, hy - .3, z1), INTERIOR, "paint")
+
+
+def truck_cab(m: Model) -> None:
+    cab, front = TRUCK_CAB, TRUCK[0]
+    hy = TRUCK[1] - .05
+    profile = [(cab, .65), (front - .05, .65), (front, .75), (front, 1.55), (front - .25, 2.35), (cab, 2.45)]
+    m.prism(profile, -hy, hy, SAND, "paint", axis="Y", bevel=m.pick(.012, 0.))
+    m.prism(windscreen(front), -hy + .1, hy - .1, GLASS, "glass", axis="Y")
+    m.box((front - .02, -hy, .55), (front + .12, hy, .8), CHARCOAL, "plastic", m.pick(.01, 0.))
+    m.box((front - .01, -.55, .9), (front + .01, .55, 1.3), DARK, "plastic")
+    for sign in (-1., 1.):
+        lens(m, (front, sign * .8, 1.15), (1., 0., 0.), .07, WARM)
+        m.box((cab + .15, sign * hy - .005, 1.55), (front - .35, sign * hy + .005, 2.2), GLASS, "glass")
+        m.box((cab, sign * hy - .004, 1.05), (front, sign * hy + .004, 1.25), MAROON, "paint")
+        m.rod((front - .45, sign * hy, 2.0), (front - .45, sign * (hy + .18), 2.0), .012, CHARCOAL, "metal", 8)
+        m.box((front - .5, sign * (hy + .17) - .03, 1.8), (front - .4, sign * (hy + .17) + .03, 2.05), CHARCOAL, "plastic",
+              m.pick(.008, 0.))
+
+
+def windscreen(front: float) -> List[Flat]:
+    run, rise = -.25, .8
+    length = math.hypot(run, rise)
+    normal = (rise / length, -run / length)
+
+    def at(t: float, offset: float) -> Flat:
+        return front + run * t + normal[0] * offset, 1.55 + rise * t + normal[1] * offset
+
+    return [at(.06, -.004), at(.06, .006), at(.95, .006), at(.95, -.004)]
+
+
+def truck_flap(m: Model) -> None:
+    x0, x1, z0, z1 = TRUCK_HATCH
+    hy = TRUCK[1]
+    pose = Matrix.Translation((0., -hy, z1 + .02)) @ Matrix.Rotation(-math.radians(100), 4, "X")
+    length = z1 - z0 + .04
+
+    def leaf() -> None:
+        sheet(m, (x0 - .03, -.03, -length), (x1 + .03, 0., 0.), SAND, dents=1)
+        m.box((x0 - .03, -.034, -.25), (x1 + .03, -.03, -.05), MAROON, "paint")
+        if not m.far:
+            m.box((x0, .0, -length + .02), (x1, .006, -.02), shade(SAND, .9), "paint")
+
+    posed(m, pose, leaf)
+    m.box((x0 - .1, -hy - TRUCK_COUNTER, z0 - .02), (x1 + .1, -hy, z0 + .02), STAINLESS, "metal", m.pick(.004, 0.))
+    if m.far:
+        return
+    for x in (x0 + .1, x1 - .1):
+        tip = pose @ Vector((x, -.02, -length * .6))
+        m.rod((x, -hy - .01, z0 + .35), tip, .01, STEEL, "metal", 8)
+        bar(m, (x, -hy, z0 - .3), (x, -hy - TRUCK_COUNTER + .04, z0 - .02), .03, .01, (1., 0., 0.), STAINLESS, "metal")
+
+
+def truck_details(m: Model) -> None:
+    rear, hy = TRUCK[0], TRUCK[1]
+    x0, x1, z0, z1 = TRUCK_HATCH
+    m.box((x0 + .1, -hy + .1, z1 - .25), (x1 - .1, -.2, z1 - .02), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((x0 + .2, -hy + .12, z1 - .26), (x1 - .2, -.3, z1 - .25), WARM, "glow")
+    m.box((x0 + .05, -.4, z0), (x1 - .05, hy - .32, z0 + .9), STAINLESS, "metal", m.pick(.004, 0.))
+    icon_bowl(m, face((0., hy, 0.), "+y"), .3, 2.0, .7, MAROON)
+    for sign in (-1., 1.):
+        cuboid(m, (-rear - .012, sign * .7, 1.0), (-rear, sign * .9, 1.18), TAIL, "glow", m.pick(.004, 0.))
+    for corner in ((-rear + .3, -1.), (-rear + .3, 1.), (TRUCK_CAB + .9, -1.), (TRUCK_CAB + .9, 1.)):
+        x, sign = corner
+        m.cylinder((x, sign * .45, .3), "Z", .03, .5, GALV, "galvanised", m.seg(12, 6))
+        m.box((x - .08, sign * .45 - .08, 0.), (x + .08, sign * .45 + .08, .03), GALV, "galvanised")
+
+
+def truck_outline(m: Model) -> None:
+    rear = TRUCK[0]
+    m.box((-.6, -.4, TRUCK_ROOF + .03), (.2, .4, TRUCK_ROOF + .3), WHITE, "plastic", m.pick(.01, 0.))
+    louvre(m, face((-.2, -.4, 0.), "-y"), -.3, TRUCK_ROOF + .07, .3, TRUCK_ROOF + .26, 5)
+    m.cylinder((-1.3, .5, TRUCK_ROOF + .2), "Z", .16, .34, STAINLESS, "metal", m.seg(32, 12))
+    m.cylinder((-1.3, .5, TRUCK_ROOF + .42), "Z", .24, .1, STAINLESS, "metal", m.seg(32, 12), top=.05)
+    for y in (-.35, -.05):
+        m.cylinder((-rear - .2, y, .95), "Z", .13, .6, SLATE, "metal", m.seg(24, 10), bevel=m.pick(.02, 0.))
+        m.sphere((-rear - .2, y, 1.25), .1, SLATE, "metal", m.seg(24, 10), squash=.7)
+    m.box((-rear - .36, -.52, .62), (-rear, .12, .66), GALV, "galvanised")
+
+
+def food_truck(m: Model, w: float, d: float, h: float) -> None:
+    truck_wheels(m)
+    truck_body(m)
+    truck_cab(m)
+    truck_flap(m)
+    truck_outline(m)
+    if not m.far:
+        truck_details(m)
+    rear, hy = TRUCK[0], TRUCK[1]
+    x0, x1, z0, z1 = TRUCK_HATCH
+    solid(m, (-rear - .36, -hy - .22, 0.), (rear + .12, hy + .22, TRUCK_ROOF + .47))
+    solid(m, (x0 - .1, -hy - TRUCK_COUNTER, z0 - .3), (x1 + .1, -hy, z0 + .02))
+    solid(m, (x0 - .03, -hy - .85, z1), (x1 + .03, -hy, z1 + .3))
+
+
+def pharmacy_hatch(m: Model, w: float, d: float, h: float) -> None:
+    half, depth, top = PHARMACY
+    x0, x1, z0, z1 = PHARMACY_DRAWER
+    window = PHARMACY_WINDOW
+    wall_slab(m, -half, half, .3, top, depth, [(x0 - .04, x1 + .04, z0 - .04, z1 + .04),
+                                               (window[0] - .04, window[1] + .04, window[2] - .04, window[3] + .04)],
+              STONE, PALE_BRICK)
+    wall_trim(m, half, depth, .3, top)
+    opening_frame(m, x0, x1, z0, z1, depth)
+    opening_frame(m, *window, depth, CHARCOAL)
+    m.box((window[0], .03, window[2]), (window[1], .04, window[3]), FROSTED, "clear")
+    m.box((x0, depth - .05, z0), (x1, depth - .04, z1), DARK, "paint")
+    pharmacy_drawer(m)
+    pharmacy_sign(m)
+    if not m.far:
+        pharmacy_details(m)
+    solid(m, (-half - .03, -.04, 0.), (half + .03, depth + .03, top + .08))
+    solid(m, (x0, -PHARMACY_REACH - .02, z0), (x1, 0., z0 + .1))
+    solid(m, (PHARMACY_SIGN_X - .05, -.55, 2.2), (PHARMACY_SIGN_X + .05, 0., 2.7))
+
+
+def pharmacy_drawer(m: Model) -> None:
+    x0, x1, z0, z1 = PHARMACY_DRAWER
+    reach = PHARMACY_REACH
+    m.box((x0 + .02, -reach, z0 + .01), (x1 - .02, .2, z0 + .02), STAINLESS, "metal", m.pick(.003, 0.))
+    for x in (x0 + .02, x1 - .03):
+        m.box((x, -reach, z0 + .02), (x + .01, .2, z0 + .08), STAINLESS, "metal")
+    m.box((x0 + .01, -reach - .015, z0 + .005), (x1 - .01, -reach, z1 - .01), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((-.12, -reach - .045, z0 + .1), (.12, -reach - .015, z0 + .13), STAINLESS, "metal", m.pick(.004, 0.))
+    if not m.far:
+        icon_cross(m, face((0., -reach - .015, 0.), "-y"), .2, z0 + .12, .06, CROSS_INK)
+
+
+def pharmacy_sign(m: Model) -> None:
+    x = PHARMACY_SIGN_X
+    m.box((x - .03, -.5, 2.22), (x + .03, -.1, 2.62), GRAPHITE, "paint", m.pick(.006, 0.))
+    m.rod((x, 0., 2.66), (x, -.5, 2.66), .012, CHARCOAL, "metal", 8)
+    m.box((x - .02, -.06, 2.3), (x + .02, 0., 2.54), CHARCOAL, "metal")
+    for sign, facing in ((-1., "-x"), (1., "+x")):
+        icon_cross(m, face((x + sign * .03, -.3, 0.), facing), 0., 2.42, .3, CROSS, "glow", .004)
+
+
+def pharmacy_details(m: Model) -> None:
+    x0, x1, z0, z1 = PHARMACY_DRAWER
+    panel_x = x1 + .28
+    m.box((panel_x - .08, -.03, 1.0), (panel_x + .08, .0, 1.4), STAINLESS, "metal", m.pick(.004, 0.))
+    side = face((0., -.03, 0.), "-y")
+    keypad(m, side, panel_x, 1.12, .026)
+    lens(m, (panel_x, -.03, 1.33), (0., -1., 0.), .013)
+    m.cylinder((panel_x, -.036, 1.26), "Y", .015, .008, CROSS, "glow", m.seg(16, 8))
+    m.box((x0 - .1, -.25, z1 + .06), (x1 + .1, 0., z1 + .1), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((x0 - .05, -.24, z1 + .055), (x1 + .05, -.02, z1 + .06), WARM, "glow")
+    icon_cross(m, face((0., -.012, 0.), "-y"), 0., PHARMACY_WINDOW[3] + .25, .2, CROSS_INK)
+
+
+def hub_shell(m: Model) -> None:
+    hx, hy, h = HUB
+    door, port = HUB_DOOR, HUB_PORT
+    m.box((-hx - .05, -hy - .05, 0.), (hx + .05, hy + .05, .05), CONCRETE, "concrete", m.pick(.01, 0.))
+    corrugated_wall(m, -hx, hx, .05, h, -hy, -1., HUB_WALL, [(-door[0], door[0], 0., door[1]),
+                                                              (port[0], port[1], port[2], port[3])])
+    corrugated_wall(m, -hx, hx, .05, h, hy, 1., HUB_WALL)
+    for sign in (-1., 1.):
+        side_wall(m, sign * hx, -sign, 2 * hy, (.05, h), HUB_WALL)
+    wall_with_holes(m, -hx + .01, hx - .01, .05, h, -hy + .01, -hy + .03, [(-door[0], door[0], 0., door[1]),
+                                                                          (port[0], port[1], port[2], port[3])],
+                    INTERIOR, "paint")
+    m.box((-hx + .01, hy - .03, .05), (hx - .01, hy - .01, h), INTERIOR, "paint")
+    for sign in (-1., 1.):
+        m.box((sign * (hx - .03) - .01, -hy + .03, .05), (sign * (hx - .03) + .01, hy - .03, h), INTERIOR, "paint")
+    fine(m, (-hx - .04, -hy - .04, h), (hx + .04, hy + .04, h + .1), CHARCOAL, dents=3)
+    for sx in (-1., 1.):
+        for sy in (-1., 1.):
+            m.box((sx * hx - .05, sy * hy - .05, .05), (sx * hx + .05, sy * hy + .05, h), CHARCOAL, "paint")
+
+
+def hub_door(m: Model) -> None:
+    hy = HUB[1]
+    width, height = HUB_DOOR
+    m.box((-width - .1, -hy - .32, height), (width + .1, -hy, height + .34), CHARCOAL, "paint", m.pick(.01, 0.))
+    for sign in (-1., 1.):
+        m.box((sign * width - .03, -hy - .1, 0.), (sign * width + .03, -hy, height), GRAPHITE, "metal", m.pick(.003, 0.))
+    m.box((-width - .1, -hy - .05, height + .38), (width + .1, -hy - .03, height + .7), SAGE, "paint", m.pick(.006, 0.))
+    if m.far:
+        return
+    icon_basket(m, face((0., -hy - .05, 0.), "-y"), 0., height + .55, .26, OFF_WHITE, SAGE)
+    for sign in (-1., 1.):
+        x = sign * (width + .3)
+        m.cylinder((x, -hy - .35, .45), "Z", .07, .9, GRAPHITE, "metal", m.seg(24, 10))
+        m.cylinder((x, -hy - .35, .75), "Z", .072, .08, REFLECT, "paint", m.seg(24, 10))
+        m.box((x - .07, -hy - .12, 2.6), (x + .07, -hy - .03, 2.7), CHARCOAL, "metal", m.pick(.004, 0.))
+        m.box((x - .06, -hy - .11, 2.59), (x + .06, -hy - .04, 2.6), WARM, "glow")
+
+
+def hub_conveyor(m: Model) -> None:
+    hy = HUB[1]
+    x0, x1, z0, z1 = HUB_PORT
+    cx, half = (x0 + x1) / 2, (x1 - x0) / 2 - .04
+    near, far_end = -hy + .9, -hy - HUB_CONVEYOR
+    top = HUB_BELT
+    for sign in (-1., 1.):
+        m.box((cx + sign * half - .02, far_end, top - .08), (cx + sign * half + .02, near, top + .03), GALV, "galvanised")
+    for y in (far_end + .06, -hy - .2, near - .1):
+        for sign in (-1., 1.):
+            m.box((cx + sign * half - .02, y - .02, 0.), (cx + sign * half + .02, y + .02, top - .08), GALV, "galvanised")
+    if m.far:
+        m.box((cx - half, far_end, top - .03), (cx + half, near, top), STEEL, "metal")
+        return
+    count = int((near - far_end) / .07)
+    for k in range(count):
+        y = far_end + .035 + k * (near - far_end - .07) / max(1, count - 1)
+        m.cylinder((cx, y, top - .02), "X", .02, 2 * half - .02, STEEL, "metal", m.seg(16, 6))
+    m.box((cx - half, far_end, top), (cx + half, far_end + .02, top + .05), CHARCOAL, "rubber")
+    m.box((x0, -hy - .02, z1), (x1, -hy, z1 + .03), SIGNAL, "glow")
+
+
+def hub_interior(m: Model) -> None:
+    hx, hy, h = HUB
+    for x in (-1.1, .6):
+        for z in (.1, .7, 1.3, 1.9):
+            m.box((x - .55, hy - .55, z), (x + .55, hy - .05, z + .03), GALV, "galvanised")
+            if z > 1.8:
+                continue
+            for k in range(3):
+                cx = x - .36 + k * .36
+                m.box((cx - .16, hy - .5, z + .03), (cx + .14, hy - .12, z + .3), TOTE if k != 1 else SLATE, "plastic",
+                      m.pick(.008, 0.))
+        for dx in (-.55, .55):
+            for y in (hy - .55, hy - .07):
+                m.box((x + dx - .02, y - .02, .05), (x + dx + .02, y + .02, 2.0), CHARCOAL, "metal")
+    m.box((-1.2, -.2, h - .12), (1.2, -.12, h - .1), COOL, "glow")
+
+
+def grocery_hub(m: Model, w: float, d: float, h: float) -> None:
+    hub_shell(m)
+    hub_door(m)
+    hub_conveyor(m)
+    hub_roof(m)
+    if not m.far:
+        hub_interior(m)
+    hx, hy, top = HUB
+    solid(m, (-hx - .05, -hy - .05, 0.), (hx + .05, hy + .05, top + .1))
+    solid(m, (-HUB_DOOR[0] - .4, -hy - .42, 0.), (HUB_DOOR[0] + .4, -hy, HUB_DOOR[1] + .7))
+    x0, x1 = HUB_PORT[0], HUB_PORT[1]
+    solid(m, (x0, -hy - HUB_CONVEYOR, 0.), (x1, -hy, HUB_BELT + .06))
+    solid(m, (-.9, .1, top + .1), (.3, 1.0, top + .7))
+    solid(m, (.6, .2, top + .1), (1.2, .8, top + .45))
+
+
+def hub_roof(m: Model) -> None:
+    hx, hy, h = HUB
+    m.box((-.9, .1, h + .1), (.3, 1.0, h + .7), CABINET, "paint", m.pick(.01, 0.))
+    louvre(m, face((-.3, .1, 0.), "-y"), -.5, h + .18, .5, h + .62, 7)
+    m.cylinder((.9, .5, h + .25), "Z", .3, .3, CABINET, "paint", m.seg(32, 12))
+    m.ring(.24, .29, h + .4, h + .42, CHARCOAL, "metal", m.seg(32, 12), (.9, .5))
+    for k in range(4):
+        a = math.pi * k / 4
+        m.block((.48, .03, .01), Matrix.Translation((.9, .5, h + .41)) @ Matrix.Rotation(a, 4, "Z"), CHARCOAL, "metal")
+
+
+def roller_door(m: Model, w: float, d: float, h: float) -> None:
+    width, height = HUB_DOOR[0] - .02, HUB_DOOR[1]
+    pitch = .08
+    slats = int(height / pitch)
+    if m.far:
+        m.box((-width, -.012, -height), (width, .012, 0.), GALV, "galvanised")
+        m.box((-width, -.02, -height), (width, .02, -height + .06), CHARCOAL, "metal")
+        m.box((-.08, -.04, -height + .2), (.08, -.02, -height + .26), STAINLESS, "metal")
+        return
+    for k in range(slats):
+        z = -(k + 1) * pitch
+        if m.hero:
+            m.prism([(-.006, z + .004), (-.012, z + pitch * .5), (-.006, z + pitch - .004), (.006, z + pitch - .004),
+                     (.0, z + pitch * .5), (.006, z + .004)], -width, width, GALV, "galvanised", axis="X")
+            continue
+        m.box((-width, -.01, z + .003), (width, .01, z + pitch - .003), GALV, "galvanised")
+        m.box((-width, -.006, z), (width, .006, z + .003), shade(GALV, .7), "galvanised")
+    m.box((-width, -.02, -height), (width, .02, -height + .06), CHARCOAL, "metal", m.pick(.004, 0.))
+    m.box((-width, -.012, -height - .01), (width, .012, -height), TYRE, "rubber")
+    m.box((-.08, -.04, -height + .2), (.08, -.02, -height + .26), STAINLESS, "metal", m.pick(.004, 0.))
+    if m.hero:
+        for k in range(slats):
+            z = -(k + .5) * pitch
+            for x in (-width + .02, width - .02):
+                m.box((x - .015, -.014, z - .02), (x + .015, .014, z + .02), CHARCOAL, "plastic")
+
+
+def kitchen_shell(m: Model) -> None:
+    hx, hy, h = KITCHEN
+    x0, x1, z0, z1 = KITCHEN_WINDOW
+    port = KITCHEN_PORT
+    for x in (-hx + .3, hx - .3):
+        m.box((x - .1, -hy, 0.), (x + .1, hy, .12), CONCRETE, "concrete", m.pick(.008, 0.))
+    base = .12
+    m.box((-hx, -hy, base), (hx, hy, base + .12), CHARCOAL, "paint")
+    corrugated_wall(m, -hx + .06, hx - .06, base + .12, h - .1, -hy, -1., FOREST, [(x0, x1, z0, z1)])
+    corrugated_wall(m, -hx + .06, hx - .06, base + .12, h - .1, hy, 1., FOREST)
+    side_wall(m, -hx, 1., 2 * hy - .12, (base + .12, h - .1), FOREST)
+    side_wall(m, hx, -1., 2 * hy - .12, (base + .12, h - .1), FOREST, [port])
+    fine(m, (-hx, -hy, h - .1), (hx, hy, h), CHARCOAL, dents=3)
+    for sx in (-1., 1.):
+        for sy in (-1., 1.):
+            cuboid(m, (sx * hx, sy * hy, base), (sx * (hx - .08), sy * (hy - .08), h), CHARCOAL, "paint")
+    fine(m, (x0, -hy + .5, z0), (x1, -hy + .52, z1), STAINLESS, "metal", dents=1)
+    m.box((x0, -hy + .04, z1), (x1, -hy + .5, z1 + .02), INTERIOR, "paint")
+    for x in (x0, x1):
+        m.box((x - .01, -hy + .04, z0), (x + .01, -hy + .5, z1), INTERIOR, "paint")
+    m.box((hx - .32, port[0], port[2]), (hx - .3, port[1], port[3]), DARK, "paint")
+    m.box((hx - .3, port[0], port[2] - .02), (hx - .03, port[1], port[2]), STAINLESS, "metal")
+
+
+def kitchen_front(m: Model) -> None:
+    hx, hy, h = KITCHEN
+    x0, x1, z0, z1 = KITCHEN_WINDOW
+    front = -hy
+    for a, b in (((x0 - .04, z0 - .04), (x1 + .04, z0)), ((x0 - .04, z1), (x1 + .04, z1 + .04)),
+                 ((x0 - .04, z0), (x0, z1)), ((x1, z0), (x1 + .04, z1))):
+        m.box((a[0], front - .03, a[1]), (b[0], front + .05, b[1]), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((x0, front - KITCHEN_COUNTER, z0 - .01), (x1, front, z0 + .02), STAINLESS, "metal", m.pick(.004, 0.))
+    m.box((x0 + .02, front + .02, z0 + .02), ((x0 + x1) / 2, front + .028, z1 - .02), RAIL_GLASS, "clear")
+    m.box((x1 + .15, front - .04, 1.1), (x1 + .45, front - .02, 1.55), DARK, "plastic", m.pick(.004, 0.))
+    m.box((x1 + .17, front - .042, 1.13), (x1 + .43, front - .04, 1.52), SCREEN, "glass")
+    m.box((x0 - .04, front - .06, z1 + .1), (x1 + .04, front - .03, z1 + .45), MAROON, "paint", m.pick(.006, 0.))
+    if m.far:
+        return
+    icon_bowl(m, face((0., front - .06, 0.), "-y"), (x0 + x1) / 2, z1 + .28, .24, CREAM)
+    icon_bowl(m, face((0., front - .042, 0.), "-y"), x1 + .3, 1.38, .12, COOL)
+    m.box((x0 - .02, front - .05, z1 + .06), (x1 + .02, front - .03, z1 + .08), WARM, "glow")
+    kitchen_pass(m)
+    for x in (x0 + .08, x1 - .08):
+        bar(m, (x, front - .03, z0 - .22), (x, front - KITCHEN_COUNTER + .03, z0 - .012), .03, .01, (1., 0., 0.),
+            STAINLESS, "metal")
+
+
+def kitchen_pass(m: Model) -> None:
+    hy = KITCHEN[1]
+    x0, x1, z0, z1 = KITCHEN_WINDOW
+    for k in range(3):
+        x = x0 + (k + .5) * (x1 - x0) / 3
+        m.rod((x, -hy + .25, z1), (x, -hy + .25, z1 - .12), .004, STEEL, "metal", 6)
+        m.cylinder((x, -hy + .25, z1 - .15), "Z", .05, .06, STAINLESS, "metal", m.seg(24, 10), top=.02)
+        m.cylinder((x, -hy + .25, z1 - .182), "Z", .03, .004, WARM, "glow", m.seg(24, 10))
+    m.box((x0 + .05, -hy + .47, z1 - .2), (x1 - .05, -hy + .49, z1 - .18), STAINLESS, "metal")
+    for k in range(5):
+        x = x0 + .12 + k * (x1 - x0 - .24) / 4
+        m.box((x - .035, -hy + .469, z1 - .32), (x + .035, -hy + .47, z1 - .19), TAG, "paint")
+    m.box((x0, -hy + .04, z0 - .01), (x1, -hy + .5, z0 + .02), STAINLESS, "metal")
+    for k, x in enumerate((x0 + .2, x0 + .45, x1 - .25)):
+        m.box((x - .1, -hy + .1, z0 + .02), (x + .1, -hy + .4, z0 + .03), STAINLESS, "metal", m.pick(.003, 0.))
+        m.cylinder((x, -hy + .25, z0 + .07), "Z", .07 if k != 1 else .09, .08, STAINLESS, "metal", m.seg(28, 10))
+
+
+def kitchen_port(m: Model) -> None:
+    hx = KITCHEN[0]
+    y0, y1, z0, z1 = KITCHEN_PORT
+    for a, b in (((y0 - .03, z0 - .03), (y1 + .03, z0)), ((y0 - .03, z1), (y1 + .03, z1 + .03)),
+                 ((y0 - .03, z0), (y0, z1)), ((y1, z0), (y1 + .03, z1))):
+        m.box((hx - .04, a[0], a[1]), (hx + .03, b[0], b[1]), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((hx, y0, z0 - .02), (hx + KITCHEN_SHELF, y1, z0), STAINLESS, "metal", m.pick(.003, 0.))
+    m.box((hx + KITCHEN_SHELF - .015, y0, z0), (hx + KITCHEN_SHELF, y1, z0 + .03), STAINLESS, "metal")
+    if m.far:
+        return
+    m.box((hx + .03, y0, z1 + .05), (hx + .034, y1, z1 + .07), SIGNAL, "glow")
+    icon_rover(m, face((hx + .03, 0., 0.), "+x"), (y0 + y1) / 2, z1 + .25, .2, OFF_WHITE, FOREST)
+
+
+def kitchen_roof(m: Model) -> None:
+    hx, hy, h = KITCHEN
+    m.cylinder((.7, .45, h + .45), "Z", .13, .9, STAINLESS, "metal", m.seg(32, 12))
+    m.cylinder((.7, .45, h + .96), "Z", .26, .12, STAINLESS, "metal", m.seg(32, 12), top=.04)
+    for a in range(3):
+        angle = math.tau * a / 3
+        m.rod((.7 + .12 * math.cos(angle), .45 + .12 * math.sin(angle), h + .86),
+              (.7 + .2 * math.cos(angle), .45 + .2 * math.sin(angle), h + .92), .008, STAINLESS, "metal", 6)
+    m.box((-.9, -.3, h), (-.1, .5, h + .45), CABINET, "paint", m.pick(.01, 0.))
+    m.cylinder((-.5, .1, h + .45), "Z", .3, .02, CHARCOAL, "metal", m.seg(32, 12))
+    for k in range(4):
+        m.block((.56, .025, .01), Matrix.Translation((-.5, .1, h + .465)) @ Matrix.Rotation(math.pi * k / 4, 4, "Z"),
+                CHARCOAL, "metal")
+
+
+def dark_kitchen_pod(m: Model, w: float, d: float, h: float) -> None:
+    kitchen_shell(m)
+    kitchen_front(m)
+    kitchen_port(m)
+    kitchen_roof(m)
+    hx, hy, top = KITCHEN
+    solid(m, (-hx, -hy, 0.), (hx, hy, top))
+    x0, x1, z0, z1 = KITCHEN_WINDOW
+    solid(m, (x0, -hy - KITCHEN_COUNTER, z0 - .25), (x1, -hy, z0 + .02))
+    solid(m, (x0 - .04, -hy - .06, z1), (x1 + .45, -hy, z1 + .45))
+    y0, y1 = KITCHEN_PORT[0], KITCHEN_PORT[1]
+    solid(m, (hx, y0 - .03, KITCHEN_PORT[2] - .03), (hx + KITCHEN_SHELF, y1 + .03, KITCHEN_PORT[3] + .3))
+    solid(m, (.4, .15, top), (1.0, .75, top + 1.02))
+    solid(m, (-.9, -.3, top), (-.1, .5, top + .47))
+
+
+def creased(m: Model, w: float, d: float, h: float, color: str, part: str, crease: float) -> None:
+    if not m.hero:
+        m.box((-w / 2, -d / 2, 0.), (w / 2, d / 2, h), color, part, .004)
+        return
+    piece = bmesh.new()
+    bmesh.ops.create_cube(piece, size=1.)
+    bmesh.ops.scale(piece, vec=(w, d, h), verts=list(piece.verts))
+    bmesh.ops.translate(piece, vec=(0., 0., h / 2), verts=list(piece.verts))
+    for axis, size in enumerate((w, d, h)):
+        along = [e for e in piece.edges if abs(e.verts[0].co[axis] - e.verts[1].co[axis]) > 1e-7]
+        bmesh.ops.subdivide_edges(piece, edges=along, cuts=min(30, int(size / .015)), use_grid_fill=True)
+    for v in piece.verts:
+        side = abs(v.co.x) > w / 2 - 1e-4
+        if side and v.co.z < h - .02:
+            depth = crease * (1 - abs(v.co.y) / (d / 2)) * min(1., (h - .02 - v.co.z) / .14)
+            v.co.x -= math.copysign(depth, v.co.x)
+    m.merge(piece, color, part)
+
+
+def food_bag(m: Model, w: float, d: float, h: float) -> None:
+    fold = h - .07
+    creased(m, w, d, fold, KRAFT, "cardboard", .025)
+    m.box((-w / 2 + .004, -d / 2 - .004, fold - .005), (w / 2 - .004, d / 2 + .004, h - .02), shade(KRAFT, .92),
+          "cardboard", m.pick(.006, 0.))
+    m.box((-w / 2 + .006, -d / 2 - .008, h - .035), (w / 2 - .006, d / 2 + .008, h), shade(KRAFT, .86), "cardboard",
+          m.pick(.008, 0.))
+    for y0, y1 in ((-d / 2 - .0088, -d / 2 - .008), (d / 2 + .008, d / 2 + .0088)):
+        m.box((-.05, y0, h - .035), (.05, y1, h + .0008), TAG, "label")
+    m.box((-.05, -d / 2 - .008, h), (.05, d / 2 + .008, h + .0008), TAG, "label")
+    if m.far:
+        return
+    icon_bowl(m, face((0., -d / 2, 0.), "-y"), 0., fold * .45, .12, CARD_INK)
+    if m.hero:
+        for z in (.012, fold - .002):
+            m.box((-w / 2, -d / 2 - .0006, z - .0015), (w / 2, d / 2 + .0006, z + .0015), shade(KRAFT, .82), "cardboard")
+
+
+def pizza_box(m: Model, w: float, d: float, t: float) -> None:
+    m.box((-w / 2, -d / 2, 0.), (w / 2, d / 2, t - .01), PIZZA, "cardboard", m.pick(.003, 0.))
+    m.box((-w / 2 - .002, -d / 2 - .002, t - .012), (w / 2 + .002, d / 2 + .002, t), shade(PIZZA, 1.03), "cardboard",
+          m.pick(.003, 0.))
+    m.box((-.06, -d / 2 - .004, t - .02), (.06, -d / 2, t - .006), shade(PIZZA, .97), "cardboard")
+    if not m.hero:
+        return
+    for x in (-w / 2 + .06, w / 2 - .06):
+        for y in (-d / 2 - .0005, d / 2 + .0005):
+            m.box((x - .012, y - .0005, t - .03), (x + .012, y + .0005, t - .022), shade(PIZZA, .55), "cardboard")
+
+
+def pizza_stack(m: Model, w: float, d: float, h: float) -> None:
+    t = h / 3
+    for k, shift in enumerate((-.004, .006, -.002)):
+        base = k * t
+        posed(m, Matrix.Translation((shift, 0., base)), lambda: pizza_box(m, w - .02, d, t))
+    band = .06
+    for y0, y1 in ((-d / 2 - .0028, -d / 2 - .002), (d / 2 + .002, d / 2 + .0028)):
+        m.box((-band / 2, y0, 0.), (band / 2, y1, h + .0008), TAG, "label")
+    m.box((-band / 2, -d / 2 - .002, h), (band / 2, d / 2 + .002, h + .0008), TAG, "label")
+    if m.far:
+        return
+    top = face((0., 0., h), "+z")
+    stencil_ring(m, (.11, 0.), .07, .085, h, CARD_INK)
+    for a in range(5):
+        angle = math.tau * a / 5
+        paint(m, top, disc(.11 + .035 * math.cos(angle), .035 * math.sin(angle), .012, 8), CARD_INK, t=.0008)
+
+
+def cooler_tote(m: Model, w: float, d: float, h: float) -> None:
+    hx, hy = w / 2, d / 2
+    seg = m.seg(10, 6)
+    loft(m, [(0., hx - .02, hy - .02, .05), (.02, hx, hy, .06), (h - .06, hx, hy, .06), (h - .045, hx - .004, hy - .004, .058)],
+         seg, TOTE_FABRIC, "fabric")
+    loft(m, [(h - .045, hx, hy, .06), (h - .02, hx + .002, hy + .002, .06), (h - .005, hx - .01, hy - .01, .055),
+             (h, hx - .03, hy - .03, .045)], seg, shade(TOTE_FABRIC, 1.12), "fabric")
+    loft(m, [(h * .45, hx + .002, hy + .002, .061), (h * .45 + .02, hx + .002, hy + .002, .061)], seg, REFLECT, "fabric")
+    for x in (-.12, .12):
+        m.box((x - .018, -hy - .004, .04), (x + .018, -hy, h - .05), CHARCOAL, "fabric")
+        m.box((x - .018, hy, .04), (x + .018, hy + .004, h - .05), CHARCOAL, "fabric")
+        m.tube([(x, -hy - .002, h - .05), (x, -hy + .04, h + .08), (x, hy - .04, h + .08), (x, hy + .002, h - .05)], .012,
+               CHARCOAL, "fabric", m.seg(10, 6))
+    m.box((-.07, -.05, h), (.07, .05, h + .002), TAG, "label")
+    if m.far:
+        return
+    m.box((-.075, -.055, h - .001), (.075, .055, h + .0035), RAIL_GLASS, "clear")
+    if m.hero:
+        for k in range(48):
+            a = math.tau * k / 48
+            scale = 1 / max(abs(math.cos(a)) / (hx + .003), abs(math.sin(a)) / (hy + .003))
+            m.box((math.cos(a) * scale - .003, math.sin(a) * scale - .003, h - .047), (math.cos(a) * scale + .003,
+                                                                                    math.sin(a) * scale + .003, h - .043),
+                  STEEL, "metal")
+        m.box((hx - .02, -hy - .01, h - .05), (hx, -hy - .004, h - .03), STEEL, "metal", .002)
+
+
+def pharmacy_tote(m: Model, w: float, d: float, h: float) -> None:
+    hx, hy = w / 2, d / 2
+    seg = m.seg(8, 6)
+    loft(m, [(0., hx - .01, hy - .01, .02), (.01, hx, hy, .025), (h - .03, hx, hy, .025),
+             (h - .02, hx + .006, hy + .006, .028)], seg, WHITE, "plastic")
+    for sign in (-1., 1.):
+        cuboid(m, (-hx + .01, sign * .002, h - .02), (hx - .01, sign * (hy - .01), h), shade(WHITE, .96), "plastic",
+               m.pick(.003, 0.))
+        cuboid(m, (sign * (hx - .004), -.05, h - .09), (sign * (hx + .0015), .05, h - .06), CHARCOAL, "plastic")
+    m.box((-.04, -.025, h), (.04, .025, h + .003), TAG, "label")
+    if m.far:
+        return
+    for sign, facing in ((-1., "-y"), (1., "+y")):
+        icon_cross(m, face((0., sign * hy, 0.), facing), 0., h * .5, .1, CROSS_INK)
+    m.tube([(-.03, 0., h + .003), (-.03, 0., h + .012), (.03, 0., h + .012), (.03, 0., h + .003)], .002, MAROON,
+           "plastic", 6)
+    if m.hero:
+        for k in range(9):
+            x = -hx + .04 + k * (2 * hx - .08) / 8
+            if abs(x) < .09:
+                continue
+            for sign in (-1., 1.):
+                cuboid(m, (x - .004, sign * hy, .03), (x + .004, sign * (hy + .003), h - .06), shade(WHITE, .9), "plastic")
+        for k in range(10):
+            x = -hx + .03 + k * (2 * hx - .06) / 9
+            m.box((x - .012, -.004, h), (x + .012, .004, h + .002), shade(WHITE, .9), "plastic")
+
+
 def winch_hook(m: Model, w: float, d: float, h: float) -> None:
     m.cylinder((0., 0., -.15), "Z", .003, .3, FLAG, "fabric", m.seg(10, 6))
     m.cylinder((0., 0., -.315), "Z", .007, .03, STAINLESS, "metal", m.seg(12, 6))
@@ -1973,4 +2873,23 @@ SPECS = (
     dock("delivery_charge_deck", (CHARGE_DECK[1] - CHARGE_CABINET[0], 2 * CHARGE_DECK[2], CHARGE_CABINET_H + .04),
          charge_deck),
     loose("delivery_winch_hook", (.08, .03, .46), winch_hook, "drone_part"),
+    structure("delivery_doorstep_box", (2 * DOORSTEP[0] + .06, 2 * DOORSTEP[1] + .07, DOORSTEP[2]), doorstep_box,
+              "rover_drop", dirt=.08),
+    structure("delivery_curbside_pod", (2 * POD[0] + .12, 2 * POD[1] + .2, POD[2]), curbside_pod, "rover_drop"),
+    structure("delivery_concierge_hatch", (2 * CONCIERGE[0] + .06, CONCIERGE[1] + CONCIERGE_SILL + .03,
+                                           CONCIERGE[2] + .08), concierge_hatch, "rover_drop"),
+    structure("delivery_restaurant_window", (2 * RESTAURANT[0] + .06, RESTAURANT[1] + RESTAURANT_AWNING[0] + .03,
+                                             RESTAURANT[2] + .08), restaurant_window, "pickup"),
+    structure("delivery_food_truck", (6.5, 2.7, TRUCK_ROOF + .47), food_truck, "pickup", dirt=.05),
+    structure("delivery_pharmacy_hatch", (2 * PHARMACY[0] + .06, PHARMACY[1] + .55, PHARMACY[2] + .08),
+              pharmacy_hatch, "pickup"),
+    structure("delivery_grocery_hub", (2 * HUB[0] + .1, 2 * HUB[1] + HUB_CONVEYOR, HUB[2] + .7), grocery_hub, "pickup",
+              dirt=.08),
+    loose("delivery_roller_door", (2 * HUB_DOOR[0] - .04, .04, HUB_DOOR[1] + .01), roller_door, "moving_part"),
+    structure("delivery_dark_kitchen_pod", (2 * KITCHEN[0] + KITCHEN_SHELF, 2 * KITCHEN[1] + KITCHEN_COUNTER,
+                                            KITCHEN[2] + 1.02), dark_kitchen_pod, "pickup", dirt=.08),
+    loose("delivery_food_bag", FOOD_BAG, food_bag, "parcel"),
+    loose("delivery_pizza_stack", PIZZA_STACK, pizza_stack, "parcel"),
+    loose("delivery_cooler_tote", COOLER_TOTE, cooler_tote, "parcel"),
+    loose("delivery_pharmacy_tote", PHARMACY_TOTE, pharmacy_tote, "parcel"),
 )
