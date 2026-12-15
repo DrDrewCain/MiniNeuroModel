@@ -4,7 +4,7 @@ export const parcels = [
   ["yellow",0xf9bf20,198], ["purple",0x9041de,135], ["orange",0xff7325,90]
 ];
 const clearance = .45;
-const maxAltitude = site => site.kind==="city"?36:16;
+const maxAltitude = site => site.ceiling ?? (site.kind==="city"?36:16);
 const floorHeight = .85;
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 const norm = text => text.toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ").trim();
@@ -91,9 +91,11 @@ export function readLabel(pixels,w,h) {
 export function airspace(site,packages) {
   // Strip identities before routing. Candidate positions are known, contents are not.
   const pads=packages.map(({x,z,top})=>({x,z,y:top+1.12}));
-  const boxes=[...site.boxes,...packages.map(({x,z,top})=>[x,z,.54,.5,top])];
-  const height=(x,z)=>boxes.reduce((y,[bx,bz,w,d,h])=>
+  const local=[...site.boxes,...packages.map(({x,z,top})=>[x,z,.54,.5,top])];
+  const boxes=[...(site.city?.solids??[]),...local];
+  const scan=(x,z)=>local.reduce((y,[bx,bz,w,d,h])=>
     Math.abs(bx-x)<=w/2+clearance && Math.abs(bz-z)<=d/2+clearance ? Math.max(y,h+.5) : y,floorHeight);
+  const height=site.city?(x,z)=>Math.max(scan(x,z),site.city.roofAt(x,z,clearance+1e-7)+.5):scan;
   const safe=(x,y,z)=>[x,y,z].every(Number.isFinite)&&isInside(site,x,z)&&y<=maxAltitude(site)&&y>=height(x,z);
   const home={x:site.start[0],z:site.start[1]};
   home.y=Math.max(2.3,height(home.x,home.z));
@@ -692,14 +694,13 @@ export function fleetPlan(space,poses,targets) {
 const xyz=p=>[p.x,p.y,p.z].map(v=>Math.round(v*1000)/1000);
 
 const flightStep=1/60,cruiseSpeed=5,climbSpeed=3,speedUp=6,brakeLimit=12,liftUp=4,liftLimit=8,yawRate=2.3;
-const driftMargin=1.5,laneGap=1.05,stride=7,longestFlight=150;
+const driftMargin=1.5,laneGap=1.05,stride=7;
 const terrains=new WeakMap();
 const frameAt=clock=>Math.floor(clock/flightStep+1e-6);
 const thousandths=v=>Math.round(v*1000)/1000;
 
-function terrainOf(space){
-  if(terrains.has(space))return terrains.get(space);
-  const [x0,x1,z0,z1]=space.site.extent,size=2;
+function bucketsOf(space){
+  const [x0,x1,z0,z1]=space.site.extent,size=Math.max(2,Math.sqrt((x1-x0)*(z1-z0)/40000));
   const cols=Math.max(1,Math.ceil((x1-x0)/size)),rows=Math.max(1,Math.ceil((z1-z0)/size));
   const column=x=>Math.min(cols-1,Math.max(0,Math.floor((x-x0)/size)));
   const row=z=>Math.min(rows-1,Math.max(0,Math.floor((z-z0)/size)));
@@ -708,31 +709,105 @@ function terrainOf(space){
     const [x,z,w,d]=box,rx=w/2+clearance+1e-6,rz=d/2+clearance+1e-6;
     for(let r=row(z-rz);r<=row(z+rz);r++)for(let c=column(x-rx);c<=column(x+rx);c++)cells[r*cols+c].push(box);
   }
+  const at=(x,z)=>cells[row(z)*cols+column(x)];
+  function each(xa,xb,za,zb,visit){
+    for(let r=row(za);r<=row(zb);r++)for(let c=column(xa);c<=column(xb);c++)for(const box of cells[r*cols+c])visit(box);
+  }
+  return {at,each};
+}
+
+function boxTerrain(space){
+  const {at,each}=bucketsOf(space);
   function height(x,z){
     let y=floorHeight;
-    for(const [bx,bz,w,d,h] of cells[row(z)*cols+column(x)]){
-      if(Math.abs(bx-x)<=w/2+clearance&&Math.abs(bz-z)<=d/2+clearance)y=Math.max(y,h+.5);
+    for(const [bx,bz,w,d,h] of at(x,z))if(Math.abs(bx-x)<=w/2+clearance&&Math.abs(bz-z)<=d/2+clearance)y=Math.max(y,h+.5);
+    return y;
+  }
+  function blocked(x,z,ux,uz,length,floor,margin=0){
+    const ex=x+ux*length,ez=z+uz*length;
+    let first=Infinity,top=0;
+    each(Math.min(x,ex)-margin,Math.max(x,ex)+margin,Math.min(z,ez)-margin,Math.max(z,ez)+margin,box=>{
+      if(box[4]+.5<=floor)return;
+      const at=entry(x,z,ux,uz,length,box,margin);
+      if(at<first||at===first&&box[4]+.5>top){first=at;top=box[4]+.5;}
+    });
+    return [first,top];
+  }
+  function top(a,b){
+    let y=floorHeight;
+    each(Math.min(a.x,b.x)-driftMargin,Math.max(a.x,b.x)+driftMargin,Math.min(a.z,b.z)-driftMargin,Math.max(a.z,b.z)+driftMargin,box=>{
+      if(box[4]+.85>y&&crosses(a,b,box,driftMargin))y=box[4]+.85;
+    });
+    return y;
+  }
+  function tall(xa,xb,za,zb,floor,margin){
+    let found=false;
+    each(xa-margin,xb+margin,za-margin,zb+margin,([bx,bz,w,d,h])=>{
+      if(found||h+.5<=floor)return;
+      found=Math.abs(bx-(xa+xb)/2)<=w/2+clearance+margin+(xb-xa)/2&&Math.abs(bz-(za+zb)/2)<=d/2+clearance+margin+(zb-za)/2;
+    });
+    return found;
+  }
+  return {height,blocked,top,tall};
+}
+
+function sampledTerrain(space){
+  const height=(x,z)=>space.height(x,z);
+  const offsets=margin=>margin>0?[0,-margin,margin]:[0];
+  function blocked(x,z,ux,uz,length,floor,margin=0){
+    for(let s=0;s<=length+1e-9;s+=.25){
+      for(const o of offsets(margin)){
+        const h=height(x+ux*s-uz*o,z+uz*s+ux*o);
+        if(h>floor)return [Math.max(0,s-.25),h];
+      }
+    }
+    return [Infinity,0];
+  }
+  function top(a,b){
+    const gap=distance(a,b),ux=gap?(b.x-a.x)/gap:0,uz=gap?(b.z-a.z)/gap:0;
+    let y=floorHeight;
+    for(let s=0;s<=gap+.5;s+=.5)for(const o of offsets(driftMargin)){
+      const along=Math.min(s,gap),h=height(a.x+ux*along-uz*o,a.z+uz*along+ux*o);
+      if(h>floorHeight)y=Math.max(y,h+.35);
     }
     return y;
   }
-  function blocked(x,z,ux,uz,length,floor){
-    const ex=x+ux*length,ez=z+uz*length;
-    let first=Infinity;
-    for(let r=row(Math.min(z,ez));r<=row(Math.max(z,ez));r++)for(let c=column(Math.min(x,ex));c<=column(Math.max(x,ex));c++){
-      for(const box of cells[r*cols+c])if(box[4]+.5>floor)first=Math.min(first,entry(x,z,ux,uz,length,box));
+  function tall(xa,xb,za,zb,floor,margin){
+    for(let i=0;i<=2;i++)for(let j=0;j<=2;j++){
+      if(height(xa-margin+(xb-xa+2*margin)*i/2,za-margin+(zb-za+2*margin)*j/2)>floor)return true;
     }
-    return first;
+    return false;
   }
+  return {height,blocked,top,tall};
+}
+
+function agrees(space,height){
+  const [x0,x1,z0,z1]=space.site.extent;
+  for(let i=0;i<17;i++)for(let j=0;j<17;j++){
+    const x=x0+(x1-x0)*(i+.37)/17,z=z0+(z1-z0)*(j+.61)/17;
+    if(Math.abs(height(x,z)-space.height(x,z))>1e-9)return false;
+  }
+  return true;
+}
+
+function terrainOf(space){
+  if(terrains.has(space))return terrains.get(space);
+  const boxed=Array.isArray(space.boxes)?boxTerrain(space):null;
+  const exact=Boolean(boxed&&agrees(space,boxed.height));
+  const parts=exact?boxed:sampledTerrain(space);
   const top=maxAltitude(space.site);
-  const safe=(x,y,z)=>Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z)&&isInside(space.site,x,z)&&y<=top&&y>=height(x,z);
-  const terrain={height,safe,blocked};
+  const safe=exact
+    ?(x,y,z)=>Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z)&&isInside(space.site,x,z)&&y<=top&&y>=parts.height(x,z)
+    :(x,y,z)=>space.safe(x,y,z);
+  const [x0,x1,z0,z1]=space.site.extent;
+  const terrain={...parts,safe,cells:new Map(),reach:Math.hypot(x1-x0,z1-z0)};
   terrains.set(space,terrain);
   return terrain;
 }
 
-function entry(x,z,ux,uz,length,[bx,bz,w,d]){
+function entry(x,z,ux,uz,length,[bx,bz,w,d],margin=0){
   let first=0,last=length;
-  for(const [p,u,c,r] of [[x,ux,bx,w/2+clearance],[z,uz,bz,d/2+clearance]]){
+  for(const [p,u,c,r] of [[x,ux,bx,w/2+clearance+margin],[z,uz,bz,d/2+clearance+margin]]){
     if(Math.abs(u)<1e-12){
       if(Math.abs(p-c)>r)return Infinity;
       continue;
@@ -758,9 +833,6 @@ function crosses(a,b,[x,z,w,d],margin){
   return first<=last;
 }
 
-const corridorTop=(space,from,to)=>
-  space.boxes.reduce((top,box)=>crosses(from,to,box,driftMargin)?Math.max(top,box[4]+.85):top,floorHeight);
-
 function nearSegment(p,a,b){
   const dx=b.x-a.x,dz=b.z-a.z,length=dx*dx+dz*dz;
   const t=length?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/length)):0;
@@ -774,6 +846,153 @@ function segmentGap(a,b,c,d){
   return Math.min(nearSegment(a,c,d),nearSegment(b,c,d),nearSegment(c,a,b),nearSegment(d,a,b));
 }
 
+const routeLegs=(start,path)=>path.map((p,k)=>[k?path[k-1]:start,p]);
+const routeNear=(p,start,path)=>Math.min(...routeLegs(start,path).map(([a,b])=>nearSegment(p,a,b)));
+const routeGap=(a,pathA,b,pathB)=>
+  Math.min(...routeLegs(a,pathA).flatMap(([p,q])=>routeLegs(b,pathB).map(([r,t])=>segmentGap(p,q,r,t))));
+const routeTop=(terrain,start,path)=>Math.max(...routeLegs(start,path).map(([a,b])=>terrain.top(a,b)));
+export const routeLength=(start,path)=>routeLegs(start,path).reduce((sum,[a,b])=>sum+distance(a,b),0);
+
+function gridOf(space){
+  const [x0,x1,z0,z1]=space.site.extent,size=Math.min(4,Math.max(1,Math.max(x1-x0,z1-z0)/1000));
+  const cols=Math.ceil((x1-x0)/size),rows=Math.ceil((z1-z0)/size);
+  const id=(x,z)=>Math.min(rows-1,Math.max(0,Math.floor((z-z0)/size)))*cols+Math.min(cols-1,Math.max(0,Math.floor((x-x0)/size)));
+  const centre=cell=>({x:x0+(cell%cols+.5)*size,z:z0+(Math.floor(cell/cols)+.5)*size});
+  return {size,cols,rows,id,centre};
+}
+
+function openCells(space,terrain,grid,floor){
+  const key=grid.size+":"+floor;
+  if(!terrain.cells.has(key))terrain.cells.set(key,new Uint8Array(grid.cols*grid.rows));
+  const known=terrain.cells.get(key),half=grid.size/2;
+  return cell=>{
+    if(known[cell])return known[cell]===1;
+    const {x,z}=grid.centre(cell);
+    const open=isInside(space.site,x,z)&&!terrain.tall(x-half,x+half,z-half,z+half,floor,driftMargin);
+    known[cell]=open?1:2;
+    return open;
+  };
+}
+
+function heapPush(heap,item){
+  heap.push(item);
+  for(let k=heap.length-1;k>0;){
+    const up=(k-1)>>1;
+    if(heap[up][0]<=heap[k][0])break;
+    [heap[up],heap[k]]=[heap[k],heap[up]];
+    k=up;
+  }
+}
+
+function heapPop(heap){
+  const first=heap[0],last=heap.pop();
+  if(!heap.length)return first;
+  heap[0]=last;
+  for(let k=0;;){
+    const left=2*k+1,right=left+1;
+    let low=k;
+    if(left<heap.length&&heap[left][0]<heap[low][0])low=left;
+    if(right<heap.length&&heap[right][0]<heap[low][0])low=right;
+    if(low===k)break;
+    [heap[low],heap[k]]=[heap[k],heap[low]];
+    k=low;
+  }
+  return first;
+}
+
+const gridSteps=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+
+function searchCells({cols,rows,size},goal,starts,open){
+  const total=cols*rows,cost=new Float64Array(total).fill(Infinity),parent=new Int32Array(total).fill(-1),closed=new Uint8Array(total);
+  const wanted=new Set(starts),points=[...wanted].map(cell=>[cell%cols,Math.floor(cell/cols)]);
+  const estimate=cell=>{
+    const c=cell%cols,r=Math.floor(cell/cols);
+    let best=Infinity;
+    for(const [sc,sr] of points){
+      const dx=Math.abs(c-sc),dz=Math.abs(r-sr);
+      best=Math.min(best,Math.max(dx,dz)+(Math.SQRT2-1)*Math.min(dx,dz));
+    }
+    return 1.5*best*size;
+  };
+  const passable=cell=>cell===goal||wanted.has(cell)||open(cell);
+  const heap=[[estimate(goal),goal]];
+  cost[goal]=0;
+  let remaining=wanted.size;
+  for(let expanded=0;heap.length&&remaining&&expanded<1500000;expanded++){
+    const [,cell]=heapPop(heap);
+    if(closed[cell])continue;
+    closed[cell]=1;
+    if(wanted.has(cell))remaining--;
+    const c=cell%cols,r=Math.floor(cell/cols);
+    for(const [dc,dr] of gridSteps){
+      const nc=c+dc,nr=r+dr,next=nr*cols+nc;
+      if(nc<0||nr<0||nc>=cols||nr>=rows||closed[next]||!passable(next))continue;
+      if(dc&&dr&&!(passable(r*cols+nc)&&passable(nr*cols+c)))continue;
+      const reached=cost[cell]+(dc&&dr?Math.SQRT2:1)*size;
+      if(reached>=cost[next])continue;
+      cost[next]=reached;
+      parent[next]=cell;
+      heapPush(heap,[reached+estimate(next),next]);
+    }
+  }
+  return start=>{
+    if(!closed[start])return null;
+    const cells=[start];
+    while(cells.at(-1)!==goal)cells.push(parent[cells.at(-1)]);
+    return cells;
+  };
+}
+
+function turningCells(cells){
+  return cells.filter((cell,k)=>k===0||k===cells.length-1||cell-cells[k-1]!==cells[k+1]-cell);
+}
+
+function pulled(points,visible){
+  const kept=[points[0]];
+  let anchor=0;
+  for(let k=2;k<points.length;k++){
+    if(visible(points[anchor],points[k]))continue;
+    anchor=k-1;
+    kept.push(points[anchor]);
+  }
+  kept.push(points.at(-1));
+  return kept.slice(1);
+}
+
+function pullRoute(terrain,grid,floor,from,cells,to){
+  const points=[from,...turningCells(cells).slice(1).map(cell=>({...grid.centre(cell),y:to.y})),to];
+  const visible=(a,b)=>{
+    const gap=distance(a,b);
+    return gap<1e-9||terrain.blocked(a.x,a.z,(b.x-a.x)/gap,(b.z-a.z)/gap,gap,floor,driftMargin)[0]===Infinity;
+  };
+  return pulled(points,visible);
+}
+
+function detours(space,poses,targets,still,ceiling){
+  const terrain=terrainOf(space),grid=gridOf(space),floor=ceiling-.35,open=openCells(space,terrain,grid,floor);
+  const paths=targets.map(target=>[target]),groups=[];
+  poses.forEach((p,i)=>{
+    if(still[i]||terrain.top(p,targets[i])<=ceiling)return;
+    const group=groups.find(members=>distance(targets[members[0]],targets[i])<=20);
+    if(group)group.push(i);
+    else groups.push([i]);
+  });
+  for(const group of groups){
+    const lead=targets[group[0]],cellOf=p=>grid.id(p.x,p.z);
+    const route=searchCells(grid,cellOf(lead),group.map(i=>cellOf(poses[i])),open);
+    for(const i of group){
+      const cells=route(cellOf(poses[i]));
+      if(!cells)return null;
+      paths[i]=pullRoute(terrain,grid,floor,poses[i],cells,targets[i]);
+    }
+  }
+  return paths;
+}
+
+export function detour(space,from,to,ceiling=maxAltitude(space.site)-.5){
+  return detours(space,[from],[to],[false],ceiling)?.[0]??null;
+}
+
 function targetProblem(space,targets,count){
   if(!Array.isArray(targets)||targets.length!==count)return "Give one target for each drone";
   if(targets.some(p=>!p||!space.safe(p.x,p.y,p.z)))return "Outside the map or unsafe altitude";
@@ -781,24 +1000,25 @@ function targetProblem(space,targets,count){
   return "";
 }
 
-function laneHeights(space,poses,targets,still,settle){
-  const reach=poses.map((p,i)=>distance(p,targets[i]));
+function laneHeights(terrain,poses,paths,still,settle,ceiling,spread){
+  const targets=paths.map(path=>path.at(-1));
+  const reach=poses.map((p,i)=>routeLength(p,paths[i]));
   const order=poses.map((_,i)=>i).filter(i=>!still[i]).sort((i,j)=>poses[i].y-poses[j].y||reach[i]-reach[j]||i-j);
   const lanes=poses.map(p=>p.y);
   order.forEach((i,k)=>{
-    let y=Math.max(targets[i].y,corridorTop(space,poses[i],targets[i]),settle?.[i]??0);
+    let y=Math.max(targets[i].y,routeTop(terrain,poses[i],paths[i]),settle?.[i]??0);
     poses.forEach((p,j)=>{
       if(j===i)return;
-      if(nearSegment(targets[j],poses[i],targets[i])<=1.2+driftMargin)y=Math.max(y,targets[j].y+laneGap);
-      if(still[j]&&nearSegment(p,poses[i],targets[i])<=1.2+driftMargin)y=Math.max(y,p.y+laneGap);
+      if(routeNear(targets[j],poses[i],paths[i])<=1.2+driftMargin)y=Math.max(y,targets[j].y+laneGap);
+      if(still[j]&&routeNear(p,poses[i],paths[i])<=1.2+driftMargin)y=Math.max(y,p.y+laneGap);
     });
     for(const j of order.slice(0,k)){
-      if(segmentGap(poses[i],targets[i],poses[j],targets[j])<=1.2+2*driftMargin)y=Math.max(y,lanes[j]+laneGap);
+      if(routeGap(poses[i],paths[i],poses[j],paths[j])<=spread)y=Math.max(y,lanes[j]+laneGap);
     }
     lanes[i]=y;
   });
-  if(order.every(i=>lanes[i]<=maxAltitude(space.site)))return lanes;
-  if(settle)return laneHeights(space,poses,targets,still,null);
+  if(order.every(i=>lanes[i]<=ceiling))return lanes;
+  if(settle)return laneHeights(terrain,poses,paths,still,null,ceiling,spread);
   throw Error("Not enough airspace for this formation");
 }
 
@@ -833,29 +1053,81 @@ function turnToward(yaw,vx,vz){
   return yaw+Math.max(-limit,Math.min(limit,Math.atan2(Math.sin(delta),Math.cos(delta))));
 }
 
-function aim(terrain,{x,y,z,vx,vy,vz},target,lane,cruise,cap){
-  const dx=target.x-x,dz=target.z-z,gap=Math.hypot(dx,dz);
-  if(gap<1e-12)return [0,0];
-  const ux=dx/gap,uz=dz/gap,low=y-(vy<0?vy*vy/(2*liftLimit):0);
-  const speed=Math.hypot(vx,vz),look=Math.min(gap,speed*speed/(1.6*brakeLimit)+1);
-  const room=low<cruise?Math.min(gap,Math.max(0,terrain.blocked(x,z,ux,uz,look,low)-.1)):gap;
-  const limit=Math.min(cruiseSpeed,y<lane-.3?cap:Infinity,Math.sqrt(1.6*brakeLimit*room),room/flightStep);
-  return [ux*limit,uz*limit];
+function climbTime(rise,v0){
+  if(v0>=climbSpeed)return rise/v0;
+  const t=(climbSpeed-v0)/liftUp,d=(v0+climbSpeed)*t/2;
+  return rise<=d?(Math.sqrt(v0*v0+2*liftUp*rise)-v0)/liftUp:t+(rise-d)/climbSpeed;
 }
 
-function flyTrack(terrain,start,target,lane,cruise,{cap=Infinity,depart=0,linger=0}){
+function riseTime(rise,vy){
+  const dip=vy<0?vy*vy/(2*liftLimit):0,need=rise+dip;
+  if(need<=0)return 0;
+  return 1.15*((vy<0?-vy/liftLimit:0)+climbTime(need,Math.max(0,vy)))+.1;
+}
+
+function passage(terrain,{x,y,z,vy},ux,uz,speed,cruise,gap){
+  const low=y-(vy<0?vy*vy/(2*liftLimit):0);
+  const look=Math.min(gap,speed*speed/(1.6*brakeLimit)+1+Math.max(speed,1)*riseTime(cruise-low,vy));
+  const [hit,top]=terrain.blocked(x,z,ux,uz,look,low);
+  if(hit===Infinity)return gap/flightStep;
+  const room=Math.min(gap,Math.max(0,hit-.1));
+  const glide=room>0?room/Math.max(1e-9,riseTime(top-y,vy)):0;
+  return Math.min(Math.sqrt(1.6*brakeLimit*room),glide,room/flightStep);
+}
+
+function aim(terrain,state,goal,lane,cruise,cap,corner){
+  const dx=goal.x-state.x,dz=goal.z-state.z,gap=Math.hypot(dx,dz);
+  if(gap<1e-12)return [0,0];
+  const ux=dx/gap,uz=dz/gap,speed=Math.hypot(state.vx,state.vz);
+  const limit=Math.min(cruiseSpeed,state.y<lane-.3?cap:Infinity);
+  const straight=Math.min(limit,Math.sqrt(corner*corner+1.6*brakeLimit*gap),passage(terrain,state,ux,uz,speed,cruise,gap));
+  let best=[ux*straight,uz*straight],progress=straight;
+  if(straight>=1)return best;
+  for(const [sx,sz,weight,span] of [[Math.sign(ux),0,Math.abs(ux),Math.abs(dx)],[0,Math.sign(uz),Math.abs(uz),Math.abs(dz)]]){
+    if(weight<.2)continue;
+    const along=Math.min(limit,Math.sqrt(1.6*brakeLimit*span),passage(terrain,state,sx,sz,speed,cruise,span));
+    if(along*weight<=progress)continue;
+    progress=along*weight;
+    best=[sx*along,sz*along];
+  }
+  return best;
+}
+
+function cornersOf(start,path){
+  return path.map((p,k)=>{
+    if(k===path.length-1)return 0;
+    const a=k?path[k-1]:start,b=path[k+1];
+    const ax=p.x-a.x,az=p.z-a.z,bx=b.x-p.x,bz=b.z-p.z;
+    const turn=(ax*bx+az*bz)/Math.max(1e-9,Math.hypot(ax,az)*Math.hypot(bx,bz));
+    return cruiseSpeed*Math.max(.2,(1+turn)/2);
+  });
+}
+
+const passed=(s,from,to)=>Math.hypot(to.x-s.x,to.z-s.z)<.5||(s.x-to.x)*(to.x-from.x)+(s.z-to.z)*(to.z-from.z)>=0;
+
+function flyTrack(terrain,start,path,lane,cruise,{cap=Infinity,depart=0,linger=0,early:glide=false}){
+  const target=path.at(-1),corners=cornersOf(start,path);
+  const steps=(depart+linger+terrain.reach/cruiseSpeed+2*(routeLength(start,path)/cruiseSpeed+(2*lane-start.y-target.y)/climbSpeed))/flightStep;
   const s={x:start.x,y:start.y,z:start.z,vx:start.velocity.x,vy:start.velocity.y,vz:start.velocity.z,yaw:start.yaw};
   const data=[s.x,s.y,s.z,s.vx,s.vy,s.vz,s.yaw];
-  let top=-1,topAt=0,time=0;
-  for(let n=0;n<longestFlight/flightStep;n++){
+  const reach=cruiseSpeed*((lane-target.y)/climbSpeed+.4)+5;
+  let top=-1,topAt=0,topY=lane,time=0,leg=0,floor=lane,floorAt=0;
+  for(let n=0;n<steps;n++){
     time+=flightStep;
+    while(leg<path.length-1&&passed(s,leg?path[leg-1]:start,path[leg]))leg++;
     const waiting=time<=depart+1e-9,descending=top>=0&&time>=topAt+linger-1e-9;
-    const [wx,wz]=waiting||top>=0?[0,0]:aim(terrain,s,target,lane,cruise,cap);
+    const gap=Math.hypot(target.x-s.x,target.z-s.z),final=glide&&top<0&&leg===path.length-1&&gap<=reach;
+    if(final&&n>=floorAt){
+      floor=Math.min(lane,Math.max(target.y,terrain.top(s,target)));
+      floorAt=n+15;
+    }
+    const early=final&&gap<=Math.max(1,Math.hypot(s.vx,s.vz))*((s.y-floor)/climbSpeed+.4);
+    const [wx,wz]=waiting||top>=0?[0,0]:aim(terrain,s,path[leg],lane,cruise,cap,corners[leg]);
     [s.vx,s.vz]=steer(s.vx,s.vz,wx,wz);
-    s.vy=lift(s.vy,waiting?0:climbToward(s.y,descending?target.y:lane));
+    s.vy=lift(s.vy,waiting?0:climbToward(s.y,descending?target.y:top>=0?topY:early?floor:lane));
     s.x+=s.vx*flightStep;s.y+=s.vy*flightStep;s.z+=s.vz*flightStep;
     if(top<0&&!waiting&&Math.hypot(target.x-s.x,target.z-s.z)<1e-3&&Math.hypot(s.vx,s.vz)<.05){
-      s.x=target.x;s.z=target.z;s.vx=s.vz=0;top=data.length/stride;topAt=time;
+      s.x=target.x;s.z=target.z;s.vx=s.vz=0;top=data.length/stride;topAt=time;topY=s.y;
     }
     const done=descending&&Math.abs(target.y-s.y)<1e-3&&Math.abs(s.vy)<.05;
     if(done){s.y=target.y;s.vy=0;}
@@ -881,17 +1153,18 @@ function conflictAt(track,planned){
   return -1;
 }
 
-function planDrone(terrain,start,target,lane,cruise,planned){
+function planDrone(terrain,start,path,lane,cruise,planned,early=true){
   const {x,y,z}=start.velocity;
   const halt=Math.hypot(x,z)/brakeLimit+Math.abs(y)/liftLimit+.1;
-  const variants=[{cap:Infinity},{cap:1.5},{cap:.5},{cap:.5,depart:halt}];
+  const variants=[{cap:Infinity,early:true},{cap:Infinity},{cap:1.5},{cap:.5},{cap:.5,depart:halt}].filter(v=>early||!v.early);
   for(const [k,variant] of variants.entries()){
     let depart=variant.depart??0,linger=0;
     for(let tries=0;tries<60;tries++){
-      const track=flyTrack(terrain,start,target,lane,cruise,{cap:variant.cap,depart,linger});
+      const track=flyTrack(terrain,start,path,lane,cruise,{cap:variant.cap,depart,linger,early:variant.early});
       if(!track)break;
       const hit=conflictAt(track,planned);
       if(hit<0)return track;
+      if(variant.early)break;
       if(track.top>=0&&hit>track.top)linger+=.25;
       else if(k===variants.length-1)depart+=.25;
       else break;
@@ -900,10 +1173,10 @@ function planDrone(terrain,start,target,lane,cruise,planned){
   return null;
 }
 
-function planInOrder(terrain,starts,targets,lanes,cruise,still,order){
+function planInOrder(terrain,starts,paths,lanes,cruise,still,order,early){
   const tracks=starts.map((p,i)=>still[i]?stillTrack(p):null);
   for(const i of order){
-    tracks[i]=planDrone(terrain,starts[i],targets[i],lanes[i],cruise[i],tracks.filter(Boolean));
+    tracks[i]=planDrone(terrain,starts[i],paths[i],lanes[i],cruise[i],tracks.filter(Boolean),early);
     if(!tracks[i])return {failed:i};
   }
   return {tracks};
@@ -915,15 +1188,15 @@ function toward(data,k,target){
   return Math.sign(target.y-data[k+1])*data[k+4];
 }
 
-function adaptationOf(tracks,targets){
+function adaptationOf(tracks,targets,aims){
   const headingAfter=[],extraDistance=[],arrivalAfter=[];
   tracks.forEach(({data,end},i)=>{
-    const target=targets[i];
+    const target=targets[i],first=aims[i];
     let flown=0,heading=null;
     for(let n=1;n<=end;n++){
       const k=n*stride,j=k-stride;
       flown+=Math.hypot(data[k]-data[j],data[k+1]-data[j+1],data[k+2]-data[j+2]);
-      if(heading===null&&toward(data,k,target)>1e-3)heading=n*flightStep;
+      if(heading===null&&toward(data,k,first)>1e-3)heading=n*flightStep;
     }
     const direct=Math.hypot(target.x-data[0],target.y-data[1],target.z-data[2]);
     headingAfter.push(thousandths(heading??end*flightStep));
@@ -933,9 +1206,105 @@ function adaptationOf(tracks,targets){
   return {headingAfter,extraDistance,arrivalAfter};
 }
 
-const flightOf=(tracks,targets)=>({tracks,end:Math.max(...tracks.map(t=>t.end)),adaptation:adaptationOf(tracks,targets)});
+const flightOf=(tracks,targets,aims=targets)=>({tracks,end:Math.max(...tracks.map(t=>t.end)),adaptation:adaptationOf(tracks,targets,aims)});
 
-export function routeFleet(space,poses,targets,velocities=poses.map(()=>({x:0,y:0,z:0}))){
+function routeAlong(terrain,poses,paths,velocities,moving,still,settle,ceiling){
+  const attempts=[[1.5,true],[1.2+2*driftMargin,true],[1.2+2*driftMargin,false]];
+  for(const [k,[spread,early]] of attempts.entries()){
+    try{return routeSpread(terrain,poses,paths,velocities,moving,still,settle,ceiling,spread,early);}
+    catch(error){if(k===attempts.length-1)throw error;}
+  }
+}
+
+function routeSpread(terrain,poses,paths,velocities,moving,still,settle,ceiling,spread,early){
+  const lanes=laneHeights(terrain,poses,paths,still,settle,ceiling,spread);
+  const cruise=poses.map((p,i)=>routeTop(terrain,p,paths[i]));
+  const starts=poses.map((p,i)=>({x:p.x,y:p.y,z:p.z,yaw:p.yaw??0,velocity:velocities[i]}));
+  let order=poses.map((_,i)=>i).filter(i=>!still[i])
+    .sort((i,j)=>Number(moving[j])-Number(moving[i])||lanes[i]-lanes[j]||i-j);
+  for(let round=0;round<=order.length;round++){
+    const {tracks,failed}=planInOrder(terrain,starts,paths,lanes,cruise,still,order,early);
+    if(tracks)return flightOf(tracks,paths.map(path=>path.at(-1)),paths.map(path=>path[0]));
+    order=[failed,...order.filter(i=>i!==failed)];
+  }
+  throw Error("No separated route from here");
+}
+
+function stateAt({data,end},index){
+  const k=Math.min(index,end)*stride,moving=index<end;
+  return {pose:{x:data[k],y:data[k+1],z:data[k+2],yaw:data[k+6]},
+    velocity:moving?{x:data[k+3],y:data[k+4],z:data[k+5]}:{x:0,y:0,z:0}};
+}
+
+function oldPrefix(previous,delay){
+  return previous.tracks.map(track=>{
+    const data=new Float64Array(delay*stride);
+    for(let n=0;n<delay;n++){
+      const k=Math.min(previous.index+n,track.end)*stride;
+      data.set(track.data.subarray(k,k+stride),n*stride);
+      if(previous.index+n>=track.end)data.fill(0,n*stride+3,n*stride+6);
+    }
+    return data;
+  });
+}
+
+function brakingPrefix(previous,frames){
+  return previous.tracks.map(({data,end})=>{
+    const out=new Float64Array((frames+1)*stride);
+    for(let n=0;n<=frames;n++){
+      const rate=1-n/frames,at=previous.index+n-n*n/(2*frames);
+      const a=Math.min(Math.floor(at),end),b=Math.min(a+1,end),f=Math.min(1,Math.max(0,at-a)),k=n*stride;
+      for(let c=0;c<6;c++)out[k+c]=data[a*stride+c]+(data[b*stride+c]-data[a*stride+c])*f;
+      for(let c=3;c<6;c++)out[k+c]*=a>=end?0:rate;
+      out[k+6]=data[a*stride+6];
+    }
+    return out;
+  });
+}
+
+function spliced(plan,prefix,delay){
+  const tracks=plan.tracks.map((track,i)=>{
+    const data=new Float64Array((delay+track.end+1)*stride);
+    data.set(prefix[i].subarray(0,delay*stride));
+    data.set(track.data,delay*stride);
+    return {data,top:track.top>=0?track.top+delay:-1,end:track.end+delay};
+  });
+  const later=values=>values.map(value=>thousandths(value+delay*flightStep));
+  const {headingAfter,extraDistance,arrivalAfter}=plan.adaptation;
+  return {tracks,end:plan.end+delay,adaptation:{headingAfter:later(headingAfter),extraDistance,arrivalAfter:later(arrivalAfter)}};
+}
+
+function fromRest(space,prefix,frames,targets){
+  const poses=prefix.map(data=>({x:data[frames*stride],y:data[frames*stride+1],z:data[frames*stride+2],yaw:data[frames*stride+6]}));
+  const still=poses.map(()=>({x:0,y:0,z:0}));
+  try{return spliced(routeNow(space,poses,targets,still),prefix,frames);}
+  catch{return spliced(synchronised(space,poses,targets),prefix,frames);}
+}
+
+function brakingFrames(previous){
+  const fastest=Math.max(...previous.tracks.map(track=>{
+    const {velocity}=stateAt(track,previous.index);
+    return Math.max(Math.hypot(velocity.x,velocity.z)/4,Math.abs(velocity.y)/3);
+  }));
+  return Math.max(30,Math.ceil(fastest/flightStep));
+}
+
+export function routeFleet(space,poses,targets,velocities=poses.map(()=>({x:0,y:0,z:0})),previous=null){
+  try{return routeNow(space,poses,targets,velocities);}
+  catch(error){
+    if(!previous)throw error;
+    for(const delay of [15,30,60]){
+      const ahead=previous.tracks.map(track=>stateAt(track,previous.index+delay));
+      try{return spliced(routeNow(space,ahead.map(a=>a.pose),targets,ahead.map(a=>a.velocity)),oldPrefix(previous,delay),delay);}
+      catch{}
+    }
+    const frames=brakingFrames(previous);
+    try{return fromRest(space,brakingPrefix(previous,frames),frames,targets);}
+    catch{throw error;}
+  }
+}
+
+function routeNow(space,poses,targets,velocities){
   const problem=targetProblem(space,targets,poses.length);
   if(problem)throw Error(problem);
   if(poses.some(p=>!space.safe(p.x,p.y,p.z)))throw Error("Outside flight bounds or too close to an obstacle");
@@ -943,17 +1312,16 @@ export function routeFleet(space,poses,targets,velocities=poses.map(()=>({x:0,y:
   const moving=velocities.map(v=>Math.hypot(v.x,v.y,v.z)>1e-9);
   const still=poses.map((p,i)=>!moving[i]&&p.x===targets[i].x&&p.y===targets[i].y&&p.z===targets[i].z);
   const settle=poses.map((p,i)=>p.y+velocities[i].y*Math.abs(velocities[i].y)/(1.6*liftLimit));
-  const lanes=laneHeights(space,poses,targets,still,settle);
-  const cruise=poses.map((p,i)=>corridorTop(space,p,targets[i]));
-  const starts=poses.map((p,i)=>({x:p.x,y:p.y,z:p.z,yaw:p.yaw??0,velocity:velocities[i]}));
-  let order=poses.map((_,i)=>i).filter(i=>!still[i])
-    .sort((i,j)=>Number(moving[j])-Number(moving[i])||lanes[i]-lanes[j]||i-j);
-  for(let round=0;round<=order.length;round++){
-    const {tracks,failed}=planInOrder(terrain,starts,targets,lanes,cruise,still,order);
-    if(tracks)return flightOf(tracks,targets);
-    order=[failed,...order.filter(i=>i!==failed)];
+  const ceiling=maxAltitude(space.site),straight=targets.map(target=>[target]);
+  try{
+    return routeAlong(terrain,poses,straight,velocities,moving,still,settle,ceiling);
+  }catch(error){
+    const stack=ceiling-laneGap*(still.filter(s=>!s).length-1)-.5;
+    const paths=detours(space,poses,targets,still,stack);
+    if(!paths)throw Error("No way around the towers from here");
+    if(paths.every(path=>path.length===1))throw error;
+    return routeAlong(terrain,poses,paths,velocities,moving,still,settle,ceiling);
   }
-  throw Error("No separated route from here");
 }
 
 function verifiedTracks(terrain,tracks){
@@ -1018,7 +1386,7 @@ export function createFleet(space,poses,record,report){
     report(message);
   }
   function route(points){
-    try{return routeFleet(space,poses,points,velocities);}
+    try{return routeFleet(space,poses,points,velocities,state.kind==="transit"?{tracks:state.plan.tracks,index:frameAt(state.clock)}:null);}
     catch(error){
       if(velocities.some(v=>v.x||v.y||v.z))throw error;
       return synchronised(space,poses,points);
@@ -1095,7 +1463,7 @@ export function createFleet(space,poses,record,report){
     if(order.type==="fly"){
       log("arrived",{command:order.label,xyz:xyz(poses[0])});
       if(order.label==="Home"){state={kind:"hold"};report("Fleet home");return;}
-      watch();return;
+      state={kind:"station"};return;
     }
     const queue=[];
     points.forEach((point,index)=>{

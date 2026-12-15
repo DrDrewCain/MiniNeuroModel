@@ -469,7 +469,7 @@ function pilotFixture(){
   return pilotOn(space,formation(space,space.home,6));
 }
 function pilotSafe(space,poses){
-  const top=space.site.kind==="city"?36:16;
+  const top=space.site.ceiling??(space.site.kind==="city"?36:16);
   poses.forEach((p,i)=>{
     assert.ok(space.safe(p.x,p.y,p.z)&&p.y<=top,"drone "+(i+1)+" unsafe at "+[p.x,p.y,p.z].map(v=>v.toFixed(3)));
     poses.slice(i+1).forEach((q,k)=>assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>=1.2||Math.abs(p.y-q.y)>=1,
@@ -676,4 +676,95 @@ test("200 seeded redirect scenarios keep every drone inside safe airspace and se
     redirects+=f.events.filter(e=>e.event==="redirect").length;
   }
   assert.ok(redirects>=200,"redirects "+redirects);
+});
+
+function pilotWalled(box){
+  const site=expedition("valley",11,"small",rng(11),pilotModels);
+  const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+  const space=airspace({...site,boxes:[...site.boxes,box]},parcels);
+  return pilotOn(space,formation(space,space.home,6));
+}
+
+test("a drone meeting a wall taller than itself climbs while it keeps moving instead of hanging at the face",()=>{
+  const f=pilotWalled([0,-2,14,1.5,9]);
+  assert.equal(f.fleet.go(0,-16,"over the wall"),null);
+  const moved=f.poses.map(()=>false),hung=f.poses.map(()=>0);
+  f.until(()=>f.events.some(e=>e.event==="arrived"),60*60,()=>{
+    pilotSafe(f.space,f.poses);
+    f.poses.forEach((_,i)=>{
+      const v=f.velocity(i),across=Math.hypot(v.x,v.z);
+      if(across>1)moved[i]=true;
+      hung[i]=moved[i]&&across<.05&&v.y>.5?hung[i]+1:0;
+      assert.ok(hung[i]<=6,"drone "+(i+1)+" hung in place for "+hung[i]+" steps while climbing");
+    });
+  });
+});
+
+test("a column taller than the ceiling on the straight line is flown around below the ceiling",()=>{
+  const f=pilotWalled([0,-3,10,3,40]);
+  assert.equal(f.fleet.go(0,-14,"behind the tower"),null);
+  f.until(()=>f.events.some(e=>e.event==="arrived"||e.event==="rejected"),60*60,()=>pilotSafe(f.space,f.poses));
+  assert.deepEqual(f.events.filter(e=>e.event==="rejected"),[]);
+});
+
+function pilotTowers(){
+  const period=80,street=20,margin=.45,site={kind:"city",extent:[-1750,1750,-2300,2300],start:[0,0],seed:1};
+  const tower=(i,j)=>(i*7919+j*104729)%13<9?60+(i*31+j*17)%140:8+(i*13+j*7)%20;
+  const height=(x,z)=>{
+    const u=x+1750,v=z+2300,i=Math.floor(u/period),j=Math.floor(v/period),a=u-i*period,b=v-j*period;
+    return a>=street-margin&&b>=street-margin?tower(i,j)+.5:.85;
+  };
+  const safe=(x,y,z)=>Math.abs(x)<=1750-margin&&Math.abs(z)<=2300-margin&&y<=36&&y>=height(x,z);
+  const crossing=(i,j)=>({x:-1750+i*period+street/2,z:-2300+j*period+street/2});
+  const cluster=c=>[[-3,-1.5],[0,-1.5],[3,-1.5],[-3,1.5],[0,1.5],[3,1.5]].map(([dx,dz])=>({x:c.x+dx,y:2.3,z:c.z+dz,yaw:0}));
+  return {space:{site,height,safe,home:{x:0,y:2.3,z:0}},from:cluster(crossing(9,6)),to:cluster(crossing(31,47))};
+}
+
+test("six drones cross a 3.5 by 4.6 km city of towers above the ceiling, planned fast from a height lookup alone",()=>{
+  const {space,from,to}=pilotTowers();
+  const began=performance.now();
+  const plan=routeFleet(space,from,to);
+  const took=performance.now()-began;
+  assert.ok(took<3000,"planning took "+took.toFixed(0)+" ms");
+  for(let n=0;n<=plan.end;n++){
+    pilotSafe(space,plan.tracks.map(({data,end})=>{
+      const k=Math.min(n,end)*7;
+      return {x:data[k],y:data[k+1],z:data[k+2]};
+    }));
+  }
+  plan.tracks.forEach(({data,end},i)=>assert.deepEqual([data[end*7],data[end*7+1],data[end*7+2]],[to[i].x,to[i].y,to[i].z]));
+});
+
+import {routeFleet} from "../../scripts/flight.js";
+
+test("after a fly order arrives the fleet holds station and the status stays on station",()=>{
+  const f=pilotFixture();
+  assert.equal(f.fleet.go(12,-8,"stone"),null);
+  f.until(()=>f.events.some(e=>e.event==="arrived"));
+  const parked=f.poses.map(({x,y,z})=>({x,y,z})),mark=f.reports.length;
+  for(let i=0;i<60*12;i++){
+    f.step();
+    f.fleet.status();
+  }
+  assert.deepEqual(f.poses.map(({x,y,z})=>({x,y,z})),parked);
+  assert.deepEqual([...new Set(f.reports.slice(mark).map(r=>r.activity))],["On station · stone"]);
+});
+
+function pilotWideCity(){
+  const extent=[-436,436,-569.5,569.5],site={kind:"city",extent,ceiling:139,zones:[],start:[-420,-552],seed:2};
+  const height=(x,z)=>{
+    const i=Math.floor((x+436)/40),j=Math.floor((z+569.5)/40),a=x+436-i*40,b=z+569.5-j*40;
+    return a>=14.55&&b>=14.55&&a<=39.45&&b<=39.45?6+(i*17+j*29)%40+.5:.85;
+  };
+  const safe=(x,y,z)=>x>=extent[0]+.45&&x<=extent[1]-.45&&z>=extent[2]+.45&&z<=extent[3]-.45&&y<=139&&y>=height(x,z);
+  const space={site,height,safe,pads:[],home:{x:-424,y:2.3,z:-556}};
+  return pilotOn(space,formation(space,space.home,6));
+}
+
+test("an order between the far corners of an 872 by 1,139 site is accepted and the fleet arrives",()=>{
+  const f=pilotWideCity();
+  assert.equal(f.fleet.go(424,556,"far corner"),null);
+  f.until(()=>f.events.some(e=>e.event==="arrived"||e.event==="rejected"),60*900,()=>pilotSafe(f.space,f.poses));
+  assert.deepEqual(f.events.filter(e=>e.event==="rejected"),[]);
+  assert.ok(f.poses.every(p=>Math.hypot(p.x-424,p.z-556)<6),JSON.stringify(f.poses.map(xyz=>[xyz.x,xyz.z])));
 });
