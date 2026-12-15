@@ -87,9 +87,9 @@
     "tagged": 0.8593
    },
    "file": "amsterdam.json.gz",
-   "bytes": 585084,
-   "rawBytes": 2305041,
-   "sha256": "59fe6a671bf39b90fdf0ee9b61586ce59f9f80c14a4d62ea0d84d7aeb5e61306",
+   "bytes": 589101,
+   "rawBytes": 2314779,
+   "sha256": "90ffec6e7c5fade38833a50afea47bc6fad3aa9fc1367a2e944cb7916855fdaa",
    "fingerprint": "ac1324930e26822803d244d1e23df1b1010ae7404586077a27a12ad7c06b14b6"
   },
   {
@@ -172,9 +172,9 @@
     "tagged": 0.0
    },
    "file": "bangkok.json.gz",
-   "bytes": 354580,
-   "rawBytes": 1546653,
-   "sha256": "231fa9fe8de38491b8450651f98a250bd6a279976e80272f706f56b500bfc334",
+   "bytes": 362902,
+   "rawBytes": 1565714,
+   "sha256": "c8c0933bf746690df6fe3bd0fe64ddbf685e4e61acc106409bd07e5a4b86ef9a",
    "fingerprint": "7929cfdd2a44de705133172ebdf547d23bcbe37b3a1cc78c7e56ffc7ca1c9ad2"
   },
   {
@@ -269,9 +269,9 @@
     "tagged": 0.0058
    },
    "file": "barcelona.json.gz",
-   "bytes": 1502809,
-   "rawBytes": 6383847,
-   "sha256": "93670a121d67ec923c443db3c88eba291460d53239abeba7d287104f69ce0dd7",
+   "bytes": 1520546,
+   "rawBytes": 6427564,
+   "sha256": "5e8940c1a2ce90379dad4d1d81b9743aec8dd3307277b6152ee0076dc6543abc",
    "fingerprint": "c988d25d0fcdf24db40607e286e796c308e57bb7cf6ebb725d2ef8b995c30093"
   },
   {
@@ -399,9 +399,9 @@
     "tagged": 0.1023
    },
    "file": "beijing.json.gz",
-   "bytes": 259470,
-   "rawBytes": 1148892,
-   "sha256": "894b23c6cfb708f936d7d34722569c2d17684dd9fbf085a63f3998068d7732ea",
+   "bytes": 264472,
+   "rawBytes": 1160023,
+   "sha256": "83a381b4f0901753a2101a1be4907f9fb3cc53d0a9dbc60b386e475891f57e66",
    "fingerprint": "9ec8a977cd4a0fbbda26ed85ca8afc29255969018c1a00ed6e62869f4989bc0f"
   },
   {
@@ -496,9 +496,9 @@
     "tagged": 0.5729
    },
    "file": "berlin.json.gz",
-   "bytes": 513414,
-   "rawBytes": 2224545,
-   "sha256": "3c1083722defab261585e9db1918ccc3fd90c1620507a51d388172500515d23b",
+   "bytes": 528880,
+   "rawBytes": 2261423,
+   "sha256": "626e76c77d40b9912075e79fa32e63053fb9e3a0d9b58e50358b736e73c88f10",
    "fingerprint": "a4ac8fc5fe52dc025e25318f1f99d44e577b3d05b2bd35f2a8d3d910fca2ed45"
   },
   {
@@ -581,9 +581,9 @@
     "tagged": 0.1531
    },
    "file": "boston.json.gz",
-   "bytes": 328315,
-   "rawBytes": 1357214,
-   "sha256": "79623e0b0ca277567eade68258837fc7bad58f28d6008b6483c620847fd6b612",
+   "bytes": 337318,
+   "rawBytes": 1378912,
+   "sha256": "7c0e09793e4b46fa38202388dea3fc0bb86ad9a0d6b9e65f9d7d5efa346e0666",
    "fingerprint": "cccd77cdaaa500cd9233df321586172bfa0e73cb36ab0c167d77a893367bdc71"
   },
   {
@@ -693,9 +693,9 @@
     "tagged": 0.0363
    },
    "file": "cairo.json.gz",
-   "bytes": 174252,
-   "rawBytes": 662330,
-   "sha256": "29f4791e45b5637d1d4344423cb9842fa48a10dd0a17a4fa743d3ee53828ae01",
+   "bytes": 178845,
+   "rawBytes": 672837,
+   "sha256": "ec15c48254bea04f43e2e3a277d55d15388d5c860e5f2fef330263d325ba9a0a",
    "fingerprint": "4ce01c53014a92ba56b7cf411b8772eafccb0fb97058218b8fcd74bfd47524fd"
   },
   {
@@ -920,9 +920,9 @@
     "tagged": 0.1938
    },
    "file": "dubai.json.gz",
-   "bytes": 130552,
-   "rawBytes": 463698,
-   "sha256": "8633ec3cae35c0a4799cbfb97239950ff89718ac5d9140283d664bc469b4caa1",
+   "bytes": 133270,
+   "rawBytes": 470392,
+   "sha256": "f916f7ae70279a82b9ecd40dbbfba54ce9881fd3921cceeb86eb27721f9577f8",
    "fingerprint": "c0bd517565b4d3c1d5296626aee988c60ff734246e0ddfdbf9f2210ca68dd335"
   },
   {
@@ -1017,9 +1017,9 @@
     "tagged": 0.0572
    },
    "file": "hong-kong.json.gz",
-   "bytes": 696394,
-   "rawBytes": 2724402,
-   "sha256": "c927a4cb7a8acf0449b40fd1e015643fa5a1099fca020206ec46a5e32bb315cf",
+   "bytes": 709097,
+   "rawBytes": 2754371,
+   "sha256": "19753a52ca942587071857d5b389d98fe63918e101048f64c86990d39c6d2070",
    "fingerprint": "3c44c2cbe9fcce07e3a36338768e07553ccdd5c7bfcd729798b8a46ecac651b8"
   },
   {
@@ -1114,9 +1114,9 @@
     "tagged": 0.0083
    },
    "file": "istanbul.json.gz",
-   "bytes": 356854,
-   "rawBytes": 1388559,
-   "sha256": "f5082dd8fdc59422b4bf22acb5a62d7fa3569bbae8e68b98f81abb03d614044d",
+   "bytes": 359461,
+   "rawBytes": 1394797,
+   "sha256": "1498d5b20608be4da58ea520277f1a7b4a8bee21e2f374921bdceae812890475",
    "fingerprint": "b1fd4371184b1126c2edf637d2d44ad949d0d1581e1e4a5097258f4bad978714"
   },
   {
@@ -1201,9 +1201,9 @@
     "tagged": 0.0122
    },
    "file": "kyiv.json.gz",
-   "bytes": 293353,
-   "rawBytes": 1213648,
-   "sha256": "be13928c9a9a4c3654ba625b79a06bc315abe0ba45c7896b22081d69b13b49bb",
+   "bytes": 300807,
+   "rawBytes": 1231390,
+   "sha256": "1b71a1ff02fa765a3a7e7304dc4fc9d20f15c81c82820978e52bc4ceec2263a0",
    "fingerprint": "91522f3c85e3d911ef9f1ce4b684ea26dc0ef0c83179bf4d9a1278b1c0281026"
   },
   {
@@ -1298,9 +1298,9 @@
     "tagged": 0.1049
    },
    "file": "las-vegas.json.gz",
-   "bytes": 167739,
-   "rawBytes": 644943,
-   "sha256": "b79eb7709a89f9882171062b1a3d0d13c97f0b6c562fcb282fc254b77de60a79",
+   "bytes": 173511,
+   "rawBytes": 658750,
+   "sha256": "ede5b9b18163b28fce611d4c74743e6d4c68e04573d704ffee7432bb1b4fb369",
    "fingerprint": "29c04743e9efeab7659700a840f421a80f31db9f3acf602c1f82a20a08ae0e86"
   },
   {
@@ -1428,9 +1428,9 @@
     "tagged": 0.0346
    },
    "file": "london.json.gz",
-   "bytes": 963847,
-   "rawBytes": 3911850,
-   "sha256": "7156970f218a67775ba9ed0f6728302280a7be53f50910679e34068f3ef7c022",
+   "bytes": 978285,
+   "rawBytes": 3946809,
+   "sha256": "19582ea05d41c0d8d854facbbc705d269498485b32bfc98ce42d32f443804350",
    "fingerprint": "b692106b7e0e2d70dd8fac76615915e7e461a327febe8f7c75490b97a42aca0b"
   },
   {
@@ -1515,9 +1515,9 @@
     "tagged": 0.8995
    },
    "file": "los-angeles.json.gz",
-   "bytes": 278223,
-   "rawBytes": 1041022,
-   "sha256": "810ac3e1b38c940e555a7b0cbcb694398a093a925cc88b7635b8426e6ce81dc3",
+   "bytes": 289547,
+   "rawBytes": 1068456,
+   "sha256": "d32413b33473605ee0522df2544d77e857ee913935a5d555acfb8d497d950bc9",
    "fingerprint": "952c3f8ab7ef5cac05a45be8351a88d9e99bd0049abc092fc99d3e072d0c9041"
   },
   {
@@ -1603,9 +1603,9 @@
     "tagged": 0.0026
    },
    "file": "mexico-city.json.gz",
-   "bytes": 264790,
-   "rawBytes": 1136048,
-   "sha256": "3c31ff394d413ef3813d895edf3c68d0e3d18693153c205a7e40d8b32cb2a346",
+   "bytes": 269042,
+   "rawBytes": 1146099,
+   "sha256": "b3b57f62ea052634069820b081f114f090effbc7e9d3595371ae3e70ee2d29cf",
    "fingerprint": "8027d2b0e6df5c657c498c139a446c77b0d02882986260ede57977f2d83a1183"
   },
   {
@@ -1688,9 +1688,9 @@
     "tagged": 0.5982
    },
    "file": "miami.json.gz",
-   "bytes": 152922,
-   "rawBytes": 581234,
-   "sha256": "10718ba087a02572af4b79f1f22ce3c5157c82e30d2f5f925a28b89278f18579",
+   "bytes": 159378,
+   "rawBytes": 597308,
+   "sha256": "1b7033e1dab1806cc9e05edd7f244da75ff3bcb947e4b6c5e491c41eb2ff2757",
    "fingerprint": "5dc3488fd40686d8e1b84e26ee6ea619adeb747c7f7125044466a84efc9117b8"
   },
   {
@@ -1793,9 +1793,9 @@
     "tagged": 0.051
    },
    "file": "moscow.json.gz",
-   "bytes": 460580,
-   "rawBytes": 2128903,
-   "sha256": "4960b4e2d334e3f246b28492b344f95d34dc467242a18b99f6731600a8fc0819",
+   "bytes": 470500,
+   "rawBytes": 2152451,
+   "sha256": "8f41e0fcfd6afb9e72df6e6409d93970a32f6248a2ceab2137a9dd9e371923ac",
    "fingerprint": "65cb6bc7ff4eff20b4cc191615f678d9b2d86593edba0b53bc08489c67307ef6"
   },
   {
@@ -1878,9 +1878,9 @@
     "tagged": 0.0059
    },
    "file": "mumbai.json.gz",
-   "bytes": 109212,
-   "rawBytes": 382718,
-   "sha256": "4828a91f8ab7aaf5ad5c29a686eb0c526dc003db986b7f1f5b04f992d484d7b3",
+   "bytes": 111369,
+   "rawBytes": 387515,
+   "sha256": "9a1292d5f0af035ff9d1a964cfb3c49d4b8838d5636cde7f63f1da0569a33251",
    "fingerprint": "6c74a213157091205daae6074120eba1938b7e268d1d2fae0023897999af4a5e"
   },
   {
@@ -1965,9 +1965,9 @@
     "tagged": 0.0316
    },
    "file": "munich.json.gz",
-   "bytes": 443633,
-   "rawBytes": 1704878,
-   "sha256": "08bfe9d0d4e5e8192d5e8a6e1df73978f80b23fe311c39c70dd966f8598bf8ae",
+   "bytes": 451446,
+   "rawBytes": 1722919,
+   "sha256": "349903c29b4173e9ef9286c288615e7a25f71287249b305da51fff618dbe3a5e",
    "fingerprint": "7530e762e4a1d6d57aa2673faa34fc5dc853deb600d41fbc262b39cfc541bcdb"
   },
   {
@@ -2111,9 +2111,9 @@
     "tagged": 0.8835
    },
    "file": "new-york.json.gz",
-   "bytes": 1145749,
-   "rawBytes": 4987414,
-   "sha256": "24f4f9f1a656fdb3e112e0ce25b04671ae91781a60cbf0aae21a8efcae65acb7",
+   "bytes": 1170289,
+   "rawBytes": 5050806,
+   "sha256": "3b8395331c79c90a7b2e2007c4c5264bbd7a04426c6ccb6e0abd34325e45bfa0",
    "fingerprint": "7ebd687ea891dacb5798b9583cf5b3d90af543d2c8a26d06877c5f104bfb5586"
   },
   {
@@ -2241,9 +2241,9 @@
     "tagged": 0.0151
    },
    "file": "paris.json.gz",
-   "bytes": 1193884,
-   "rawBytes": 4460714,
-   "sha256": "47953b3c45e08b0e2c68ba2329cc5f504666edacd09ed951ab6f79589da74264",
+   "bytes": 1216343,
+   "rawBytes": 4515496,
+   "sha256": "f8b3a70c4ac6fc163d98cd9754b74670d19212692d294d74277e776229a4c0f9",
    "fingerprint": "d08768d694a7a356aca8da07fd099283a82872aae37b25143f8c6d8217727733"
   },
   {
@@ -2328,9 +2328,9 @@
     "tagged": 0.0157
    },
    "file": "rome.json.gz",
-   "bytes": 498988,
-   "rawBytes": 1821785,
-   "sha256": "747c9485d55504fc398aff0cb966db2261ac93481b1352ea3bd4ece0c27d45d3",
+   "bytes": 505620,
+   "rawBytes": 1837846,
+   "sha256": "e6e161cd5ae7e87c541c2c47c0956701888271b58395679dd58e1a8f858258dd",
    "fingerprint": "1fdbf5f8ec4d681a39d5363777bf7d6f2583246060fc4bb2238268988b1cbaf6"
   },
   {
@@ -2413,9 +2413,9 @@
     "tagged": 0.0462
    },
    "file": "san-diego.json.gz",
-   "bytes": 228905,
-   "rawBytes": 856726,
-   "sha256": "0848f2534cbab3410d0380c00a5bbc0cd0187416f4820a7d4270ad98b2cb7007",
+   "bytes": 238137,
+   "rawBytes": 878547,
+   "sha256": "0b6584263c4a8243ed898e49b06e2437f3d8691c3f38475e4fb5b625f30bc915",
    "fingerprint": "e43c2a216ac59b8e3d3bac26a52e26ba0a3703a24c96b48ed2e2c92e706e5466"
   },
   {
@@ -2527,9 +2527,9 @@
     "tagged": 0.663
    },
    "file": "san-francisco.json.gz",
-   "bytes": 432268,
-   "rawBytes": 1727113,
-   "sha256": "5b7568c02cfd050d3dbda49b645227857bfc4b7e8d29f3f1cf523924ffba8e84",
+   "bytes": 443997,
+   "rawBytes": 1756709,
+   "sha256": "718059d6c28aff839a68644036a7e216337688ab161b6acb6f082ffa9cd069ed",
    "fingerprint": "e8a1255fd05dccc2354cee37a994b244b9ff8290ca5ce7d71865c4c9316c6b85"
   },
   {
@@ -2612,9 +2612,9 @@
     "tagged": 0.8531
    },
    "file": "san-jose.json.gz",
-   "bytes": 329425,
-   "rawBytes": 1311439,
-   "sha256": "8aae596147cf6ee681b43fe09ce2e64361b001961a0e6b61a98c89a993bfd575",
+   "bytes": 341042,
+   "rawBytes": 1339593,
+   "sha256": "818cf2be3ca216c01ec7d1f16b8eed913007ae4019941afd3d2199f4f8a7c49c",
    "fingerprint": "04545ae240ff6707542ae08875e912ab54d7a2d6c3a7caa55aaae15906340255"
   },
   {
@@ -2699,9 +2699,9 @@
     "tagged": 0.9727
    },
    "file": "sao-paulo.json.gz",
-   "bytes": 449644,
-   "rawBytes": 1685741,
-   "sha256": "7030162947ab4e6bab1f9bf12844836f9b1a25c9831fa05b82168b7a72b65709",
+   "bytes": 457288,
+   "rawBytes": 1705205,
+   "sha256": "12d5f2077f08afa564e049698f4d8b4fcb29b69a9027eebea49fed36f9970358",
    "fingerprint": "6cf4921709628cafd914569c4f9f6d8ec3f1dc9fb04f46f17ce90ffff7d9e9c6"
   },
   {
@@ -2784,9 +2784,9 @@
     "tagged": 0.0666
    },
    "file": "seattle.json.gz",
-   "bytes": 389399,
-   "rawBytes": 1547321,
-   "sha256": "42cd0be82e88fe54bbdd9238ae8abcf25ad511b61a2f409aa6730e9698bc991e",
+   "bytes": 408815,
+   "rawBytes": 1593826,
+   "sha256": "89ecc45a8bea3ec5e89ecf7ceaa770da064e3ee77cc572440476bf4079d1c67d",
    "fingerprint": "fe041e564b6baabdec51ef2aa5dd9d3da71d25c935c5cffbbe8c9c46c299b1c0"
   },
   {
@@ -2869,9 +2869,9 @@
     "tagged": 0.0525
    },
    "file": "seoul.json.gz",
-   "bytes": 509155,
-   "rawBytes": 2027544,
-   "sha256": "63fc50007aa3efe7bf34b1a2a5cbd01320a462202dc3c4f5cb1a1e04f21b0f52",
+   "bytes": 512695,
+   "rawBytes": 2035940,
+   "sha256": "1c041a54ca88e8fadc57d3d01d2000db9a4da97061ba517fa21773adb0115a5b",
    "fingerprint": "9cfb75bd2d77097e34d4c40cb16386c0923de152d89588bb52cc787b725cb406"
   },
   {
@@ -2954,9 +2954,9 @@
     "tagged": 0.0332
    },
    "file": "shanghai.json.gz",
-   "bytes": 130523,
-   "rawBytes": 456159,
-   "sha256": "f197af6871fbfd2197314d3e8a70f124c8c996bd39a6d639879e6ba07e36c3dd",
+   "bytes": 133527,
+   "rawBytes": 462940,
+   "sha256": "7b2f1d9a4b1bbb3e29a9059087dbb2ca7d746aeebc6db9ed06518ff14962c67a",
    "fingerprint": "9db43f9623d9f3e5d9274a7bc90734b2be674c36f84eff769cce7aa56f05df86"
   },
   {
@@ -3039,9 +3039,9 @@
     "tagged": 0.7635
    },
    "file": "singapore.json.gz",
-   "bytes": 275347,
-   "rawBytes": 1139956,
-   "sha256": "35a824916b94f8801645a296978450d412f41186606f48d4a7b87f3207ce43d5",
+   "bytes": 279494,
+   "rawBytes": 1149336,
+   "sha256": "3f6f5f1c7f388eef790cc4c289a0606984948c2c6a372b3cab4ad6c37286081c",
    "fingerprint": "629322db94982a80e3ffa29b14a7a04bc440f079e09cc4dea194cc5a30d67bb1"
   },
   {
@@ -3124,9 +3124,9 @@
     "tagged": 0.0182
    },
    "file": "sydney.json.gz",
-   "bytes": 414927,
-   "rawBytes": 1579502,
-   "sha256": "5cb01b517cab0db7d9b728505a9d0701cdf5611377d1ec59cc7fa296f2192e7e",
+   "bytes": 424686,
+   "rawBytes": 1601998,
+   "sha256": "0827a3047d7dc93c1117388009a44f46bd02057a4d62def7219c6c59a45205c8",
    "fingerprint": "b1306ddec2125a9332556e62f4564a6866e4b70f19e65829149e47a38e365e91"
   },
   {
@@ -3254,9 +3254,9 @@
     "tagged": 0.1283
    },
    "file": "tokyo.json.gz",
-   "bytes": 803190,
-   "rawBytes": 3151443,
-   "sha256": "b6c0325e2a903d051efb1b15ef8f0c5c054998345d774aff5d15f4c1b273dde1",
+   "bytes": 825230,
+   "rawBytes": 3204316,
+   "sha256": "0899d1675570b22b24166dca50ac5fa33201d221a177a328b5862870f4615ba5",
    "fingerprint": "b30d73ea15816599e50c3a3e6486cb1ae30e55997ca3007526b4c77c83e81b56"
   },
   {
@@ -3339,9 +3339,9 @@
     "tagged": 0.0583
    },
    "file": "toronto.json.gz",
-   "bytes": 412049,
-   "rawBytes": 1609075,
-   "sha256": "161b4808e742e955c340e0ccadcc6bf8da4ae40c27810056eff3e829eb67cb1d",
+   "bytes": 423731,
+   "rawBytes": 1638291,
+   "sha256": "820a053d4ff5fbf798fa6d2f9eb22d4c676aa270eb3990971af832c35e158c03",
    "fingerprint": "001e20ab0fdba38f418e19d82b90d17c40d851818d1b21aac06f0b13763489e4"
   },
   {
@@ -3424,9 +3424,9 @@
     "tagged": 0.1255
    },
    "file": "vancouver.json.gz",
-   "bytes": 307667,
-   "rawBytes": 1158924,
-   "sha256": "64f71741a952e9e19d84aebc47193e29dae4063338e7d38b01bc3dbf5b49341e",
+   "bytes": 319081,
+   "rawBytes": 1188122,
+   "sha256": "fe6da6007e21d429e4020f64c94b09a25a5fd4516083f49c4c12bbddf779e708",
    "fingerprint": "a69da7b25f93c8b2eaee65bdb0ea9c616f7351f0f4c34a069149bbc1145fcc24"
   },
   {
@@ -3537,9 +3537,9 @@
     "tagged": 0.1054
    },
    "file": "washington.json.gz",
-   "bytes": 406069,
-   "rawBytes": 1526225,
-   "sha256": "b0b6568f0c90000bc3c728f032da07e8d9b83fc449b81d9fc91a4d15334d09b3",
+   "bytes": 420003,
+   "rawBytes": 1560204,
+   "sha256": "42decdc68044e6a4e04f9665903b6f8d1427849e2a4aadeeb8135ec86c87c751",
    "fingerprint": "677bab8658a602426de020aabad1e5fb59386b9e7593f33e56a4de8fea5fdffa"
   }
  ]
