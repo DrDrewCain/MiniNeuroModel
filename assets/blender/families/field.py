@@ -54,7 +54,7 @@ def tree(m: Model, w: float, d: float, h: float, pine: bool = True) -> None:
         for k, paint in enumerate(("#194a41", "#22634c", "#397952", "#659757")):
             z = h * (.15 + .17 * k)
             m.cylinder((0., 0., z + h * .17), "Z", w * (.5 - .074 * k), h * .34, paint, "foliage",
-                       m.seg(14, 9), top=.023)
+                       9 if m.far else m.seg(14, 9), top=.023)
     else:
         for k in range(9):
             a = k * 2.4

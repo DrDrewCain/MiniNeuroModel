@@ -18,7 +18,7 @@ Omit the extract to use generated districts everywhere. The simulator uses only 
 in an existing Blender workspace, run `assets/blender/show_library.py` in the Scripting tab after building.
 
 ```
-/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -t 4 \
   --python assets/blender/build_models.py -- [--only a,b] [--family crate]
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q tests/unit/test_models.py
 python3 -m scripts.model_gallery            # http://127.0.0.1:7461/
@@ -37,6 +37,7 @@ python3 -m scripts.model_gallery            # http://127.0.0.1:7461/
 | `assets/models/<name>.json` | The room tier. |
 | `assets/models/far/<name>.json` | The far tier. |
 | `assets/models/hero/<name>.json.gz` | The hero tier, gzip with mtime 0. The gallery sends it with `Content-Encoding: gzip`. |
+| `assets/models/maps/<name>.<detail>.<kind>.png` | Baked maps of the hero and room tiers, for models built with `bake = True`. `kind` is `colour` (sRGB, multiplies the vertex colour) or `orm` (red 1, green roughness, blue metalness). The lab serves only files the manifest lists, after checking their sha256. |
 | `assets/blender/models/<name>.blend` | The hero object `MM_<name>` and the room object `MM_<name>_room`. |
 
 ## Tiers
@@ -79,6 +80,16 @@ The geometry is stored as follows:
   and floor dirt.
 - **`index`**: the triangle list.
 - **`parts`**: contiguous index ranges `{name, material, roughness, metalness, emissive, opacity, start, count}`.
+- **`uv`** (optional): two floats per vertex. Present only on tiers that have maps.
+- **`textures`** (optional): `{colour, orm}` paths relative to `assets/models/`, for the hero and room tiers of
+  baked models. Emissive parts never take maps.
+
+A model opts in to three extras on its `Model`: `occlusion` (0 to 1; darkens the vertex colours by ambient
+occlusion traced against the model itself), smooth faces (their normals are averaged within 42° on one
+piece) and `bake = True`. A baked model is unwrapped and its procedural finishes are rendered in Cycles: carbon
+weave, brushed and anodised metal, rubber, paint, grain and smudged glass, chosen per part and colour, or set
+by `finish`. Ambient occlusion stays in the vertex colours, so the red channel of `orm` is 1. A model that
+opts in to nothing exports byte for byte what it did before (`tests/unit/test_exporter_identity.py`).
 
 `material` names one of the material families: `painted_metal`, `bare_metal`, `galvanised`, `rubber`,
 `plastic`, `wood`, `cardboard`, `concrete`, `masonry`, `fabric`, `glass`, `emissive`, `hazard` or `label`.
@@ -110,6 +121,8 @@ Each model entry holds:
 | `collision` | `{boxes: [[cx, cy, cz, sx, sy, sz]...], solid_from, height, solid_at_sensor_height, flat_sim_safe}`. Boxes are in Three coordinates; an obstacle without explicit solids gets its whole box. `solid_at_sensor_height`: the boxes cover the whole footprint (24 x 24 grid) at the sonar height 0.42 m, at both ends of the height range. `flat_sim_safe`: they also cover it at every height the robot body occupies (0.02, 0.12, 0.32, 0.42, 0.6 and 0.72 m, scaled to both range ends). The flat simulator's extruded rectangle is then exact, so only these models are dressed onto flat-sim boxes. The dock is flat-sim safe by definition. |
 | `file`, `bytes`, `sha256`, `triangles` | The room tier. |
 | `far`, `hero` | `{file, bytes, sha256, triangles}`. The hero entry also has `vertices` and `encoding: "gzip"`. |
+| `maps` (optional) | `{hero, room}`, each `{colour, orm}` of `{file, sha256, bytes}`. |
+| `source` (optional) | For a part split from an imported model: `{part_of, parent, pivot}`, the whole model's name, the part it hangs from and its pivot in model space. |
 
 ## Choosing a model for a box
 
@@ -151,8 +164,14 @@ lib.place(mesh, lib.entry(name), placement);          // applies a Choice placem
 lib.release(name, "hero"); lib.dispose();
 ```
 
-- Materials are shared per family, roughness, metalness, emissive and opacity. `userData.family` holds the
+- Materials are shared per family, roughness, metalness, emissive, opacity and maps. `userData.family` holds the
   material family.
+- Maps are fetched (not loaded through an image element, which the lab's content policy refuses) and
+  decoded with `createImageBitmap`. A mesh is drawn plain at once; its maps are applied only when every map
+  of the model has loaded. `mesh.userData.maps` resolves to `true` then, or to `false` when the model has
+  no maps or one of them failed, in which case the materials stay exactly as they were. The world lab
+  builds library models through the same `geometry` and `dressed` functions and stores a model only after
+  its maps are on, with `asset.maps` true.
 - `markerBox(pixels, w, h)` mirrors the simulator's marker detector: R > 200, G < 94, B > 135.
 
 ## Gallery
@@ -248,3 +267,20 @@ has no lift, and no transfer mechanism is modelled.
 The rover's bay floor is at (0, 0.366, 0) in rover space. Its lid is `delivery_rover_lid`, hinged at
 (−0.44, 0.70, 0); open it with rotation.z (100° looks fully open). The winch hook's saddle is at
 (0, −0.447, 0) below its origin.
+
+#### Delivery drone (`delivery_quad`, category `robot`)
+
+A delivery quadcopter about 0.82 × 0.82 m across the rotor guards and 0.30 m tall: a white two-part hull on a
+dark chassis, carbon arms folding at a hinge, motor pods, 3-spoke rotor guards, skids, a camera gimbal under
+the nose and a winch with a hook in the belly. The nose faces +x. Its hero and room tiers are baked (carbon
+weave on the arms, brushed motor bells, painted hull).
+
+| Point | Model space (x, y, z) |
+| --- | --- |
+| Motor axes | (±0.228, y, ±0.228). Blades are not modelled: the page draws them in the plane y 0.26. |
+| Top deck (light bar seat) | y 0.271, x and z within ±0.04 and ±0.09. |
+| Winch hook saddle | (−0.02, 0.092, 0); the line pays out straight down. |
+| Navigation lights | Red on the front port arm tip (−z), green on the front starboard arm tip (+z), white on both rear arm tips and a white strobe at the tail (−x), as on aircraft. |
+| Tail number | `0127` on both flanks. |
+
+It stands on two skids along x (±0.165) at z ±0.118, with rubber pads at x ±0.11; the lowest point is y 0.

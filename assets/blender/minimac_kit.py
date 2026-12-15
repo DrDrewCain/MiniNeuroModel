@@ -141,6 +141,10 @@ class Model:
         self.keys: list[tuple[str, str]] = []
         self.pieces = 0
         self.solids: list[tuple[Point, Point]] = []
+        self.occlusion = 0.
+        self.maps: dict[str, str] = {}
+        self.bake = False
+        self.finish: dict[str, str] = {}
 
     def seg(self, hero: int, room: int) -> int:
         if self.far:
@@ -173,6 +177,8 @@ class Model:
         extra = {face: self.slot(*value) for face, value in (alt or {}).items()}
         self.pieces += 1
         edged = set(edges or [])
+        source_uv = piece.loops.layers.uv.active
+        target_uv = None if source_uv is None else self.bm.loops.layers.uv.get("uv") or self.bm.loops.layers.uv.new("uv")
         piece.verts.index_update()
         verts = [self.bm.verts.new(v.co) for v in piece.verts]
         for face in piece.faces:
@@ -181,6 +187,9 @@ class Model:
             made.smooth = False
             made[self.piece_layer] = self.pieces
             made[self.edge_layer] = 1 if face in edged else 0
+            if source_uv is not None and target_uv is not None:
+                for theirs, mine in zip(face.loops, made.loops):
+                    mine[target_uv].uv = theirs[source_uv].uv
         piece.free()
 
     def solid(self, lo: Point, hi: Point) -> None:
@@ -616,6 +625,7 @@ class Spec:
     solid: bool = True
     far_budget: int = 600
     notes: tuple[str, ...] = field(default_factory=tuple)
+    source: dict[str, str] | None = None
 
     def scale_range(self) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
         if self.stretch is not None:

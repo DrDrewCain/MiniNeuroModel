@@ -6,7 +6,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import bmesh
 from mathutils import Matrix, Vector
 
-from minimac_kit import Model, Side, Spec, basis, shade
+from families.workshop import torus
+from minimac_kit import Model, Side, Spec, basis, shade, toward
 
 Flat = Tuple[float, float]
 Vec3 = Tuple[float, float, float]
@@ -502,8 +503,10 @@ def rover_shell(m: Model) -> None:
     if not m.hero:
         profile = [(low, 0.), (top - .03, 0.), (top, .03)]
     levels = [rover_level(z, inset) for z, inset in profile]
+    start = len(m.bm.faces)
     tub(m, levels, (ROVER_HALF[0] - .06, ROVER_HALF[1] - .06, .06), ROVER_BAY_FLOOR, m.seg(10, 4), WHITE, "plastic",
         (CHARCOAL, "plastic"))
+    smoothed(m, start)
     m.box((-.39, -.26, ROVER_BAY_FLOOR), (.39, .26, ROVER_BAY_FLOOR + .006), TYRE, "rubber")
     for k in range(13 if m.hero else 0):
         x = -.36 + k * .06
@@ -514,23 +517,36 @@ def rover_shell(m: Model) -> None:
 def rover_tub(m: Model) -> None:
     hx, hy = ROVER_TUB
     seg = m.seg(10, 4)
-    loft(m, [(.10, hx - .02, hy - .02, .08), (.12, hx, hy, .1), (ROVER_SHELL[0] + .01, hx, hy, .1)], seg, GRAPHITE,
-         "plastic")
-    loft(m, [(.135, hx + .012, hy + .012, .11), (.175, hx + .012, hy + .012, .11)], seg, TYRE, "rubber")
+    smooth_loft(m, [(.10, hx - .02, hy - .02, .08), (.12, hx, hy, .1), (ROVER_SHELL[0] + .01, hx, hy, .1)], seg,
+                GRAPHITE, "plastic")
+    bumper = [(.135, hx + .004, hy + .004, .104), (.141, hx + .012, hy + .012, .11), (.169, hx + .012, hy + .012, .11),
+              (.175, hx + .004, hy + .004, .104)]
+    smooth_loft(m, bumper if not m.far else [bumper[1], bumper[2]], seg, TYRE, "rubber")
     for side in (-1., 1.):
         m.box((-hx + .02, side * hy - .004, .2), (hx - .06, side * hy + .004, .3), CHARCOAL, "plastic",
               m.pick(.002, 0.))
 
 
+def tyre_profile(r: float, w: float, rim: float) -> List[Flat]:
+    return [(rim, -w / 2 + .004), (r - .022, -w / 2), (r - .009, -w / 2 + .005), (r - .002, -w / 2 + .013),
+            (r, -w / 2 + .022), (r, w / 2 - .022), (r - .002, w / 2 - .013), (r - .009, w / 2 - .005), (r - .022, w / 2),
+            (rim, w / 2 - .004)]
+
+
 def rover_wheel(m: Model, x: float, side: float) -> None:
     r, w = ROVER_WHEEL_R, ROVER_WHEEL_W
     y = side * ROVER_WHEEL_Y
-    m.cylinder((x, y, r), "Y", m.pick(r - .008, r), w, TYRE, "rubber", m.seg(40, 16), bevel=m.pick(.01, 0.))
     if m.far:
+        m.cylinder((x, y, r), "Y", r, w, TYRE, "rubber", m.seg(40, 16))
         return
-    m.cylinder((x, y + side * (w / 2 - .004), r), "Y", .072, .012, CHARCOAL, "plastic", m.seg(32, 12))
-    m.cylinder((x, y + side * (w / 2 + .002), r), "Y", .03, .008, STAINLESS, "metal", m.seg(20, 8))
-    m.cylinder((x, y - side * (w / 2 + .012), r), "Y", .05, .025, GRAPHITE, "metal", m.seg(24, 10))
+    lathe(m, (x, y, r), (0., 1., 0.), tyre_profile(r, w, .07), m.seg(64, 20), TYRE, "rubber", loop=True)
+    lathe(m, (x, y, r), (0., side, 0.), puck(.0725, -w / 2 + .006, w / 2 - .005, .004, steps_of(m)), m.seg(48, 16),
+          CHARCOAL, "plastic")
+    lathe(m, (x, y, r), (0., side, 0.), puck(.03, w / 2 - .006, w / 2 + .004, .003, steps_of(m)), m.seg(32, 12),
+          STAINLESS, "metal")
+    lathe(m, (x, y, r), (0., -side, 0.), puck(.05, w / 2 - .01, w / 2 + .014, .004, steps_of(m)), m.seg(36, 12),
+          GRAPHITE, "metal")
+    rover_spokes(m, x, y, side)
     if not m.hero:
         return
     lugs = 36
@@ -547,6 +563,15 @@ def rover_wheel(m: Model, x: float, side: float) -> None:
         m.bolt(point, Vector((0., side, 0.)), STEEL, .8)
 
 
+def rover_spokes(m: Model, x: float, y: float, side: float) -> None:
+    face_y = y + side * (ROVER_WHEEL_W / 2 - .005)
+    for k in range(5):
+        a = math.tau * k / 5 + .3
+        centre = Vector((x + .052 * math.cos(a), face_y + side * .0035, ROVER_WHEEL_R + .052 * math.sin(a)))
+        m.block((.044, .007, .014), Matrix.Translation(centre) @ Matrix.Rotation(-a, 4, "Y"), GRAPHITE, "plastic",
+                m.pick(.002, 0.))
+
+
 def rover_bogie(m: Model, side: float) -> None:
     y = side * (ROVER_TUB[1] + .014)
     pivot, knee = (-.06, y, .27), (.16, y, .2)
@@ -554,7 +579,7 @@ def rover_bogie(m: Model, side: float) -> None:
     for a, b in ((pivot, rear), (pivot, knee), (knee, middle), (knee, front)):
         bar(m, a, b, .03, .016, (0., 1., 0.), CHARCOAL, "metal")
     for p, radius in ((pivot, .03), (knee, .024), (rear, .02), (middle, .02), (front, .02)):
-        m.cylinder(p, "Y", radius, .03, STEEL, "metal", m.seg(16, 8))
+        lathe(m, p, (0., side, 0.), puck(radius, -.015, .015, .004, steps_of(m)), m.seg(24, 10), STEEL, "metal")
 
 
 def rover_lights(m: Model) -> None:
@@ -575,10 +600,10 @@ def rover_lights(m: Model) -> None:
 def rover_whip(m: Model) -> None:
     x, y = ROVER_WHIP
     m.box((x - .015, y - .025, .56), (-ROVER_HALF[0] + .004, y + .025, .62), CHARCOAL, "plastic", m.pick(.003, 0.))
-    m.cylinder((x, y, .655), "Z", .011, .07, GRAPHITE, "metal", m.seg(12, 6))
+    lathe(m, (x, y, .62), (0., 0., 1.), puck(.011, 0., .07, .003, steps_of(m)), m.seg(16, 8), GRAPHITE, "metal")
     for k in range(6 if m.hero else 0):
         m.ring(.0095, .0125, .628 + k * .01, .633 + k * .01, STEEL, "metal", 10, (x, y))
-    m.cylinder((x, y, 1.15), "Z", .0045, .9, GRAPHITE, "metal", m.seg(8, 6))
+    smooth_rod(m, (x, y, .7), (x, y, 1.6), .0045, GRAPHITE, "metal", m.seg(10, 6))
     m.prism([(x, 1.58), (x, 1.44), (x - .15, 1.53)], y - .0015, y + .0015, FLAG, "fabric", axis="Y")
     m.prism([(x - .02, 1.555), (x - .02, 1.535), (x - .1, 1.537)], y - .0022, y + .0022, REFLECT, "fabric",
             axis="Y")
@@ -604,11 +629,43 @@ def rover(m: Model, w: float, d: float, h: float) -> None:
         rover_hinge(m)
     rover_lights(m)
     rover_whip(m)
+    m.occlusion = .35
+    m.bake = True
+    if not m.far:
+        rover_sensors(m)
+        rover_seams(m)
     if m.hero:
         rover_fixings(m)
     solid(m, (-ROVER_HALF[0] - .01, -ROVER_HALF[1], .1), (ROVER_HALF[0] + .01, ROVER_HALF[1], ROVER_SHELL[1] + .03))
     solid(m, (-.45, -ROVER_WHEEL_Y - ROVER_WHEEL_W / 2, 0.), (.45, ROVER_WHEEL_Y + ROVER_WHEEL_W / 2, .25))
     solid(m, (-.63, ROVER_WHIP[1] - .03, .56), (-ROVER_HALF[0], ROVER_WHIP[1] + .03, 1.62))
+
+
+def rover_sensors(m: Model) -> None:
+    hx, hy = ROVER_HALF
+    for side in (-1., 1.):
+        m.box((.28, side * hy - .004, .575), (.38, side * hy + .004, .615), DARK, "plastic", m.pick(.002, 0.))
+        for x in (.305, .355):
+            lens(m, (x, side * (hy + .004), .595), (0., side, 0.), .0065)
+        for x in (-.25, .25):
+            lathe(m, (x, side * (ROVER_TUB[1] + .002), .24), (0., side, 0.), puck(.013, 0., .006, .002, steps_of(m)),
+                  m.seg(20, 8), DARK, "plastic")
+        side_face = face((0., side * (hy + .0004), 0.), "+y" if side > 0 else "-y")
+        u0, u1 = (.22, .36) if side > 0 else (-.36, -.22)
+        vent(m, side_face, u0, .42, u1, .5, 7)
+    m.box((-hx - .005, -.05, .575), (-hx + .004, .05, .615), DARK, "plastic", m.pick(.002, 0.))
+    lens(m, (-hx - .005, 0., .595), (-1., 0., 0.), .0065)
+
+
+def rover_seams(m: Model) -> None:
+    hx, hy = ROVER_HALF
+    low, top = ROVER_SHELL
+    seam = shade(WHITE, .72)
+    for side in (-1., 1.):
+        for x in (-.2, .2):
+            m.box((x - .0009, side * hy - .0006, low + .03), (x + .0009, side * hy + .0006, top - .06), seam, "plastic")
+    for x in (-hx, hx):
+        m.box((x - .0006, -.2, low + .03), (x + .0006, .2, low + .034), seam, "plastic")
 
 
 def rover_fixings(m: Model) -> None:
@@ -632,11 +689,15 @@ def rover_lid(m: Model, w: float, d: float, h: float) -> None:
     lx, ly = ROVER_LID
     cx = .44
     base = ROVER_SHELL[1] - ROVER_HINGE[1]
-    seg = m.seg(12, 4)
+    seg = 2 if m.far else m.seg(12, 4)
     profile = [(base, 0.), (base + .03, 0.), (base + .04, .008), (base + .046, .02), (base + .05, .04)]
     if not m.hero:
         profile = [(base, 0.), (base + .035, 0.), (base + .05, .03)]
+    start = len(m.bm.faces)
     loft(m, [(z, lx / 2 - inset, ly / 2 - inset, .09 - inset) for z, inset in profile], seg, WHITE, "plastic", cx)
+    smoothed(m, start)
+    m.occlusion = .3
+    m.bake = True
     loft(m, [(base - .006, lx / 2 - .035, ly / 2 - .035, .06), (base, lx / 2 - .035, ly / 2 - .035, .06)], seg, TYRE,
          "rubber", cx)
     m.box((cx + lx / 2 - .05, -.06, base - .02), (cx + lx / 2 - .035, .06, base), STEEL, "metal")
@@ -1629,7 +1690,7 @@ def charge_deck(m: Model, w: float, d: float, h: float) -> None:
 
 def battery(m: Model, x: float, y: float, z: float) -> None:
     hx, hy, h = BATTERY[0] / 2, BATTERY[1] / 2, BATTERY[2]
-    seg = m.seg(4, 1)
+    seg = 1 if m.far else m.seg(4, 1)
     loft(m, [(z, hx - .004, hy - .004, .01), (z + .004, hx, hy, .014), (z + h - .004, hx, hy, .014),
              (z + h, hx - .004, hy - .004, .01)], seg, GRAPHITE, "plastic", x, y)
     loft(m, [(z + .028, hx + .001, hy + .001, .0145), (z + .04, hx + .001, hy + .001, .0145)], seg, FLAG, "plastic", x, y)
@@ -2823,6 +2884,365 @@ def sector_points(r_in: float, r_out: float, count: int) -> List[Flat]:
     return outer + inner
 
 
+QUAD_MOTOR = .228
+QUAD_ARM_Z = .19
+QUAD_TOP = .271
+QUAD_GUARD = (.169, .175, .247, .267)
+QUAD_SKID = (.165, .118, .014)
+QUAD_HOOK = (-.02, 0., .092)
+QUAD_SHELL = "#edf2eb"
+QUAD_HULL = "#1f2a33"
+CARBON = "#1d2327"
+ANODISED = "#3a444c"
+BELL = "#8e9aa3"
+GUARD_GREY = "#2a353d"
+SEAM = "#59625e"
+NAV_PORT = "#ff5c47"
+NAV_STARBOARD = "#6dff9a"
+NAV_TAIL = "#eef4f4"
+BLACK_BALL = "#141a1f"
+
+
+def smoothed(m: Model, start: int) -> None:
+    m.bm.faces.ensure_lookup_table()
+    for made in m.bm.faces[start:]:
+        made.smooth = True
+
+
+def ring_of(piece: bmesh.types.BMesh, r: float, z: float, seg: int) -> list:
+    if r <= 1e-7:
+        return [piece.verts.new((0., 0., z))]
+    return [piece.verts.new((r * math.cos(math.tau * k / seg), r * math.sin(math.tau * k / seg), z)) for k in range(seg)]
+
+
+def join(piece: bmesh.types.BMesh, low: list, high: list) -> None:
+    if len(low) == 1 and len(high) == 1:
+        return
+    if len(low) == 1:
+        for k in range(len(high)):
+            piece.faces.new((low[0], high[k], high[(k + 1) % len(high)]))
+        return
+    if len(high) == 1:
+        for k in range(len(low)):
+            piece.faces.new((low[(k + 1) % len(low)], low[k], high[0]))
+        return
+    bridge(piece, low, high)
+
+
+def lathe(m: Model, centre: Vec3, axis: Vec3, profile: Sequence[Flat], seg: int, color: str, part: str,
+          loop: bool = False) -> None:
+    piece = bmesh.new()
+    rings = [ring_of(piece, r, z, seg) for r, z in profile]
+    for low, high in zip(rings, rings[1:]):
+        join(piece, low, high)
+    if loop:
+        join(piece, rings[-1], rings[0])
+    bmesh.ops.transform(piece, matrix=Matrix.Translation(Vector(centre)) @ toward(Vector(axis)), verts=list(piece.verts))
+    start = len(m.bm.faces)
+    m.merge(piece, color, part)
+    smoothed(m, start)
+
+
+def puck(r: float, z0: float, z1: float, bevel: float, steps: int) -> List[Flat]:
+    b = min(bevel, r * .5, (z1 - z0) * .45)
+    if steps <= 0 or b <= 0:
+        return [(0., z0), (r, z0), (r, z1), (0., z1)]
+    quarter = [.5 * math.pi * k / steps for k in range(steps + 1)]
+    low = [(r - b + b * math.sin(a), z0 + b - b * math.cos(a)) for a in quarter]
+    high = [(r - b + b * math.cos(a), z1 - b + b * math.sin(a)) for a in quarter]
+    return [(0., z0)] + low + high + [(0., z1)]
+
+
+def band(r0: float, r1: float, z0: float, z1: float, chamfer: float) -> List[Flat]:
+    c = min(chamfer, (r1 - r0) * .4, (z1 - z0) * .4)
+    if c <= 0:
+        return [(r0, z0), (r1, z0), (r1, z1), (r0, z1)]
+    return [(r0 + c, z0), (r1 - c, z0), (r1, z0 + c), (r1, z1 - c), (r1 - c, z1), (r0 + c, z1), (r0, z1 - c),
+            (r0, z0 + c)]
+
+
+def steps_of(m: Model) -> int:
+    return 0 if m.far else m.seg(3, 1)
+
+
+def smooth_rod(m: Model, a: Vec3, b: Vec3, radius: float, color: str, part: str, seg: int) -> None:
+    start = len(m.bm.faces)
+    m.rod(a, b, radius, color, part, seg)
+    smoothed(m, start)
+
+
+def smooth_loft(m: Model, levels: Sequence[Level], seg: int, color: str, part: str) -> None:
+    start = len(m.bm.faces)
+    loft(m, levels, seg, color, part)
+    smoothed(m, start)
+
+
+def outline(m: Model, z0: float, z1: float, rect_: Level, width: float, color: str, cx: float = 0.) -> None:
+    _, hx, hy, r = rect_
+    seg = m.seg(6, 2)
+    piece = bmesh.new()
+    outer = [ring_verts(piece, (z, hx, hy, r), seg, cx, 0.) for z in (z0, z1)]
+    inner = [ring_verts(piece, (z, hx - width, hy - width, max(r - width, .002)), seg, cx, 0.) for z in (z0, z1)]
+    for low, high in ((outer[0], outer[1]), (outer[1], inner[1]), (inner[1], inner[0]), (inner[0], outer[0])):
+        bridge(piece, low, high)
+    m.merge(piece, color, "plastic")
+
+
+def corner_seg(m: Model) -> int:
+    return 2 if m.far else m.seg(10, 4)
+
+
+def quad_hull(m: Model) -> None:
+    levels = [(.126, .152, .07, .04), (.131, .168, .084, .046), (.14, .181, .095, .05), (.153, .188, .1015, .052),
+              (.196, .19, .103, .052)]
+    if m.far:
+        levels = [levels[0], levels[2], levels[4]]
+    smooth_loft(m, levels, corner_seg(m), QUAD_HULL, "plastic")
+    if not m.far:
+        smooth_loft(m, [(.1955, .1875, .1005, .0495), (.2035, .1875, .1005, .0495)], corner_seg(m), DARK, "plastic")
+
+
+def quad_canopy(m: Model) -> None:
+    levels = [(.203, .19, .103, .052), (.232, .1885, .1025, .052), (.249, .184, .1, .05), (.259, .176, .096, .046),
+              (.266, .165, .093, .041), (.2695, .152, .0905, .036), (QUAD_TOP, .138, .089, .031)]
+    if m.far:
+        levels = [levels[0], levels[2], levels[4], levels[6]]
+    elif not m.hero:
+        levels = [levels[0], levels[1], levels[2], levels[3], levels[4], levels[6]]
+    smooth_loft(m, levels, corner_seg(m), QUAD_SHELL, "plastic")
+
+
+def quad_hatches(m: Model) -> None:
+    if m.far:
+        return
+    for cx in (.095, -.095):
+        outline(m, QUAD_TOP - .0004, QUAD_TOP + .0006, (0., .038, .07, .012), .0016, SEAM, cx)
+        if not m.hero:
+            continue
+        for dx, dy in ((-.03, -.062), (.03, -.062), (-.03, .062), (.03, .062)):
+            m.screw(Vector((cx + dx, dy, QUAD_TOP)), Vector((0., 0., 1.)), shade(QUAD_SHELL, .82))
+    lathe(m, (.095, 0., QUAD_TOP), (0., 0., 1.), puck(.026, .0004, .008, .004, steps_of(m)), m.seg(40, 14),
+          "#d6dcd8", "plastic")
+    m.box((-.131, -.022, QUAD_TOP), (-.124, .022, QUAD_TOP + .0035), CHARCOAL, "plastic", m.pick(.001, 0.))
+    m.box((-.137, -.008, QUAD_TOP), (-.131, .008, QUAD_TOP + .0022), CHARCOAL, "plastic", m.pick(.0008, 0.))
+
+
+def quad_antennas(m: Model) -> None:
+    for sy in (-1., 1.):
+        smooth_rod(m, (-.125, sy * .07, QUAD_TOP + .003), (-.172, sy * .078, .298), .0024, DARK, "plastic", m.seg(10, 6))
+        if m.far:
+            continue
+        m.box((-.132, sy * .07 - .006, QUAD_TOP), (-.118, sy * .07 + .006, QUAD_TOP + .004), DARK, "plastic",
+              m.pick(.001, 0.))
+        start = len(m.bm.faces)
+        m.sphere((-.172, sy * .078, .298), .0034, DARK, "plastic", m.seg(12, 6))
+        smoothed(m, start)
+
+
+def vent(m: Model, side: Side, u0: float, v0: float, u1: float, v1: float, count: int) -> None:
+    m.plate(side, u0, v0, u1, v1, -.0006, .0015, DARK, "plastic")
+    if not m.hero:
+        return
+    pitch = (v1 - v0) / count
+    for k in range(count):
+        m.slat(side, u0 + .002, u1 - .002, v0 + (k + .5) * pitch, -.0008, pitch * .55, -.5, "#2c3740", "plastic")
+
+
+def quad_sides(m: Model) -> None:
+    if m.far:
+        return
+    for sy in (-1., 1.):
+        side = face((0., sy * .1032, 0.), "+y" if sy > 0 else "-y")
+        u0, u1 = (.03, .105) if sy > 0 else (-.105, -.03)
+        vent(m, side, u0, .209, u1, .229, 5)
+        if m.hero:
+            start = -.1 if sy > 0 else .03
+            m.digits(side, start, .209, "0127", .011, 0., "#2b3338")
+            for k in range(7):
+                m.screw(Vector((-.12 + k * .04, sy * .1022, .175)), Vector((0., sy, 0.)), "#59646c")
+
+
+def quad_nose(m: Model) -> None:
+    m.box((.1872, -.047, .205), (.1904, .047, .232), DARK, "plastic", m.pick(.0012, 0.))
+    m.box((.1896, -.042, .208), (.1914, .042, .229), GLASS, "glass", m.pick(.0008, 0.))
+    if m.far:
+        return
+    for y in (-.028, .028):
+        lens(m, (.191, y, .2185), (1., 0., 0.), .0052)
+    lens(m, (.191, 0., .2185), (1., 0., 0.), .0034, "#3a2a2a")
+    m.box((-.1918, -.012, .209), (-.1888, .012, .218), NAV_TAIL, "glow")
+    if m.hero:
+        for y in (-.035, 0., .035):
+            m.screw(Vector((.189, y, .175)), Vector((1., 0., 0.)), "#59646c")
+            m.screw(Vector((-.189, y, .175)), Vector((-1., 0., 0.)), "#59646c")
+
+
+def quad_belly(m: Model) -> None:
+    if m.far:
+        return
+    lens(m, (-.06, 0., .126), (0., 0., -1.), .0068)
+    m.box((-.07, .021, .1235), (-.05, .033, .1265), GLASS, "glass")
+    lathe(m, (.035, 0., .1255), (0., 0., -1.), puck(.009, 0., .0025, .001, steps_of(m)), m.seg(20, 8), WARM, "glow")
+    lathe(m, (QUAD_HOOK[0], 0., .111), (0., 0., 1.), puck(.03, 0., .015, .004, steps_of(m)), m.seg(40, 14), ANODISED,
+          "metal")
+    smooth_rod(m, (QUAD_HOOK[0], 0., .112), (QUAD_HOOK[0], 0., QUAD_HOOK[2] + .008), .0028, STAINLESS, "metal",
+               m.seg(10, 6))
+    torus(m, (QUAD_HOOK[0], 0., QUAD_HOOK[2]), Vector((0., 1., 0.)), .0075, .0022, STAINLESS, "metal", m.seg(24, 10),
+          m.seg(8, 5))
+
+
+def quad_gimbal(m: Model) -> None:
+    x = .118
+    lathe(m, (x, 0., .118), (0., 0., 1.), puck(.028, 0., .008, .003, steps_of(m)), m.seg(40, 12), DARK, "plastic")
+    if m.far:
+        m.sphere((x, 0., .095), .024, BLACK_BALL, "plastic", 8)
+        return
+    for sy in (-1., 1.):
+        m.box((x - .012, sy * .026 - .003, .088), (x + .012, sy * .026 + .003, .119), CHARCOAL, "metal",
+              m.pick(.0015, 0.))
+    if m.hero:
+        for k in range(4):
+            a = math.pi / 4 + k * math.pi / 2
+            m.sphere((x + .022 * math.cos(a), .022 * math.sin(a), .121), .0042, TYRE, "rubber", 10)
+    start = len(m.bm.faces)
+    m.sphere((x, 0., .095), .0225, BLACK_BALL, "plastic", m.seg(36, 14))
+    smoothed(m, start)
+    lens(m, (x + .0222, 0., .095), (1., 0., 0.), .0085)
+
+
+def unit(sx: float, sy: float) -> Vector:
+    return Vector((sx, sy, 0.)).normalized()
+
+
+def along(d: Vector, distance: float, z: float, side: float = 0.) -> Vec3:
+    perp = Vector((-d.y, d.x, 0.))
+    p = d * distance + perp * side
+    return p.x, p.y, z
+
+
+def oriented(m: Model, centre: Vec3, d: Vector, size: Vec3, color: str, part: str, bevel: float) -> None:
+    matrix = Matrix.Translation(Vector(centre)) @ basis(d, Vector((0., 0., 1.)))
+    m.block(size, matrix, color, part, bevel if not m.far else 0.)
+
+
+def quad_arm(m: Model, sx: float, sy: float) -> None:
+    d = unit(sx, sy)
+    reach = QUAD_MOTOR * math.sqrt(2.)
+    smooth_rod(m, along(d, .095, QUAD_ARM_Z), along(d, reach - .01, QUAD_ARM_Z), .012, CARBON, "plastic",
+               m.seg(24, 10))
+    oriented(m, along(d, reach, QUAD_ARM_Z), d, (.05, .04, .03), ANODISED, "metal", .003)
+    if m.far:
+        return
+    oriented(m, along(d, .135, QUAD_ARM_Z), d, (.05, .036, .032), ANODISED, "metal", .003)
+    m.cylinder(along(d, .135, QUAD_ARM_Z, .02), "Z", .0052, .04, STAINLESS, "metal", m.seg(16, 8))
+    lathe(m, along(d, .168, QUAD_ARM_Z), (d.x, d.y, 0.), band(.0121, .0162, -.006, .006, .0012), m.seg(32, 12),
+          ANODISED, "metal", loop=True)
+    oriented(m, along(d, .19, .172), d, (.05, .024, .014), CHARCOAL, "plastic", .002)
+    smooth_rod(m, along(d, .215, QUAD_ARM_Z - .0152), along(d, reach - .028, QUAD_ARM_Z - .0152), .0028, DARK,
+               "rubber", m.seg(10, 6))
+    quad_nav(m, d, sx, sy, reach)
+    if m.hero:
+        quad_arm_detail(m, d, reach)
+
+
+def quad_nav(m: Model, d: Vector, sx: float, sy: float, reach: float) -> None:
+    color = NAV_TAIL if sx < 0 else (NAV_PORT if sy > 0 else NAV_STARBOARD)
+    oriented(m, along(d, reach + .028, QUAD_ARM_Z), d, (.008, .026, .012), color, "glow", 0.)
+
+
+def quad_arm_detail(m: Model, d: Vector, reach: float) -> None:
+    for k in range(5):
+        oriented(m, along(d, .19, .1635, -.009 + k * .0045), d, (.044, .0015, .004), STEEL, "metal", 0.)
+    for distance in (.235, .27):
+        oriented(m, along(d, distance, QUAD_ARM_Z - .0152), d, (.006, .012, .009), BLACK_BALL, "plastic", .001)
+    for offset in (-.012, .012):
+        m.bolt(Vector(along(d, reach + offset, QUAD_ARM_Z + .015)), Vector((0., 0., 1.)), size=.5)
+        m.bolt(Vector(along(d, .135 + offset, QUAD_ARM_Z + .016)), Vector((0., 0., 1.)), size=.5)
+    for k in range(3):
+        start = along(d, reach - .03, QUAD_ARM_Z - .014, -.004 + k * .004)
+        end = along(d, reach - .02, .214, -.004 + k * .004)
+        m.rod(start, end, .0012, ("#1a1a1a", "#b0362c", "#2a4fb0")[k], "plastic", 6)
+
+
+def quad_motor(m: Model, x: float, y: float) -> None:
+    seg, steps = m.seg(48, 16), steps_of(m)
+    if m.far:
+        lathe(m, (x, y, .205), (0., 0., 1.), puck(.034, 0., .044, 0., 0), 8, BELL, "metal")
+        return
+    lathe(m, (x, y, .205), (0., 0., 1.), puck(.033, 0., .006, .0015, steps), seg, ANODISED, "metal")
+    lathe(m, (x, y, .211), (0., 0., 1.), puck(.029, 0., .011, .001, steps), seg, BLACK_BALL, "metal")
+    lathe(m, (x, y, .222), (0., 0., 1.), puck(.034, 0., .027, .004, steps), seg, BELL, "metal")
+    lathe(m, (x, y, .249), (0., 0., 1.), puck(.015, 0., .006, .002, steps), m.seg(32, 12), STAINLESS, "metal")
+    lathe(m, (x, y, .255), (0., 0., 1.), puck(.009, 0., .003, .001, steps), m.seg(6, 6), DARK, "metal")
+    if m.hero:
+        quad_bell_slots(m, x, y)
+
+
+def quad_bell_slots(m: Model, x: float, y: float) -> None:
+    for k in range(12):
+        a = math.tau * k / 12
+        centre = Vector((x + .0337 * math.cos(a), y + .0337 * math.sin(a), .2405))
+        m.block((.0016, .0065, .009), Matrix.Translation(centre) @ Matrix.Rotation(a, 4, "Z"), DARK, "metal")
+        top = Vector((x + .024 * math.cos(a + .26), y + .024 * math.sin(a + .26), .2490))
+        m.block((.009, .0035, .0012), Matrix.Translation(top) @ Matrix.Rotation(a + .26, 4, "Z"), DARK, "metal")
+
+
+def quad_guard(m: Model, x: float, y: float, sx: float, sy: float) -> None:
+    r0, r1, z0, z1 = QUAD_GUARD
+    if m.far:
+        lathe(m, (x, y, 0.), (0., 0., 1.), band(r0, r1, z0, z1, 0.), 8, GUARD_GREY, "plastic", loop=True)
+        return
+    lathe(m, (x, y, 0.), (0., 0., 1.), band(r0, r1, z0, z1, .0012), m.seg(160, 40), GUARD_GREY, "plastic", loop=True)
+    lathe(m, (x, y, 0.), (0., 0., 1.), band(r1 - .0005, r1 + .0035, z1 - .006, z1, .001), m.seg(160, 40), GUARD_GREY,
+          "plastic", loop=True)
+    outward = math.atan2(sy, sx)
+    for k in range(3):
+        a = outward + k * math.tau / 3
+        c, s = math.cos(a), math.sin(a)
+        smooth_rod(m, (x + .036 * c, y + .036 * s, .208), (x + (r0 + .001) * c, y + (r0 + .001) * s, .252), .0035,
+                   GUARD_GREY, "plastic", m.seg(12, 6))
+
+
+def quad_skids(m: Model) -> None:
+    span, half, z = QUAD_SKID
+    for sy in (-1., 1.):
+        y = sy * half
+        smooth_rod(m, (-span, y, z), (span, y, z), .0075, CARBON, "plastic", m.seg(18, 8))
+        if m.far:
+            continue
+        for sx in (-1., 1.):
+            lathe(m, (sx * span, y, z), (sx, 0., 0.), puck(.0085, -.002, .011, .004, steps_of(m)), m.seg(18, 8),
+                  TYRE, "rubber")
+            m.box((sx * .11 - .02, y - .009, 0.), (sx * .11 + .02, y + .009, .0068), TYRE, "rubber", m.pick(.002, 0.))
+            smooth_rod(m, (sx * .075, sy * .072, .13), (sx * .095, y, z + .006), .0068, CARBON, "plastic", m.seg(16, 8))
+            lathe(m, (sx * .075, sy * .072, .1255), (0., 0., 1.), puck(.011, 0., .008, .002, steps_of(m)),
+                  m.seg(20, 8), ANODISED, "metal")
+            lathe(m, (sx * .095 - .011, y, z), (1., 0., 0.), puck(.0105, 0., .022, .002, steps_of(m)), m.seg(20, 8),
+                  ANODISED, "metal")
+
+
+def delivery_quad(m: Model, w: float, d: float, h: float) -> None:
+    m.occlusion = .35
+    m.bake = True
+    m.finish = {CARBON: "carbon", BELL: "brushed", QUAD_SHELL: "paint"}
+    quad_hull(m)
+    quad_canopy(m)
+    quad_hatches(m)
+    quad_nose(m)
+    quad_sides(m)
+    quad_belly(m)
+    quad_gimbal(m)
+    quad_antennas(m)
+    for sx in (-1., 1.):
+        for sy in (-1., 1.):
+            x, y = sx * QUAD_MOTOR, sy * QUAD_MOTOR
+            quad_arm(m, sx, sy)
+            quad_motor(m, x, y)
+            quad_guard(m, x, y, sx, sy)
+    quad_skids(m)
+    solid(m, (-.405, -.405, 0.), (.405, .405, .29))
+
+
 def structure(name: str, size: Vec3, build: Callable[..., None], variant: str, dirt: float = .06,
               repeat: Optional[Dict[str, object]] = None) -> Spec:
     return Spec(name, "structure", "city", size, clipped(build), family=FAMILY, variant=variant, dirt=dirt,
@@ -2855,6 +3275,8 @@ SPECS = (
     Spec("delivery_rover", "robot", "city", (2 * ROVER_HALF[0] + .04, 2 * ROVER_WHEEL_Y + ROVER_WHEEL_W, 1.62),
          clipped(rover), family=FAMILY, variant="vehicle", dirt=.04, far_budget=900),
     loose("delivery_rover_lid", (ROVER_LID[0] + .02, ROVER_LID[1], .06), rover_lid, "moving_part"),
+    Spec("delivery_quad", "robot", "city", (.82, .82, .30), clipped(delivery_quad), family=FAMILY, variant="drone",
+         dirt=.02, far_budget=900),
     structure("delivery_rooftop_pad", (2 * PAD_HALF, 2 * PAD_HALF, PAD_DECK + 1.4), rooftop_pad, "drone_drop"),
     loose("delivery_pad_hatch", (HATCH, HATCH, .08), pad_hatch, "moving_part"),
     structure("delivery_pole_mailbox", (2 * MAILBOX_HEAD, 2 * MAILBOX_HEAD, MAILBOX_DECK + .18), pole_mailbox,

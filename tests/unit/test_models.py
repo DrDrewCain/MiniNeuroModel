@@ -158,6 +158,7 @@ def test_tiers_meet_their_budgets(name: str) -> None:
     hero = field(entry, "hero")
     assert num(room, "triangles") <= num(budgets, text(entry, "category"))
     assert num(far, "triangles") <= 900
+    assert num(far, "triangles") <= num(room, "triangles"), name
     assert num(hero, "triangles") <= num(MANIFEST, "hero_cap")
     if entry["category"] in ("obstacle", "structure", "robot"):
         assert num(hero, "triangles") >= 8 * num(room, "triangles") or num(hero, "triangles") >= 40000, name

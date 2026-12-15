@@ -1,4 +1,4 @@
-"""Build the MiniMac model library: Blender -b --factory-startup --python assets/blender/build_models.py -- [--only a,b]"""
+"""Build the MiniMac model library: Blender -b --factory-startup -t 4 --python assets/blender/build_models.py -- [--only a,b]"""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,9 @@ import gzip
 import hashlib
 import importlib
 import json
+import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -21,6 +23,8 @@ from mathutils.bvhtree import BVHTree
 
 from minimac_kit import (CAMERA_Y, FAMILIES, MAX_STRETCH, PARTS, ROBOT_TOP, SONAR_Y, TAGS, TOLERANCE, Model,
                          Point, Spec, hexcolor, linear, srgb, stable, worn)
+import bake_maps
+from blender_threads import THREADS, capped
 
 ROOT = HERE.parents[1]
 BLEND_DIR = HERE / "models"
@@ -31,8 +35,18 @@ VERSION = 3
 BUDGET = {"obstacle": 8000, "structure": 8000, "module": 6000, "robot": 20000, "dock": 12000, "dressing": 4000}
 HERO_CAP = 150000
 FAR_SKIPS = (0., .02, .04, .07, .1, .15, .22, .3, .45, .7)
+SMOOTH = math.cos(math.radians(42.))
+MAP_SIZE = {"hero": 1024, "room": 512, "far": 128}
+RAYS = 16
 PRIORITY = ("robot", "dock", "crate", "tote", "locker")
 CATEGORIES = ("robot", "dock", "obstacle", "structure", "module", "dressing")
+
+
+def require_thread_cap() -> None:
+    if not capped(sys.argv):
+        raise SystemExit(f"Run Blender with -t {THREADS} before --python so a build cannot take every core")
+    bpy.context.scene.render.threads_mode = "FIXED"
+    bpy.context.scene.render.threads = THREADS
 
 
 def family_names() -> list[str]:
@@ -111,32 +125,88 @@ def count(model: Model) -> int:
     return total
 
 
+def corner_normals(bm: bmesh.types.BMesh) -> dict[tuple[int, int], Vector]:
+    piece_layer = bm.faces.layers.int["piece"]
+    bm.faces.index_update()
+    bm.verts.index_update()
+    found: dict[tuple[int, int], Vector] = {}
+    for face in bm.faces:
+        if not face.smooth:
+            continue
+        for vert in face.verts:
+            total = Vector((0., 0., 0.))
+            for other in vert.link_faces:
+                if other.smooth and other[piece_layer] == face[piece_layer] and other.normal.dot(face.normal) >= SMOOTH:
+                    total += other.normal * other.calc_area()
+            found[(face.index, vert.index)] = total.normalized() if total.length > 1e-12 else face.normal.copy()
+    return found
+
+
+def hemisphere() -> list[Vector]:
+    golden = math.pi * (3. - math.sqrt(5.))
+    out = []
+    for i in range(RAYS):
+        z = 1. - (i + .5) / RAYS
+        r = math.sqrt(max(0., 1. - z * z))
+        out.append(Vector((r * math.cos(golden * i), r * math.sin(golden * i), z)))
+    return out
+
+
+def occluder(model: Model, bm: bmesh.types.BMesh) -> Callable[[Vector, Vector], float] | None:
+    if model.occlusion <= 0. or model.far or not bm.verts:
+        return None
+    tree = BVHTree.FromBMesh(bm)
+    lo = Vector([min(v.co[i] for v in bm.verts) for i in range(3)])
+    hi = Vector([max(v.co[i] for v in bm.verts) for i in range(3)])
+    reach = min(.6, max(.05, .12 * (hi - lo).length))
+    rays = hemisphere()
+
+    def shade(point: Vector, normal: Vector) -> float:
+        frame = normal.to_track_quat("Z", "Y")
+        start = point + normal * 1e-4
+        hits = sum(1 for ray in rays if tree.ray_cast(start, frame @ ray, reach)[0] is not None)
+        return 1. - model.occlusion * hits / RAYS
+
+    return shade
+
+
 def geometry(model: Model, spec: Spec, detail: str) -> dict[str, object]:
     bm = triangulated(model)
     piece_layer = bm.faces.layers.int["piece"]
     edge_layer = bm.faces.layers.int["edge"]
-    lookup: dict[tuple[Point, tuple[int, int, int], tuple[int, int, int]], int] = {}
+    uv_layer = bm.loops.layers.uv.get("uv")
+    smooth = corner_normals(bm) if any(face.smooth for face in bm.faces) else {}
+    occlude = occluder(model, bm)
+    lookup: dict[tuple[object, ...], int] = {}
     position: list[float] = []
     normal: list[int] = []
     color: list[int] = []
+    uv: list[float] = []
     groups: dict[tuple[str, str, str], list[int]] = {}
     for face in bm.faces:
         if face.calc_area() < 1e-9:
             continue
         part, hexcode = model.keys[face.material_index]
         emissive = hexcode if PARTS[part].get("emissive") else ""
-        n = face.normal
-        packed = (round(n.x * 127), round(n.z * 127), round(-n.y * 127))
-        for vert in face.verts:
+        for loop in face.loops:
+            vert = loop.vert
+            n = smooth.get((face.index, vert.index), face.normal)
+            packed = (round(n.x * 127), round(n.z * 127), round(-n.y * 127))
             p = three(vert.co)
             rgb = srgb(hexcode) if model.raw else worn(hexcode, part, face[edge_layer] == 1, vert.co.z,
                                                        face[piece_layer], model.dirt)
-            key = (p, packed, rgb)
+            if occlude is not None and not emissive:
+                k = occlude(vert.co, n)
+                rgb = (round(rgb[0] * k), round(rgb[1] * k), round(rgb[2] * k))
+            coord = (clean(loop[uv_layer].uv.x), clean(loop[uv_layer].uv.y)) if uv_layer is not None else None
+            key: tuple[object, ...] = (p, packed, rgb) if coord is None else (p, packed, rgb, coord)
             if key not in lookup:
                 lookup[key] = len(lookup)
                 position.extend(p)
                 normal.extend(packed)
                 color.extend(rgb)
+                if coord is not None:
+                    uv.extend(coord)
             groups.setdefault((str(PARTS[part]["material"]), part, emissive), []).append(lookup[key])
     bm.free()
     index: list[int] = []
@@ -163,9 +233,10 @@ def geometry(model: Model, spec: Spec, detail: str) -> dict[str, object]:
         raise ValueError(f"{spec.name} far tier has {triangles} triangles")
     if detail == "hero" and triangles > HERO_CAP:
         raise ValueError(f"{spec.name} hero tier has {triangles} triangles")
+    extra: dict[str, object] = {"uv": uv} if uv_layer is not None else {}
     return dict(format=FORMAT, version=VERSION, name=spec.name, detail=detail, box=list(spec.size), bounds=bounds,
                 triangles=triangles, vertices=len(position) // 3, parts=parts, position=position, normal=normal,
-                color=color, index=index)
+                color=color, index=index, **extra)
 
 
 def ranges(spec: Spec) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
@@ -178,11 +249,12 @@ def describe(spec: Spec, room: Model) -> dict[str, object]:
     boxes = solids(room, spec)
     sensor, safe = flags(boxes, spec)
     scale, size_range = ranges(spec)
+    extra: dict[str, object] = {"source": dict(spec.source)} if spec.source is not None else {}
     return dict(name=spec.name, category=spec.category, tag=spec.tag, family=spec.family or spec.name,
                 variant=spec.variant or "standard", theme=spec.theme, radius=spec.radius, box=list(spec.size),
                 scale=scale, range=size_range, repeat=spec.repeat, module=spec.module,
                 collision=dict(boxes=boxes, solid_from=min((b[1] - b[4] / 2 for b in boxes), default=None),
-                               height=spec.size[2], solid_at_sensor_height=sensor, flat_sim_safe=safe))
+                               height=spec.size[2], solid_at_sensor_height=sensor, flat_sim_safe=safe), **extra)
 
 
 def material(part: str, color: str) -> bpy.types.Material:
@@ -401,11 +473,50 @@ def existing(partial: bool) -> dict[str, dict[str, object]]:
     return found
 
 
+def write_map(source: str, name: str, detail: str, kind: str) -> dict[str, object]:
+    image = bpy.data.images.load(source, check_existing=False)
+    if kind != "colour":
+        image.colorspace_settings.name = "Non-Color"
+    width, height = image.size
+    scale = min(1., MAP_SIZE[detail] / max(width, height, 1))
+    if scale < 1.:
+        image.scale(max(1, round(width * scale)), max(1, round(height * scale)))
+    target = MODEL_DIR / "maps" / f"{name}.{detail}.{kind}.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image.filepath_raw = str(target)
+    image.file_format = "PNG"
+    image.save()
+    bpy.data.images.remove(image)
+    raw = target.read_bytes()
+    return dict(file=f"maps/{target.name}", sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+
+
+def textured(model: Model, tier: dict[str, object], name: str, detail: str) -> dict[str, dict[str, object]]:
+    if not model.maps or "uv" not in tier:
+        return {}
+    written = {kind: write_map(source, name, detail, kind) for kind, source in sorted(model.maps.items())}
+    tier["textures"] = {kind: info["file"] for kind, info in written.items()}
+    return written
+
+
+def baked(model: Model, name: str, detail: str) -> None:
+    if not model.bake or model.far:
+        return
+    model.maps = bake_maps.bake(model, f"{name}.{detail}", BLEND_DIR / "bake", MAP_SIZE[detail])
+
+
 def produce(spec: Spec) -> dict[str, object]:
+    require_thread_cap()
     hero, room = build(spec, "hero"), build(spec, "room")
     far = far_model(spec, room)
+    baked(hero, spec.name, "hero")
+    baked(room, spec.name, "room")
     info = describe(spec, room)
     tiers = {detail: geometry(model, spec, detail) for detail, model in (("hero", hero), ("room", room), ("far", far))}
+    maps = {detail: textured(model, tiers[detail], spec.name, detail)
+            for detail, model in (("hero", hero), ("room", room), ("far", far))}
+    if any(maps.values()):
+        info["maps"] = {detail: found for detail, found in maps.items() if found}
     save_blend({"hero": hero, "room": room}, spec)
     for model in (hero, room, far):
         model.bm.free()
@@ -427,6 +538,10 @@ def prune(names: set[str]) -> None:
         for stale in sorted(folder.glob(f"*{suffix}")) if folder.exists() else []:
             if stale.name != "manifest.json" and stale.name[:-len(suffix)] not in names:
                 stale.unlink()
+    maps = MODEL_DIR / "maps"
+    for stale in sorted(maps.glob("*.png")) if maps.exists() else []:
+        if stale.name.split(".")[0] not in names:
+            stale.unlink()
 
 
 def tier_info(entry: dict[str, object], key: str) -> dict[str, object]:
@@ -438,6 +553,7 @@ def tier_info(entry: dict[str, object], key: str) -> dict[str, object]:
 
 def main() -> None:
     global SPECS
+    require_thread_cap()
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default="", help="Comma-separated model names to rebuild")
