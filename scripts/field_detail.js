@@ -402,23 +402,52 @@ function glassGroups(mesh){
   return mesh.geometry.groups.filter(g=>mesh.material[g.materialIndex]?.userData.family==="glass");
 }
 
+export const LAMP_BAND=Object.freeze({rise:Object.freeze([.42,.52]),fall:Object.freeze([.88,.98]),side:Object.freeze([.3,.45]),facing:Object.freeze([.6,.85])});
+export const LAMP=Object.freeze({none:0,head:1,tail:2});
+
+export function lampOf(r,g,b){
+  if(r>.9&&g>.6&&b<.8*g)return LAMP.head;
+  if(r>.3&&g<.2*r&&b<.2*r)return LAMP.tail;
+  return LAMP.none;
+}
+
+export function lampKinds(geometry,materials){
+  const color=geometry.getAttribute("color"),index=geometry.getIndex(),kinds=new Float32Array(color?.count??0);
+  if(!color||!index)return kinds;
+  for(const group of geometry.groups){
+    if(materials?.[group.materialIndex]?.userData.family!=="glass")continue;
+    for(let k=group.start;k<group.start+group.count;k++){const v=index.getX(k);kinds[v]=lampOf(color.getX(v),color.getY(v),color.getZ(v));}
+  }
+  return kinds;
+}
+
+const smooth=([a,b],x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t);};
+
+export function lampGlow(kind,y,z,facing){
+  const band=smooth(LAMP_BAND.rise,y)*(1-smooth(LAMP_BAND.fall,y))*smooth(LAMP_BAND.side,Math.abs(z));
+  return {head:kind===LAMP.head?band*smooth(LAMP_BAND.facing,facing):0,tail:kind===LAMP.tail?band*smooth(LAMP_BAND.facing,-facing):0};
+}
+
+const glslPair=([a,b])=>a.toFixed(3)+","+b.toFixed(3);
 const VEHICLE_LAMPS=`
       #include <emissivemap_fragment>
-      float skyBand = smoothstep(.42,.52,skyLocal.y)*(1.-smoothstep(.88,.98,skyLocal.y))*smoothstep(.3,.45,abs(skyLocal.z));
+      float skyBand = smoothstep(${glslPair(LAMP_BAND.rise)},skyLocal.y)*(1.-smoothstep(${glslPair(LAMP_BAND.fall)},skyLocal.y))*smoothstep(${glslPair(LAMP_BAND.side)},abs(skyLocal.z));
       float skyLampsOn = max(smoothstep(.1,.6,skyNight),clamp((skyFog-.05)*4.,0.,.8));
-      totalEmissiveRadiance += (${glslColour(SKY_COLOURS.headlight)}*1.7*smoothstep(.6,.85,skyFacing) + ${glslColour(SKY_COLOURS.taillight)}*1.4*smoothstep(.6,.85,-skyFacing))*skyBand*skyLampsOn;
+      float skyHead = 1.-step(.5,abs(skyLamp-${LAMP.head.toFixed(1)})),skyTail = 1.-step(.5,abs(skyLamp-${LAMP.tail.toFixed(1)}));
+      totalEmissiveRadiance += (${glslColour(SKY_COLOURS.headlight)}*1.7*smoothstep(${glslPair(LAMP_BAND.facing)},skyFacing)*skyHead + ${glslColour(SKY_COLOURS.taillight)}*1.4*smoothstep(${glslPair(LAMP_BAND.facing)},-skyFacing)*skyTail)*skyBand*skyLampsOn;
 `;
 
 export function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
   const material=basic?new T.MeshBasicMaterial({vertexColors:true})
     :new T.MeshStandardMaterial({vertexColors:true,roughness:.58,metalness:.08});
   if(opacity<1){material.transparent=true;material.opacity=opacity;material.depthWrite=false;}
+  material.userData.lamps=lamps;
   material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"")+"-"+lamps;
   material.onBeforeCompile=program=>{
     if(lamps){
       Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,skyFog:skyUniforms.skyFog});
-      const shared="uniform float skyNight; uniform float skyFog; varying vec3 skyLocal; varying float skyFacing;\n";
-      program.vertexShader=shared+program.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nskyLocal = position; skyFacing = normal.x;");
+      const shared="uniform float skyNight; uniform float skyFog; varying vec3 skyLocal; varying float skyFacing; varying float skyLamp;\n";
+      program.vertexShader="attribute float lamp;\n"+shared+program.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nskyLocal = position; skyFacing = normal.x; skyLamp = lamp;");
       program.fragmentShader=shared+program.fragmentShader.replace("#include <emissivemap_fragment>",VEHICLE_LAMPS);
     }
     program.vertexShader=program.vertexShader.replace("#include <color_vertex>",`
@@ -453,9 +482,10 @@ export function actorKit(T,assets){
       material.dispose();
       return null;
     }
-    const source=far&&asset.far?asset.far.geometry:asset.geometry;
+    const tier=far&&asset.far?asset.far:asset,source=tier.geometry;
     const geometry=new T.BufferGeometry();
     for(const [name,attribute] of Object.entries(source.attributes))geometry.setAttribute(name,attribute);
+    if(material.userData.lamps)geometry.setAttribute("lamp",new T.BufferAttribute(lampKinds(source,tier.materials),1));
     geometry.setIndex(source.index);
     geometry.boundingBox=source.boundingBox;
     geometry.boundingSphere=source.boundingSphere;
