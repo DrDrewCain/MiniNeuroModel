@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph,drawnSolids,insideRings,railPillars} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron} from "../../scripts/ground.js";
+import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch} from "../../scripts/ground.js";
+import {chooseVehicle} from "../../scripts/dispatch.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
 
 const loop=cityArea(JSON.parse(gunzipSync(readFileSync(process.env.CHICAGO_LAYER ?? new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),0);
@@ -189,7 +190,7 @@ test("every rover offers dispatch the same record, pose, route, assign and busy 
   assert.deepEqual(Object.keys(pose).sort(),["x","y","yaw","z"]);
   const [target]=deliveryTargets(net,loop.places,fleet,{seed,count:1});
   const plan=r1.routeTo(target);
-  assert.deepEqual(Object.keys(plan).sort(),["climb","energy","length","seconds"]);
+  assert.deepEqual(Object.keys(plan).sort(),["climb","energy","length","seconds","spare"]);
   assert.ok(plan.length>0&&plan.seconds>=plan.length/loop.scale/1.8&&plan.energy>0&&plan.climb===0);
   assert.equal(r1.routeTo({x:1e5,z:1e5}),null);
   const leg=r1.routeTo(target,{x:target.x+30,z:target.z+30});
@@ -406,4 +407,108 @@ test("no rover route doubles back on itself within a few metres",()=>{
   }
   assert.ok(corners>1000,"only "+corners+" corners");
   assert.deepEqual({turns:turns.slice(0,5),count:turns.length},{turns:[],count:0});
+});
+
+function fakeFleet(){
+  const guests=[],events=[];
+  return {
+    guests,events,
+    join(vehicle){guests.push(vehicle);return {accepted:true};},
+    offer(order){
+      const pick=chooseVehicle(guests,order);
+      if(!pick.vehicle)return {pick,taken:null};
+      const v=pick.vehicle,note=(type,extra={})=>{const p=v.pose();events.push({type,id:order.id,vehicle:v.id,x:p.x,z:p.z,state:v.state,leg:v.route?.length,...extra});};
+      const report={pickup:()=>note("pickup"),delivered:done=>note("delivered",done),failed:reason=>note("failed",{reason})};
+      return {pick,taken:v.assign(order,report)?v:null};
+    }
+  };
+}
+
+function orderFor(id,from,to){
+  return {id,kind:"deliver",from:from?{name:from.name,x:from.x,z:from.z}:null,to:{name:to.name,x:to.x,z:to.z},at:0,due:null};
+}
+
+test("a joined rover reports speed and range in world units and keeps metres in its record",()=>{
+  const [rover]=createGroundFleet(net,{home,count:1,seed}).vehicles;
+  assert.ok(Math.abs(rover.speed-1.8*loop.scale)<1e-12,"speed "+rover.speed);
+  assert.ok(Math.abs(rover.range-6000*loop.scale)<1e-9,"range "+rover.range);
+  assert.deepEqual({speed:rover.record().speed,range:rover.record().range},{speed:1.8,range:6000});
+});
+
+test("a rover a fleet picks carries a two-stop order: pickup at the first stop, delivered once at the second with its distance and charge, then home",()=>{
+  for(const seedHere of [3,11,19]){
+    const fleet=createGroundFleet(net,{home,count:2,seed:seedHere,charge:100}),side=fakeFleet();
+    for(const v of fleet.vehicles)assert.deepEqual(side.join(v),{accepted:true});
+    const [from,to]=deliveryTargets(net,loop.places,fleet,{seed:seedHere,count:2});
+    const {taken}=side.offer(orderFor("o"+seedHere,from,to));
+    assert.ok(taken,"no rover took the order");
+    const charge=taken.charge,pickupSpot=taken.order.pickup,dropSpot=taken.order.stop,first=taken.route.length;
+    let dist=0,last=taken.pose();
+    drive(fleet,()=>{const p=taken.pose();dist+=Math.hypot(p.x-last.x,p.z-last.z);last=p;return side.events.length===2;});
+    assert.deepEqual(side.events.map(e=>[e.type,e.vehicle]),[["pickup",taken.id],["delivered",taken.id]]);
+    const [up,down]=side.events;
+    assert.ok(Math.hypot(up.x-pickupSpot.x,up.z-pickupSpot.z)<1e-6,"picked up "+Math.hypot(up.x-pickupSpot.x,up.z-pickupSpot.z)+" from the pickup");
+    assert.ok(Math.hypot(down.x-dropSpot.x,down.z-dropSpot.z)<1e-6,"delivered "+Math.hypot(down.x-dropSpot.x,down.z-dropSpot.z)+" from the drop");
+    assert.ok(Math.abs(down.distance-(first+up.leg))<1e-9,"distance "+down.distance+" against legs "+(first+up.leg));
+    assert.ok(dist>0&&Math.abs(down.distance-dist)<.01*dist,"distance "+down.distance+" against the path driven "+dist);
+    assert.ok(Math.abs(down.energy-(charge-taken.charge))<1e-9&&down.energy>0,"energy "+down.energy);
+    assert.ok(Math.abs(down.energy-100*down.distance/loop.scale/6000)<1e-9,"energy "+down.energy+" for "+down.distance);
+    drive(fleet,()=>!taken.busy);
+    assert.equal(taken.state,"docked");
+    assert.equal(side.events.length,2);
+  }
+});
+
+test("a rover refuses an order while it carries one or when it has no way there, and a refusal reports nothing",()=>{
+  const fleet=createGroundFleet(net,{home,count:1,seed,charge:100}),[rover]=fleet.vehicles,events=[];
+  const report={pickup:()=>events.push("pickup"),delivered:()=>events.push("delivered"),failed:()=>events.push("failed")};
+  const [a,b,c]=deliveryTargets(net,loop.places,fleet,{seed,count:3});
+  assert.equal(rover.assign(orderFor("far",null,{name:"Nowhere",x:1e5,z:1e5}),report),false);
+  assert.equal(rover.assign(orderFor("far-pickup",{name:"Nowhere",x:1e5,z:1e5},a),report),false);
+  assert.equal(rover.busy,false);
+  assert.equal(rover.assign(orderFor("first",a,b)),true);
+  drive(fleet,()=>rover.state==="load");
+  assert.equal(rover.assign(orderFor("second",null,c),report),false);
+  drive(fleet,()=>rover.state==="drop");
+  assert.equal(rover.assign(orderFor("third",null,c),report),false);
+  assert.equal(rover.order.id,"first");
+  drive(fleet,()=>!rover.busy);
+  assert.deepEqual(events,[]);
+});
+
+test("a rover blocked for 90 s gives its order up, reports failed once and turns for home",()=>{
+  const fleet=createGroundFleet(net,{home,count:1,seed,charge:100,clear:()=>false}),[rover]=fleet.vehicles,events=[];
+  const [to]=deliveryTargets(net,loop.places,fleet,{seed,count:1});
+  assert.equal(rover.assign(orderFor("stuck",null,to),{pickup:()=>events.push(["pickup"]),delivered:()=>events.push(["delivered"]),failed:reason=>events.push(["failed",reason])}),true);
+  drive(fleet,()=>false,.25,85);
+  assert.deepEqual(events,[]);
+  drive(fleet,()=>false,.25,30);
+  assert.equal(events.length,1);
+  assert.equal(events[0][0],"failed");
+  assert.match(events[0][1],/blocked/);
+  assert.ok(rover.state==="back"||rover.state==="stuck",rover.state);
+  assert.equal(rover.order,null);
+});
+
+test("dispatch passes over a rover whose charge would not bring it home with the reserve, and picks it when charged",()=>{
+  for(const charge of [100,14]){
+    const fleet=createGroundFleet(net,{home,count:1,seed,charge}),side=fakeFleet();
+    side.join(fleet.vehicles[0]);
+    const [to]=deliveryTargets(net,loop.places,fleet,{seed,count:1});
+    const leg=fleet.vehicles[0].routeTo(to);
+    const {pick,taken}=side.offer(orderFor("c"+charge,null,to));
+    if(charge===100){assert.ok(leg.spare>0,"spare "+leg.spare);assert.equal(taken?.id,fleet.vehicles[0].id);}
+    else{assert.ok(leg.spare<0,"spare "+leg.spare);assert.equal(taken,null);assert.match(pick.reason,/charge/);}
+  }
+});
+
+test("the demo loop stops giving errands to a rover once it has joined a fleet, and keeps one whose enrolment was refused",()=>{
+  const fleet=createGroundFleet(net,{home,count:2,seed,charge:100});
+  const targets=deliveryTargets(net,loop.places,fleet,{seed,count:4});
+  const demo=roverDispatch(fleet,targets),seen=[];
+  const side={join(v){seen.push(v);return {accepted:v.id!=="R2"};}};
+  assert.deepEqual(demo.join(side),[{id:"R1",accepted:true},{id:"R2",accepted:false}]);
+  assert.ok(seen.every(v=>typeof v.assign==="function"&&typeof v.routeTo==="function"&&typeof v.pose==="function"&&v.kind==="rover"));
+  for(let k=0;k<40;k++){demo.step();fleet.step(.25);}
+  assert.deepEqual(fleet.vehicles.map(v=>[v.id,v.busy]),[["R1",false],["R2",true]]);
 });
