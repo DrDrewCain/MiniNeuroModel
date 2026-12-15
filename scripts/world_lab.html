@@ -896,7 +896,7 @@ async function loadSiteData(data) {
 
 async function skyFor(kind, seed, request) {
   const where = placeFor({kind, label: request.label, profile: request.profile}, await cityIndex, new Date().getTimezoneOffset());
-  return {...where, seed: LW.hash(seed, kind), start: Date.now() - world.state().tick * TICK_SECONDS * SKY_RATE * 1000};
+  return {...where, glow: kind === "city" || lighting.openNight !== true ? 1 : 0, seed: LW.hash(seed, kind), start: Date.now() - world.state().tick * TICK_SECONDS * SKY_RATE * 1000};
 }
 
 async function loadCity(seed, request) {
@@ -1806,7 +1806,7 @@ function updateSky(now, dt) {
   advanceSkyDrift(sky.wind, dt * world.motionRate);
   skyFog.color.setRGB(...look.skyColours.fog);
   skyFog.density = sky.fogDensity;
-  skylight.intensity = skylightBase * (0.14 + 0.86 * sky.daylight) * (1 - 0.2 * sky.cloud);
+  skylight.intensity = skylightBase * (0.14 * (look.nightLight ?? 1) + 0.86 * sky.daylight) * (1 - 0.2 * sky.cloud);
 }
 
 function showState() {

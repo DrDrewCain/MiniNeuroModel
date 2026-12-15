@@ -1,4 +1,4 @@
-import {skyState, skyColours, sunVector, exposedWeather} from "./sky.js";
+import {skyState, skyColours, sunVector, exposedWeather, nightLight} from "./sky.js";
 
 export const VERSION = "living-world-3";
 export const FAMILIES = Object.freeze(["painted_metal", "bare_metal", "galvanised", "rubber", "plastic", "wood", "cardboard", "concrete", "masonry", "fabric", "glass", "emissive", "hazard", "label"]);
@@ -391,7 +391,7 @@ export function look(seed, tick, mode = "drift", over = null, range = null, sky 
   out.sun.color = kelvin(out.sun.kelvin);
   out.hemi.sky = kelvin(out.hemi.kelvin);
   out.hemi.groundColor = kelvin(4800).map(v => v * out.hemi.ground);
-  out.haze.color = mixRgb(out.hemi.sky, out.sun.color, 0.4).map(v => v * (0.18 + 0.42 * out.daylight) * out.exposure);
+  out.haze.color = mixRgb(out.hemi.sky, out.sun.color, 0.4).map(v => v * (0.18 * (out.nightLight ?? 1) + 0.42 * out.daylight) * out.exposure);
   return out;
 }
 
@@ -411,14 +411,15 @@ function applySky(out, state) {
   const s = Math.sin(state.sun.elevation), cloud = state.cloud;
   const sunUp = smooth(-0.02, 0.22, s) * (0.6 + 0.4 * Math.min(1, Math.max(0, s) / 0.7));
   const moonUp = 1 - smooth(-0.12, 0, s);
-  const sunKelvin = mixNum(1900 + 3900 * smooth(-0.02, 0.6, s), 6500, cloud * 0.7);
+  const sunKelvin = mixNum(1900 + 3900 * smooth(-0.02, 0.6, s), 6500, cloud * 0.7), night = mixNum(nightLight(state), 1, state.daylight);
   out.day = state.hour / 24;
   out.daylight = state.daylight;
   out.sun.dir = skyLightDirection(state.sun);
   out.sun.kelvin = mixNum(9500, sunKelvin, smooth(-0.06, 0.02, s));
-  out.sun.intensity = (2.7 * sunUp * (1 - 0.8 * cloud) + 0.3 * moonUp * (1 - 0.7 * cloud)) * out.exposure;
+  out.sun.intensity = (2.7 * sunUp * (1 - 0.8 * cloud) + 0.3 * night * moonUp * (1 - 0.7 * cloud)) * out.exposure;
   out.hemi.kelvin = mixNum(12000, mixNum(8500, 6800, cloud), state.daylight);
-  out.hemi.intensity = (0.42 + 1.18 * state.daylight * (1 - 0.1 * cloud) + 2.2 * state.flash) * out.exposure;
+  out.hemi.intensity = (0.42 * night + 1.18 * state.daylight * (1 - 0.1 * cloud) + 2.2 * state.flash) * out.exposure;
+  out.nightLight = night;
   out.sky = state;
   out.skyColours = skyColours(state);
 }
