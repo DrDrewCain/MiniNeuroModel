@@ -16,12 +16,12 @@ const coverReach=150,clearOfStart=4,cabinetsPerSite=3,airGap=.5;
 export const rates={hover:.07,distance:.018,climb:.07,payload:.05,charge:1.6};
 export const policy={reserve:12,rotateAt:34,fullAt:95,maxAway:1,every:.25};
 
-function turned(x,z,turn){
+export function turned(x,z,turn){
   const a=turn*Math.PI/2,c=Math.round(Math.cos(a)),s=Math.round(Math.sin(a));
   return [x*c+z*s,-x*s+z*c];
 }
 
-function footprint(spec,turn){
+export function footprint(spec,turn){
   const w=spec.w*chargerScale,d=spec.d*chargerScale;
   return turn%2?[d,w]:[w,d];
 }
@@ -65,7 +65,7 @@ function fits(site,spec,x,z,turn){
   return corners.every(([cx,cz])=>dry(site,cx,cz));
 }
 
-function spotNear(site,spec,[ax,az]){
+export function spotNear(site,spec,[ax,az]){
   for(let r=2;r<=18;r+=.75){
     for(let k=0;k<24;k++){
       const a=k*Math.PI/12,x=ax+r*Math.cos(a),z=az+r*Math.sin(a);
@@ -104,7 +104,7 @@ function openFootprint(site,spec,x,z,turn,roads){
   return true;
 }
 
-function mappedSpot(site,spec,[cx,cz],reach){
+export function mappedSpot(site,spec,[cx,cz],reach){
   for(const roads of [true,false]){
     for(let r=0;r<=reach;r+=1.5){
       const steps=Math.max(1,Math.round(Math.PI*r));
@@ -130,7 +130,7 @@ function placeMapped(site){
   });
 }
 
-function solidsOf(spec,x,z,turn){
+export function solidsOf(spec,x,z,turn){
   return spec.parts.map(([px,pz,pw,pd,top,landing])=>{
     const [dx,dz]=turned(px*chargerScale,pz*chargerScale,turn);
     const [w,d]=turn%2?[pd,pw]:[pw,pd];
@@ -162,7 +162,7 @@ export function placeChargers(site){
 }
 
 export function startingLevels(count){
-  return Array.from({length:count},(_,i)=>100-i*64/Math.max(1,count-1));
+  return Array.from({length:count},(_,i)=>100-i*36/Math.max(1,count-1));
 }
 
 function baysOf(chargers){

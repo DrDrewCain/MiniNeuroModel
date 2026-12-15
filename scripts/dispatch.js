@@ -1,16 +1,24 @@
-import {detour,routeLength} from "./flight.js";
-
 const kindWords={water:"Water",street:"Street",plaza:"Plaza",pier:"Pier",bridge:"Bridge",park:"Park",building:"Building"};
 const nearWords={water:"By ",street:"Beside ",plaza:"By ",pier:"By ",bridge:"By ",park:"By ",building:"Next to "};
 
-function neighbour(city,x,z){
+const generic=name=>name===name.toLowerCase();
+const capital=name=>name.charAt(0).toUpperCase()+name.slice(1);
+
+function neighbour(city,x,z,wanted){
   for(const reach of [3,6,12,24,48]){
     for(let k=0;k<12;k++){
       const a=k*Math.PI/6,found=city.at(x+reach*Math.cos(a),z+reach*Math.sin(a));
-      if(found&&found.kind!=="ground"&&found.name)return found;
+      if(found&&found.kind!=="ground"&&found.name&&!generic(found.name)&&wanted(found))return found;
     }
   }
   return null;
+}
+
+function genericName(city,here){
+  const street=here.kind==="street";
+  const near=neighbour(city,here.x,here.z,found=>!street||found.kind==="street");
+  if(!near)return capital(here.name);
+  return capital(here.name)+(street?" off ":" by ")+near.name;
 }
 
 export function placeName(site,x,z){
@@ -18,24 +26,13 @@ export function placeName(site,x,z){
   if(!city?.at)return {name:"X "+x.toFixed(1)+" · Z "+z.toFixed(1),line:"Open ground"};
   const here=city.at(x,z);
   const area=here?.kind==="ground"?here.name:site.place??site.name??null;
-  if(here&&here.kind!=="ground"&&here.name)return {name:here.name,line:[kindWords[here.kind]??"Place",area].filter(Boolean).join(" · ")};
-  const near=neighbour(city,x,z);
+  if(here&&here.kind!=="ground"&&here.name){
+    const name=generic(here.name)?genericName(city,here):here.name;
+    return {name,line:[kindWords[here.kind]??"Place",area].filter(Boolean).join(" · ")};
+  }
+  const near=neighbour(city,x,z,()=>true);
   if(near)return {name:nearWords[near.kind]+near.name,line:["Open ground",area].filter(Boolean).join(" · ")};
   return {name:area?"Open ground in "+area:"Open ground",line:"Open ground"};
-}
-
-function straight(from,target){
-  return Math.hypot(target.x-from.x,target.z-from.z)+Math.abs(target.y-from.y);
-}
-
-function routeOf(space,poses,index,target){
-  const path=detour(space,poses[index],target);
-  if(!path)return {index,path:null,length:Infinity};
-  return {index,path,length:routeLength(poses[index],path)+Math.abs(target.y-poses[index].y)};
-}
-
-export function routesFrom(space,poses,candidates,target){
-  return candidates.map(index=>routeOf(space,poses,index,target)).sort((a,b)=>a.length-b.length||a.index-b.index);
 }
 
 function percent(value){

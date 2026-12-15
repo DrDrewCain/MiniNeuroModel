@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const origin = "http://127.0.0.1:"+(process.env.PORT||"7466")+"/";
 
 async function verify(page, out) {
   const errors = [];
   page.on("pageerror", e=>errors.push(e.message));
-  await page.route("**/*", route=>route.request().url().startsWith("http://127.0.0.1:7464/")?route.continue():route.abort());
-  await page.goto("http://127.0.0.1:7464/");
+  await page.route("**/*", route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+  await page.goto(origin);
   const events = async ()=>JSON.parse(await page.locator("#flightLog").textContent());
   const send = async text=>{
     await page.fill("#instruction",text);
@@ -28,7 +29,14 @@ async function verify(page, out) {
   assert.equal(initial.objective,"Survey");
   await status("Surveying");
   assert.equal(await page.inputValue("#instruction"),"");
-  assert.deepEqual(await page.locator("nav button").allTextContents(),["Flight","Flight Record","Diagnostics"]);
+  assert.deepEqual(await page.locator("nav button").allTextContents(),["Flight","Flight Record","Diagnostics","Observatory"]);
+  await page.click("nav button[data-view=observatory]");
+  await page.locator("#observatory .obs-row").first().waitFor({timeout:30000});
+  const listed=await page.locator("#observatory .obs-row b").allTextContents();
+  const fleet=(await page.locator("#flightLabels > *").allTextContents()).map(text=>text.trim().split(/\s+/)[0]);
+  assert.ok(fleet.length>0,"no drone tags on the page");
+  assert.deepEqual([...listed].sort(),[...fleet].sort(),"the Observatory does not list every vehicle");
+  await page.click("nav button[data-view=flight]");
   assert.equal(await page.locator("select").count(),0);
   for(const id of ["diagnostics","record","map","inset"])assert.equal(await page.isVisible("#"+id),false);
   await wait("assignment",2);
@@ -46,7 +54,7 @@ async function verify(page, out) {
   await status("Surveying");
   await wait("resumed",1);
   await page.setViewportSize({width:1360,height:800});
-  await page.goto("http://127.0.0.1:7464/?kind=valley&size=small&siteSeed=11&look=1&rate=4");
+  await page.goto(origin+"?kind=valley&size=small&siteSeed=11&look=1&rate=4");
   await wait("assignment",1);
   assert.equal(await page.locator("#flightLabels button").count(),6);
   await status("Surveying");
@@ -138,7 +146,7 @@ async function verify(page, out) {
   await page.locator("#notice").filter({hasText:"couldn’t match"}).waitFor();
   await status("Surveying");
   assert.equal(await page.locator("#halt").textContent(),"Stop");
-  await page.goto("http://127.0.0.1:7464/?vehicle=rover&kind=racking&size=x9&siteSeed=11&look=1&rate=4");
+  await page.goto(origin+"?vehicle=rover&kind=racking&size=x9&siteSeed=11&look=1&rate=4");
   await page.waitForFunction(()=>document.querySelector("#title").textContent.includes("racking"));
   await page.click("#drive");
   await status("Centered on dock");

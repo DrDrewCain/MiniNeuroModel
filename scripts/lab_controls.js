@@ -51,7 +51,11 @@ function describe(row){
     case "charge":return d+" at "+row.charge+"%, heading to charge"+(row.queued?", waiting beside full charger "+row.charger:"")+(row.covering?"; D"+row.covering+" covering":"");
     case "bay":return d+" at "+row.charge+"%, a bay is free at "+row.charger+", landing";
     case "charged":return d+" charged to "+row.charge+"%, back to work";
-    case "dispatch":return d+" sent to "+row.command+(row.passed?.length?" · "+row.passed[0]:"");
+    case "dispatch":return (row.vehicle??d)+" sent · "+row.command+(row.passed?.length?" · "+row.passed[0]:"");
+    case "order":return "New order · "+row.command+" from "+row.from;
+    case "pickup":return d+" collected · "+row.command+" from "+row.from;
+    case "delivered":return d+" delivered · "+row.command+" in "+Math.round(row.seconds)+" s, "+Math.round(row.distance)+" m, "+row.energy.toFixed(1)+"% charge";
+    case "failed":return d+" could not finish · "+row.command+" · "+row.reason;
     case "waiting":return row.command+" waits · "+row.message;
     case "retrying":return "No safe route for that change yet, trying again · "+row.message;
     default:return row.event;

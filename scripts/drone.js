@@ -1,8 +1,10 @@
 import {airspace,packagesFor,parcels,labelCells,readLabel,createFleet,formation} from "./flight.js";
 import {createEnergy} from "./energy.js";
+import {createOrderStream} from "./delivery.js";
 export {valley,expedition,regions,worldRequest,vehicleCommand} from "./flight.js";
 export {placeChargers} from "./energy.js";
 export {placeName} from "./dispatch.js";
+export {placeDeliveryPoints} from "./delivery.js";
 
 function aircraft(T,block,cyl,asset,index) {
   const body=new T.Group(),rotors=[];
@@ -96,6 +98,53 @@ function errandMarker(T,root,index){
   return {marker,ring,beam};
 }
 
+function parcelMesh(T,root,chargerAsset,name){
+  const asset=chargerAsset?.(name);
+  const mesh=asset?new T.Mesh(asset.geometry,asset.materials):new T.Mesh(new T.BoxGeometry(.3,.3,.3),new T.MeshStandardMaterial({color:0xc8a165,roughness:.8}));
+  mesh.userData.shared=Boolean(asset);mesh.castShadow=true;mesh.visible=false;root.add(mesh);
+  return mesh;
+}
+
+function createParcels(T,root,chargerAsset,count){
+  const meshes=new Map(),line=new T.Mesh(new T.CylinderGeometry(.008,.008,1,6),new T.MeshBasicMaterial({color:0x1d2a33}));
+  const lines=Array.from({length:count},()=>{const l=line.clone();l.visible=false;root.add(l);return l;});
+  const carried=Array.from({length:count},()=>new Map()),left=[];
+  function meshFor(pool,name){
+    if(!pool.has(name))pool.set(name,parcelMesh(T,root,chargerAsset,name));
+    return pool.get(name);
+  }
+  function hang(i,pose,errand){
+    const pool=carried[i];
+    for(const mesh of pool.values())mesh.visible=false;
+    lines[i].visible=false;
+    if(errand?.kind!=="deliver"||!errand.parcel)return;
+    const {name,h}=errand.parcel,mesh=meshFor(pool,name),under=pose.y-.2-h,winch=errand.winch,set=errand.set;
+    let y=errand.carrying?under:null;
+    if(winch){
+      const down=Math.min(1,winch.t/winch.down),up=Math.min(1,Math.max(0,(winch.t-winch.down)/winch.up));
+      if(winch.stage==="pickup")y=winch.t<winch.down?set.y:set.y+(under-set.y)*up;
+      else y=winch.t<winch.down?under+(set.y-under)*down:null;
+      const hook=winch.t<winch.down?(winch.stage==="pickup"?under+(set.y+h-under)*down:y+h):set.y+h+(under+h-set.y-h)*up;
+      const length=Math.max(.05,pose.y-.2-hook);
+      lines[i].visible=true;lines[i].scale.y=length;lines[i].position.set(pose.x,pose.y-.2-length/2,pose.z);
+    }
+    if(!errand.carrying&&!winch&&set){mesh.visible=true;mesh.position.set(set.x,set.y,set.z);return;}
+    if(y===null)return;
+    mesh.visible=true;mesh.position.set(pose.x,y,pose.z);mesh.rotation.y=-pose.yaw;
+  }
+  function settle(dropped,clock){
+    left.forEach(mesh=>{mesh.visible=false;});
+    dropped.filter(item=>clock-item.clock<40).forEach((item,k)=>{
+      if(!left[k]||left[k].userData.parcel!==item.parcel){
+        if(left[k])root.remove(left[k]);
+        left[k]=parcelMesh(T,root,chargerAsset,item.parcel);left[k].userData.parcel=item.parcel;
+      }
+      left[k].visible=true;left[k].position.set(item.at.x,item.at.y,item.at.z);
+    });
+  }
+  return {hang,settle};
+}
+
 function bayState(holder,drones){
   if(holder<0)return "free";
   return drones[holder]==="charged"?"full":"charging";
@@ -129,7 +178,10 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   });
   const poses=agents.map(a=>a.pose);
   const energy=createEnergy(space,count);
-  const fleet=createFleet(space,poses,record,report,{energy});
+  let handle=null;
+  const fleet=createFleet(space,poses,record,report,{energy,ledger:{record:event=>handle?.ledger?.record(event)}});
+  const stream=createOrderStream(site,{seed:Number.isFinite(site.seed)?site.seed:1});
+  const carriage=createParcels(T,root,chargerAsset,count);
   const lamps=chargerLamps(T,root,site,chargerAsset);
   const markers=homes.map((_,i)=>errandMarker(T,root,i));
   function showErrands(){
@@ -166,8 +218,13 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   }
   function tick(dt){
     fleet.tick(dt);
+    const placed=stream.next(fleet.clock,fleet.openDeliveries);
+    if(placed)fleet.deliver(placed);
     showLamps(dt);
     showErrands();
+    const jobs=new Map(fleet.errands.map(errand=>[errand.index,errand]));
+    poses.forEach((pose,i)=>carriage.hang(i,pose,jobs.get(i)));
+    carriage.settle(fleet.dropped,fleet.clock);
     for(const current of currentLines){
       current.phase=(current.phase+dt*current.rate)%streamLength;
       const z=current.phase-streamLength/2,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
@@ -201,13 +258,15 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     });
   }
   tick(0);fleet.send(order);fleet.status();
-  return {
+  handle={
     body,ring,inventory,space,tick,reset,dispose,camera,poses,
     send:fleet.send,go:fleet.errand,sendTo:fleet.sendTo,stop:fleet.stop,status:fleet.status,observe:fleet.observe,follow:fleet.follow,
     get focus(){return fleet.focus;},get targets(){return fleet.targets;},
     get held(){return fleet.held;},get resumable(){return fleet.resumable;},
     get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;},
     get energy(){return energy.snapshot(poses);},describeCharger,
-    get errands(){return fleet.errands;}
+    get errands(){return fleet.errands;},
+    deliver:fleet.deliver,get dropped(){return fleet.dropped;},get vehicles(){return fleet.vehicles;},join:fleet.join
   };
+  return handle;
 }

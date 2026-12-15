@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {expedition,regions,airspace,packagesFor,formation,createFleet,vehicleCommand} from "../../scripts/flight.js";
+import {expedition,regions,airspace,packagesFor,formation,createFleet,vehicleCommand,destination} from "../../scripts/flight.js";
 import {placeChargers,createEnergy,dry} from "../../scripts/energy.js";
-import {routesFrom,placeName} from "../../scripts/dispatch.js";
+import {bid,placeName} from "../../scripts/dispatch.js";
 import {citySite,cityLookup} from "../../scripts/city_layer.js";
 import * as LW from "../../scripts/living_world.js";
 
@@ -87,7 +87,7 @@ test("a mapped city gets chargers on open ground from its own lookups, with ever
 });
 
 test("a full cycle: a drone leaves to charge, charges, comes back and takes work again",()=>{
-  const flight=pilot("camp",11);
+  const flight=pilot("camp",11,[100,93,86,78,71,36]);
   flight.fleet.send("survey");
   flight.run(120);
   const left=flight.events.find(e=>e.event==="charge");
@@ -131,18 +131,20 @@ test("charge never runs out away from a charger across seeded surveys, orders an
 });
 
 test("an order the closest drone cannot afford goes to the next closest that can",()=>{
-  const probe=world("city",3);
-  const target={x:100,y:2.3,z:80};
-  const ranked=routesFrom(probe.space,probe.poses,[0,1,2,3,4,5],target).map(r=>r.index);
+  const probe=pilot("city",3,Array(6).fill(90));
+  const target={x:100,y:2.3,z:80},to=destination(probe.space,target.x,target.z,"far corner").to;
+  const gap=vehicle=>Math.hypot(vehicle.pose().x-to.x,vehicle.pose().z-to.z);
+  const closest=probe.fleet.vehicles.reduce((a,b)=>gap(b)<gap(a)?b:a).index;
+  const next=probe.fleet.vehicles.filter(vehicle=>vehicle.index!==closest).map(vehicle=>({index:vehicle.index,value:bid(vehicle,{to,payload:0}).value})).sort((a,b)=>a.value-b.value)[0].index;
   const levels=Array(6).fill(90);
-  levels[ranked[0]]=10;
+  levels[closest]=10;
   const flight=pilot("city",3,levels);
   flight.fleet.errand(target.x,target.z,"far corner");
   const sent=flight.events.find(e=>e.event==="dispatch");
   assert.ok(sent,"order was not dispatched");
-  assert.equal(sent.drone,ranked[1]+1,"expected the second closest drone");
-  assert.match(sent.passed[0],new RegExp("^D"+(ranked[0]+1)+" is nearer but at 10%$"));
-  assert.match(flight.status,new RegExp("D"+(ranked[1]+1)+" sent · D"+(ranked[0]+1)+" is nearer but at 10%"));
+  assert.equal(sent.drone,next+1,"expected the best placed drone that can afford it");
+  assert.match(sent.passed[0],new RegExp("^D"+(closest+1)+" is nearer but at 10%$"));
+  assert.match(flight.status,new RegExp("D"+(next+1)+" sent · D"+(closest+1)+" is nearer but at 10%"));
   flight.run(60);
   assert.ok(flight.events.some(e=>e.event==="arrived"&&e.drone===sent.drone&&e.energy>0),"no arrival with an energy figure");
   assert.deepEqual(flight.problems,[]);
@@ -273,4 +275,17 @@ test("a charging drone rests on the pad of the drawn model, and the deck's cabin
   const along=deck.turn%2?[0,1]:[1,0];
   const cabinet={x:deck.x-2.25*1.15*along[0],z:deck.z+2.25*1.15*along[1]};
   assert.ok(space.height(cabinet.x,cabinet.z)>=cabinetTop+.5,"a drone could fly through the cabinet at "+space.height(cabinet.x,cabinet.z).toFixed(2));
+});
+
+test("a fleet starting from its usual levels sends at most one drone to charge at a time for the first four minutes",()=>{
+  const flight=pilot("camp",11);
+  flight.fleet.send("survey");
+  let most=0;
+  for(let second=0;second<240;second++){
+    flight.run(1);
+    most=Math.max(most,flight.energy.snapshot(flight.poses).drones.filter(state=>state!=="working").length);
+  }
+  assert.ok(most<=1,most+" drones were away at once");
+  assert.ok(Math.min(...flight.poses.map((_,i)=>flight.energy.charge(i)))>=20);
+  assert.deepEqual(flight.problems,[]);
 });
