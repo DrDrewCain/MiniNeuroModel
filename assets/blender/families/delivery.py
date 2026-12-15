@@ -78,7 +78,17 @@ ROVER_WHEEL_X = (-.32, 0., .32)
 ROVER_WHEEL_Y = .345
 ROVER_HINGE = (-.44, .70)
 ROVER_LID = (.86, .60)
-ROVER_WHIP = (-.475, .20)
+ROVER_MAST = (-.30, .34)
+ROVER_BAND = (.505, .54)
+FLEET = "#2f5fb3"
+QUAD_BAND = (.236, .2445)
+FLEET_NUMBER = "0418"
+LOWER_SHELL = "#a9b2b5"
+DUST = "#7d776b"
+RED_REFLECTOR = "#9c241c"
+ARM_GREY = "#76828a"
+BUMPER = "#4b545a"
+AMBER_REFLECTOR = "#d4801c"
 DECK = "#3e4a47"
 MAT_RUBBER = "#2c3533"
 NEST_DECK = "#2a3338"
@@ -278,19 +288,23 @@ def loft(m: Model, levels: Sequence[Level], seg: int, color: str, part: str, cx:
 
 
 def tub(m: Model, levels: Sequence[Level], hole: Tuple[float, float, float], floor: float, seg: int, color: str,
-        part: str, inside: Look, cx: float = 0., cy: float = 0.) -> None:
+        part: str, inside: Look, cx: float = 0., cy: float = 0., bands: Optional[Dict[int, Look]] = None) -> None:
     piece = bmesh.new()
     rings = [ring_verts(piece, level, seg, cx, cy) for level in levels]
     top = levels[-1][0]
     rim = ring_verts(piece, (top, hole[0], hole[1], hole[2]), seg, cx, cy)
     base = ring_verts(piece, (floor, hole[0], hole[1], hole[2]), seg, cx, cy)
     worn = []
+    painted: Dict[bmesh.types.BMFace, Look] = {}
     for index, (low, high) in enumerate(zip(rings, rings[1:])):
         band = bridge(piece, low, high)
         if index > 0:
             worn.extend(band)
+        if bands is not None and index in bands:
+            painted.update({face: bands[index] for face in band})
     worn.extend(bridge(piece, rings[-1], rim))
     looks = {face: inside for face in bridge(piece, rim, base)}
+    looks.update(painted)
     looks[piece.faces.new(base)] = inside
     piece.faces.new(rings[0])
     m.merge(piece, color, part, worn, looks)
@@ -499,13 +513,16 @@ def rover_level(z: float, inset: float) -> Level:
 
 def rover_shell(m: Model) -> None:
     low, top = ROVER_SHELL
-    profile = [(low, 0.), (top - .05, 0.), (top - .025, .006), (top - .01, .018), (top, .03)]
-    if not m.hero:
-        profile = [(low, 0.), (top - .03, 0.), (top, .03)]
-    levels = [rover_level(z, inset) for z, inset in profile]
+    b0, b1 = ROVER_BAND
+    band = [(low, 0.), (b0, 0.), (b0 + .003, -.003), (b1 - .003, -.003), (b1, 0.)]
+    bands = {0: (LOWER_SHELL, "plastic"), 1: (FLEET, "paint"), 2: (FLEET, "paint"), 3: (FLEET, "paint")}
+    if m.far:
+        band, bands = [(low, 0.), (b0, 0.), (b1, 0.)], {0: (LOWER_SHELL, "plastic"), 1: (FLEET, "paint")}
+    crown = [(top - .05, 0.), (top - .025, .006), (top - .01, .018), (top, .03)] if m.hero else [(top - .03, 0.), (top, .03)]
+    levels = [rover_level(z, inset) for z, inset in band + crown]
     start = len(m.bm.faces)
-    tub(m, levels, (ROVER_HALF[0] - .06, ROVER_HALF[1] - .06, .06), ROVER_BAY_FLOOR, m.seg(10, 4), WHITE, "plastic",
-        (CHARCOAL, "plastic"))
+    tub(m, levels, (ROVER_HALF[0] - .06, ROVER_HALF[1] - .06, .06), ROVER_BAY_FLOOR, corner_seg(m), WHITE, "plastic",
+        (CHARCOAL, "plastic"), bands=bands)
     smoothed(m, start)
     m.box((-.39, -.26, ROVER_BAY_FLOOR), (.39, .26, ROVER_BAY_FLOOR + .006), TYRE, "rubber")
     for k in range(13 if m.hero else 0):
@@ -516,9 +533,11 @@ def rover_shell(m: Model) -> None:
 
 def rover_tub(m: Model) -> None:
     hx, hy = ROVER_TUB
-    seg = m.seg(10, 4)
-    smooth_loft(m, [(.10, hx - .02, hy - .02, .08), (.12, hx, hy, .1), (ROVER_SHELL[0] + .01, hx, hy, .1)], seg,
-                GRAPHITE, "plastic")
+    seg = corner_seg(m)
+    start = len(m.bm.faces)
+    loft(m, [(.10, hx - .02, hy - .02, .08), (.12, hx, hy, .1), (.15, hx, hy, .1), (ROVER_SHELL[0] + .01, hx, hy, .1)],
+         seg, GRAPHITE, "plastic", alt={0: (DUST, "plastic"), 1: (shade(DUST, .82), "plastic")})
+    smoothed(m, start)
     bumper = [(.135, hx + .004, hy + .004, .104), (.141, hx + .012, hy + .012, .11), (.169, hx + .012, hy + .012, .11),
               (.175, hx + .004, hy + .004, .104)]
     smooth_loft(m, bumper if not m.far else [bumper[1], bumper[2]], seg, TYRE, "rubber")
@@ -573,41 +592,76 @@ def rover_spokes(m: Model, x: float, y: float, side: float) -> None:
 
 
 def rover_bogie(m: Model, side: float) -> None:
-    y = side * (ROVER_TUB[1] + .014)
+    y = side * (ROVER_TUB[1] + .016)
     pivot, knee = (-.06, y, .27), (.16, y, .2)
     rear, middle, front = ((x, y, ROVER_WHEEL_R) for x in ROVER_WHEEL_X)
     for a, b in ((pivot, rear), (pivot, knee), (knee, middle), (knee, front)):
-        bar(m, a, b, .03, .016, (0., 1., 0.), CHARCOAL, "metal")
-    for p, radius in ((pivot, .03), (knee, .024), (rear, .02), (middle, .02), (front, .02)):
-        lathe(m, p, (0., side, 0.), puck(radius, -.015, .015, .004, steps_of(m)), m.seg(24, 10), STEEL, "metal")
+        bar(m, a, b, .038, .02, (0., 1., 0.), ARM_GREY, "metal")
+    for p, radius in ((pivot, .034), (knee, .028), (rear, .024), (middle, .024), (front, .024)):
+        lathe(m, p, (0., side, 0.), puck(radius, -.017, .017, .004, steps_of(m)), m.seg(24, 10), STAINLESS, "metal")
+    if m.hero:
+        for p in (pivot, knee):
+            m.bolt(Vector((p[0], p[1] + side * .017, p[2])), Vector((0., side, 0.)), STEEL, 1.)
 
 
 def rover_lights(m: Model) -> None:
-    hx = ROVER_HALF[0]
+    hx, hy = ROVER_HALF
     m.box((hx - .006, -.17, .45), (hx + .006, .17, .58), GLASS, "glass", m.pick(.004, 0.))
+    cuboid(m, (hx - .006, -.2, .405), (hx + .011, .2, .43), WARM, "glow", m.pick(.003, 0.))
+    cuboid(m, (-hx - .011, -.2, .405), (-hx + .006, .2, .43), TAIL, "glow", m.pick(.003, 0.))
+    for side in (-1., 1.):
+        cuboid(m, (-.3, side * (hy + .001), .36), (.3, side * (hy + .005), .37), COOL, "glow")
+    if m.far:
+        return
     for y in (-.1, 0., .1):
         lens(m, (hx + .006, y, .515), (1., 0., 0.), .018)
+    m.box((hx - .006, -.215, .398), (hx + .007, .215, .437), DARK, "plastic", m.pick(.004, 0.))
+    m.box((-hx - .007, -.215, .398), (-hx + .006, .215, .437), DARK, "plastic", m.pick(.004, 0.))
     for side in (-1., 1.):
-        cuboid(m, (hx - .006, side * .08, .40), (hx + .008, side * .17, .43), WARM, "glow", m.pick(.003, 0.))
-        cuboid(m, (-hx - .008, side * .08, .40), (-hx + .006, side * .17, .43), TAIL, "glow", m.pick(.003, 0.))
-        cuboid(m, (-.3, side * (ROVER_HALF[1] + .001), .36), (.3, side * (ROVER_HALF[1] + .005), .37), COOL, "glow")
         cuboid(m, (-ROVER_TUB[0] - .006, side * .05, .17), (-ROVER_TUB[0] + .004, side * .1, .21), COPPER, "metal")
+        for x0, x1 in ((.29, .335), (-.335, -.29)):
+            cuboid(m, (x0, side * hy - .005, .378), (x1, side * hy + .005, .398), AMBER, "glow", m.pick(.002, 0.))
+    rover_reflectors(m)
+
+
+def rover_reflectors(m: Model) -> None:
+    hx, hy = ROVER_TUB
+    for side in (-1., 1.):
+        y0, y1 = sorted((side * .13, side * .19))
+        m.box((-hx - .004, y0, .225), (-hx + .004, y1, .25), RED_REFLECTOR, "plastic", m.pick(.002, 0.))
+        m.box((hx - .004, y0, .225), (hx + .004, y1, .25), REFLECT, "plastic", m.pick(.002, 0.))
+        for x in (-.24, .24):
+            m.box((x - .03, side * hy - .003, .305), (x + .03, side * hy + .003, .322), AMBER_REFLECTOR, "plastic",
+                  m.pick(.002, 0.))
     lens(m, (-hx - .006, 0., .5), (-1., 0., 0.), .014)
     for y in (-.18, -.06, .06, .18):
         m.cylinder((ROVER_TUB[0] + .002, y, .24), "X", .012, .01, DARK, "plastic", m.seg(12, 6))
 
 
-def rover_whip(m: Model) -> None:
-    x, y = ROVER_WHIP
-    m.box((x - .015, y - .025, .56), (-ROVER_HALF[0] + .004, y + .025, .62), CHARCOAL, "plastic", m.pick(.003, 0.))
-    lathe(m, (x, y, .62), (0., 0., 1.), puck(.011, 0., .07, .003, steps_of(m)), m.seg(16, 8), GRAPHITE, "metal")
-    for k in range(6 if m.hero else 0):
-        m.ring(.0095, .0125, .628 + k * .01, .633 + k * .01, STEEL, "metal", 10, (x, y))
-    smooth_rod(m, (x, y, .7), (x, y, 1.6), .0045, GRAPHITE, "metal", m.seg(10, 6))
-    m.prism([(x, 1.58), (x, 1.44), (x - .15, 1.53)], y - .0015, y + .0015, FLAG, "fabric", axis="Y")
-    m.prism([(x - .02, 1.555), (x - .02, 1.535), (x - .1, 1.537)], y - .0022, y + .0022, REFLECT, "fabric",
+def rover_mast(m: Model) -> None:
+    x, y = ROVER_MAST
+    m.box((x - .028, ROVER_HALF[1] - .004, .56), (x + .028, y + .004, .62), CHARCOAL, "plastic", m.pick(.004, 0.))
+    smooth_rod(m, (x, y, .62), (x, y, .975), .011, GRAPHITE, "metal", m.seg(14, 8))
+    rover_lidar(m, x, y)
+    smooth_rod(m, (x, y, 1.038), (x, y, 1.6), .0045, GRAPHITE, "metal", m.seg(10, 6))
+    m.prism([(x, 1.58), (x, 1.42), (x - .17, 1.52)], y - .0015, y + .0015, FLAG, "fabric", axis="Y")
+    if m.far:
+        return
+    lathe(m, (x, y, .62), (0., 0., 1.), puck(.016, 0., .05, .003, steps_of(m)), m.seg(20, 8), GRAPHITE, "metal")
+    m.prism([(x - .02, 1.548), (x - .02, 1.528), (x - .11, 1.53)], y - .0022, y + .0022, REFLECT, "fabric",
             axis="Y")
     m.sphere((x, y, 1.605), .011, AMBER, "glow", m.seg(12, 8))
+
+
+def rover_lidar(m: Model, x: float, y: float) -> None:
+    steps = steps_of(m)
+    if m.far:
+        lathe(m, (x, y, .975), (0., 0., 1.), puck(.04, 0., .066, .003, steps), 6, CHARCOAL, "plastic")
+        return
+    lathe(m, (x, y, .975), (0., 0., 1.), puck(.04, 0., .02, .004, steps), m.seg(32, 12), CHARCOAL, "plastic")
+    lathe(m, (x, y, .975), (0., 0., 1.), puck(.037, .02, .05, .001, steps), m.seg(32, 12), GLASS, "glass")
+    lathe(m, (x, y, .975), (0., 0., 1.), puck(.04, .05, .066, .006, steps), m.seg(32, 12), CHARCOAL, "plastic")
+    m.ring(.0405, .0415, .99, .994, FLEET, "paint", m.seg(32, 12), (x, y))
 
 
 def rover_hinge(m: Model) -> None:
@@ -628,17 +682,49 @@ def rover(m: Model, w: float, d: float, h: float) -> None:
             rover_bogie(m, side)
         rover_hinge(m)
     rover_lights(m)
-    rover_whip(m)
+    rover_mast(m)
+    rover_guard(m)
     m.occlusion = .35
     m.bake = True
     if not m.far:
         rover_sensors(m)
         rover_seams(m)
+        rover_livery(m)
+        rover_wear(m)
     if m.hero:
         rover_fixings(m)
-    solid(m, (-ROVER_HALF[0] - .01, -ROVER_HALF[1], .1), (ROVER_HALF[0] + .01, ROVER_HALF[1], ROVER_SHELL[1] + .03))
-    solid(m, (-.45, -ROVER_WHEEL_Y - ROVER_WHEEL_W / 2, 0.), (.45, ROVER_WHEEL_Y + ROVER_WHEEL_W / 2, .25))
-    solid(m, (-.63, ROVER_WHIP[1] - .03, .56), (-ROVER_HALF[0], ROVER_WHIP[1] + .03, 1.62))
+    solid(m, (-ROVER_HALF[0] - .012, -ROVER_HALF[1] - .006, .06), (ROVER_HALF[0] + .012, ROVER_HALF[1] + .006,
+                                                                   ROVER_SHELL[1] + .03))
+    solid(m, (-.45, -ROVER_WHEEL_Y - ROVER_WHEEL_W / 2, 0.), (.47, ROVER_WHEEL_Y + ROVER_WHEEL_W / 2, .25))
+    x, y = ROVER_MAST
+    solid(m, (x - .18, y - .045, .56), (x + .045, y + .045, 1.62))
+
+
+def rover_guard(m: Model) -> None:
+    hx = ROVER_TUB[0]
+    m.box((hx - .006, -.2, .15), (hx + .032, .2, .205), BUMPER, "rubber", m.pick(.012, .004))
+    bar(m, (.30, 0., .085), (.452, 0., .15), .40, .008, (-.39, 0., .92), STAINLESS, "metal")
+    if m.hero:
+        for y in (-.15, -.05, .05, .15):
+            m.bolt(Vector((.432, y, .137)), Vector((.39, 0., -.92)), STEEL, .8)
+
+
+def rover_livery(m: Model) -> None:
+    size = .046
+    width = len(FLEET_NUMBER) * size * .85 - size * .3
+    for side, facing in ((1., "+y"), (-1., "-y")):
+        panel = face((0., side * (ROVER_HALF[1] + .0004), 0.), facing)
+        m.digits(panel, -width / 2, .41, FLEET_NUMBER, size, 0., "#232a2f")
+
+
+def rover_wear(m: Model) -> None:
+    hy = ROVER_TUB[1] + .0045
+    patches = ((-.07, .04, .242, .29), (-.05, .065, .26, .296), (-.035, .05, .246, .272))
+    for x in ROVER_WHEEL_X:
+        for side in (-1., 1.):
+            for k, (u0, u1, z0, z1) in enumerate(patches):
+                lo, hi = sorted((side * hy, side * (hy + .0012 + k * .0004)))
+                m.box((x + u0, lo, z0), (x + u1, hi, z1), shade(DUST, 1. + .08 * k), "plastic")
 
 
 def rover_sensors(m: Model) -> None:
@@ -707,11 +793,27 @@ def rover_lid(m: Model, w: float, d: float, h: float) -> None:
         m.cylinder((0., (y0 + y1) / 2, 0.), "Y", .011, y1 - y0, STEEL, "metal", m.seg(16, 8))
         m.box((.004, y0, base + .006), (.07, y1, base + .02), CHARCOAL, "metal")
         m.box((.004, y0, -.008), (.016, y1, base + .02), CHARCOAL, "metal")
+    if not m.far:
+        lid_livery(m, cx, base + .05)
     if m.hero:
         for k in range(16):
             a = math.tau * k / 16
             m.screw(Vector((cx + (lx / 2 - .05) * math.cos(a), (ly / 2 - .05) * math.sin(a), base - .006)),
                     Vector((0., 0., -1.)))
+
+
+def lid_livery(m: Model, cx: float, top: float) -> None:
+    lx, ly = ROVER_LID
+    outline(m, top - .0004, top + .0008, (0., lx / 2 - .075, ly / 2 - .075, .05), .0035, shade(WHITE, .7), cx)
+    front = cx + lx / 2
+    m.box((front - .062, -.05, top - .001), (front - .03, .05, top + .003), DARK, "plastic", m.pick(.003, 0.))
+    m.box((front - .054, -.016, top + .002), (front - .038, .016, top + .006), FLEET, "paint", m.pick(.002, 0.))
+    rear = Side(Vector((.11, 0., top)), Vector((0., -1., 0.)), Vector((1., 0., 0.)), Vector((0., 0., 1.)), 1.)
+    size = .05
+    width = len(FLEET_NUMBER) * size * .85 - size * .3
+    m.digits(rear, -width / 2, 0., FLEET_NUMBER, size, 0., "#232a2f")
+    for y in (-ly / 2 + .07, ly / 2 - .07):
+        m.box((.02, y - .045, top - .001), (.075, y + .045, top + .002), FLEET, "paint", m.pick(.002, 0.))
 
 
 def locker_shell(m: Model) -> None:
@@ -3009,7 +3111,23 @@ def quad_canopy(m: Model) -> None:
         levels = [levels[0], levels[2], levels[4], levels[6]]
     elif not m.hero:
         levels = [levels[0], levels[1], levels[2], levels[3], levels[4], levels[6]]
-    smooth_loft(m, levels, corner_seg(m), QUAD_SHELL, "plastic")
+    rings, band = banded(levels, *QUAD_BAND)
+    start = len(m.bm.faces)
+    loft(m, rings, corner_seg(m), QUAD_SHELL, "plastic", alt={band: (FLEET, "paint")})
+    smoothed(m, start)
+
+
+def level_at(levels: Sequence[Level], z: float) -> Level:
+    for low, high in zip(levels, levels[1:]):
+        if low[0] <= z <= high[0]:
+            t = (z - low[0]) / (high[0] - low[0])
+            return (z, low[1] + (high[1] - low[1]) * t, low[2] + (high[2] - low[2]) * t, low[3] + (high[3] - low[3]) * t)
+    raise ValueError(f"{z} is outside the levels")
+
+
+def banded(levels: Sequence[Level], z0: float, z1: float) -> Tuple[List[Level], int]:
+    heights = sorted({level[0] for level in levels} | {z0, z1})
+    return [level_at(levels, z) for z in heights], heights.index(z0)
 
 
 def quad_hatches(m: Model) -> None:

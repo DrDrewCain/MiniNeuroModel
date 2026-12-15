@@ -268,6 +268,23 @@ The rover's bay floor is at (0, 0.366, 0) in rover space. Its lid is `delivery_r
 (−0.44, 0.70, 0); open it with rotation.z (100° looks fully open). The winch hook's saddle is at
 (0, −0.447, 0) below its origin.
 
+#### Delivery rover (`delivery_rover`, category `robot`)
+
+A six-wheeled kerbside rover, 0.94 m long over the light bars, 0.77 m wide over the tyres and 0.73 m to the lid,
+with a sensor mast to 1.62 m. The upper shell is white over a grey lower shell, split by the fleet's cobalt
+band (`#2f5fb3`, the same paint as the drone's shoulder band), on a graphite tub with rocker-bogie arms. The
+nose faces +x. Its hero and room tiers are baked.
+
+| Point | Model space (x, y, z) |
+| --- | --- |
+| Wheel axles | x −0.32, 0, 0.32 at z ±0.345, radius 0.12. Bogie pivots at (−0.06, 0.27, ±0.296). |
+| Bay floor | (0, 0.366, 0). The lid hinge is at (−0.44, 0.70, 0). |
+| Sensor mast | (−0.30, y, −0.34), outside the lid's sweep. The lidar housing spans y 0.975 to 1.041 (radius 0.04), the pennant flies toward −x between y 1.42 and 1.58, and an amber beacon tops it at y 1.605. |
+| Light bars | Warm white across the nose at x 0.47 and red across the tail at x −0.47, both y 0.405 to 0.43 and z ±0.2. Amber side markers sit at each corner, y 0.378 to 0.398. |
+| Reflectors | Red on the tail and clear on the nose at y 0.225 to 0.25; amber on both flanks of the tub at y 0.305 to 0.322. |
+| Fleet number | `0418` on both flanks, centred at y 0.41 to 0.456, and on the lid, readable from behind. |
+| Bumper and skid plate | Grey rubber bumper across the nose to x 0.462, y 0.15 to 0.205; a stainless skid plate under it from x 0.30 to 0.452. |
+
 #### Delivery drone (`delivery_quad`, category `robot`)
 
 A delivery quadcopter about 0.82 × 0.82 m across the rotor guards and 0.30 m tall: a white two-part hull on a
@@ -282,5 +299,6 @@ weave on the arms, brushed motor bells, painted hull).
 | Winch hook saddle | (−0.02, 0.092, 0); the line pays out straight down. |
 | Navigation lights | Red on the front port arm tip (−z), green on the front starboard arm tip (+z), white on both rear arm tips and a white strobe at the tail (−x), as on aircraft. |
 | Tail number | `0127` on both flanks. |
+| Fleet band | Cobalt (`#2f5fb3`) around the hull shoulder, y 0.236 to 0.2445, matching the rover's band. |
 
 It stands on two skids along x (±0.165) at z ±0.118, with rubber pads at x ±0.11; the lowest point is y 0.
