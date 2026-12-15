@@ -302,3 +302,88 @@ weave on the arms, brushed motor bells, painted hull).
 | Fleet band | Cobalt (`#2f5fb3`) around the hull shoulder, y 0.236 to 0.2445, matching the rover's band. |
 
 It stands on two skids along x (±0.165) at z ±0.118, with rubber pads at x ±0.11; the lowest point is y 0.
+
+## People (`families/people.py`)
+
+Four pedestrians of different builds, each built as a whole model and as nine rigid parts that hang from pivots.
+All 40 entries are category `dressing`, family `people`, with no collision. The whole has variant `whole` and
+each part has variant `part`. Coordinates are Three model space in metres: the origin is on the ground between
+the feet, the person faces +x, and the person's left is −z.
+
+| Whole | Who | Height | Room / far / hero triangles |
+| --- | --- | --- | --- |
+| `person_commuter` | Tall man in a jacket with a shirt and tie, charcoal trousers, briefcase in the right hand | 1.81 | 2076 / 408 / 6036 |
+| `person_student` | Slim young woman in a hoodie with drawstrings and slim jeans, ponytail, backpack, white trainers | 1.69 | 2288 / 416 / 6372 |
+| `person_elder` | Broad older man with a belly, zipped parka, flat cap, glasses (hero), khaki trousers, cane in the right hand | 1.76 | 2048 / 452 / 5876 |
+| `person_shopper` | Short woman in a tunic with three-quarter sleeves, leggings, ankle boots, scarf, long hair, tote in the left hand | 1.63 | 2396 / 520 / 6516 |
+
+### Parts
+
+Each whole `W` has the parts `W_body`, `W_arm_l`, `W_arm_r`, `W_thigh_l`, `W_thigh_r`, `W_shin_l`, `W_shin_r`,
+`W_foot_l` and `W_foot_r`.
+The entry's `source` is `{part_of, parent, pivot}`:
+
+- `parent` is `W` for the body, `W_thigh_<side>` for a shin, `W_shin_<side>` for a foot and `W_body` for
+  everything else.
+- `pivot` is `"x,y,z"`: the joint in the whole model's rest pose, not relative to the parent.
+- Each part's geometry is stored with its pivot at the origin.
+
+| Part | Holds | Pivot |
+| --- | --- | --- |
+| `body` | Pelvis, torso, neck, head, hair, and any hat, scarf, hood or backpack | Hip centre (0, hip, 0) |
+| `arm_l`, `arm_r` | Upper arm, forearm and hand, plus anything carried in that hand | Shoulder joint |
+| `thigh_l`, `thigh_r` | Thigh, with a ball top centred on the hip joint | Hip joint |
+| `shin_l`, `shin_r` | Shin, and the boot shaft on the shopper | Knee |
+| `foot_l`, `foot_r` | Shoe | Ankle |
+
+Placing every part at its pivot with no rotation rebuilds the whole exactly in every tier: the same vertices and
+the same triangle count. `test_people_parts_assemble_into_their_whole` checks this.
+
+### Draw contract
+
+- **Transforms.** All joints rotate about the model's z axis, the lateral axis. A positive angle swings the limb
+  forward, toward +x:
+  - `M_body = M_person · T(p_body + (0, bob, 0)) · Rz(θ_body)`
+  - `M_part = M_parent · T(p_part − p_parent) · Rz(θ_part)`
+- **Gait (suggested; the angles are chosen by eye, the rest is measured from the models).** The phase φ
+  advances 2π per stride (two steps). For the left side σ = +1 and for the right σ = −1; angles in degrees.
+  - `thigh = σ·A·sin φ` and `arm = −σ·B·sin φ`.
+  - `shin = −K·max(0, σ·cos φ)`. The knee bends only in swing and is straight from heel strike to toe-off.
+  - `foot = g − thigh − shin`, where `g = −15·max(0, −σ·sin φ)` is the sole's angle to the ground. The sole is
+    level through swing and early stance, then rolls onto the toe by up to 15° before toe-off.
+  - `bob` puts the lowest sole point on the ground. Relative to the hip joint, each ankle sits at
+    `(Lt·sin t + Ls·sin(t + k), −Lt·cos t − Ls·cos(t + k))`, with `t = thigh` and `k = shin`. Each sole point
+    `(px, py)` sits at `ankle + R(t + k + foot)·(px, py)`. Then `bob = −(hip + lowest y of the four sole points)`.
+    That gives a bob of −5 to +1.4 cm for the commuter.
+  - The model values per person: `hip` is the thigh pivot height, `Lt` is hip to knee, `Ls` is knee to ankle,
+    and the sole points are given in foot-part space as heel `(hx, −a)` and toe `(tx, −a)`.
+
+  | Person | A, K, B | hip, Lt, Ls, a | heel hx, toe tx | Stride |
+  | --- | --- | --- | --- | --- |
+  | Commuter | 20, 62, 16 | 0.954, 0.441, 0.4374, 0.0756 | −0.072, 0.218 | 1.42 m |
+  | Student | 22, 64, 18 | 0.8904, 0.4116, 0.4082, 0.0706 | −0.067, 0.203 | 1.42 m |
+  | Elder | 15, 55, 8 | 0.9222, 0.4263, 0.4228, 0.0731 | −0.070, 0.211 | 1.11 m |
+  | Shopper | 19, 60, 14 | 0.8586, 0.3969, 0.3937, 0.068 | −0.065, 0.196 | 1.23 m |
+
+  Advance φ by `2π·speed/stride`. The planted foot then slips by at most ±3.3 to ±5 cm within a stride, because
+  the hip moves over the planted foot faster in mid-stance than at the ends. Through the whole cycle the
+  planted foot is the stance foot and it never moves forward. The swing foot touches only at heel strike.
+  The joints stay closed out to hip ±28° and knee −65°.
+- **Tint.** One instance colour per person, shared by all of its parts. Only the top garment carries tintable
+  vertices (every channel at least sRGB 231): the torso, sleeves and hood. Everything else is at most 221:
+  trousers, skin, hair, shoes and bags, and the thighs and shins carry no tintable vertex at all.
+  `test_people_tint_only_the_top_garment` checks this.
+- **Lamps.** None. No person colour is a lamp colour.
+- **Old shear shader.** The `walk: [hip, shoulder, arm]` shader still works on the whole model, as long as each
+  whole uses its own triple:
+
+  | Whole | `walk` triple |
+  | --- | --- |
+  | Commuter | [0.837, 1.44, 0.172] |
+  | Student | [0.781, 1.344, 0.149] |
+  | Elder | [0.809, 1.392, 0.192] |
+  | Shopper | [0.753, 1.296, 0.158] |
+
+  With these triples no torso or leg vertex is swung as an arm, and no body vertex below the hip threshold
+  crosses the centre line. A few deltoid vertices within 7 cm of the shoulder stay with the torso, which
+  stretches them by at most 3.3 cm at full swing.

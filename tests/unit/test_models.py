@@ -178,6 +178,46 @@ def test_far_tiers_fall_back_to_the_hull_only_where_listed() -> None:
     assert {name for name, mark in marks.items() if mark} == HULL_FAR
 
 
+PEOPLE_PARTS = ["arm_l", "arm_r", "body", "foot_l", "foot_r", "shin_l", "shin_r", "thigh_l", "thigh_r"]
+PEOPLE_RIGS = {name: field(BY_NAME[name], "source") for name in NAMES
+               if BY_NAME[name]["family"] == "people" and BY_NAME[name]["variant"] == "part"}
+
+
+def placed(data: Json, shift: list[float]) -> list[list[float]]:
+    p = floats(data["position"])
+    return [[v + shift[k] for v in p[k::3]] for k in range(3)]
+
+
+@pytest.mark.parametrize("whole", sorted({text(s, "part_of") for s in PEOPLE_RIGS.values()}))
+def test_people_parts_assemble_into_their_whole(whole: str) -> None:
+    mine = sorted(n for n, s in PEOPLE_RIGS.items() if s["part_of"] == whole)
+    assert [n[len(whole) + 1:] for n in mine] == PEOPLE_PARTS
+    assert {text(PEOPLE_RIGS[n], "parent") for n in mine} <= {whole, *mine}
+    for detail in ("room", "far", "hero"):
+        axes: list[list[float]] = [[], [], []]
+        for n in mine:
+            for k, values in enumerate(placed(tier(BY_NAME[n], detail),
+                                              [float(v) for v in text(PEOPLE_RIGS[n], "pivot").split(",")])):
+                axes[k] += values
+        target = placed(tier(BY_NAME[whole], detail), [0., 0., 0.])
+        assert [len(a) for a in axes] == [len(t) for t in target], (whole, detail)
+        for mine_axis, whole_axis in zip(axes, target):
+            assert abs(min(mine_axis) - min(whole_axis)) < 1e-3 and abs(max(mine_axis) - max(whole_axis)) < 1e-3
+            assert abs(sum(mine_axis) - sum(whole_axis)) / len(whole_axis) < 2e-4, (whole, detail)
+        assert sum(num(tier(BY_NAME[n], detail), "triangles") for n in mine) == num(tier(BY_NAME[whole], detail),
+                                                                                   "triangles")
+
+
+@pytest.mark.parametrize("name", [n for n in NAMES if BY_NAME[n]["family"] == "people"])
+def test_people_tint_only_the_top_garment(name: str) -> None:
+    legs = name.endswith(("_thigh_l", "_thigh_r", "_shin_l", "_shin_r", "_foot_l", "_foot_r"))
+    for detail in ("room", "far", "hero"):
+        c = ints(tier(BY_NAME[name], detail)["color"])
+        lows = [min(c[i:i + 3]) for i in range(0, len(c), 3)]
+        assert not [v for v in lows if 221 < v < 231], (name, detail)
+        assert max(lows) <= 221 if legs else max(lows) >= 231, (name, detail)
+
+
 @pytest.mark.parametrize("name", obstacles())
 def test_obstacles_stay_inside_their_box_in_every_tier(name: str) -> None:
     entry = BY_NAME[name]
