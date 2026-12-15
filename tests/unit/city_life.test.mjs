@@ -5,7 +5,7 @@ import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph} from "../../scripts/city_layer.js";
 import {cityLife,signalLight,walkOpen,CYCLE,LIFE_CLASSES} from "../../scripts/city_life.js";
 
-const loop=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),0);
+const loop=cityArea(JSON.parse(gunzipSync(readFileSync(process.env.CHICAGO_LAYER ?? new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),0);
 const graph=streetGraph(loop);
 const home={x:-150,z:40};
 
@@ -56,13 +56,17 @@ test("a car only crosses a signal's stop line on green",()=>{
   run(4,90,[home],life=>{
     for(const car of life.cars){
       const was=before.get(car);
-      if(was&&was.way===car.way&&was.stop&&was.s<=was.stop.at&&car.s>was.stop.at){
+      if(!was||!car.way||car.odo<was.odo)continue;
+      const now=new Map(life.stopLines(car).map(line=>[line.node,line]));
+      for(const line of was.lines){
+        const after=now.get(line.node);
+        if(line.front<-1e-9||after&&after.front>=-1e-9)continue;
         checked++;
-        const light=signalLight(was.stop.signal,was.stop.group,life.time);
+        const light=signalLight(line.signal,line.group,life.time);
         if(light!=="green")runs.push(light);
       }
     }
-    before=new Map(life.cars.filter(c=>c.way).map(c=>[c,{way:c.way,s:c.s,stop:life.stopFor(c.way)}]));
+    before=new Map(life.cars.filter(c=>c.way).map(c=>[c,{lines:life.stopLines(c),odo:c.odo}]));
   });
   assert.ok(checked>20,"only "+checked+" stop lines crossed");
   assert.deepEqual(runs,[]);
@@ -86,7 +90,7 @@ test("people only step onto a signalled crossing during its walk phase",()=>{
   run(6,120,[home],life=>{
     for(const w of life.walkers){
       const was=before.get(w);
-      if(was&&was!==w.way&&w.way.edge.class==="crossing"&&was.to===w.way.from){
+      if(was&&w.way&&was!==w.way&&w.way.edge.class==="crossing"&&was.edge.class!=="crossing"&&was.to===w.way.from){
         const c=life.crossings.get(w.way.from);
         if(c?.signal)entered.push(walkOpen(c.signal,c.crossed,life.time)||walkOpen(c.signal,c.crossed,life.time-1/30));
       }

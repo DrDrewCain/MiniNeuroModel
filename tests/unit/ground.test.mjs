@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph,drawnSolids,insideRings,railPillars} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE} from "../../scripts/ground.js";
+import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron} from "../../scripts/ground.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
 
-const loop=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),0);
+const loop=cityArea(JSON.parse(gunzipSync(readFileSync(process.env.CHICAGO_LAYER ?? new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),0);
 const graph=streetGraph(loop);
 const {outlines,parts}=drawnSolids(loop);
 const solids=[...outlines,...parts].map(b=>b.rings);
@@ -280,4 +280,130 @@ test("rovers step onto a signalled crossing only while its walk light is on",()=
   assert.ok(passed.length>=3,"only "+passed.length+" signalled crossings passed");
   assert.ok(waited>0,"no rover ever waited");
   assert.deepEqual(passed.filter(ok=>!ok),[]);
+});
+
+test("rover models without texture maps keep one plain material and mapped models draw with their own part materials",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const part=()=>{
+    const geometry=new T.BoxGeometry(1,1,1);
+    geometry.clearGroups();
+    geometry.addGroup(0,18,0);geometry.addGroup(18,18,1);
+    return geometry;
+  };
+  const shared=[new T.MeshStandardMaterial({roughness:.3}),new T.MeshStandardMaterial({roughness:.8,emissive:0xff2200})];
+  const assets=new Map([
+    ["delivery_rover",{geometry:part(),materials:shared,maps:true}],
+    ["delivery_rover_lid",{geometry:part(),materials:shared.slice(0,1)}],
+    ["delivery_rover_dock",{geometry:part(),materials:shared}]
+  ]);
+  const fleet=createGroundFleet(net,{home,count:2,seed});
+  const parent=new T.Group();
+  const layer=groundLayer(T,{parent,fleet,assets,host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+  const meshes=new Map();
+  parent.traverse(o=>{if(o.isInstancedMesh)meshes.set(o.userData.model,o);});
+  const rover=meshes.get("delivery_rover"),lid=meshes.get("delivery_rover_lid"),dock=meshes.get("delivery_rover_dock");
+  assert.deepEqual(rover.material,shared);
+  assert.deepEqual(rover.geometry.groups.map(g=>[g.start,g.count,g.materialIndex]),[[0,18,0],[18,18,1]]);
+  for(const plain of [lid,dock]){
+    assert.equal(Array.isArray(plain.material),false);
+    assert.equal(plain.material.isMeshStandardMaterial,true);
+    assert.equal(plain.material.vertexColors,true);
+    assert.equal(plain.geometry.groups.length,0);
+  }
+  let disposed=0;
+  for(const m of shared)m.addEventListener("dispose",()=>disposed++);
+  layer.dispose();
+  assert.equal(disposed,0);
+});
+
+const bodyCorners=c=>{
+  const h=c.length/2,cs=Math.cos(c.pose.yaw),sn=Math.sin(c.pose.yaw);
+  return [[h,c.half],[h,-c.half],[-h,-c.half],[-h,c.half],[h,0],[-h,0],[0,c.half],[0,-c.half]].map(([a,b])=>[c.pose.x+a*cs-b*sn,c.pose.z+a*sn+b*cs]);
+};
+const rectGap=(c,x,z)=>{
+  const dx=x-c.pose.x,dz=z-c.pose.z,cs=Math.cos(c.pose.yaw),sn=Math.sin(c.pose.yaw);
+  return Math.hypot(Math.max(0,Math.abs(dx*cs+dz*sn)-c.length/2),Math.max(0,Math.abs(-dx*sn+dz*cs)-c.half));
+};
+const bodiesOverlap=(p,q)=>{
+  for(const r of [p,q]){
+    const cs=Math.cos(r.pose.yaw),sn=Math.sin(r.pose.yaw);
+    for(const [ax,az] of [[cs,sn],[-sn,cs]]){
+      const a=bodyCorners(p).map(([x,z])=>x*ax+z*az),b=bodyCorners(q).map(([x,z])=>x*ax+z*az);
+      if(Math.max(...a)<Math.min(...b)||Math.max(...b)<Math.min(...a))return false;
+    }
+  }
+  return true;
+};
+const deckOf=e=>(e.layer??0)+(e.bridge?1:0);
+
+test("street cars and people stay out of buildings, elevated rail pillars and open water",()=>{
+  const life=streetLife(graph,obstacles,{scale:loop.scale,seed:3});
+  const decks=graph.edges.filter(e=>e.bridge||e.class==="pier");
+  const inside=[],wet=[];
+  let looked=0;
+  const check=(x,z,label)=>{
+    for(const rings of buildingsNear(x,z))if(insideRings(rings,x,z))inside.push([label,+x.toFixed(2),+z.toFixed(2)]);
+    for(const post of postsNear(x,z))if(Math.abs(post.x-x)<post.hx&&Math.abs(post.z-z)<post.hz)inside.push(["post",label,+x.toFixed(2),+z.toFixed(2)]);
+    for(const rings of waterNear(x,z))if(insideRings(rings,x,z)&&!decks.some(e=>gapTo(e.points,x,z)<=Math.max(e.width??0,1)/2+.35))wet.push([label,+x.toFixed(2),+z.toFixed(2)]);
+  };
+  for(const [x,z] of [[-150,40],[-60,-20],[0,0],[-302,-11]]){
+    life.focusOn([{x,z}]);
+    for(let frame=0;frame<300;frame++){
+      life.step(1/10);
+      if(frame%5)continue;
+      for(const c of life.cars)if(c.way){looked++;for(const [px,pz] of bodyCorners(c))check(px,pz,c.kind);}
+      for(const w of life.walkers)if(w.way){looked++;check(w.pose.x,w.pose.z,"person");}
+    }
+  }
+  assert.ok(looked>5000,"only "+looked+" actor samples");
+  assert.deepEqual({inside:inside.slice(0,5),count:inside.length},{inside:[],count:0});
+  assert.deepEqual({wet:wet.slice(0,5),count:wet.length},{wet:[],count:0});
+});
+
+test("rovers, cars and people never touch one another for whole delivery trips, and every rover gets home",()=>{
+  const seedHere=11,dt=1/10,s=loop.scale,rover=.39*s,person=.3*s;
+  let life=null;
+  const fleet=streetFleet(net,()=>life,{home,count:3,seed:seedHere});
+  life=streetLife(graph,obstacles,{scale:s,seed:seedHere,keep:dockApron(fleet)});
+  deliveryTargets(net,loop.places,fleet,{seed:seedHere,count:3}).forEach((t,i)=>assert.equal(fleet.vehicles[i].assign({to:t}),true));
+  const touches={roverCar:[],personCar:[],carCar:[],roverPerson:[]};
+  let t=0;
+  for(;t<2400&&fleet.vehicles.some(v=>v.busy);t+=dt){
+    life.focusOn(fleet.vehicles.map(v=>v.pose()));
+    life.share(fleet.poses);
+    life.step(dt);
+    fleet.step(dt);
+    const cars=life.cars.filter(c=>c.way),people=life.walkers.filter(w=>w.way);
+    for(const v of fleet.vehicles){
+      const p=v.pose();
+      for(const c of cars)if(rectGap(c,p.x,p.z)<rover)touches.roverCar.push([v.id,c.kind,+t.toFixed(1)]);
+      for(const w of people)if(Math.hypot(w.pose.x-p.x,w.pose.z-p.z)<rover+person)touches.roverPerson.push([v.id,+t.toFixed(1)]);
+    }
+    for(const [i,c] of cars.entries()){
+      for(const w of people)if(rectGap(c,w.pose.x,w.pose.z)<person)touches.personCar.push([c.kind,+t.toFixed(1)]);
+      for(const o of cars.slice(i+1)){
+        if(deckOf(c.way.edge)!==deckOf(o.way.edge))continue;
+        if(Math.hypot(c.pose.x-o.pose.x,c.pose.z-o.pose.z)>(c.length+o.length)/2+c.half+o.half)continue;
+        if(bodiesOverlap(c,o))touches.carCar.push([c.kind,o.kind,+t.toFixed(1)]);
+      }
+    }
+  }
+  assert.deepEqual(fleet.vehicles.map(v=>v.state),["docked","docked","docked"],"rovers still out after "+t.toFixed(0)+" s");
+  assert.deepEqual(Object.fromEntries(Object.entries(touches).map(([k,v])=>[k,v.length])),{roverCar:0,personCar:0,carCar:0,roverPerson:0},JSON.stringify(Object.fromEntries(Object.entries(touches).map(([k,v])=>[k,v.slice(0,3)]))));
+});
+
+test("no rover route doubles back on itself within a few metres",()=>{
+  const turns=[];
+  let corners=0;
+  for(const points of sweep()){
+    for(let i=1;i<points.length-1;i++){
+      const [a,b,c]=[points[i-1],points[i],points[i+1]];
+      const ux=b[0]-a[0],uz=b[1]-a[1],vx=c[0]-b[0],vz=c[1]-b[1],lu=Math.hypot(ux,uz),lv=Math.hypot(vx,vz);
+      if(lu<1e-9||lv<1e-9)continue;
+      corners++;
+      if(Math.min(lu,lv)<=4*loop.scale&&(ux*vx+uz*vz)/(lu*lv)<-.5)turns.push([+b[0].toFixed(2),+b[1].toFixed(2)]);
+    }
+  }
+  assert.ok(corners>1000,"only "+corners+" corners");
+  assert.deepEqual({turns:turns.slice(0,5),count:turns.length},{turns:[],count:0});
 });

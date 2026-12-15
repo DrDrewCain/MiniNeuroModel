@@ -8,7 +8,7 @@ export const GROUND_KINDS=Object.freeze({
     avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])})
 });
 
-const SAMPLE=.25,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
+const SAMPLE=.25,CLEAR_AHEAD=.5,HAIRPIN_M=4,HAIRPIN_COS=-.5,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
 const CYCLE=36,WALK=14;
 
 function hashOf(...parts){
@@ -412,28 +412,51 @@ function laneSlice(net,{edge,dir,a,b},variant){
   return out;
 }
 
+function hairpin(a,b,c,scale){
+  const ux=b[0]-a[0],uz=b[1]-a[1],vx=c[0]-b[0],vz=c[1]-b[1],lu=Math.hypot(ux,uz),lv=Math.hypot(vx,vz);
+  if(lu<1e-9||lv<1e-9||Math.min(lu,lv)>HAIRPIN_M*scale)return false;
+  return (ux*vx+uz*vz)/(lu*lv)<HAIRPIN_COS;
+}
+
 function finishRoute(net,{cost,steps}){
   const points=[],holds=[];
   let length=0;
-  let before=null;
+  let before=null,open=null;
   const roadAt=i=>i>=0&&i<steps.length&&net.edges[steps[i].edge].road;
   for(const [i,step] of steps.entries()){
     const e=net.edges[step.edge],variant=(i>0&&!roadAt(i-1)?1:0)|(i<steps.length-1&&!roadAt(i+1)?2:0);
     const part=laneSlice(net,step,variant);
-    if(before&&(e.class==="crossing"&&before.class!=="crossing"||e.road&&!before.road))holds.push({s:length,node:step.dir?e.to:e.from});
+    if(open&&!open.keep(e)){open.hold.span=length-open.hold.s;open=null;}
+    if(before&&(e.class==="crossing"&&before.class!=="crossing"||e.road&&!before.road)){
+      const hold={s:length,node:step.dir?e.to:e.from,span:0};
+      holds.push(hold);
+      open={hold,keep:e.class==="crossing"?other=>other.class==="crossing":other=>other.road};
+    }
     before=e;
     for(const p of part){
       const last=points[points.length-1];
-      if(last){const d=Math.hypot(p[0]-last[0],p[1]-last[1]);if(d<1e-9)continue;length+=d;}
+      if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])<1e-9)continue;
+      while(points.length>=2&&hairpin(points.at(-2),points.at(-1),p,net.scale)&&laneClear([points.at(-2),p],net.obstacles,net.spec.half*net.scale,false)){
+        const b=points.pop(),a=points.at(-1);
+        length-=Math.hypot(b[0]-a[0],b[1]-a[1]);
+        for(const h of holds)if(h.s>length)h.s=length;
+      }
+      const tail=points.at(-1);
+      if(tail)length+=Math.hypot(p[0]-tail[0],p[1]-tail[1]);
       points.push(p);
     }
   }
+  if(open)open.hold.span=length-open.hold.s;
   return {cost,steps,points,holds,length};
 }
 
 export function crossingOpen(net,node,time){
   const t=((time+hashOf("crossing",node)%CYCLE)%CYCLE+CYCLE)%CYCLE;
   return t<WALK;
+}
+
+export function wayClear(obstacles,points,{clear=0,wet=false}={}){
+  return laneClear(points,obstacles,clear,wet);
 }
 
 export function routeSummary(net,route){
@@ -515,7 +538,7 @@ function turnToward(yaw,target,limit){
   return yaw+Math.max(-limit,Math.min(limit,d));
 }
 
-function groundVehicle(net,{id,dock,charge,delay,crossing}){
+function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
   const spec=net.spec,scale=net.scale,component=net.component[net.edges[dock.edge].from];
   const live={x:dock.bay.x,y:0,z:dock.bay.z,yaw:dock.yaw};
   let mode="docked",route=null,cum=null,along=0,index=1,wait=0,hold=0,order=null,lid=0,battery=charge,clock=0,since=0;
@@ -537,12 +560,25 @@ function groundVehicle(net,{id,dock,charge,delay,crossing}){
     live.z=pts[index-1][1]+(pts[index][1]-pts[index-1][1])*t;
     return Math.atan2(pts[index][1]-pts[index-1][1],pts[index][0]-pts[index-1][0]);
   };
+  const pointAt=s=>{
+    const pts=route.points;
+    let lo=1,hi=cum.length-1;
+    while(lo<hi){const mid=(lo+hi)>>1;if(cum[mid]<s)lo=mid+1;else hi=mid;}
+    const s0=cum[lo-1],s1=cum[lo],t=s1>s0?Math.min(1,Math.max(0,(s-s0)/(s1-s0))):1;
+    return [pts[lo-1][0]+(pts[lo][0]-pts[lo-1][0])*t,pts[lo-1][1]+(pts[lo][1]-pts[lo-1][1])*t];
+  };
+  const pathClear=move=>{
+    const body=spec.half*scale,end=Math.min(cum[cum.length-1],along+move+body+CLEAR_AHEAD*scale),step=SAMPLE/2;
+    for(let s=along+body;s<=end+1e-9;s+=step){const [x,z]=pointAt(Math.min(s,end));if(!clear(live.x,live.z,x,z,body))return false;}
+    return true;
+  };
   const drive=dt=>{
     if(since<delay){since+=dt;return false;}
     let move=spec.speed*scale*dt;
     while(hold<route.holds.length&&route.holds[hold].s<along-1e-9)hold++;
     const next=route.holds[hold];
-    if(next&&along+move>=next.s-1e-9&&!crossing(next.node,clock)){move=Math.max(0,next.s-along);if(move<1e-9)return false;}
+    if(next&&along+move>=next.s-1e-9&&!crossing(next.node,clock,next.span/(spec.speed*scale),{x:live.x,z:live.z})){move=Math.max(0,next.s-along);if(move<1e-9)return false;}
+    if(!pathClear(move))return false;
     along=Math.min(cum[cum.length-1],along+move);
     battery=Math.max(0,battery-100*move/(spec.range*scale));
     const heading=place();
@@ -599,10 +635,10 @@ function groundVehicle(net,{id,dock,charge,delay,crossing}){
   return vehicle;
 }
 
-export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time)}={}){
+export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time),clear=()=>true}={}){
   const docks=dockSpots(net,home,count),random=seededRandom("fleet:"+seed);
   let clock=0;
-  const vehicles=docks.map((dock,i)=>groundVehicle(net,{id:net.spec.prefix+(i+1),dock,charge:70+Math.floor(random()*30),delay:i*STAGGER_S,crossing}));
+  const vehicles=docks.map((dock,i)=>groundVehicle(net,{id:net.spec.prefix+(i+1),dock,charge:70+Math.floor(random()*30),delay:i*STAGGER_S,crossing,clear}));
   return {
     net,home,docks,vehicles,scale:net.scale,
     poses:vehicles.map(v=>v.live),
@@ -680,7 +716,9 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
     for(const [name,attribute] of Object.entries(source.attributes))geometry.setAttribute(name,attribute);
     geometry.setIndex(source.index);
     geometry.boundingBox=source.boundingBox;geometry.boundingSphere=source.boundingSphere;
-    const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.12});
+    const mapped=Boolean(asset.maps)&&Array.isArray(asset.materials)&&asset.materials.length>0;
+    if(mapped)for(const g of source.groups)geometry.addGroup(g.start,g.count,g.materialIndex);
+    const material=mapped?asset.materials:new T.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.12});
     const mesh=new T.InstancedMesh(geometry,material,n);
     mesh.name=label;mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
     mesh.userData.model=model;
@@ -689,7 +727,8 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
     release.push(()=>{
       for(const name of Object.keys(source.attributes))geometry.deleteAttribute(name);
       geometry.setIndex(null);
-      geometry.dispose();mesh.dispose();material.dispose();
+      geometry.dispose();mesh.dispose();
+      if(!mapped)material.dispose();
     });
     return mesh;
   };
@@ -798,8 +837,11 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   const obstacles=groundObstacles({buildings:[...outlines,...parts].map(b=>b.rings).concat(boxes),water:area.water.map(w=>w.rings),
     posts:railPillars(area)});
   const net=groundNetwork(graph,{obstacles,scale:area.scale});
-  const life=cityLife(graph,{scale:area.scale,seed:site.seed});
-  const fleet=createGroundFleet(net,{home:site.start,count,seed:site.seed,crossing:(node,time)=>life.mayCross(node,time)});
+  let life=null;
+  const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed});
+  const spot=new T.Vector3();
+  const unseen=(x,z)=>{spot.set(x,STREET.eyeline*area.scale,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
+  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen});
   const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
   let next=0,watched=watch();
   const dispatch=()=>{
@@ -814,7 +856,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   dispatch();
   const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
   const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
-  const near=[];
+  const near=[],look={x:0,z:0},facing=new T.Vector3();
   return {...layer,fleet,net,targets,life,street,
     get focus(){return layer.focus;},
     get poses(){return fleet.poses;},
@@ -822,9 +864,12 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       const other=watch();
       if(other!==watched){watched=other;layer.follow(-1);}
       near.length=0;
-      near.push(camera.position);
+      near.push(camera.position,groundAhead(camera,facing,look));
+      const drone=watch();
       if(layer.focus)near.push(layer.focus);
+      else if(drone)near.push(drone);
       life.focusOn(near);
+      life.share(fleet.poses);
       if(dt>0){life.step(dt);fleet.step(dt);dispatch();}
       layer.draw();
       street.draw(near,dt);
@@ -836,7 +881,44 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   };
 }
 
-const STREET=Object.freeze({poles:64,refresh:.5,reachM:1.2,headUp:2.9,headOut:.4,head:1.25,stride:1.4,
+export function dockApron(fleet){
+  const r=STREET.apron*fleet.scale,seat=DOCK_SEAT*fleet.scale;
+  return fleet.docks.flatMap(d=>[{x:d.bay.x,z:d.bay.z,r},{x:d.bay.x-Math.cos(d.yaw)*seat,z:d.bay.z-Math.sin(d.yaw)*seat,r}]);
+}
+
+export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.radius*scale,unseen=null}){
+  const carHalf=STREET.carHalf*scale,walkHalf=STREET.walkHalf*scale;
+  const allowWet=e=>Boolean(e.bridge)||e.class==="pier";
+  const kept=(x,z)=>keep.some(k=>Math.hypot(k.x-x,k.z-z)<k.r);
+  const dry={...obstacles,solid:(x,z)=>obstacles.solid(x,z)||obstacles.wet(x,z)};
+  const ground=e=>allowWet(e)?obstacles:dry;
+  const walkGround=e=>({...ground(e),solid:(x,z)=>ground(e).solid(x,z)||kept(x,z)});
+  const walked=new WeakMap();
+  return cityLife(graph,{scale,seed,radius,unseen,
+    open:(x,z)=>!dry.solid(x,z)&&!kept(x,z)&&!obstacles.post(x,z,STREET.walkHalf*scale/2),
+    clearCar:(points,e)=>wayClear(ground(e),points,{clear:carHalf,wet:allowWet(e)}),
+    clearWalk:(points,e)=>{
+      if(!walked.has(e))walked.set(e,wayClear(walkGround(e),points,{clear:walkHalf,wet:allowWet(e)}));
+      return walked.get(e);
+    }});
+}
+
+export function streetFleet(net,lifeOf,{home,count,seed}){
+  return createGroundFleet(net,{home,count,seed,
+    crossing:(node,time,need,point)=>lifeOf().mayCross(node,time,need,point),
+    clear:(x0,z0,x,z,r)=>!lifeOf().bodyAt(x,z,r)&&!lifeOf().personNearer(x0,z0,x,z,r)});
+}
+
+export function groundAhead(camera,dir,out){
+  camera.getWorldDirection(dir);
+  const p=camera.position;
+  if(dir.y>-STREET.tilt){out.x=p.x+dir.x*STREET.ahead;out.z=p.z+dir.z*STREET.ahead;return out;}
+  const t=Math.min(STREET.reach,p.y/-dir.y);
+  out.x=p.x+dir.x*t;out.z=p.z+dir.z*t;
+  return out;
+}
+
+const STREET=Object.freeze({radius:160,eyeline:1,frame:1.15,apron:1.4,carHalf:1.45,walkHalf:.6,tilt:.05,ahead:24,reach:240,poles:64,refresh:.5,reachM:1.2,headUp:2.9,headOut:.4,head:1.25,stride:1.4,
   cars:Object.freeze({hatchback:"city_hatchback",taxi:"city_taxi",van:"city_van",truck:"city_truck",bus:"city_bus"})});
 
 export function streetLayer(T,{parent,life,assets,solid,scale}){
