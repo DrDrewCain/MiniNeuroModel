@@ -11,7 +11,7 @@ import time
 import zlib
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
@@ -834,6 +834,14 @@ def clean(text: str, limit: int = 120) -> str:
     return CONTROL.sub("", text).strip()[:limit]
 
 
+def simplify_pinned(points: Sequence[Point], pinned: AbstractSet[Point]) -> list[Point]:
+    cuts = [0, *(k for k in range(1, len(points) - 1) if points[k] in pinned), len(points) - 1]
+    out: list[Point] = [points[0]]
+    for low, high in zip(cuts, cuts[1:]):
+        out += simplify(points[low:high + 1])[1:]
+    return out
+
+
 def simplify(points: Sequence[Point], tolerance: float = TOLERANCE) -> list[Point]:
     if len(points) < 3:
         return list(points)
@@ -899,8 +907,8 @@ def encode_polygon(polygon: Polygon) -> list[list[int]] | None:
     return rings
 
 
-def encode_line(points: Sequence[Point]) -> list[int] | None:
-    coded = encode(simplify(points))
+def encode_line(points: Sequence[Point], pinned: AbstractSet[Point] = frozenset()) -> list[int] | None:
+    coded = encode(simplify_pinned(points, pinned))
     return coded if len(coded) >= 4 else None
 
 
@@ -1531,13 +1539,14 @@ def water_layer(area: Area, evidence: Evidence) -> list[Cut]:
     return cuts
 
 
-def line_items(area: Area, refs: Sequence[int], base: Json) -> tuple[list[Json], float]:
+def line_items(area: Area, refs: Sequence[int], base: Json,
+               pinned: AbstractSet[Point] = frozenset()) -> tuple[list[Json], float]:
     points = area.points(refs)
     if points is None:
         return [], 0.0
     made, total = [], 0.0
     for piece in clip(points, area.region):
-        geometry = encode_line(piece.points)
+        geometry = encode_line(piece.points, pinned)
         if geometry is None:
             continue
         total += length_of(piece.points)
@@ -1627,8 +1636,17 @@ class Lines:
     rail_metres: float = 0.0
 
 
+def street_junctions(area: Area) -> set[Point]:
+    uses: Counter[int] = Counter()
+    for _, refs, tags in area.store.ways.values():
+        if tags and len(refs) > 1 and (road_class(tags) or path_class(tags)):
+            uses.update(set(refs))
+    return {area.xy[ref] for ref, count in uses.items() if count > 1 and ref in area.xy}
+
+
 def lines_layer(area: Area) -> Lines:
     out = Lines()
+    junctions = street_junctions(area)
     for ident, (_, refs, tags) in sorted(area.store.ways.items()):
         if not tags or len(refs) < 2:
             continue
@@ -1636,9 +1654,9 @@ def lines_layer(area: Area) -> Lines:
         waterway = tags.get("waterway", "")
         if road:
             base, backwards = road_base(ident, tags, road)
-            out.roads += line_items(area, refs[::-1] if backwards else refs, base)[0]
+            out.roads += line_items(area, refs[::-1] if backwards else refs, base, junctions)[0]
         elif path and not (path == "pier" and refs[0] == refs[-1]):
-            out.paths += line_items(area, refs, path_base(ident, tags, path))[0]
+            out.paths += line_items(area, refs, path_base(ident, tags, path), junctions)[0]
         elif rail:
             made, metres = line_items(area, refs, rail_base(ident, tags, rail))
             out.rail += made
