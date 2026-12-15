@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph,drawnSolids,insideRings,railPillars} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch} from "../../scripts/ground.js";
+import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround} from "../../scripts/ground.js";
 import {chooseVehicle} from "../../scripts/dispatch.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
 
@@ -511,4 +511,18 @@ test("the demo loop stops giving errands to a rover once it has joined a fleet, 
   assert.ok(seen.every(v=>typeof v.assign==="function"&&typeof v.routeTo==="function"&&typeof v.pose==="function"&&v.kind==="rover"));
   for(let k=0;k<40;k++){demo.step();fleet.step(.25);}
   assert.deepEqual(fleet.vehicles.map(v=>[v.id,v.busy]),[["R1",false],["R2",true]]);
+});
+
+test("a ground fleet joined between construction and the first tick has every machine docked and free at that tick, and an un-joined one sends its demo trips from the first tick",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const build=()=>cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent:new T.Group(),assets:new Map(),host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+  const joined=build(),guests=[];
+  assert.deepEqual(joined.join({join(v){guests.push(v);return {accepted:true};}}).map(r=>r.accepted),[true,true,true]);
+  joined.tick(.25);
+  assert.equal(guests.length,3);
+  assert.deepEqual(joined.fleet.vehicles.map(v=>[v.id,v.state,v.busy]),[["R1","docked",false],["R2","docked",false],["R3","docked",false]]);
+  const alone=build();
+  assert.deepEqual(alone.fleet.vehicles.map(v=>v.busy),[false,false,false]);
+  alone.tick(.25);
+  assert.deepEqual(alone.fleet.vehicles.map(v=>[v.id,v.state,v.busy]),[["R1","out",true],["R2","out",true],["R3","out",true]]);
 });

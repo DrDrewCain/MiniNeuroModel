@@ -890,7 +890,6 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
   const demo=roverDispatch(fleet,targets);
   let watched=watch();
-  demo.step();
   const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
   const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
   const movingLayer=moving?motionLayer(T,{parent,fleets:moving.fleets,assets,scale:area.scale}):null;
