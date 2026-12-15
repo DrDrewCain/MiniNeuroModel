@@ -1,6 +1,52 @@
 import {cityTraffic,onStreet,stepTraffic,signalLight,floorTraffic,stepFloor,floorFixtures,fieldRows,waterLoops,
   packagesFor} from "./flight.js";
-import {skyUniforms} from "./sky.js";
+import {skyUniforms,SKY_COLOURS} from "./sky.js";
+
+const glslColour=rgb=>"vec3("+rgb.map(v=>v.toFixed(3)).join(",")+")";
+const cssColour=(rgb,alpha)=>"rgba("+rgb.map(v=>Math.round(255*(v<=.0031308?v*12.92:1.055*v**(1/2.4)-.055))).join(",")+","+alpha+")";
+
+export function lampPosts({district,boxes},spacing=7.5){
+  const roads=district.roads,posts=[];
+  const clear=(x,z)=>!boxes.some(([bx,bz,w,d])=>Math.abs(bx-x)<w/2+.2&&Math.abs(bz-z)<d/2+.2)&&
+    !roads.some(([w,line])=>line.some((a,i)=>i>0&&segmentDistance(x,z,line[i-1],a)<w/2+.15));
+  for(const [w,line] of roads){
+    if(w<2)continue;
+    for(let i=1;i<line.length;i++){
+      const [x0,z0]=line[i-1],[x1,z1]=line[i],length=Math.hypot(x1-x0,z1-z0);
+      if(length<1)continue;
+      const ux=(x1-x0)/length,uz=(z1-z0)/length,reach=w/2+.45;
+      for(let t=spacing/2;t<length;t+=spacing)for(const side of [-1,1]){
+        const x=x0+ux*t-uz*side*reach,z=z0+uz*t+ux*side*reach;
+        if(clear(x,z))posts.push([x,z]);
+      }
+    }
+  }
+  return posts;
+}
+
+function segmentDistance(x,z,[ax,az],[bx,bz]){
+  const dx=bx-ax,dz=bz-az,length=dx*dx+dz*dz;
+  const t=length?Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/length)):0;
+  return Math.hypot(x-ax-t*dx,z-az-t*dz);
+}
+
+function lampPools(T,site,width,depth){
+  const canvas=document.createElement("canvas");
+  canvas.width=canvas.height=1024;
+  const c=canvas.getContext("2d");
+  c.fillStyle="#000";c.fillRect(0,0,1024,1024);
+  c.scale(1024/width,1024/depth);
+  c.translate(width/2,depth/2);
+  lampPosts(site).forEach(([x,z],i)=>{
+    const tone=i%5===0?SKY_COLOURS.lampWhite:SKY_COLOURS.lampSodium;
+    const pool=c.createRadialGradient(x,z,0,x,z,2.3);
+    pool.addColorStop(0,cssColour(tone,.95));pool.addColorStop(.35,cssColour(tone,.42));pool.addColorStop(1,cssColour(tone,0));
+    c.fillStyle=pool;c.fillRect(x-2.3,z-2.3,4.6,4.6);
+  });
+  const map=new T.CanvasTexture(canvas);
+  map.colorSpace=T.SRGBColorSpace;
+  return map;
+}
 
 const CAR=[0xf2b631,0xf1efe6,0xd9412e,0x2a3f6e,0xa7adb2,0x2b2f33,0x3d6b3a,0xe07a2c];
 const CLOTHES=[0x2a3f6e,0xd9412e,0xf1efe6,0x3b4a5c,0x8a5a3c,0xc9a227,0x5a6e3a,0x7b2d26];
@@ -131,11 +177,13 @@ function cityGround(T,root,site,rng){
   }
   const map=new T.CanvasTexture(canvas);
   map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
-  const ground=new T.Mesh(new T.PlaneGeometry(width,depth),new T.MeshStandardMaterial({map,roughness:.95}));
+  const pools=lampPools(T,site,width,depth);
+  const ground=new T.Mesh(new T.PlaneGeometry(width,depth),new T.MeshStandardMaterial({map,roughness:.95,emissive:0xffffff,emissiveMap:pools}));
+  ground.material.userData.nightGlow=true;
   ground.rotation.x=-Math.PI/2;ground.position.y=-.008;
   ground.receiveShadow=true;ground.userData.role="floor";root.add(ground);
   root.userData.releaseField=()=>{
-    map.dispose();ground.geometry.dispose();ground.material.dispose();root.remove(ground);
+    map.dispose();pools.dispose();ground.geometry.dispose();ground.material.dispose();root.remove(ground);
   };
 }
 
@@ -245,14 +293,34 @@ export function groundDetail(T,root,terrain,site,rng){
   };
 }
 
-function movingLight(material,clock,water=false,grass=false){
-  material.customProgramCacheKey=()=>"field-light-"+water+"-"+grass;
+const WINDOW_LIGHT=`
+      float skyBig = step(1.5,skyWindow);
+      vec2 skyCell = skyBig*floor(vec2(skyLocal.y/.74,(skyLocal.x+skyLocal.z)/.62));
+      float skyRoll = fract(sin(dot(vec4(fract(skyWindow)*97.13,skyCell,skyOrigin.x*.0731+skyOrigin.y*.1173),vec4(12.9898,78.233,37.719,4.581)))*43758.5453);
+      float skyHouse = fract(sin(dot(skyOrigin,vec2(3.17,7.41)))*43758.5453);
+      float skyFlick = fract(sin(skyRoll*311.7+floor(fieldTime/43.+skyRoll*11.)*17.13)*43758.5453);
+      float skyLit = step(skyFlick,skyNight*(.2+.55*skyHouse))*smoothstep(0.,.35,skyNight);
+      vec3 skyTone = skyRoll<.5?${glslColour(SKY_COLOURS.windowWarm)}:skyRoll<.84?${glslColour(SKY_COLOURS.windowOffice)}:${glslColour(SKY_COLOURS.windowCool)};
+      totalEmissiveRadiance += skyTone*skyLit*(.8+.5*skyFlick);
+`;
+
+function movingLight(material,clock,water=false,grass=false,windows=false){
+  const glow=Boolean(material.userData.nightGlow);
+  material.customProgramCacheKey=()=>"field-light-"+water+"-"+grass+"-"+windows+"-"+glow;
   material.onBeforeCompile=program=>{
     program.uniforms.fieldTime=clock;
     Object.assign(program.uniforms,skyUniforms);
-    const shared="uniform float fieldTime; uniform float skyCloud; uniform float skyNight; uniform float skyWet; uniform float skySnow; uniform vec2 skyWind; uniform vec2 skyDrift; varying vec3 fieldPoint;\n";
-    program.vertexShader=shared+program.vertexShader.replace("#include <begin_vertex>",`
+    const shared="uniform float fieldTime; uniform float skyCloud; uniform float skyNight; uniform float skyWet; uniform float skySnow; uniform vec2 skyWind; uniform vec2 skyDrift; varying vec3 fieldPoint;\n"+
+      (windows?"varying float skyWindow; varying vec3 skyLocal; varying vec2 skyOrigin;\n":"");
+    program.vertexShader=shared+(windows?"attribute float windowId;\n":"")+program.vertexShader.replace("#include <begin_vertex>",`
       #include <begin_vertex>
+      ${windows?`skyWindow = windowId;
+      skyLocal = position;
+      #ifdef USE_INSTANCING
+        skyOrigin = (modelMatrix*instanceMatrix[3]).xz;
+      #else
+        skyOrigin = modelMatrix[3].xz;
+      #endif`:""}
       vec4 localPoint = vec4(transformed,1.);
       #ifdef USE_INSTANCING
         localPoint = instanceMatrix * localPoint;
@@ -285,16 +353,62 @@ function movingLight(material,clock,water=false,grass=false){
       #ifdef STANDARD
         roughnessFactor = mix(roughnessFactor,.22,skyPuddle);
       #endif
+    `).replace("#include <emissivemap_fragment>",`
+      #include <emissivemap_fragment>
+      ${glow?"totalEmissiveRadiance *= .85*smoothstep(.05,.6,skyNight);":""}
+      ${windows?WINDOW_LIGHT:""}
     `);
   };
 }
 
-function actorMaterial(T,{basic=false,opacity=1,walk=null}={}){
+function windowIds(T,geometry,groups){
+  const position=geometry.getAttribute("position"),index=geometry.getIndex(),ids=new Float32Array(position.count);
+  const parent=Int32Array.from({length:position.count},(_,i)=>i);
+  const root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+  const glassVertices=new Set();
+  for(const {start,count} of groups)for(let k=start;k<start+count;k+=3){
+    const a=root(index.getX(k));
+    for(const j of [0,1,2]){
+      const v=index.getX(k+j);glassVertices.add(v);
+      const b=root(v);if(b!==a)parent[b]=a;
+    }
+  }
+  const extent=new Map();
+  for(const v of glassVertices){
+    const r=root(v),e=extent.get(r)??[Infinity,-Infinity,Infinity,-Infinity];
+    const y=position.getY(v),u=position.getX(v)+position.getZ(v);
+    extent.set(r,[Math.min(e[0],y),Math.max(e[1],y),Math.min(e[2],u),Math.max(e[3],u)]);
+  }
+  for(const v of glassVertices){
+    const r=root(v),[y0,y1,u0,u1]=extent.get(r);
+    ids[v]=(Math.imul(r+1,2654435761)>>>0)/4294967296+(y1-y0>1.6||u1-u0>2.6?2:0);
+  }
+  geometry.setAttribute("windowId",new T.BufferAttribute(ids,1));
+}
+
+function glassGroups(mesh){
+  return mesh.geometry.groups.filter(g=>mesh.material[g.materialIndex]?.userData.family==="glass");
+}
+
+const VEHICLE_LAMPS=`
+      #include <emissivemap_fragment>
+      float skyBand = smoothstep(.42,.52,skyLocal.y)*(1.-smoothstep(.88,.98,skyLocal.y))*smoothstep(.3,.45,abs(skyLocal.z));
+      float skyLampsOn = max(smoothstep(.1,.6,skyNight),clamp((skyFog-.05)*4.,0.,.8));
+      totalEmissiveRadiance += (${glslColour(SKY_COLOURS.headlight)}*1.7*smoothstep(.6,.85,skyFacing) + ${glslColour(SKY_COLOURS.taillight)}*1.4*smoothstep(.6,.85,-skyFacing))*skyBand*skyLampsOn;
+`;
+
+function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
   const material=basic?new T.MeshBasicMaterial({vertexColors:true})
     :new T.MeshStandardMaterial({vertexColors:true,roughness:.58,metalness:.08});
   if(opacity<1){material.transparent=true;material.opacity=opacity;material.depthWrite=false;}
-  material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"");
+  material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"")+"-"+lamps;
   material.onBeforeCompile=program=>{
+    if(lamps){
+      Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,skyFog:skyUniforms.skyFog});
+      const shared="uniform float skyNight; uniform float skyFog; varying vec3 skyLocal; varying float skyFacing;\n";
+      program.vertexShader=shared+program.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nskyLocal = position; skyFacing = normal.x;");
+      program.fragmentShader=shared+program.fragmentShader.replace("#include <emissivemap_fragment>",VEHICLE_LAMPS);
+    }
     program.vertexShader=program.vertexShader.replace("#include <color_vertex>",`
       #include <color_vertex>
       #if defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
@@ -398,7 +512,7 @@ function streetLife(T,kit,site,random,parcels,clock){
     groups.get(car.kind).push(car);
   });
   const fleets=[...groups].map(([kind,cars])=>{
-    const mesh=kit.batch("Street "+kind,VEHICLES[kind],cars.length,actorMaterial(T),{far:true});
+    const mesh=kit.batch("Street "+kind,VEHICLES[kind],cars.length,actorMaterial(T,{lamps:true}),{far:true});
     kit.paint(mesh,cars.map(car=>CAR[car.paint%CAR.length]));
     return {mesh,cars};
   }).filter(f=>f.mesh);
@@ -424,8 +538,17 @@ function streetLife(T,kit,site,random,parcels,clock){
       kit.place(heads,i,p.x+c*off,2.9*CITY_SCALE,p.z-s*off,p.yaw,CITY_SCALE*1.25);
     }
   });
+  const posts=lampPosts(site);
+  const lamps=kit.batch("Street lamps","city_lamp",posts.length,actorMaterial(T,{basic:true}));
+  posts.forEach(([x,z],i)=>{
+    if(!lamps)return;
+    kit.place(lamps,i,x,3.4*CITY_SCALE,z,0,CITY_SCALE*1.5);
+    lamps.setColorAt(i,kit.color.setRGB(...(i%5===0?SKY_COLOURS.lampWhite:SKY_COLOURS.lampSodium)));
+  });
+  if(lamps){lamps.instanceColor.needsUpdate=true;lamps.instanceMatrix.needsUpdate=true;}
   const p={x:0,z:0,dx:1,dz:0,hidden:false};
   kit.updates.push((time,dt)=>{
+    if(lamps)lamps.visible=skyUniforms.skyNight.value>.12;
     substeps(dt,step=>stepTraffic(traffic,time,step));
     for(const {mesh,cars} of fleets){
       for(let i=0;i<cars.length;i++){
@@ -608,14 +731,18 @@ function sway(T,root,clock,updates){
       for(const mat of [].concat(mesh.material))movingLight(mat,clock,floor&&water,!floor);
       continue;
     }
-    if(Array.isArray(mesh.material))mesh.material=mesh.material.map(mat=>{
-      if(!clones.has(mat)){
-        const clone=mat.clone();
-        movingLight(clone,clock);
-        clones.set(mat,clone);
-      }
-      return clones.get(mat);
-    });
+    if(Array.isArray(mesh.material)){
+      const glass=glassGroups(mesh);
+      if(glass.length&&!mesh.geometry.getAttribute("windowId"))windowIds(T,mesh.geometry,glass);
+      mesh.material=mesh.material.map(mat=>{
+        if(!clones.has(mat)){
+          const clone=mat.clone();
+          movingLight(clone,clock,false,false,mat.userData.family==="glass");
+          clones.set(mat,clone);
+        }
+        return clones.get(mat);
+      });
+    }
     const boat=mesh.name==="harbour_boat",web=mesh.name==="silk_web"||mesh.name==="violet_caps";
     if(!boat&&!canopy.has(mesh.name))continue;
     const pose=mesh.instanceMatrix.array,rest=pose.slice();
