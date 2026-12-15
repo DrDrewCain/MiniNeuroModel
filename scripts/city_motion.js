@@ -3,7 +3,7 @@ import {actorKit,actorMaterial} from "./field_detail.js";
 import {DECK_DEPTH_METRES} from "./city_water.js";
 
 export const TRAIN=Object.freeze({model:"chicago_l_car",forward:"+z",cars:4,carM:14.63,halfM:1.32,truckM:5.2,gapM:.6,cruiseM:13,accelM:.9,brakeM:1.1,
-  lateralM:.8,headM:40,stopM:6,dwellS:18,stationM:10,count:6,reachM:700,railM:.24,marginM:.3,turnDeg:40});
+  lateralM:.8,headM:40,stopM:6,dwellS:18,stationM:10,count:6,reachM:700,railM:.24,marginM:.3,turnDeg:40,ridersPerCar:70,aboard:.5,alight:Object.freeze([.1,.35]),alightMax:8});
 export const BOAT_KINDS=Object.freeze({
   tour:Object.freeze({kind:"tour",model:"chicago_tour_boat",forward:"-z",lengthM:29.75,halfM:4.32,heightM:5.5,cruiseM:2.6}),
   taxi:Object.freeze({kind:"taxi",model:"chicago_water_taxi",forward:"-z",lengthM:21.2,halfM:3.27,heightM:5.5,cruiseM:4.1,dock:/water taxi/i}),
@@ -598,7 +598,7 @@ function addStops(lanes,stations,{scale,reachM,kind,wet=null}){
 
 export function guidedFleet(lanes,{specs,random,reach,unseen=()=>true,height=null}){
   const total=lanes.reduce((a,l)=>a+l.length,0),holders=new Map(),occupancy=new Map();
-  const vehicles=specs.map((spec,id)=>({id,spec,active:false,path:[],front:0,v:0,claims:new Map(),dwell:0,still:0,ended:0,served:0,respawns:0,
+  const vehicles=specs.map((spec,id)=>({id,spec,active:false,path:[],front:0,v:0,claims:new Map(),dwell:0,still:0,ended:0,served:0,respawns:0,standing:null,
     poses:spec.cars.map(()=>({x:0,y:0,z:0,yaw:0,pitch:0,ahead:[0,0],behind:[0,0]}))}));
   let focus=[],time=0,filled=0;
   const scratch={},scratch2={};
@@ -671,7 +671,7 @@ export function guidedFleet(lanes,{specs,random,reach,unseen=()=>true,height=nul
       if(filled>=FILL_STEPS&&!unseen(mid.x,mid.y+v.spec.lift,mid.z))continue;
       if(!clearSpot(v,lane,s))continue;
       release(v,true);
-      Object.assign(v,{active:true,path:[{lane,at:0,radius:Infinity,done:new Set()}],front:s,v:0,dwell:0,still:0,ended:0});
+      Object.assign(v,{active:true,path:[{lane,at:0,radius:Infinity,done:new Set()}],front:s,v:0,dwell:0,still:0,ended:0,standing:null});
       v.respawns++;
       plan(v);pose(v);occupy(v);
       return true;
@@ -686,6 +686,7 @@ export function guidedFleet(lanes,{specs,random,reach,unseen=()=>true,height=nul
   function constraints(v,dt){
     const spec=v.spec,b=spec.brake,front=v.front,tail=front-spec.length,horizon=front+look(v);
     let target=spec.cruise,room=Infinity,dwelling=false;
+    v.standing=null;
     const limitAt=r=>Number.isFinite(r)?Math.sqrt(spec.lateral*r):Infinity;
     const ahead=(x,limit)=>x<=front?limit:Math.sqrt(limit*limit+2*b*(x-front));
     for(const e of v.path){
@@ -715,8 +716,8 @@ export function guidedFleet(lanes,{specs,random,reach,unseen=()=>true,height=nul
         const x=e.at+stop.s+spec.length/2;
         if(x<front-EPS){if(x<front-spec.length)e.done.add(stop);continue;}
         if(x-front<1e-6&&v.v<1e-6){
-          dwelling=true;v.dwell+=dt;
-          if(v.dwell>=spec.dwell){e.done.add(stop);v.dwell=0;v.served++;dwelling=false;continue;}
+          dwelling=true;v.dwell+=dt;v.standing=stop;
+          if(v.dwell>=spec.dwell){e.done.add(stop);v.dwell=0;v.served++;dwelling=false;v.standing=null;continue;}
         }
         room=Math.min(room,Math.max(0,x-front));
       }
@@ -804,6 +805,7 @@ export function cityBoats(area,{seed=1,wet,surface=(x,z)=>area.waterAt?.(x,z)??0
 }
 
 const AXES=Object.freeze({"+x":0,"+z":Math.PI/2,"-z":-Math.PI/2});
+export const FORWARD=Object.freeze({"+x":Object.freeze([1,0,0]),"+z":Object.freeze([0,0,1]),"-z":Object.freeze([0,0,-1])});
 
 export function motionLayer(T,{parent,fleets,assets,scale}){
   const kit=actorKit(T,assets);
@@ -814,8 +816,12 @@ export function motionLayer(T,{parent,fleets,assets,scale}){
     const models=new Map();
     fleet.vehicles.forEach(v=>v.spec.cars.forEach((_,i)=>{const m=v.spec.model;if(!models.has(m))models.set(m,[]);models.get(m).push([v,i]);}));
     for(const [model,slots] of models){
-      const mesh=kit.batch("Moving "+model,model,slots.length,actorMaterial(T));
-      if(mesh)batches.push({mesh,slots});
+      const spec=slots[0][0].spec,train=spec.kind==="train";
+      const mesh=kit.batch("Moving "+model,model,slots.length,actorMaterial(T,{lights:{forward:FORWARD[spec.forward],ends:train}}));
+      if(!mesh)continue;
+      const ends=new Float32Array(slots.flatMap(([v,i])=>train?[i===0?1:0,i===v.spec.cars.length-1?1:0]:[1,1]));
+      mesh.geometry.setAttribute("ends",new T.InstancedBufferAttribute(ends,2));
+      batches.push({mesh,slots});
     }
   }
   function draw(){
@@ -830,6 +836,32 @@ export function motionLayer(T,{parent,fleets,assets,scale}){
     }
   }
   return {group:kit.group,draw,dispose:()=>kit.dispose(),summary:()=>kit.summary()};
+}
+
+export function stationRiders(trains,life,{seed=1,perCar=TRAIN.ridersPerCar}={}){
+  const random=seeded(textSeed("riders:"+seed)),state=new Map();
+  const capacity=v=>perCar*v.spec.cars.length;
+  const stateOf=v=>{
+    const known=state.get(v);
+    if(known&&known.spawns===v.respawns)return known;
+    const fresh={riders:Math.floor(random()*capacity(v)*TRAIN.aboard),standing:null,spawns:v.respawns};
+    state.set(v,fresh);
+    return fresh;
+  };
+  return {
+    ridersOf:v=>state.get(v)?.riders??0,
+    step(){
+      for(const v of trains.vehicles){
+        const s=stateOf(v),now=v.active?v.standing?.name??null:null;
+        if(s.standing&&s.standing!==now){
+          const [low,high]=TRAIN.alight,want=Math.min(TRAIN.alightMax,Math.round(s.riders*(low+random()*(high-low))));
+          s.riders-=life.alight(s.standing,want);
+        }
+        if(now)s.riders+=life.board(now,capacity(v)-s.riders);
+        s.standing=now;
+      }
+    }
+  };
 }
 
 export function cityMotion(area,{seed=1,wet=null,surface,unseen}={}){

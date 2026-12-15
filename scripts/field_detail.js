@@ -428,6 +428,36 @@ export function lampGlow(kind,y,z,facing){
   return {head:kind===LAMP.head?band*smooth(LAMP_BAND.facing,facing):0,tail:kind===LAMP.tail?band*smooth(LAMP_BAND.facing,-facing):0};
 }
 
+export const LIGHT_KIND=Object.freeze({...LAMP,marker:3,window:4});
+
+export function lightKinds(geometry,materials){
+  const color=geometry.getAttribute("color"),index=geometry.getIndex(),kinds=new Float32Array(color?.count??0);
+  if(!color||!index)return kinds;
+  for(const group of geometry.groups){
+    const family=materials?.[group.materialIndex]?.userData.family;
+    if(family!=="glass"&&family!=="emissive")continue;
+    for(let k=group.start;k<group.start+group.count;k++){
+      const v=index.getX(k),r=color.getX(v),g=color.getY(v),b=color.getZ(v),lamp=lampOf(r,g,b);
+      kinds[v]=lamp!==LAMP.none?lamp:family==="glass"&&Math.max(r,g,b)<.5?LIGHT_KIND.window:LIGHT_KIND.marker;
+    }
+  }
+  return kinds;
+}
+
+export function lightGlow(kind,along,[lead,last],ends){
+  const front=along>=0?1:0,leading=ends?lead*front:1,trailing=ends?last*(1-front):1;
+  return {window:kind===LIGHT_KIND.window?1:0,head:kind===LIGHT_KIND.head?leading:0,tail:kind===LIGHT_KIND.tail?trailing:0,marker:kind===LIGHT_KIND.marker?leading:0};
+}
+
+const glslKind=kind=>"(1.-step(.5,abs(lightKind-"+kind.toFixed(1)+")))";
+const movingLights=({forward,ends})=>`
+      #include <emissivemap_fragment>
+      float skyLampsOn = max(smoothstep(.1,.6,skyNight),clamp((skyFog-.05)*4.,0.,.8));
+      float lightFront = step(0.,dot(lightLocal,vec3(${forward.map(v=>v.toFixed(1)).join(",")})));
+      float lightLead = ${ends?"lightEnds.x*lightFront":"1."},lightLast = ${ends?"lightEnds.y*(1.-lightFront)":"1."};
+      totalEmissiveRadiance += (${glslColour(SKY_COLOURS.windowOffice)}*.55*${glslKind(LIGHT_KIND.window)} + ${glslColour(SKY_COLOURS.headlight)}*1.7*${glslKind(LIGHT_KIND.head)}*lightLead + ${glslColour(SKY_COLOURS.taillight)}*1.4*${glslKind(LIGHT_KIND.tail)}*lightLast + vColor.rgb*1.6*${glslKind(LIGHT_KIND.marker)}*lightLead)*skyLampsOn;
+`;
+
 const glslPair=([a,b])=>a.toFixed(3)+","+b.toFixed(3);
 const VEHICLE_LAMPS=`
       #include <emissivemap_fragment>
@@ -437,13 +467,21 @@ const VEHICLE_LAMPS=`
       totalEmissiveRadiance += (${glslColour(SKY_COLOURS.headlight)}*1.7*smoothstep(${glslPair(LAMP_BAND.facing)},skyFacing)*skyHead + ${glslColour(SKY_COLOURS.taillight)}*1.4*smoothstep(${glslPair(LAMP_BAND.facing)},-skyFacing)*skyTail)*skyBand*skyLampsOn;
 `;
 
-export function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
+export function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false,lights=null}={}){
   const material=basic?new T.MeshBasicMaterial({vertexColors:true})
     :new T.MeshStandardMaterial({vertexColors:true,roughness:.58,metalness:.08});
   if(opacity<1){material.transparent=true;material.opacity=opacity;material.depthWrite=false;}
-  material.userData.lamps=lamps;
-  material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"")+"-"+lamps;
+  const lit=lights?{forward:[...lights.forward],ends:Boolean(lights.ends)}:null;
+  material.userData.lampKinds=lamps?lampKinds:lit?lightKinds:null;
+  material.userData.lights=lit;
+  material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"")+"-"+lamps+"-"+(lit?lit.forward.join(",")+"-"+lit.ends:"");
   material.onBeforeCompile=program=>{
+    if(lit){
+      Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,skyFog:skyUniforms.skyFog});
+      const shared="uniform float skyNight; uniform float skyFog; varying vec3 lightLocal; varying float lightKind; varying vec2 lightEnds;\n";
+      program.vertexShader="attribute float lamp;\n"+(lit.ends?"attribute vec2 ends;\n":"")+shared+program.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nlightLocal = position; lightKind = lamp; lightEnds = "+(lit.ends?"ends":"vec2(1.)")+";");
+      program.fragmentShader=shared+program.fragmentShader.replace("#include <emissivemap_fragment>",movingLights(lit));
+    }
     if(lamps){
       Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,skyFog:skyUniforms.skyFog});
       const shared="uniform float skyNight; uniform float skyFog; varying vec3 skyLocal; varying float skyFacing; varying float skyLamp;\n";
@@ -485,7 +523,7 @@ export function actorKit(T,assets){
     const tier=far&&asset.far?asset.far:asset,source=tier.geometry;
     const geometry=new T.BufferGeometry();
     for(const [name,attribute] of Object.entries(source.attributes))geometry.setAttribute(name,attribute);
-    if(material.userData.lamps)geometry.setAttribute("lamp",new T.BufferAttribute(lampKinds(source,tier.materials),1));
+    if(material.userData.lampKinds)geometry.setAttribute("lamp",new T.BufferAttribute(material.userData.lampKinds(source,tier.materials),1));
     geometry.setIndex(source.index);
     geometry.boundingBox=source.boundingBox;
     geometry.boundingSphere=source.boundingSphere;
