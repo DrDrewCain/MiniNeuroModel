@@ -601,12 +601,15 @@ export function storefronts(area){
   return found;
 }
 
-function wayEdges(way,kind,nodeAt,uses){
+const JOIN=.25,JOIN_CELL=4;
+const vertexKey=([x,z])=>x+":"+z;
+
+function wayEdges(way,line,kind,nodeAt,uses){
   const edges=[];
   let start=0;
-  for(let i=1;i<way.line.length;i++){
-    if(i<way.line.length-1&&uses.get(vertexKey(way.line[i]))<2)continue;
-    const points=way.line.slice(start,i+1);
+  for(let i=1;i<line.length;i++){
+    if(i<line.length-1&&uses.get(vertexKey(line[i]))<2)continue;
+    const points=line.slice(start,i+1);
     edges.push({kind,from:nodeAt(points[0]),to:nodeAt(points.at(-1)),points,length:lineLength(points),
       id:way.id,class:way.c,width:way.w,name:way.n??way.ne??null,oneway:way.o===1,bridge:way.b===1,tunnel:way.t===1,layer:way.l??0,deck:way.y??0});
     start=i;
@@ -614,26 +617,107 @@ function wayEdges(way,kind,nodeAt,uses){
   return edges;
 }
 
-const vertexKey=([x,z])=>x+":"+z;
-
 function lineLength(points){
   let total=0;
   for(let i=1;i<points.length;i++)total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
   return total;
 }
 
+function vertexUses(lines){
+  const uses=new Map();
+  for(const line of lines)for(const p of line)uses.set(vertexKey(p),(uses.get(vertexKey(p))??0)+1);
+  return uses;
+}
+
+function segmentCells(lines){
+  const cells=new Map(),cellOf=v=>Math.floor(v/JOIN_CELL);
+  lines.forEach((line,w)=>{
+    for(let k=1;k<line.length;k++){
+      const [[px,pz],[qx,qz]]=[line[k-1],line[k]];
+      for(let i=cellOf(Math.min(px,qx));i<=cellOf(Math.max(px,qx));i++)for(let j=cellOf(Math.min(pz,qz));j<=cellOf(Math.max(pz,qz));j++){
+        const key=i+":"+j;
+        if(!cells.has(key))cells.set(key,[]);
+        cells.get(key).push([w,k]);
+      }
+    }
+  });
+  return cells;
+}
+
+function projection(line,k,[x,z]){
+  const [px,pz]=line[k-1],[qx,qz]=line[k],dx=qx-px,dz=qz-pz,span=dx*dx+dz*dz;
+  const t=span?Math.max(0,Math.min(1,((x-px)*dx+(z-pz)*dz)/span)):0;
+  return {t,gap:Math.hypot(px+t*dx-x,pz+t*dz-z)};
+}
+
+function nearestSegment(lines,cells,own,at,point){
+  let best=null;
+  const i=Math.floor(point[0]/JOIN_CELL),j=Math.floor(point[1]/JOIN_CELL);
+  const touching=at?lines[own].length-1:1;
+  for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++)for(const [w,k] of cells.get((i+di)+":"+(j+dj))??[]){
+    if(w===own&&k===touching)continue;
+    const hit=projection(lines[w],k,point);
+    if(hit.gap<JOIN&&(!best||hit.gap<best.gap))best={w,k,...hit};
+  }
+  return best;
+}
+
+function joinPass(lines){
+  const uses=vertexUses(lines),cells=segmentCells(lines),inserts=lines.map(()=>[]);
+  let joined=0;
+  const move=(line,at,to)=>{
+    uses.set(vertexKey(line[at]),uses.get(vertexKey(line[at]))-1);
+    line[at]=to;
+    uses.set(vertexKey(to),(uses.get(vertexKey(to))??0)+1);
+  };
+  lines.forEach((line,w)=>{
+    for(const at of [0,line.length-1]){
+      if(uses.get(vertexKey(line[at]))>1)continue;
+      const hit=nearestSegment(lines,cells,w,at,line[at]);
+      if(!hit)continue;
+      joined++;
+      const other=lines[hit.w],vertex=[other[hit.k-1],other[hit.k]].find(v=>Math.hypot(v[0]-line[at][0],v[1]-line[at][1])<JOIN);
+      if(vertex){move(line,at,vertex);continue;}
+      inserts[hit.w].push([hit.k,hit.t,line[at]]);
+      uses.set(vertexKey(line[at]),2);
+    }
+  });
+  inserts.forEach((list,w)=>{
+    for(const [k,,point] of list.sort((a,b)=>b[0]-a[0]||b[1]-a[1]))lines[w].splice(k,0,point);
+  });
+  return joined;
+}
+
+const JOIN_PASSES=3;
+
+function joinStrays(lines){
+  for(let pass=0;pass<JOIN_PASSES&&joinPass(lines);pass++);
+  return lines;
+}
+
+const NOTICE_LENGTH=60;
+const GENERATED_HINT="Try a city such as Chicago or Tokyo, or a coast, canyon or forest camp.";
+
+export function unmappedNotice(text){
+  const name=String(text??"").replace(/\s+/g," ").trim();
+  if(!name)return "This is a generated site. "+GENERATED_HINT;
+  const shown=name.length>NOTICE_LENGTH?name.slice(0,NOTICE_LENGTH-1)+"…":name;
+  return "No map for “"+shown+"”, so this is a generated site. "+GENERATED_HINT;
+}
+
 export function streetGraph(area){
-  const uses=new Map(),nodes=[],index=new Map();
+  const nodes=[],index=new Map();
   const ways=[...area.roads.map(w=>[w,"road"]),...area.paths.map(w=>[w,"path"])].filter(([w])=>w.line.length>1);
-  for(const [w] of ways)for(const p of w.line)uses.set(vertexKey(p),(uses.get(vertexKey(p))??0)+1);
+  const lines=joinStrays(ways.map(([w])=>[...w.line]));
+  const uses=vertexUses(lines);
   const nodeAt=([x,z])=>{
     const key=vertexKey([x,z]);
     if(!index.has(key)){index.set(key,nodes.length);nodes.push({id:nodes.length,x,z,degree:0});}
     return index.get(key);
   };
-  const edges=ways.flatMap(([w,kind])=>wayEdges(w,kind,nodeAt,uses)).map((e,i)=>({...e,edge:i}));
+  const edges=ways.flatMap(([w,kind],i)=>wayEdges(w,lines[i],kind,nodeAt,uses)).map((e,i)=>({...e,edge:i}));
   for(const e of edges){nodes[e.from].degree++;nodes[e.to].degree++;}
-  return {nodes,edges};
+  return {nodes,edges,join:JOIN};
 }
 
 export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,manifest,attach={}}={}){

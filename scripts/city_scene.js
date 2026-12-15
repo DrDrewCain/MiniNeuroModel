@@ -1,9 +1,9 @@
-import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,CITY_CREDIT} from "./city_layer.js";
+import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,CITY_CREDIT} from "./city_layer.js";
 import {skyUniforms,SKY_COLOURS} from "./sky.js";
 import {landmarksFor} from "./city_landmarks.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 
-export {cityRequest};
+export {cityRequest,unmappedNotice};
 
 const CHUNK=400,CLEAR_CELL=8,CLEAR_REACH=8,CLEAR_PAD=1.5,LAYER_UNITS=8,TREE_SWAP=80;
 const LAYER={land:1,green:2,water:3,surface:4,ballast:5,road:6,path:7,rail:8};
