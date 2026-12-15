@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {solarPosition,sunVector,skyState,weatherAt,conditionsFor,exposedWeather,windDrift,labelSight,veilLabel,
-  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,SITE_WATER,DAY_SECONDS,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
+  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,SITE_WATER,EXPOSURE,exposureFor,DAY_SECONDS,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
 import {readLabel,labelCells,parcels} from "../../scripts/flight.js";
 import {rng,kelvin,TICK_HZ} from "../../scripts/living_world.js";
+import {specularSky,environmentWork,ENVIRONMENT,NIGHT_LIGHT,nightLight} from "../../scripts/sky.js";
+import {look} from "../../scripts/living_world.js";
+import * as THREE from "../../data/robots-10/three.module.min.js";
 
 const deg=r=>r*180/Math.PI;
 const CHICAGO={lat:41.88,lon:-87.63};
@@ -302,4 +305,58 @@ test("water past the edge of a city is exactly the city's own water colour so it
   const cityWater=[0x2f,0x6f,0x86].map(lin);
   SITE_WATER.forEach((v,i)=>assert.ok(Math.abs(v-cityWater[i])<0.002,"channel "+i));
   assert.ok(SKY_COLOURS.surroundLand&&SKY_COLOURS.foam);
+});
+
+test("exposure opens up smoothly as daylight goes and never jumps between ticks",()=>{
+  assert.equal(exposureFor({daylight:1}),EXPOSURE.day);
+  assert.equal(exposureFor({daylight:0}),EXPOSURE.night);
+  assert.ok(EXPOSURE.night>EXPOSURE.day);
+  let last=exposureFor({daylight:0});
+  for(let k=1;k<=100;k++){
+    const next=exposureFor({daylight:k/100});
+    assert.ok(next<=last+1e-12&&last-next<0.02);
+    last=next;
+  }
+});
+
+test("sky reflections mirror the sky on glossy surfaces without adding a second ambient light",()=>{
+  const chunk=THREE.ShaderChunk.lights_fragment_maps;
+  assert.match(chunk,/getIBLIrradiance/);
+  const specular=specularSky(chunk);
+  assert.doesNotMatch(specular,/getIBLIrradiance/);
+  assert.match(specular,/getIBLRadiance/);
+  assert.equal(specularSky(specular),specular);
+  assert.equal(specularSky("nothing to change"),null);
+});
+
+test("the sky reflection refresh does one small piece of work per frame and rests between refreshes",()=>{
+  let stage=-1,dueAt=0;
+  const log=[];
+  for(let frame=0;frame<400;frame++){
+    const now=frame*16;
+    const next=environmentWork(stage,now,dueAt);
+    stage=next.stage;dueAt=next.dueAt;
+    log.push({now,work:next.work});
+  }
+  const busy=log.filter(f=>f.work);
+  assert.deepEqual(busy.slice(0,7).map(f=>f.work),["face 0","face 1","face 2","face 3","face 4","face 5","filter"]);
+  assert.deepEqual(busy.slice(0,7).map(f=>f.now),[0,16,32,48,64,80,96]);
+  const second=busy[7];
+  assert.equal(second.work,"face 0");
+  assert.ok(second.now>=96+ENVIRONMENT.every&&second.now<96+ENVIRONMENT.every+32,"rests "+ENVIRONMENT.every+" ms");
+  assert.ok(ENVIRONMENT.size<=128);
+});
+
+test("open country goes properly dark at night while a city keeps its sky glow, and days are unchanged",()=>{
+  const at=(glow,hour)=>look(3,0,"drift",{sky:{hour,condition:"clear",intensity:1}},null,{seed:5,lat:36.1,lon:-112.1,start:Date.UTC(2026,11,15,7),glow});
+  const light=l=>(l.sun.intensity*Math.max(0,l.sun.dir[1])+l.hemi.intensity)/l.exposure;
+  const [openNoon,cityNoon,openNight,cityNight]=[at(0,12.5),at(1,12.5),at(0,0),at(1,0)];
+  assert.ok(Math.abs(light(openNoon)-light(cityNoon))<1e-9,"days match");
+  assert.ok(Math.abs(cityNight.hemi.intensity/cityNight.exposure-0.42)<1e-9,"city nights are as before");
+  assert.ok(light(openNight)<light(openNoon)/18,"open night "+light(openNight).toFixed(3)+" against noon "+light(openNoon).toFixed(3));
+  assert.ok(light(openNight)<light(cityNight)*0.4);
+  assert.ok(Math.max(...openNight.haze.color)<Math.max(...cityNight.haze.color)*0.4,"night haze darkens with the land");
+  assert.equal(nightLight({glow:1}),NIGHT_LIGHT.city);
+  assert.equal(nightLight({glow:0}),NIGHT_LIGHT.open);
+  assert.equal(skyState({seed:1,lat:41.88,lon:-87.63,start:0},0).glow,1);
 });

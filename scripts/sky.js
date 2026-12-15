@@ -209,7 +209,7 @@ export function skyState(place, tick, pin = null) {
   const soil = pin?.condition ? {wet: pin.condition === "rain" ? pin.intensity ?? 1 : 0, snowCover: pin.condition === "snow" ? pin.intensity ?? 1 : 0} : ground(place.seed, place.lat, ms);
   const fogDensity = fogFor(weather);
   return {ms, hour: ((ms / HOUR + place.lon / 15) % 24 + 24) % 24, sun: {...sun, dir: sunVector(sun)}, daylight: smooth(-0.1, 0.17, s), night: 1 - smooth(-0.17, 0.03, s), ...weather, ...soil,
-    flash: strike(place.seed, ms, weather.rain), fogDensity, visibility: visibilityFor(fogDensity)};
+    flash: strike(place.seed, ms, weather.rain), fogDensity, visibility: visibilityFor(fogDensity), glow: place.glow ?? 1};
 }
 
 function pinned({condition, intensity = 1}) {
@@ -219,6 +219,14 @@ function pinned({condition, intensity = 1}) {
 }
 
 const blend3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+export const EXPOSURE = Object.freeze({day: 1, night: 1.3});
+
+export const NIGHT_LIGHT = Object.freeze({city: 1, open: 0.22});
+
+export const nightLight = state => mix(NIGHT_LIGHT.open, NIGHT_LIGHT.city, clamp01(state.glow ?? 1));
+
+export const exposureFor = state => mix(EXPOSURE.night, EXPOSURE.day, smooth(0, 1, state.daylight));
 
 export function skyColours(state) {
   const C = SKY_COLOURS, s = Math.sin(state.sun.elevation), day = state.daylight, cloud = state.cloud;
@@ -342,6 +350,61 @@ export function advanceSkyDrift(wind, dt) {
 
 const glslNumber = v => Number.isInteger(v) ? v.toFixed(1) : String(v);
 
+export const ENVIRONMENT = Object.freeze({size: 64, every: 2000});
+
+const SKY_DIFFUSE = "iblIrradiance += getIBLIrradiance( geometryNormal );";
+
+export const specularSky = chunk => chunk.includes(SKY_DIFFUSE) ? chunk.replace(SKY_DIFFUSE, "") : chunk.includes("getIBLRadiance") && !chunk.includes("getIBLIrradiance") ? chunk : null;
+
+export function installSpecularSky(T) {
+  const chunk = specularSky(T.ShaderChunk.lights_fragment_maps);
+  if (chunk === null) return false;
+  T.ShaderChunk.lights_fragment_maps = chunk;
+  return true;
+}
+
+export function environmentWork(stage, now, dueAt) {
+  if (stage < 0 && now < dueAt) return {stage, dueAt, work: null};
+  const next = stage < 0 ? 0 : stage;
+  if (next < 6) return {stage: next + 1, dueAt, work: "face " + next};
+  return {stage: -1, dueAt: now + ENVIRONMENT.every, work: "filter"};
+}
+
+export function createSkyEnvironment(T, renderer, dome) {
+  const scene = new T.Scene(), cubeTarget = new T.WebGLCubeRenderTarget(ENVIRONMENT.size, {type: T.HalfFloatType});
+  const cube = new T.CubeCamera(0.1, 10, cubeTarget), pmrem = new T.PMREMGenerator(renderer);
+  scene.add(new T.Mesh(dome.mesh.geometry, dome.mesh.material), cube);
+  cube.coordinateSystem = renderer.coordinateSystem;
+  cube.updateCoordinateSystem();
+  let stage = -1, dueAt = 0, output = null;
+  function renderFace(face) {
+    const target = renderer.getRenderTarget(), activeFace = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    renderer.setRenderTarget(cubeTarget, face);
+    renderer.render(scene, cube.children[face]);
+    renderer.setRenderTarget(target, activeFace, level);
+  }
+  function filter() {
+    output = pmrem.fromCubemap(cubeTarget.texture, output);
+    return output.texture;
+  }
+  function step(now, from) {
+    const next = environmentWork(stage, now, dueAt);
+    if (stage < 0 && next.work) { cube.position.copy(from); cube.updateMatrixWorld(true); }
+    stage = next.stage; dueAt = next.dueAt;
+    if (next.work === "filter") return filter();
+    if (next.work) renderFace(Number(next.work.slice(5)));
+    return output?.texture ?? null;
+  }
+  function prime(from) {
+    cube.position.copy(from);
+    cube.updateMatrixWorld(true);
+    for (let face = 0; face < 6; face++) renderFace(face);
+    stage = -1; dueAt = performance.now() + ENVIRONMENT.every;
+    return filter();
+  }
+  return {step, prime, dispose: () => { cubeTarget.dispose(); output?.dispose(); pmrem.dispose(); }};
+}
+
 export function installHeightFog(T) {
   const low = glslNumber(FOG.top - FOG.soft / 2), high = glslNumber(FOG.top + FOG.soft / 2), clearAir = glslNumber(FOG.clearAir);
   const chunk = T.ShaderChunk;
@@ -439,6 +502,7 @@ void main(){
   if (h < 0.0) {
     vec4 ground = skyGroundAt(d);
     gl_FragColor = vec4(ground.rgb, 1.0);
+    #include <tonemapping_fragment>
     #include <colorspace_fragment>
     gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(skyHaze, 1.0)).rgb, ground.a);
     return;
