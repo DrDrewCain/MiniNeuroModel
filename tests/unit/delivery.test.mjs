@@ -27,7 +27,8 @@ function courier(kind,seed){
   const ledger=createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:memoryStore(),now:()=>0,place:kind});
   const books=[],refused=[],events=[],problems=[];
   const energy=createEnergy(space,6);
-  const fleet=createFleet(space,poses,event=>events.push(event),()=>{},{energy,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);}}});
+  let said="";
+  const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);}}});
   function run(seconds,stream){
     for(let n=0;n<seconds*60;n++){
       fleet.tick(1/60);
@@ -43,7 +44,7 @@ function courier(kind,seed){
       });
     }
   }
-  return {site,space,poses,fleet,ledger,books,refused,events,problems,run};
+  return {site,space,poses,fleet,ledger,books,refused,events,problems,run,get status(){fleet.status();return said;}};
 }
 
 test("every site kind gets drone pickup and drop points on dry open ground, with a safe hover above each",()=>{
@@ -118,4 +119,35 @@ test("dispatch stops pricing vehicles once no farther one could beat the best bi
   const pick=chooseVehicle(fleet,{id:"N",to:{x:3,y:2,z:0},payload:0});
   assert.equal(pick.vehicle.id,"D1");
   assert.ok(fleet.filter(vehicle=>vehicle.asked.length).length<3,"priced "+fleet.filter(vehicle=>vehicle.asked.length).length+" vehicles");
+});
+
+test("what the user asked for stays on the status line while the fleet's own orders come and go",()=>{
+  const flight=courier("camp",11);
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  assert.equal(flight.fleet.send("D3 go recharge"),null);
+  flight.run(1);
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:300});
+  for(const second of [1,3,6]){
+    flight.run(second===1?1:second===3?2:3);
+    assert.match(flight.status,/^(To charger|Charging) · D3/,"after "+second+" s the status read "+flight.status);
+  }
+  const spot=flight.site.points.find(point=>point.role==="drop"&&point!==to);
+  assert.equal(flight.fleet.errand(spot.x+3,spot.z+3,"the far mailbox"),null);
+  flight.fleet.deliver({id:"A2",kind:"deliver",from,to:spot,parcel:parcelKinds[1],payload:1.6,due:300});
+  flight.run(4);
+  assert.match(flight.status,/the far mailbox/,"the click was overwritten: "+flight.status);
+  assert.deepEqual(flight.problems,[]);
+});
+
+test("a visit closes in the ledger when the drone reaches the clicked place",()=>{
+  const flight=courier("camp",11);
+  const spot=flight.site.points.find(point=>point.role==="drop");
+  assert.equal(flight.fleet.errand(spot.x+3,spot.z+3,"by the mailbox"),null);
+  flight.run(40);
+  assert.deepEqual(flight.refused,[]);
+  assert.deepEqual(flight.books.map(book=>book.type),["order","assigned","arrived"]);
+  assert.equal(flight.ledger.orders(5)[0].status,"arrived");
+  assert.equal(flight.ledger.totals().delivered,0);
 });

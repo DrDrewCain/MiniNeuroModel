@@ -751,7 +751,7 @@ export function fleetPlan(space,poses,targets) {
 
 const xyz=p=>[p.x,p.y,p.z].map(v=>Math.round(v*1000)/1000);
 
-const winchDown=1.6,winchUp=1.4,capitalFirst=text=>text.charAt(0).toUpperCase()+text.slice(1);
+const heardFor=8,winchDown=1.6,winchUp=1.4,capitalFirst=text=>text.charAt(0).toUpperCase()+text.slice(1);
 const droneLift=2.5,flightStep=1/60,cruiseSpeed=5,climbSpeed=3,speedUp=6,brakeLimit=12,liftUp=4,liftLimit=8,yawRate=2.3;
 const driftMargin=1.5,laneGap=1.05,stride=7,syncSteps=9000,frameSteps=7000,rescueSteps=40000,effort={units:0};
 const terrains=new WeakMap();
@@ -1511,7 +1511,7 @@ function flightPhase({tracks},index){
 export function createFleet(space,poses,record,report,{energy=null,ledger=null}={}){
   const count=poses.length;
   const pins=new Map(),errands=new Map(),asked=new Map(),dropped=[];
-  let orders=0,clock=0;
+  let orders=0,clock=0,heard=null;
   function book(event){ledger?.record({...event,at:thousandths(clock)});}
   function where(point){return {name:point.name,x:thousandths(point.x),z:thousandths(point.z)};}
   let slots=null,spentAt=null,waiting=[],stalled=false;
@@ -1859,6 +1859,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
     energy?.release(i);
     asked.delete(i);
     const job={point:{x:point.x,y:point.y,z:point.z},label,arrived:false,spentAt:energy?.used[i]??0,passed:[]};
+    hear(i,job);
     errands.set(i,job);pins.set(i,job.point);
     log("dispatch",{drone:i+1,command:label,from:xyz(poses[i]),to:xyz(point),route:thousandths(routeLength(poses[i],path)),routes:[],passed:[],asked:true});
     attempt(()=>retask());
@@ -1873,6 +1874,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
       if(!leave)continue;
       pins.set(i,leave.bay);
       asked.set(i,{charger:leave.charger});
+      hear(i);
       sent.push(leave);
       log("charge",{drone:i+1,charge:Math.round(leave.charge),charger:leave.charger,covering:null,queued:leave.queued,asked:true});
     }
@@ -1956,26 +1958,40 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
   function others(){
     return order?.type==="survey"?"others surveying":order?(order.type==="fly"?"others on ":"others with ")+order.label:"others holding";
   }
-  function askedStatus(){
-    const latest=[...asked].at(-1);
-    if(!latest||!energy)return false;
-    const [index,{charger}]=latest,name="D"+(index+1);
+  function askedStatus(index=[...asked.keys()].at(-1)){
+    if(index===undefined||!asked.has(index)||!energy)return false;
+    const {charger}=asked.get(index),name="D"+(index+1);
     const charging=energy.snapshot(poses).drones[index]==="charging";
     report((charging?"Charging · ":"To charger · ")+name,[name+(charging?" charging at ":" heading to ")+charger,Math.round(energy.charge(index))+"%",others()].join(" · "));
+    return true;
+  }
+  function errandLine(index,job){
+    if(job.kind==="deliver")return deliveryStatus(index,job);
+    report((job.arrived?"On station · ":"Flying to ")+job.label,["D"+(index+1)+" sent",...(job.passed??[]).slice(0,1),others()].join(" · "));
     return true;
   }
   function errandStatus(){
     if(waiting.length){report("Waiting · "+waiting[0].label,waiting[0].reason);return true;}
     const latest=[...errands].at(-1);
     if(!latest)return askedStatus();
-    const [index,{label,arrived}]=latest;
-    if(latest[1].kind==="deliver")return deliveryStatus(index,latest[1]);
-    const rest=others();
-    const passed=errands.get(index).passed??[];
-    report((arrived?"On station · ":"Flying to ")+label,["D"+(index+1)+" sent",...passed.slice(0,1),rest].join(" · "));
-    return true;
+    return errandLine(...latest);
+  }
+  function hear(index,job=null){
+    heard={index,job,until:clock+heardFor};
+  }
+  function heardStatus(){
+    if(!heard)return false;
+    const {index,job,until}=heard;
+    const waits=job&&waiting.includes(job),flies=job&&errands.get(index)===job&&(!job.arrived||clock<until),charges=!job&&asked.has(index);
+    if(!waits&&!flies&&!charges){
+      if(clock>=until)heard=null;
+      return false;
+    }
+    if(waits){report("Waiting · "+job.label,job.reason);return true;}
+    return flies?errandLine(index,job):askedStatus(index);
   }
   function status(){
+    if(heardStatus())return;
     if(errandStatus())return;
     if(state.kind==="hold"||!order)return;
     const moving=state.kind==="transit"&&!(state.purpose==="energy"&&order.type==="fly");
@@ -2040,7 +2056,9 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
       book({type:"order",id:job.id,kind:"visit",from:null,to:{name:label,x:thousandths(job.point.x),z:thousandths(job.point.z)}});
       attempt(()=>{
         log("command",{command:label,agents:1});
-        if(assignErrand(job)?.kind==="drone")retask();
+        const taker=assignErrand(job);
+        hear(taker?.index??-1,job);
+        if(taker?.kind==="drone")retask();
       });
       return null;
     },
