@@ -1,9 +1,10 @@
-import {WORLD_SCALE,gridMax,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
+import {WORLD_SCALE,gridMax,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,streetLevelOf,pathRuns,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,WOOD_TREE,HEDGE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
 import {materialSlots} from "./city_materials.js";
-import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,DECK_DEPTH_METRES} from "./city_water.js";
+import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,channelCarving,DECK_DEPTH_METRES} from "./city_water.js";
+import {RISER_M} from "./city_levels.js";
 import {landmarksFor} from "./city_landmarks.js";
 import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
@@ -39,16 +40,20 @@ export async function loadCitySite(request,manifest){
     attach:{build:(T,root)=>buildCity(T,root,site),clearance:(position,points)=>cityClearance(site,position,points),
       drawMap:(ctx,frame)=>drawCityMap(ctx,site,frame),caption:()=>cityCaption(site),
       focus:points=>scenes.get(site.city)?.focus(points)??0,tiles:()=>scenes.get(site.city)?.stats??null,
-      at:(x,z)=>lookupOf(site).at(x,z),streets:()=>streetsOf(site),place:(text,near,request)=>lookupOf(site).place(text,near,request),
+      at:(x,z)=>lookupOf(site).at(x,z),streets:options=>streetsOf(site,options),place:(text,near,request)=>lookupOf(site).place(text,near,request),
       hint:near=>hintFor(lookupOf(site).examples(near??{x:site.start[0],z:site.start[1]}))}});
   return site;
 }
 
 const lookups=new WeakMap(),scenes=new WeakMap(),graphs=new WeakMap();
 
-function streetsOf(site){
-  if(!graphs.has(site.city))graphs.set(site.city,carriedStreets(streetGraph(site.city),site.city));
-  return graphs.get(site.city);
+function streetsOf(site,{levels=false}={}){
+  if(!graphs.has(site.city)){
+    const levelled=carriedStreets(streetGraph(site.city),site.city);
+    graphs.set(site.city,{levelled,street:streetLevelOf(levelled)});
+  }
+  const found=graphs.get(site.city);
+  return levels?found.levelled:found.street;
 }
 
 function lookupOf(site){
@@ -489,7 +494,7 @@ function coarseOf({x0,z0,cell,cols,rows,data},factor){
 function riverOf(area){
   const systems=area.world.channels,sunk=systems.flatMap(c=>c.water.map(i=>area.water[i].rings));
   const boxes=sunk.map(rings=>boxOf(rings)),grid=coarseOf(area.world.sunk,REACH_CELLS);
-  const carved=systems.map(system=>carve([system.water.map(i=>area.water[i].rings)],([wet])=>wet?"water":null));
+  const carved=channelCarving(area);
   const walls=carved.flatMap(c=>c.walls);
   const reaches=([x0,x1,z0,z1])=>gridMax(grid,x0-1,x1+1,z0-1,z1+1)>0;
   const wet=(x,z)=>reaches([x,x,z,z])&&(area.waterAt(x,z)??0)<0;
@@ -546,20 +551,99 @@ function lowerable(T,s,banks,rings,color,area,river,stone){
   }
 }
 
-function pathInto(s,decks,p,color,area,river,concrete){
+function pathInto(s,decks,banks,p,color,area,river,concrete,stone){
   const half=Math.max(p.w||.5,.35)/2,marking=[p.c==="crossing"?3:0,half*2/area.scale];
-  if(p.b||!river.wetLine(p.line)){
-    ribbon(s,p.line,half,0,color,area.scale,marking);
-    if(p.b&&river.wetLine(p.line))deckInto(decks,p.line,half,concrete,area.scale);
-    return;
+  for(const run of pathRuns(area,p)){
+    if(run.grade==="flight"){flightInto(s,banks,run,half,color,stone,area,marking);continue;}
+    if(run.grade==="ramp"){slopedRibbon(s,run.points,run.y,half,color,area.scale,marking);sidesInto(banks,run.points,run.y,half,stone,area);continue;}
+    ribbon(s,run.points,half,run.y[0],color,area.scale,marking);
+    if(run.y[0]===0)wetDecks(decks,{line:run.points,b:p.b},half,concrete,area.scale,river);
   }
-  for(const run of splitLine(p.line,river.index,(x,z)=>river.wet(x,z)?"walk":"street"))
-    ribbon(s,run.line,half,run.kind==="walk"?area.walkAt(...middleOf(run.line)):0,color,area.scale,marking);
 }
 
-function middleOf(line){
-  const k=Math.max(1,line.length>>1),[p,q]=[line[k-1],line[k]];
-  return [(p[0]+q[0])/2,(p[1]+q[1])/2];
+function lengthsOf(line){
+  const out=[0];
+  for(let i=1;i<line.length;i++)out.push(out[i-1]+Math.hypot(line[i][0]-line[i-1][0],line[i][1]-line[i-1][1]));
+  return out;
+}
+
+function pointAt(line,lengths,at){
+  const i=Math.max(1,Math.min(line.length-1,lengths.findIndex(v=>v>=at))),[p,q]=[line[i-1],line[i]],span=lengths[i]-lengths[i-1];
+  const t=span?Math.max(0,Math.min(1,(at-lengths[i-1])/span)):0;
+  return {x:p[0]+(q[0]-p[0])*t,z:p[1]+(q[1]-p[1])*t,dx:(q[0]-p[0])/(span||1),dz:(q[1]-p[1])/(span||1)};
+}
+
+function sliceOf(line,lengths,a,b){
+  const start=pointAt(line,lengths,a),end=pointAt(line,lengths,b);
+  return [[start.x,start.z],...line.filter((_,i)=>lengths[i]>a&&lengths[i]<b),[end.x,end.z]];
+}
+
+function flightInto(s,banks,run,half,color,stone,area,marking){
+  const lengths=lengthsOf(run.points),total=lengths.at(-1),from=run.y[0],to=run.y.at(-1);
+  const risers=Math.max(1,Math.ceil(Math.abs(to-from)/(RISER_M*area.scale)-1e-9)),tread=total/(risers+1);
+  const heights=Array.from({length:risers+1},(_,k)=>from+(to-from)*k/risers);
+  heights.forEach((y,k)=>{
+    const slice=sliceOf(run.points,lengths,k*tread,(k+1)*tread);
+    ribbon(s,slice,half,y,color,area.scale,marking);
+    sidesInto(banks,slice,slice.map(()=>y),half,stone,area);
+    if(k<risers)riserInto(banks,pointAt(run.points,lengths,(k+1)*tread),half,y,heights[k+1],stone,area.scale);
+  });
+}
+
+function riserInto(s,{x,z,dx,dz},half,above,below,color,scale){
+  const l=Math.hypot(dx,dz)||1,ux=dx/l,uz=dz/l,facing=below<above?1:-1;
+  const a=[x-uz*half,z+ux*half],b=[x+uz*half,z-ux*half],[p,q]=facing>0?[a,b]:[b,a];
+  skirtInto(s,p,q,[Math.min(above,below),Math.min(above,below)],[Math.max(above,below),Math.max(above,below)],color,scale);
+}
+
+function sidesInto(s,line,ys,half,color,area){
+  const offsets=line.map((_,i)=>mitre(line,i));
+  for(let i=1;i<line.length;i++){
+    const p=line[i-1],q=line[i],water=area.waterAt((p[0]+q[0])/2,(p[1]+q[1])/2);
+    for(const side of [1,-1]){
+      const a=[p[0]+offsets[i-1][0]*half*side,p[1]+offsets[i-1][1]*half*side],b=[q[0]+offsets[i][0]*half*side,q[1]+offsets[i][1]*half*side];
+      const [from,to]=side>0?[[a,ys[i-1]],[b,ys[i]]]:[[b,ys[i]],[a,ys[i-1]]];
+      if(water!==null&&water<0)skirtInto(s,from[0],to[0],[water-SKIRT,water-SKIRT],[from[1],to[1]],color,area.scale);
+      else skirtInto(s,to[0],from[0],[to[1],from[1]],[0,0],color,area.scale);
+    }
+  }
+}
+
+function skirtInto(s,a,b,[ba,bb],[ta,tb],color,scale){
+  const length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  if(length<1e-6||Math.max(ta-ba,tb-bb)<1e-6)return;
+  const nx=-(b[1]-a[1])/length,nz=(b[0]-a[0])/length;
+  for(const [[x,z],y,u] of [[a,ba,0],[b,bb,length],[b,tb,length],[a,ba,0],[b,tb,length],[a,ta,0]])vertex(s,x,y,z,nx,0,nz,color,u/scale,y/scale);
+}
+
+function slopedRibbon(s,line,ys,half,color,scale,marking){
+  let along=0;
+  for(let i=1;i<line.length;i++){
+    const p=line[i-1],q=line[i],[ox,oz]=segmentNormal(p,q),length=Math.hypot(q[0]-p[0],q[1]-p[1]);
+    const a=[p[0]+ox*half,ys[i-1],p[1]+oz*half],b=[p[0]-ox*half,ys[i-1],p[1]-oz*half],c=[q[0]-ox*half,ys[i],q[1]-oz*half],d=[q[0]+ox*half,ys[i],q[1]+oz*half];
+    for(const [tri,uv] of [[[a,b,c],[[along,1],[along,0],[along+length,0]]],[[a,c,d],[[along,1],[along+length,0],[along+length,1]]]])slopedTriangle(s,tri,uv,color,scale);
+    if(marking)for(let k=0;k<6;k++)s.marking.push(...marking);
+    along+=length;
+    if(i<line.length-1)cornerWedge(s,line,i,ys[i],half,along,color,scale,marking);
+  }
+}
+
+function cornerWedge(s,line,i,y,half,along,color,scale,marking){
+  const p=line[i],before=segmentNormal(line[i-1],p),after=segmentNormal(p,line[i+1]),[mx,mz]=mitre(line,i);
+  const ahead=[p[0]-line[i-1][0],p[1]-line[i-1][1]],turn=(after[0]-before[0])*ahead[0]+(after[1]-before[1])*ahead[1];
+  if(Math.abs(turn)<1e-9)return;
+  const side=turn>0?1:-1,at=n=>[p[0]+n[0]*half*side,y,p[1]+n[1]*half*side],v=side>0?1:0,centre=[p[0],y,p[1]],outer=at([mx,mz]);
+  slopedTriangle(s,[centre,at(before),outer],[[along,.5],[along,v],[along,v]],color,scale);
+  slopedTriangle(s,[centre,outer,at(after)],[[along,.5],[along,v],[along,v]],color,scale);
+  if(marking)for(let k=0;k<6;k++)s.marking.push(...marking);
+}
+
+function slopedTriangle(s,[p,q,r],uv,color,scale){
+  const ux=q[0]-p[0],uy=q[1]-p[1],uz=q[2]-p[2],vx=r[0]-p[0],vy=r[1]-p[1],vz=r[2]-p[2];
+  let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+  const order=ny>=0?[0,1,2]:[0,2,1],l=Math.hypot(nx,ny,nz)||1,sign=ny>=0?1:-1;
+  [nx,ny,nz]=[nx*sign/l,ny*sign/l,nz*sign/l];
+  for(const k of order){const [x,y,z]=[p,q,r][k];vertex(s,x,y,z,nx,ny,nz,color,uv[k][0]/scale,uv[k][1]);}
 }
 
 function deckInto(s,line,half,color,scale){
@@ -645,7 +729,7 @@ function groundLayers(T,group,area,materials){
     ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,LOOSE[r.s]??ROAD,textSeed(r.id),.05),scale,r.s?[0,Math.max(r.w,.6)/scale]:roadMarking(r,scale));
     wetDecks(decks,r,Math.max(r.w,.6)/2,concrete,scale,river);
   }
-  for(const p of area.paths)if(!p.t)pathInto(s.path,decks,p,shade(T,LOOSE[p.s]??PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete);
+  for(const p of area.paths)if(!p.t)pathInto(s.path,decks,banks,p,shade(T,LOOSE[p.s]??PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete,stone);
   for(const r of area.rail){
     if(r.t||r.e)continue;
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);

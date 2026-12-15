@@ -296,6 +296,21 @@ function segmentCrossing([ax,az],[bx,bz],[cx,cz],[dx,dz]){
   return t>EPS&&t<1-EPS&&u>=-EPS&&u<=1+EPS?t:null;
 }
 
+const carvings=new WeakMap();
+
+export function channelCarving(area){
+  if(!carvings.has(area))carvings.set(area,area.world.channels.map(system=>carve([system.water.map(i=>area.water[i].rings)],([wet])=>wet?"water":null)));
+  return carvings.get(area);
+}
+
+export function nearWall(index,[x,z],reach){
+  const {segments,cells,cell}=index;
+  for(let i=Math.floor((x-reach)/cell);i<=Math.floor((x+reach)/cell);i++)
+    for(let j=Math.floor((z-reach)/cell);j<=Math.floor((z+reach)/cell);j++)
+      for(const k of cells.get(i+":"+j)??[])if(segmentGap(x,z,segments[k].from,segments[k].to)<=reach)return true;
+  return false;
+}
+
 export function edgeIndex(segments,cell=HASH){
   const cells=new Map();
   segments.forEach((w,k)=>{

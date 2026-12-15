@@ -1,5 +1,6 @@
 import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
 import {waterChannels,waterSurface,quaySpot,WALK_RISE} from "./city_water.js";
+import {levelWays} from "./city_levels.js";
 
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
@@ -734,17 +735,10 @@ export function storefronts(area){
 const JOIN=.25,JOIN_CELL=4;
 const vertexKey=([x,z])=>x+":"+z;
 
-function wayEdges(way,line,kind,nodeAt,uses){
-  const edges=[];
-  let start=0;
-  for(let i=1;i<line.length;i++){
-    if(i<line.length-1&&uses.get(vertexKey(line[i]))<2)continue;
-    const points=line.slice(start,i+1);
-    edges.push({kind,from:nodeAt(points[0]),to:nodeAt(points.at(-1)),points,length:lineLength(points),
-      id:way.id,class:way.c,width:way.w,name:way.n??way.ne??null,oneway:way.o===1,bridge:way.b===1,tunnel:way.t===1,layer:way.l??0,deck:way.y??0});
-    start=i;
-  }
-  return edges;
+function wayEdges(way,pieces,kind,nodeAt){
+  return pieces.map(({points,y,grade,rise,slope})=>({kind,from:nodeAt(points[0]),to:nodeAt(points.at(-1)),points,length:lineLength(points),
+    id:way.id,class:way.c,width:way.w,name:way.n??way.ne??null,oneway:way.o===1,bridge:way.b===1,tunnel:way.t===1,layer:way.l??0,deck:way.y??0,
+    y,grade,rise,slope}));
 }
 
 function lineLength(points){
@@ -880,25 +874,59 @@ export function unmappedNotice(text){
   return "No map for “"+shown+"”, so this is a generated site. "+GENERATED_HINT;
 }
 
-export function streetGraph(area){
-  const nodes=[],index=new Map();
+const levelled=new WeakMap();
+
+function streetLevels(area){
+  if(levelled.has(area))return levelled.get(area);
   const ways=[...area.roads.map(w=>[w,"road"]),...area.paths.map(w=>[w,"path"])].filter(([w])=>w.line.length>1);
   const lines=crossStreets(joinStrays(ways.map(([w])=>[...w.line])),ways);
-  const uses=vertexUses(lines);
+  const reaches=line=>{const [x0,x1,z0,z1]=lineBox(line);return gridMax(area.world.sunk,x0-1,x1+1,z0-1,z1+1)>0;};
+  const {pieces,flights}=levelWays(area,ways,lines,vertexUses(lines),vertexKey,reaches);
+  const found={ways,pieces,flights,byWay:new Map(ways.map(([w],i)=>[w,i]))};
+  levelled.set(area,found);
+  return found;
+}
+
+function lineBox(line){
+  const xs=line.map(p=>p[0]),zs=line.map(p=>p[1]);
+  return [Math.min(...xs),Math.max(...xs),Math.min(...zs),Math.max(...zs)];
+}
+
+export function pathRuns(area,way){
+  if(!area.world?.channels?.length)return [{points:way.line,y:way.line.map(()=>0),grade:"level",rise:0,slope:0}];
+  const {pieces,byWay}=streetLevels(area),list=pieces[byWay.get(way)]??[];
+  return list.reduce((out,piece)=>{
+    const last=out.at(-1);
+    if(last&&last.grade==="level"&&piece.grade==="level"&&last.y[0]===piece.y[0]){
+      last.points.push(...piece.points.slice(1));
+      last.y.push(...piece.y.slice(1));
+      return out;
+    }
+    out.push({...piece,points:[...piece.points],y:[...piece.y]});
+    return out;
+  },[]);
+}
+
+export function streetGraph(area){
+  const nodes=[],index=new Map(),{ways,pieces,flights}=streetLevels(area);
   const nodeAt=([x,z])=>{
     const key=vertexKey([x,z]);
     if(!index.has(key)){index.set(key,nodes.length);nodes.push({id:nodes.length,x,z,degree:0});}
     return index.get(key);
   };
-  const edges=ways.flatMap(([w,kind],i)=>wayEdges(w,lines[i],kind,nodeAt,uses)).map((e,i)=>({...e,edge:i}));
-  for(const e of edges){nodes[e.from].degree++;nodes[e.to].degree++;}
+  const edges=ways.flatMap(([w,kind],i)=>wayEdges(w,pieces[i],kind,nodeAt)).map((e,i)=>({...e,edge:i}));
+  for(const e of edges){
+    nodes[e.from].degree++;nodes[e.to].degree++;
+    nodes[e.from].y=Math.max(nodes[e.from].y??-Infinity,e.y[0]);
+    nodes[e.to].y=Math.max(nodes[e.to].y??-Infinity,e.y.at(-1));
+  }
+  for(const [key,rise] of flights)if(index.has(key))nodes[index.get(key)].flight=rise;
   return {nodes,edges,join:JOIN};
 }
 
 export function carriedStreets(graph,city){
   if(!city.world?.channels?.length||!city.waterAt)return graph;
-  const floats=e=>(e.tunnel||(e.kind!=="road"&&!e.bridge))&&overSunk(e.points,city);
-  return keepEdges(graph,e=>!floats(e));
+  return keepEdges(graph,e=>!(e.tunnel&&overSunk(e.points,city)));
 }
 
 function overSunk(points,city){
@@ -911,6 +939,11 @@ function sunkAlong([ax,az],[bx,bz],city){
   const n=SUNK_SAMPLES*Math.max(1,Math.ceil(Math.hypot(bx-ax,bz-az)/(SUNK_STEP*SUNK_SAMPLES)));
   for(let k=0;k<=n;k++)if((city.waterAt(ax+(bx-ax)*k/n,az+(bz-az)*k/n)??0)<0)return true;
   return false;
+}
+
+export function streetLevelOf(graph){
+  const kept=keepEdges(graph,e=>e.y.every(v=>v===0));
+  return {...kept,nodes:kept.nodes.map(n=>({id:n.id,x:n.x,z:n.z,degree:n.degree,y:0}))};
 }
 
 function keepEdges(graph,keep){

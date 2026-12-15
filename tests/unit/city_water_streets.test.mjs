@@ -16,10 +16,14 @@ const decked=e=>!e.tunnel&&(e.kind==="road"||e.bridge);
 const keyOf=e=>e.id+":"+e.points.map(p=>p.map(v=>v.toFixed(3)).join(",")).join(";");
 
 for(const slug of ["chicago-downtown","amsterdam"]){
-  test(slug+": the street graph the ground reads offers no way over the sunk water unless a deck carries it",async()=>{
-    const city=(await siteOf(slug)).city,graph=city.streets(),all=streetGraph(city);
-    const floating=graph.edges.filter(e=>!decked(e)&&overSunk(city,e.points));
-    assert.deepEqual(floating.map(e=>e.name??e.id),[]);
+  test(slug+": the levelled street graph keeps the riverside paths at their own height and no tunnel under the sunk water",async()=>{
+    const city=(await siteOf(slug)).city,graph=city.streets({levels:true}),all=streetGraph(city);
+    assert.deepEqual(graph.edges.filter(e=>e.tunnel&&overSunk(city,e.points)).map(e=>e.name??e.id),[]);
+    const riverside=graph.edges.filter(e=>!decked(e)&&overSunk(city,e.points));
+    assert.ok(riverside.length>20);
+    for(const e of riverside)e.points.forEach(([x,z],k)=>{
+      if((city.waterAt(x,z)??0)<0)assert.ok(e.y[k]<=1e-9&&e.y[k]>=city.walkAt(x,z)-1e-9,e.id);
+    });
     const crossings=all.edges.filter(e=>decked(e)&&overSunk(city,e.points));
     assert.ok(crossings.length>10);
     const kept=new Set(graph.edges.map(keyOf));
