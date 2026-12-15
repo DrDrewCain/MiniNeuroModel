@@ -440,16 +440,16 @@ def keeps_silhouette(model: Model, room: Model) -> bool:
     return True
 
 
-def far_model(spec: Spec, room: Model) -> Model:
+def far_model(spec: Spec, room: Model) -> tuple[Model, bool]:
     for skip in FAR_SKIPS:
         model = build(spec, "far", skip)
         if not keeps_silhouette(model, room):
             model.bm.free()
             break
         if count(model) <= spec.far_budget:
-            return model
+            return model, False
         model.bm.free()
-    return hull(spec, room)
+    return hull(spec, room), True
 
 
 def write(path: Path, raw: bytes) -> dict[str, object]:
@@ -508,7 +508,7 @@ def baked(model: Model, name: str, detail: str) -> None:
 def produce(spec: Spec) -> dict[str, object]:
     require_thread_cap()
     hero, room = build(spec, "hero"), build(spec, "room")
-    far = far_model(spec, room)
+    far, hulled = far_model(spec, room)
     baked(hero, spec.name, "hero")
     baked(room, spec.name, "room")
     info = describe(spec, room)
@@ -527,7 +527,7 @@ def produce(spec: Spec) -> dict[str, object]:
     hero_file = write(MODEL_DIR / "hero" / f"{spec.name}.json.gz",
                       gzip.compress(encode(tiers["hero"]), compresslevel=9, mtime=0))
     return {**info, **room_file, "triangles": tiers["room"]["triangles"], "vertices": tiers["room"]["vertices"],
-            "far": {**far_file, "triangles": tiers["far"]["triangles"]},
+            "far": {**far_file, "triangles": tiers["far"]["triangles"], "hull": hulled},
             "hero": {**hero_file, "triangles": tiers["hero"]["triangles"], "vertices": tiers["hero"]["vertices"],
                      "encoding": "gzip"}}
 

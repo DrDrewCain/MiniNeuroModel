@@ -239,15 +239,44 @@ def led_ring(m: Model, round_: int) -> None:
         m.prism(sector(.288, .297, a0, a0 + 2 * math.pi / cells - .024, 4), .2415, .2535, GLOW, "glow")
 
 
-def robot(m: Model, w: float, d: float, h: float) -> None:
-    round_ = m.seg(192, 40)
+def chassis(n: int) -> list[tuple[float, float]]:
     a1 = math.acos(.125 / .30)
-    n = m.seg(48, 12)
     front = [(.30 * math.cos(-a1 + 2 * a1 * i / n), .30 * math.sin(-a1 + 2 * a1 * i / n)) for i in range(n + 1)]
     back = [(.30 * math.cos(math.pi - a1 + 2 * a1 * i / n), .30 * math.sin(math.pi - a1 + 2 * a1 * i / n))
             for i in range(n + 1)]
-    m.prism(front + [(.125, .19), (-.125, .19)] + back + [(-.125, -.19), (.125, -.19)], .045, .24, INK, "paint",
-            bevel=.01)
+    return front + [(.125, .19), (-.125, .19)] + back + [(-.125, -.19), (.125, -.19)]
+
+
+def robot_far(m: Model) -> None:
+    body = 12
+    m.prism(chassis(6), .045, .24, INK, "paint")
+    for side in (-1, 1):
+        m.cylinder((0., side * .235, .1), "Y", .088, .064, BLACK, "rubber", 6)
+    m.prism(sector(.288, .318, -1., 1., 4), .065, .165, ORANGE, "plastic")
+    m.box((-.3172, -.052, .186), (-.296, .052, .226), INK, "paint")
+    m.cylinder((0., 0., .2475), "Z", .297, .015, GLOW, "glow", body)
+    m.cylinder((0., 0., .2925), "Z", .292, .075, TEAL, "paint", body)
+    m.cylinder((0., 0., .365), "Z", .285, .07, SHELL, "plastic", body)
+    m.cylinder((0., 0., .4225), "Z", .281, .045, DARK, "paint", body)
+    m.cylinder((0., 0., .4565), "Z", .27, .023, SHELL, "plastic", body)
+    m.cylinder((0., 0., .472), "Z", .205, .008, INK, "paint", 8)
+    m.prism([(.248, 0.), (.135, .1), (.095, .1), (.19, 0.), (.095, -.1), (.135, -.1)], .468, .484, GLOW, "glow")
+    m.cylinder((-.12, .13, .49), "Z", .022, .03, "#d0342c", "plastic", 6)
+    m.box((.245, -.06, .28), (.3, .06, .36), INK, "paint")
+    m.cylinder((.302, 0., .32), "X", .031, .008, GLOW, "glow", 6)
+    m.cylinder((-.05, 0., .54), "Z", .038, .13, DARK, "metal", 6)
+    m.cylinder((-.05, 0., .615), "Z", .1, .03, INK, "paint", 8)
+    m.cylinder((-.05, 0., .667), "Z", .09, .074, "#9fc7d6", "clear", 8, top=.08)
+    m.cylinder((-.19, .15, .675), "Z", .0035, .35, CHROME, "metal", 4)
+    m.box((-.198, .142, .847), (-.182, .158, .863), AMBER, "glow")
+
+
+def robot(m: Model, w: float, d: float, h: float) -> None:
+    if m.far:
+        robot_far(m)
+        return
+    round_ = m.seg(192, 40)
+    m.prism(chassis(m.seg(48, 12)), .045, .24, INK, "paint", bevel=.01)
     m.cylinder((0., 0., .0375), "Z", .262, .015, "#0f1a22", "paint", round_)
     m.prism(sector(.288, .316, -1., 1., m.seg(64, 14)), .065, .165, ORANGE, "plastic", bevel=.006)
     m.prism(sector(.31, .318, -.95, .95, m.seg(64, 14)), .1, .128, RUBBER, "rubber")

@@ -30,6 +30,13 @@ SIM_BOXES = [(1.06, 1.06, h) for h in (.68, .94, 1.18, 1.46)] + [
 FILL_TOLERANCE = .045
 SLICES = (.03, .06, .2, .32, .42)
 LIGHT_GAIN = 6.
+HULL_FAR = {"barrier_jersey", "barrier_pedestrian", "barrier_water", "bench_steel", "bench_welding", "cabinet_cage",
+            "city_brick", "city_copper", "city_glass", "city_limestone", "city_mast", "city_night", "city_silver",
+            "city_steam", "city_terrace", "container_10ft", "container_20ft", "container_teal", "crate_double",
+            "crate_open", "crate_pallet", "crate_tarp", "crate_wide", "field_aspen", "floor_wrapper_load",
+            "golden_fields", "lake_synevyr", "lighthouse", "pallet_drums", "river_valley", "roof_truss_bay",
+            "roof_truss_end", "roof_truss_start", "sandstone_basin", "silk_forest", "street_grid", "tote_dolly",
+            "tote_open", "tote_stack_tall", "tote_wide", "vehicle_long", "vehicle_truck", "vehicle_van"}
 
 Json = dict[str, object]
 
@@ -163,6 +170,12 @@ def test_tiers_meet_their_budgets(name: str) -> None:
     if entry["category"] in ("obstacle", "structure", "robot"):
         assert num(hero, "triangles") >= 8 * num(room, "triangles") or num(hero, "triangles") >= 40000, name
         assert num(hero, "triangles") >= 30000, name
+
+
+def test_far_tiers_fall_back_to_the_hull_only_where_listed() -> None:
+    marks = {name: field(BY_NAME[name], "far").get("hull") for name in NAMES}
+    assert [name for name, mark in marks.items() if not isinstance(mark, bool)] == []
+    assert {name for name, mark in marks.items() if mark} == HULL_FAR
 
 
 @pytest.mark.parametrize("name", obstacles())

@@ -126,6 +126,14 @@ def stable(text: str) -> int:
     return h
 
 
+def spot(co: Vector) -> tuple[float, float, float]:
+    return round(co.x, 6), round(co.y, 6), round(co.z, 6)
+
+
+def face_key(face: bmesh.types.BMFace, rank: dict[bmesh.types.BMVert, int]) -> tuple[int, ...]:
+    return tuple(sorted(rank[v] for v in face.verts))
+
+
 class Model:
     def __init__(self, detail: str, dirt: float, skip: float = 0., seed: int = 0) -> None:
         self.detail = detail
@@ -164,7 +172,8 @@ class Model:
 
     def merge(self, piece: bmesh.types.BMesh, color: str, part: str,
               edges: list[bmesh.types.BMFace] | None = None,
-              alt: dict[bmesh.types.BMFace, tuple[str, str]] | None = None, recalc: bool = True) -> None:
+              alt: dict[bmesh.types.BMFace, tuple[str, str]] | None = None, recalc: bool = True,
+              canonical: bool = False) -> None:
         if self.far and self.skip > 0 and piece.verts:
             lo = [min(v.co[i] for v in piece.verts) for i in range(3)]
             hi = [max(v.co[i] for v in piece.verts) for i in range(3)]
@@ -179,10 +188,12 @@ class Model:
         edged = set(edges or [])
         source_uv = piece.loops.layers.uv.active
         target_uv = None if source_uv is None else self.bm.loops.layers.uv.get("uv") or self.bm.loops.layers.uv.new("uv")
-        piece.verts.index_update()
-        verts = [self.bm.verts.new(v.co) for v in piece.verts]
-        for face in piece.faces:
-            made = self.bm.faces.new([verts[v.index] for v in face.verts])
+        order = sorted(piece.verts, key=lambda v: spot(v.co)) if canonical else list(piece.verts)
+        rank = {v: i for i, v in enumerate(order)}
+        verts = [self.bm.verts.new(v.co) for v in order]
+        faces = sorted(piece.faces, key=lambda f: face_key(f, rank)) if canonical else list(piece.faces)
+        for face in faces:
+            made = self.bm.faces.new([verts[rank[v]] for v in face.verts])
             made.material_index = extra.get(face, slot)
             made.smooth = False
             made[self.piece_layer] = self.pieces
@@ -282,7 +293,7 @@ class Model:
             v = rims[self.rng.randrange(len(rims))]
             v.co += inward * self.rng.uniform(.0005, .0018) - v.co.normalized() * 0.
         bmesh.ops.translate(piece, vec=center, verts=list(piece.verts))
-        self.merge(piece, color, part, edges, alt)
+        self.merge(piece, color, part, edges, alt, canonical=True)
 
     def board(self, lo: Point, hi: Point, color: str, part: str = "wood", bevel: float = .004,
               end: str | None = None, inward: Vector | None = None) -> None:
