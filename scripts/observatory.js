@@ -166,6 +166,7 @@ const STYLE = `
 #observatory .obs-empty .obs-ranks{order:3;margin-top:14px}
 #observatory .obs-empty .obs-bar,#observatory .obs-empty .obs-stats,#observatory .obs-empty .obs-count{display:none}
 #observatory .obs-empty .obs-row{padding:7px 6px}
+#observatory.obs-more::after{content:"";position:sticky;display:block;bottom:-18px;height:44px;margin:-44px -18px -18px;background:linear-gradient(#0c1c2200,#0c1c22f2 70%);pointer-events:none;border-radius:0 0 19px 19px}
 @media(prefers-reduced-motion:reduce){#observatory .obs-bar i{transition:none}}`;
 
 function make(tag, className, text) {
@@ -263,6 +264,8 @@ export function createObservatory(root, {ledger, follow}) {
   board.append(totals, filters, calm, ranks, feedTitle, feed);
   root.replaceChildren(header, board, record);
   back.onclick = () => { open = null; render(); };
+  const overflow = () => root.classList.toggle("obs-more", root.scrollHeight - root.scrollTop - root.clientHeight > 6);
+  root.addEventListener("scroll", overflow, {passive: true});
 
   function pick(id) {
     open = id;
@@ -318,6 +321,7 @@ export function createObservatory(root, {ledger, follow}) {
     record.hidden = !inRecord;
     board.hidden = inRecord;
     if (!inRecord) showBoard(standings, orders, sums);
+    overflow();
   }
 
   function schedule() {

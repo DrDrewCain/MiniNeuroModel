@@ -77,6 +77,17 @@ test("out-of-order, repeated or mismatched events change nothing and are reporte
   assert.equal(ledger.totals().delivered, 1);
 });
 
+test("events without a finite world time are refused so a bad clock never poisons stored tallies", () => {
+  const store = memory(), ledger = make(store);
+  assert.match(ledger.record({type: "order", id: "o1", kind: "deliver", from: null, to: where("Union Station"), at: NaN, due: 9}).reason, /world time/i);
+  ledger.record({type: "order", id: "o1", kind: "deliver", from: null, to: where("Union Station"), at: 0, due: 90});
+  ledger.record({type: "assigned", id: "o1", vehicle: "D1", at: 1});
+  ledger.record({type: "pickup", id: "o1", vehicle: "D1", at: 2});
+  assert.match(ledger.record({type: "delivered", id: "o1", vehicle: "D1", at: undefined, distance: 1, energy: 1}).reason, /world time/i);
+  assert.equal(ledger.record({type: "delivered", id: "o1", vehicle: "D1", at: 30, distance: 1, energy: 1}).accepted, true);
+  assert.equal(make(store).totals().delivered, 1);
+});
+
 test("an order can be handed to another vehicle before pickup", () => {
   const ledger = make();
   ledger.record({type: "order", id: "o1", kind: "deliver", from: null, to: where("Union Station"), at: 0, due: null});

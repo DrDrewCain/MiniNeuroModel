@@ -116,6 +116,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   }
 
   function check(event) {
+    if (!Number.isFinite(event.at)) return "Event for order " + event.id + " has no world time";
     if (event.type === "order") return orders.has(event.id) ? "Order " + event.id + " already exists" : null;
     if (!CHECKS[event.type]) return "Unknown event " + event.type;
     const order = orders.get(event.id), problem = checkOrder(order, event);
@@ -160,7 +161,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
 
   function apply(event) {
     if (event.type === "order") {
-      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: event.due ?? null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null});
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null});
       prune();
       return;
     }
