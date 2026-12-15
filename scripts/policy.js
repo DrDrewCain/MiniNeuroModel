@@ -77,7 +77,7 @@ export function describeMachine({energy, seconds, energyTrips, timeTrips, seen})
 
 export function learnFromLedger(ledger, policyFor) {
   return ledger.onClose(report => {
-    if (report.kind !== "deliver" || report.by === "user" || !report.vehicle || !report.features) return;
+    if (report.status === "cancelled" || report.kind !== "deliver" || report.by === "user" || !report.vehicle || !report.features) return;
     policyFor(report.vehicle)?.learn({features: report.features, reward: report.reward, spent: report.spent, took: report.took, complete: report.status === "delivered"});
   });
 }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {duration, placeName, vehicleLabel, filtersFor, ranking, totalsLine, deliveryFeed, onTheWay, vehicleRecord, modelSummary} from "../../scripts/observatory.js";
+import {createLedger} from "../../scripts/ledger.js";
 
 const place = (name, x = 0, z = 0) => ({name, x, z});
 const standing = (id, kind, delivered, medianSeconds, extra = {}) => ({id, kind, delivered, failed: 0, active: 0, medianSeconds, distance: 100, energyPerDelivery: 4.2, onTimeRate: 0.9, streak: 1, last: null, reward: 0, ...extra});
@@ -154,4 +155,25 @@ test("a trained vehicle's own model shows what it learned from, in plain words, 
   const one = modelSummary(standing("D2", "drone", 3, 50, {reward: 1.5, model: {updates: 1, words: [], rewardPerOrder: 1.5, expectedPerOrder: 1}}));
   assert.equal(one.state, "Learned from 1 of its own orders");
   assert.deepEqual(one.lines, ["No strong habits yet", "Reward per order 1.50 · its model expected 1.00", "Reward so far 1.5"]);
+});
+
+test("a cancelled click counts as neither delivered nor failed for any machine on the panel", () => {
+  const ledger = createLedger({vehicles: [{id: "D1", kind: "drone"}, {id: "D2", kind: "drone"}], store: {get: () => null, set: () => {}}, now: () => 0, place: "city:Chicago"});
+  ledger.record({type: "order", id: "d", kind: "deliver", from: place("Lou Malnati's"), to: place("Union Station"), at: 0, due: 100});
+  ledger.record({type: "assigned", id: "d", vehicle: "D1", at: 1});
+  ledger.record({type: "pickup", id: "d", vehicle: "D1", at: 10});
+  ledger.record({type: "delivered", id: "d", vehicle: "D1", at: 70, energy: 4});
+  for (const [id, vehicle] of [["a", "D2"], ["w", null]]) {
+    ledger.record({type: "order", id, kind: "visit", from: null, to: place("Millennium Park"), at: 80, due: null, by: "user"});
+    if (vehicle) ledger.record({type: "assigned", id, vehicle, at: 81});
+    assert.equal(ledger.record({type: "cancelled", id, ...(vehicle ? {vehicle} : {}), at: 90, reason: "Replaced by a later click"}).accepted, true);
+  }
+  const rows = ledger.standings(), orders = ledger.orders();
+  assert.deepEqual(rows.map(r => [r.id, r.delivered, r.failed, r.visited, r.active]), [["D1", 1, 0, 0, 0], ["D2", 0, 0, 0, 0]]);
+  assert.equal(totalsLine(ledger.totals()), "1 delivered · 0 on the way");
+  assert.deepEqual(ranking(rows, orders).map(r => [r.label, r.delivered, r.doing]), [["D1", 1, "Waiting for an order"], ["D2", 0, "Waiting for an order"]]);
+  assert.deepEqual(deliveryFeed(orders, rows), ["D1 · Lou Malnati's to Union Station · 1 min 10 s"]);
+  assert.deepEqual(onTheWay(orders, rows), []);
+  assert.equal(vehicleRecord("D2", rows, orders).headline, "No deliveries yet");
+  assert.deepEqual(vehicleRecord("D2", rows, orders).orders, ["to Millennium Park · cancelled, Replaced by a later click"]);
 });

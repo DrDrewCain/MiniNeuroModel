@@ -101,6 +101,7 @@ function outcome(order) {
   if (order.status === "delivered") return duration(order.seconds);
   if (order.status === "arrived") return "reached in " + duration(order.seconds);
   if (order.status === "failed") return order.reason ? "failed, " + order.reason : "failed";
+  if (order.status === "cancelled") return order.reason ? "cancelled, " + order.reason : "cancelled";
   if (order.status === "carrying") return "carrying now";
   if (order.status === "assigned") return "on the way to collect";
   return "waiting";

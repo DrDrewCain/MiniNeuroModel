@@ -7,7 +7,7 @@ const KEEP_REJECTED = 100;
 const ACTIVE = new Set(["assigned", "carrying"]);
 const OPEN = new Set(["waiting", "assigned", "carrying"]);
 const COUNTS = ["delivered", "failed", "distance", "energy", "timed", "onTime", "streak"];
-const CLOSED = new Set(["delivered", "failed", "arrived"]);
+const CLOSED = new Set(["delivered", "failed", "arrived", "cancelled"]);
 const VISITS = new Set(["visit", "survey"]);
 
 export function rewardFor({delivered, onTime, failed, energy}) {
@@ -107,7 +107,12 @@ function checkFailed(order, event) {
   return order.vehicle !== event.vehicle ? "Order " + event.id + " is assigned to " + order.vehicle : null;
 }
 
-const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived};
+function checkCancelled(order, event) {
+  if (order.status === "carrying") return "Order " + event.id + " is already picked up";
+  return checkFailed(order, event);
+}
+
+const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived, cancelled: checkCancelled};
 
 export function createLedger({vehicles, store, now, place = "default"}) {
   const key = "minimac.ledger.v" + VERSION + "." + place;
@@ -154,7 +159,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     const order = orders.get(event.id), problem = checkOrder(order, event);
     if (problem) return problem;
     if (event.vehicle != null && !kinds.has(event.vehicle)) return "Unknown vehicle " + event.vehicle;
-    if (event.vehicle == null && event.type !== "failed") return "No vehicle named for order " + event.id;
+    if (event.vehicle == null && event.type !== "failed" && event.type !== "cancelled") return "No vehicle named for order " + event.id;
     return CHECKS[event.type](order, event);
   }
 
@@ -203,6 +208,12 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     closed(order, {}, event);
   }
 
+  function cancel(order, event) {
+    order.status = "cancelled";
+    order.reason = event.reason ?? null;
+    closed(order, {}, event);
+  }
+
   function apply(event) {
     if (event.type === "order") {
       orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, assignedAt: null, by: typeof event.by === "string" ? event.by : null});
@@ -214,6 +225,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     else if (event.type === "pickup") order.status = "carrying";
     else if (event.type === "delivered") deliver(order, event);
     else if (event.type === "arrived") arrive(order, event);
+    else if (event.type === "cancelled") cancel(order, event);
     else fail(order, event);
   }
 

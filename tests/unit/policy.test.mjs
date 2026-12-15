@@ -302,3 +302,23 @@ test("a feature that has never been anything but zero never earns a weight or a 
   for (const name of ["wind", "slack", "windTrip"]) assert.equal(weights[name], 0, name);
   assert.ok(policy.summary().words.every(words => !/wind|deadline|slack/.test(words)), policy.summary().words.join("; "));
 });
+
+test("a delivery cancelled before pickup changes no weight, no update count and no machine tally", () => {
+  const store = memory(), policy = make("D1", store);
+  const ledger = createLedger({vehicles: [{id: "D1", kind: "drone"}], store: memory(), now: () => 0, place: "city:Chicago"});
+  learnFromLedger(ledger, id => id === "D1" ? policy : null);
+  const place = name => ({name, x: 0, z: 0});
+  const learned = () => JSON.stringify([policy.weights(), policy.machine(), policy.updates, policy.summary(), store.values]);
+  const before = learned();
+  for (const [id, assigned] of [["c", true], ["w", false]]) {
+    ledger.record({type: "order", id, kind: "deliver", from: place("A"), to: place("B"), at: 0, due: 100});
+    if (assigned) ledger.record({type: "assigned", id, vehicle: "D1", at: 1, bid: {value: 50, features: trip()}});
+    assert.equal(ledger.record({type: "cancelled", id, ...(assigned ? {vehicle: "D1"} : {}), at: 5, reason: "Replaced"}).accepted, true);
+  }
+  assert.equal(learned(), before);
+  ledger.record({type: "order", id: "d", kind: "deliver", from: place("A"), to: place("B"), at: 0, due: 100});
+  ledger.record({type: "assigned", id: "d", vehicle: "D1", at: 1, bid: {value: 50, features: trip()}});
+  ledger.record({type: "pickup", id: "d", vehicle: "D1", at: 10});
+  ledger.record({type: "delivered", id: "d", vehicle: "D1", at: 40, energy: 5});
+  assert.equal(policy.updates, 1);
+});

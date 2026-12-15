@@ -374,3 +374,76 @@ test("the browser store reads and writes strings and survives a storage that thr
   assert.doesNotThrow(() => denied.set("k", "v"));
   assert.equal(browserStore(undefined).get("k"), null);
 });
+
+function click(ledger, id, vehicle, at = 0) {
+  ledger.record({type: "order", id, kind: "visit", from: null, to: where("Millennium Park"), at, due: null, by: "user"});
+  if (vehicle) ledger.record({type: "assigned", id, vehicle, at: at + 1});
+}
+
+test("a replaced click closes as cancelled from waiting or assigned, with no reward and no change to any tally", () => {
+  const ledger = make(), closed = [];
+  ledger.onClose(order => closed.push(order));
+  deliver(ledger, "d", "D1");
+  const state = () => JSON.stringify([ledger.standings(), ledger.totals()]);
+  const before = state();
+  click(ledger, "w", null, 5);
+  click(ledger, "a", "D2", 6);
+  assert.equal(ledger.record({type: "cancelled", id: "w", at: 8, reason: "Replaced by a later click"}).accepted, true);
+  assert.equal(ledger.record({type: "cancelled", id: "a", vehicle: "D2", at: 9, reason: "Replaced by a later click"}).accepted, true);
+  assert.equal(state(), before);
+  assert.deepEqual(ledger.orders(2).map(o => [o.id, o.status, o.vehicle, o.reason]), [["a", "cancelled", "D2", "Replaced by a later click"], ["w", "cancelled", null, "Replaced by a later click"]]);
+  assert.deepEqual(closed.slice(1).map(o => [o.id, o.status, o.vehicle, o.reward]), [["w", "cancelled", null, 0], ["a", "cancelled", "D2", 0]]);
+});
+
+test("a cancelled order takes no further event and is reported closed only once", () => {
+  const ledger = make(), closed = [];
+  ledger.onClose(order => closed.push(order.id + " " + order.status));
+  click(ledger, "a", "D2");
+  ledger.record({type: "cancelled", id: "a", vehicle: "D2", at: 3});
+  const state = JSON.stringify([ledger.standings(), ledger.orders(5), ledger.totals()]);
+  for (const event of [
+    {type: "cancelled", id: "a", vehicle: "D2", at: 4},
+    {type: "arrived", id: "a", vehicle: "D2", at: 5},
+    {type: "assigned", id: "a", vehicle: "D1", at: 5},
+    {type: "failed", id: "a", vehicle: "D2", at: 5, reason: "Blocked"},
+    {type: "pickup", id: "a", vehicle: "D2", at: 5}
+  ]) {
+    const result = ledger.record(event);
+    assert.equal(result.accepted, false, event.type);
+    assert.match(result.reason, /already cancelled/, event.type);
+  }
+  assert.equal(JSON.stringify([ledger.standings(), ledger.orders(5), ledger.totals()]), state);
+  assert.deepEqual(closed, ["a cancelled"]);
+});
+
+test("cancelling is refused once the parcel is picked up, or from a machine that does not hold the order", () => {
+  const ledger = make();
+  ledger.record({type: "order", id: "p", kind: "deliver", from: where("Lou Malnati's"), to: where("Union Station"), at: 0, due: 100});
+  ledger.record({type: "assigned", id: "p", vehicle: "D1", at: 1});
+  ledger.record({type: "pickup", id: "p", vehicle: "D1", at: 10});
+  const carried = ledger.record({type: "cancelled", id: "p", vehicle: "D1", at: 11});
+  assert.equal(carried.accepted, false);
+  assert.match(carried.reason, /already picked up/);
+  assert.equal(ledger.orders(1)[0].status, "carrying");
+  click(ledger, "a", "D1");
+  assert.match(ledger.record({type: "cancelled", id: "a", vehicle: "D2", at: 3}).reason, /assigned to D1/);
+  click(ledger, "w", null);
+  assert.match(ledger.record({type: "cancelled", id: "w", vehicle: "D1", at: 3}).reason, /not assigned/);
+  assert.match(ledger.record({type: "cancelled", id: "a", at: 3}).reason, /assigned to D1/);
+  assert.deepEqual(ledger.orders(3).map(o => o.status), ["waiting", "assigned", "carrying"]);
+});
+
+test("a ledger saved with a cancelled order loads back the same", () => {
+  const store = memory(), first = make(store);
+  deliver(first, "d", "D1");
+  visit(first, "v", "R1");
+  click(first, "c", "D2");
+  assert.equal(first.record({type: "cancelled", id: "c", vehicle: "D2", at: 4}).accepted, true);
+  first.record({type: "order", id: "f", kind: "deliver", from: null, to: where("Navy Pier"), at: 0, due: 90});
+  first.record({type: "assigned", id: "f", vehicle: "D2", at: 1});
+  first.record({type: "failed", id: "f", vehicle: "D2", at: 5, reason: "Blocked"});
+  const again = make(store);
+  assert.deepEqual(again.standings(), first.standings());
+  assert.deepEqual(again.totals(), first.totals());
+  assert.deepEqual(again.standings().map(r => [r.id, r.delivered, r.failed, r.visited]), [["D1", 1, 0, 0], ["D2", 0, 1, 0], ["R1", 0, 0, 1]]);
+});
