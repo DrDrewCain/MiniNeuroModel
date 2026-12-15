@@ -2,7 +2,6 @@ export const DRAG_SLOP = 4;
 export const SAME_PLACE = 2;
 export const NEARER_BY = 10;
 export const STILL_AFTER = 4500;
-export const STAND_REACH = 9;
 export const HOLDS_ABOVE = 3;
 
 export function createGestures() {
@@ -38,20 +37,25 @@ export function createGestures() {
   return {down, move, up, cancel, clear};
 }
 
-export function aimOf({item = null, hit = null, ground = null, extent}) {
-  if (item?.kind === "building" && hit) return {x: hit.x, y: hit.y, z: hit.z};
-  if (item?.box) return {x: item.box[0], y: hit?.y ?? 0, z: item.box[1]};
+export function aimOf({item = null, hit = null, ground = null, extent, roofAt = null}) {
+  const over = (x, z) => Boolean(roofAt) && roofAt(x, z, 0) > 0;
+  if (item?.kind === "building" && hit) return {x: hit.x, y: hit.y, z: hit.z, building: true};
+  if (item?.box) return {x: item.box[0], y: hit?.y ?? 0, z: item.box[1], building: over(item.box[0], item.box[1])};
   if (!ground) return null;
   const [x0, x1, z0, z1] = extent;
   if (ground.x < x0 || ground.x > x1 || ground.z < z0 || ground.z > z1) return null;
-  return {x: ground.x, y: 0, z: ground.z};
+  return {x: ground.x, y: 0, z: ground.z, building: over(ground.x, ground.z)};
+}
+
+function rowsSince(log, marker) {
+  const end = marker === undefined ? log.length : log.indexOf(marker);
+  return log.slice(0, end < 0 ? log.length : end).reverse();
 }
 
 export function rowsAddedBy(log, run) {
   const newest = log[0];
   run();
-  const end = newest === undefined ? log.length : log.indexOf(newest);
-  return log.slice(0, end < 0 ? log.length : end).reverse();
+  return rowsSince(log, newest);
 }
 
 export function distanceWords(metres) {
@@ -60,141 +64,124 @@ export function distanceWords(metres) {
   return (metres / 1000).toFixed(metres < 10000 ? 1 : 0) + " km";
 }
 
-export function durationWords(seconds) {
-  if (!Number.isFinite(seconds)) return null;
-  if (seconds < 55) return "about " + Math.max(5, Math.round(seconds / 5) * 5) + " s";
-  return "about " + Math.round(seconds / 60) + " min";
-}
-
-const powerWords = {charging: "charging", "to charger": "heading to a charger", queued: "waiting for a charger", charged: "on a charger"};
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const clickNear = (errands, point) => errands.find(errand => errand.kind === "click" && flat(errand.point, point) < SAME_PLACE) ?? null;
-const sameErrand = (a, b) => a.index === b.index && a.point.x === b.point.x && a.point.z === b.point.z;
-
-function isThisClick(errand, click) {
-  return errand.kind === "click" && errand.label === click.name && flat(errand.point, click.aim) <= STAND_REACH;
-}
-
-function errandFor(errands, click) {
-  const mine = errands.filter(errand => isThisClick(errand, click) && !click.others.some(other => sameErrand(other, errand)));
-  return mine.find(errand => errand.index === click.index) ?? mine.sort((a, b) => flat(a.point, click.aim) - flat(b.point, click.aim))[0] ?? null;
-}
+const along = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+const known = value => value !== undefined && value !== null;
+const MOVING = new Set(["routing", "going", "held", "still"]);
+const OPEN = new Set(["waiting", "there", ...MOVING]);
+const SLOWER = new Set(["slower trip", "not priced, slower to reach"]);
+const GENERAL = new Set(["busy", "cannot take it", ...SLOWER]);
+const passedWords = {"no way there": "has no way there"};
 
 function machineOf(handle, index) {
   return handle.vehicles.find(vehicle => vehicle.kind === "drone" && vehicle.index === index) ?? null;
 }
 
-function standings(handle, point) {
-  const errands = handle.errands, power = handle.energy?.drones ?? [];
-  return handle.vehicles.map(vehicle => {
-    const drone = vehicle.kind === "drone";
-    return {id: vehicle.id, gap: flat(vehicle.pose(), point), busy: Boolean(vehicle.busy),
-      errand: drone ? errands.find(errand => errand.index === vehicle.index) ?? null : null, power: drone ? power[vehicle.index] ?? null : null};
-  }).sort((a, b) => a.gap - b.gap);
+function passedReason(entry, sent, lead) {
+  if (!GENERAL.has(entry.why) && entry.why !== "short of charge") return entry.vehicle + " is nearer but " + (passedWords[entry.why] ?? entry.why);
+  if (entry.charging) return entry.vehicle + " is nearer but charging";
+  if (entry.why === "short of charge") return entry.vehicle + " is nearer but " + (Number.isFinite(entry.charge) ? "at " + entry.charge + "%" : "short of charge");
+  if (SLOWER.has(entry.why)) return entry.vehicle + " is " + distanceWords(lead) + " nearer, but " + sent + " gets there sooner";
+  return entry.vehicle + " is nearer but " + entry.why;
 }
 
-function busyWords(entry) {
-  if (entry.errand?.kind === "deliver") return entry.errand.carrying ? "carrying an order" : "collecting an order";
-  if (entry.errand?.kind === "click") return entry.errand.arrived ? "holding your earlier spot" : "flying to your earlier spot";
-  if (powerWords[entry.power]) return powerWords[entry.power];
-  return entry.busy ? "busy" : null;
-}
-
-const passedWords = {"no way there": "has no way there", "cannot carry it": "cannot carry it", "watching a confirmed label": "watching a confirmed label"};
-
-function listedReason(nearest, listed, sent, lead) {
-  const busy = busyWords(nearest);
-  if (listed.why === "on a delivery" || listed.why === "on another errand") return nearest.id + " is nearer but " + (busy ?? listed.why);
-  if (listed.charging) return nearest.id + " is nearer but " + (powerWords[nearest.power] ?? "charging");
-  if (listed.why === "short of charge") return nearest.id + " is nearer but " + (Number.isFinite(listed.charge) ? "at " + listed.charge + "%" : "short of charge");
-  if (listed.why === "slower trip" || listed.why === "not priced, slower to reach") return nearest.id + " is " + distanceWords(lead) + " nearer, but " + sent + " gets there sooner";
-  return nearest.id + " is nearer but " + (passedWords[listed.why] ?? busy ?? listed.why);
-}
-
-export function nearerReason({ranked, sent, dispatch, scale = 1}) {
-  const nearest = ranked[0], chosen = ranked.find(entry => entry.id === sent);
-  if (!nearest || !chosen || nearest.id === sent) return null;
-  const lead = (chosen.gap - nearest.gap) / scale;
-  if (lead < NEARER_BY) return null;
-  const listed = Array.isArray(dispatch?.nearer) ? dispatch.nearer.find(entry => entry.vehicle === nearest.id) ?? null : null;
-  if (listed) return listedReason(nearest, listed, sent, lead);
-  const offer = dispatch?.bids?.find(bid => bid.vehicle === nearest.id) ?? null;
-  if (offer?.reason) return offer.reason;
-  if (!offer) {
-    const words = busyWords(nearest);
-    return words ? nearest.id + " is nearer but " + words : null;
-  }
-  if (powerWords[nearest.power]) return nearest.id + " is nearer but " + powerWords[nearest.power];
-  const taken = dispatch.bids.find(bid => bid.vehicle === sent);
-  const outbid = Number.isFinite(offer.value) && Number.isFinite(taken?.value) && offer.value > taken.value;
-  return outbid ? nearest.id + " is " + distanceWords(lead) + " nearer, but " + sent + " costs less to fly" : null;
+export function nearerReason({dispatch, scale = 1}) {
+  const listed = Array.isArray(dispatch?.nearer) ? dispatch.nearer.filter(entry => Number.isFinite(entry.distance)) : [];
+  if (!listed.length || !Array.isArray(dispatch.from) || !Array.isArray(dispatch.to)) return null;
+  const nearest = listed.reduce((best, entry) => entry.distance < best.distance ? entry : best);
+  const lead = (along(dispatch.from, dispatch.to) - nearest.distance) / scale;
+  return lead < NEARER_BY ? null : passedReason(nearest, dispatch.vehicle, lead);
 }
 
 function quoteOf(row, scale) {
-  return {metres: Number.isFinite(row?.route) ? row.route / scale : null, seconds: Number.isFinite(row?.bid?.seconds) ? row.bid.seconds : null};
+  return {metres: Number.isFinite(row?.route) ? row.route / scale : null};
+}
+
+function fleetWide(row, drones) {
+  return row.event === "command" && row.agents === drones && !/^D\d+\b/.test(row.command ?? "");
+}
+
+function names(command, drone) {
+  return new RegExp("\\bD" + drone + "\\b").test(command ?? "");
+}
+
+function causeOf(row, click, drones) {
+  if (row.event === "superseded" && (row.drone ?? null) === click.drone) return "Replaced by " + row.by;
+  if (fleetWide(row, drones)) return "By the command: " + row.command;
+  if (click.drone === null) return null;
+  if (row.event === "command" && names(row.command, click.drone)) return "By the command: " + row.command;
+  if (row.event === "charge" && row.drone === click.drone) return "Sent to charge";
+  return null;
 }
 
 export function readout(view) {
-  const trip = [distanceWords(view.metres), durationWords(view.seconds)].filter(Boolean).join(" · ");
+  const route = distanceWords(view.metres);
   const note = Number.isFinite(view.shifted) ? "Stops " + distanceWords(view.shifted) + " off the spot: another drone is there" :
-    Number.isFinite(view.above) ? "Holds " + distanceWords(view.above) + " above the spot, clear of the building" : null;
+    Number.isFinite(view.above) ? "Holds " + distanceWords(view.above) + " above the spot" + (view.building ? ", clear of the building" : "") : null;
   if (view.state === "refused") return {title: "Not sent", detail: view.reason, nearer: null, note: null};
   if (view.state === "waiting") return {title: "Not sent yet", detail: view.reason, nearer: null, note: null};
   if (view.state === "there") return {title: view.machine + " is there", detail: null, nearer: null, note};
   if (view.state === "done") return {title: view.machine + " got there", detail: null, nearer: null, note: null};
-  if (view.state === "ended") return {title: (view.machine ?? "The drone") + " was called off", detail: null, nearer: null, note: null};
+  if (view.state === "ended") return {title: view.machine ? view.machine + " was called off" : "Called off", detail: view.cause, nearer: null, note: null};
+  if (view.state === "routing") return {title: view.machine + " is waiting for a safe route", detail: route, nearer: view.nearer, note: view.routeNote};
   if (view.state === "held") return {title: view.machine + " is not moving", detail: "The fleet is holding", nearer: view.nearer, note};
-  if (view.state === "still") return {title: view.machine + " is not moving yet", detail: trip || null, nearer: view.nearer, note};
-  return {title: view.machine + " on its way", detail: trip || null, nearer: view.nearer, note};
+  if (view.state === "still") return {title: view.machine + " is not moving yet", detail: route, nearer: view.nearer, note};
+  return {title: view.machine + " on its way", detail: route, nearer: view.nearer, note};
 }
 
 export function createPointer({fleet, log, scale = () => 1, clock = () => performance.now()}) {
   let current = null;
 
-  function adopt(handle, aim, name, others) {
-    current = {handle, aim, name, others, index: null, gap: null, moved: false, arrived: false, since: clock(), reason: null, refused: null, quote: {metres: null, seconds: null}, nearer: null, target: null, replaced: null};
+  function adopt(handle, aim, building, marker) {
+    current = {handle, aim, building, marker, id: null, drone: null, index: null, gap: null, moved: false, arrived: false, since: clock(),
+      reason: null, refused: null, routeNote: null, cause: null, quote: {metres: null}, nearer: null, target: null, replaced: null};
   }
 
-  function live(handle) {
-    if (current.refused) return false;
-    if (errandFor(handle.errands, current)) return true;
-    return current.index === null && current.reason !== null;
-  }
-
-  function send({x, y = 0, z, name}) {
+  function send({x, y = 0, z, name, building = false}) {
     const handle = fleet();
     if (!handle) return null;
     const aim = {x, y, z};
-    if (current?.handle === handle && flat(current.aim, aim) < SAME_PLACE && live(handle)) return refresh();
-    const earlier = clickNear(handle.errands, aim);
-    if (earlier) {
-      adopt(handle, {...aim, x: earlier.point.x, z: earlier.point.z}, earlier.label, []);
-      return refresh();
+    if (current?.handle === handle && flat(current.aim, aim) < SAME_PLACE) {
+      const shown = refresh();
+      if (OPEN.has(shown?.state)) return shown;
     }
-    const others = handle.errands.filter(errand => errand.kind === "click").map(errand => ({index: errand.index, point: {...errand.point}}));
-    const ranked = standings(handle, aim);
-    let error = null;
-    const rows = rowsAddedBy(log, () => { error = handle.go(x, z, name); });
-    adopt(handle, aim, name, others);
-    current.replaced = rows.filter(row => row.event === "superseded" && row.by === name).map(row => "Replaces " + row.command + (row.drone ? " · D" + row.drone + " freed" : "")).join(" · ") || null;
-    if (error) { current.refused = error; return refresh(); }
-    const waiting = rows.find(row => row.event === "waiting" && row.command === name);
-    if (waiting) current.reason = waiting.message;
-    const taken = errandFor(handle.errands, current);
-    const machine = taken ? machineOf(handle, taken.index) : null;
-    if (machine) {
-      const dispatch = rows.find(row => row.event === "dispatch" && row.command === name && row.vehicle === machine.id) ?? null;
+    let answer = null;
+    const rows = rowsAddedBy(log, () => { answer = handle.go(x, z, name); });
+    adopt(handle, aim, Boolean(building), log[0]);
+    current.replaced = rows.filter(row => row.event === "superseded").map(row => "Replaces " + row.command + (row.drone ? " · D" + row.drone + " freed" : "")).join(" · ") || null;
+    current.id = rows.find(row => row.event === "command" && known(row.id))?.id ?? null;
+    if (current.id === null) { current.refused = answer ?? "No order was booked for this click"; return refresh(); }
+    current.reason = rows.find(row => row.event === "waiting" && row.id === current.id)?.message ?? null;
+    current.routeNote = answer || null;
+    const dispatch = rows.find(row => row.event === "dispatch" && row.id === current.id) ?? null;
+    if (dispatch) {
+      current.drone = dispatch.drone ?? null;
       current.quote = quoteOf(dispatch, scale());
-      current.nearer = nearerReason({ranked, sent: machine.id, dispatch, scale: scale()});
-    } else if (!current.reason) current.reason = "No vehicle answered";
+      current.nearer = nearerReason({dispatch, scale: scale()});
+    }
     return refresh();
   }
 
+  function follow(handle) {
+    const rows = rowsSince(log, current.marker);
+    current.marker = log[0];
+    const drones = handle.vehicles.filter(vehicle => vehicle.kind === "drone").length;
+    for (const row of rows) {
+      if (row.event === "dispatch" && known(row.id) && row.id === current.id) { current.drone = row.drone ?? null; continue; }
+      if (current.cause === null) current.cause = causeOf(row, current, drones);
+    }
+    if (rows.length && current.index === null && current.cause === null && handle.ledger) {
+      const order = handle.ledger.orders(Infinity).find(entry => entry.id === current.id);
+      if (order && ["cancelled", "failed"].includes(order.status)) current.cause = order.reason ?? "Cancelled";
+    }
+  }
+
   function view(state, machine = null) {
-    const going = ["going", "held", "still"].includes(state), target = current.target;
+    const target = current.target;
     const offSpot = Boolean(target) && flat(target, current.aim) >= SAME_PLACE;
-    const pin = going && target ? {...target} : state === "waiting" ? {...current.aim} : null;
-    const facts = {state, machine, reason: current.refused ?? current.reason, metres: current.quote.metres, seconds: current.quote.seconds, nearer: current.nearer,
+    const pin = MOVING.has(state) && target ? {...target} : state === "waiting" ? {...current.aim} : null;
+    const facts = {state, machine, reason: current.refused ?? current.reason, metres: current.quote.metres, nearer: current.nearer,
+      routeNote: current.routeNote, cause: current.cause, building: current.building,
       shifted: offSpot ? flat(target, current.aim) / scale() : null, above: target && target.y - current.aim.y > HOLDS_ABOVE ? (target.y - current.aim.y) / scale() : null};
     return {...facts, ...readout(facts), replaced: ["refused", "done", "ended"].includes(state) ? null : current.replaced, pin};
   }
@@ -204,9 +191,10 @@ export function createPointer({fleet, log, scale = () => 1, clock = () => perfor
     const handle = fleet();
     if (handle !== current.handle) { current = null; return null; }
     if (current.refused) return view("refused");
-    const errand = errandFor(handle.errands, current);
+    follow(handle);
+    const errand = handle.errands.find(entry => entry.id === current.id) ?? null;
     if (!errand) {
-      if (current.index === null) return view(current.reason ? "waiting" : "ended");
+      if (current.index === null) return view(current.cause === null && current.reason ? "waiting" : "ended");
       const machine = machineOf(handle, current.index)?.id ?? null;
       return view(current.arrived ? "done" : "ended", machine);
     }
@@ -216,19 +204,23 @@ export function createPointer({fleet, log, scale = () => 1, clock = () => perfor
     if (current.index !== errand.index) {
       const assignedLater = current.index !== null || current.reason !== null;
       current.index = errand.index;
+      current.drone = errand.index + 1;
       current.gap = gap;
       current.moved = false;
       current.since = clock();
       if (assignedLater) {
+        const dispatch = log.find(row => row.event === "dispatch" && row.id === current.id) ?? null;
         current.reason = null;
-        current.nearer = null;
-        current.quote = quoteOf(log.find(row => row.event === "dispatch" && row.command === errand.label && row.vehicle === vehicle?.id), scale());
+        current.quote = quoteOf(dispatch, scale());
+        current.nearer = nearerReason({dispatch, scale: scale()});
       }
     }
     if (gap !== null && current.gap !== null && gap < current.gap - 1) current.moved = true;
+    if (current.moved) current.routeNote = null;
     if (errand.arrived) current.arrived = true;
     const machine = vehicle?.id ?? null;
     if (current.arrived) return view("there", machine);
+    if (current.routeNote) return view("routing", machine);
     if (handle.held) return view("held", machine);
     if (!current.moved && clock() - current.since > STILL_AFTER) return view("still", machine);
     return view("going", machine);

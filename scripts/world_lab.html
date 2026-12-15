@@ -96,7 +96,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #dismiss{font-size:20px;padding:0;width:28px;height:28px;line-height:22px}
 #sending{display:grid;gap:2px;margin-top:14px;padding-top:11px;border-top:1px solid #ffffff17}
 #sendTitle{font-size:14px;font-weight:620;color:var(--accent)}
-#sending:is([data-state=waiting],[data-state=held],[data-state=still]) #sendTitle{color:#ffd36e}
+#sending:is([data-state=waiting],[data-state=routing],[data-state=held],[data-state=still]) #sendTitle{color:#ffd36e}
 #sending[data-state=refused] #sendTitle{color:#ff9e8e}
 #sendDetail{font-size:12px;color:var(--quiet)}
 #sendNearer,#sendNote,#sendReplaced{font-size:12px;color:#d9e7ea}
@@ -1337,7 +1337,7 @@ $("command").onsubmit=async e=>{
   else {input.value="";input.blur();}
 };
 $("instruction").oninput=()=>{$("notice").hidden=true;};
-const panKeys = new Set(), pointers = new Map();
+const panKeys = new Set();
 const ray = new T.Raycaster(), plane = new T.Plane(new T.Vector3(0,1,0),0);
 function fitDistance(){
   const [x0,x1,z0,z1]=site.extent;
@@ -1438,7 +1438,7 @@ function aimAt(event){
 function sendClick(event){
   if(!drone||!siteRoot||!pointer)return;
   const {item,hit,ground}=aimAt(event);
-  const aim=pointing.aimOf({item,hit,ground,extent:site.extent});
+  const aim=pointing.aimOf({item,hit,ground,extent:site.extent,roofAt:site.city?.roofAt??null});
   if(!aim){$("inspection").hidden=true;return;}
   const place=item?null:droneModule.placeName(site,aim.x,aim.z);
   put("itemName",item?(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim():place.name);
@@ -1491,7 +1491,7 @@ window.addEventListener("keydown",e=>{
   e.preventDefault();
 });
 window.addEventListener("keyup",e=>panKeys.delete(e.key.toLowerCase()));
-window.addEventListener("blur",()=>{panKeys.clear();pointers.clear()});
+window.addEventListener("blur",()=>panKeys.clear());
 
 const followedDrone = () => { const pose = drone?.focus, index = pose ? drone.poses.indexOf(pose) : -1; return index < 0 ? null : {id: "D" + (index + 1), kind: "drone", pose, eye: null, body: drone.body.children[index] ?? null}; };
 const pov = createPov(T, {host, camera, rider: () => ground?.followed() ?? followedDrone(), metres: v => v / (site?.city?.scale ?? 1), view: () => ({mode: camMode, following: camMode === "follow" || camMode === "orbit" && trackRobot, closest: camMode === "follow" || orbit.distance <= 1.401})});
