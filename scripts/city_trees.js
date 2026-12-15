@@ -158,7 +158,11 @@ export const LEAF_NORMAL=`
   if(cityLeaf>.5)normal=normalize(vNormal);
 `;
 
+export const LEAF_PASS=[.75,1.25,.45];
+
 export const LEAF_GLOW=`
   #include <emissivemap_fragment>
   totalEmissiveRadiance+=diffuseColor.rgb*.1*cityLeaf;
+  #undef RE_Direct
+  #define RE_Direct(light,at,towards,view,coat,surface,reflected) {vec3 citySheen=reflected.directSpecular;RE_Direct_Physical(light,at,towards,view,coat,surface,reflected);reflected.directSpecular=mix(reflected.directSpecular,citySheen,cityLeaf);reflected.directDiffuse+=cityLeaf*saturate(dot(towards,light.direction))*saturate(-dot(view,light.direction))*light.color*surface.diffuseColor*(vec3(${LEAF_PASS.join(",")})-1.)*RECIPROCAL_PI;}
 `;
