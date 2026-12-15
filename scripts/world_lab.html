@@ -168,7 +168,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <script type="module">
 import * as T from "/three.js";
 import * as LW from "/living_world.js";
-import {showView,setupViews,showEvent,badges,inventorySummary} from "/lab_controls.js";
+import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
 import {groundDetail,inventoryFor} from "/field_detail.js";
 import {placeIndex} from "/places.js";
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null);
@@ -492,8 +492,9 @@ function buildObstacles(root) {
   const groupFor = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
   site.boxes.forEach(([x, z, w, d, h], i) => {
     const tag = site.tags?.[i] ?? "crate";
-    const zone = site.district?0:world.zoneAt(x, z);
-    const chunk = site.district?"district":Math.floor(x / CHUNK) + ":" + Math.floor(z / CHUNK);
+    const outside=site.shell==="field";
+    const zone = outside?0:world.zoneAt(x, z);
+    const chunk = outside?"outdoors":Math.floor(x / CHUNK) + ":" + Math.floor(z / CHUNK);
     const style = TAG_STYLE[tag];
     const base = new T.Matrix4().makeTranslation(x, 0, z);
     const addPart = (tier, variant, partKey, role, familyRole, geometry, plain, local, colorHex, extra = {}) => {
@@ -751,6 +752,9 @@ function build(preserve=false) {
   if (!site.route_id) put("mission","Viewer only · drive on port 7464");
   refreshInventory();
   if(!preserve) initVehicle();
+  viewBounds.setFromObject(siteRoot);
+  viewBounds.max.y=Math.max(viewBounds.max.y,drone?(site.district?37:17):2);
+  viewBounds.expandByScalar(1);
   dock.visible=marker.visible=!drone;
   world.set({layout: [site.kind, site.size, site.seed].join(":")});
   const [x0, x1, z0, z1] = site.extent;
@@ -1004,6 +1008,7 @@ function stepRobot(dt) {
 }
 
 const camTarget = new T.Vector3();
+const viewBounds = new T.Box3();
 const fleetCenter=new T.Vector3(),fleetBounds=new T.Box3();
 let fleetDistance=0;
 function frameFleet(dt){
@@ -1021,7 +1026,7 @@ function frameFleet(dt){
   const halfHeight=Math.tan(T.MathUtils.degToRad(camera.fov/2));
   const halfWidth=halfHeight*camera.aspect;
   const vertical=halfHeight*Math.max(.5,1-196/host.clientHeight);
-  let required=site.district?(portrait?126:106):portrait?22:site.kind==="synevyr"?28:21;
+  let required=site.district?(portrait?126:106):portrait?28:site.biome?37:21;
   for(const p of drone.poses){
     const x=p.x-camTarget.x,y=p.y-camTarget.y,z=p.z-camTarget.z;
     const ahead=x*sa+z*ca,depth=ahead*ce+y*se;
@@ -1036,7 +1041,6 @@ function placeCamera(dt=0) {
   bot.visible = !drone && camMode !== "robot";
   if(drone)drone.body.visible=camMode!=="robot";
   camera.fov = 39;
-  camera.near = camMode === "robot" || camMode === "follow" ? 0.05 : 0.15;
   if(camMode==="fleet"&&drone){
     frameFleet(dt);
   }else if (camMode === "overview") {
@@ -1065,6 +1069,7 @@ function placeCamera(dt=0) {
     camera.position.set(target.x + distance * Math.cos(elevation) * Math.sin(azimuth), target.y + distance * Math.sin(elevation), target.z + distance * Math.cos(elevation) * Math.cos(azimuth));
     camTarget.copy(target);
   }
+  camera.near = viewNear(viewBounds.distanceToPoint(camera.position),camera.fov,camera.aspect);
   camera.far = Math.max(60, camera.position.distanceTo(camTarget)+Math.hypot(x1 - x0, z1 - z0)+12);
   camera.updateProjectionMatrix();
   camera.up.set(0, 1, 0);

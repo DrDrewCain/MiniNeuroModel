@@ -63,12 +63,13 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   root.add(body,ring);scene.add(root);
   const space=airspace(site,packages);
   const currentLines=[];
+  const streamLength=site.biome?.depth;
   if(site.kind==="valley"||site.kind==="camp"){
     const foam=new T.MeshBasicMaterial({color:0xb0f2e8,transparent:true,opacity:.68,depthWrite:false});
     for(let i=0;i<36;i++){
       const line=block(root,0,-.079,0,.045,.004,.12+random()*.35,foam);
       line.castShadow=line.receiveShadow=false;
-      currentLines.push({line,offset:random()*1.55-.775,phase:random()*28,rate:.65+random()*.42});
+      currentLines.push({line,offset:random()*1.55-.775,phase:random()*streamLength,rate:.65+random()*.42});
     }
   }
   const inventory=parcels.slice(0,packages.length).map(([c])=>c+" parcel");
@@ -86,8 +87,8 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   function tick(dt){
     fleet.tick(dt);
     for(const current of currentLines){
-      current.phase=(current.phase+dt*current.rate)%28;
-      const z=current.phase-14,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
+      current.phase=(current.phase+dt*current.rate)%streamLength;
+      const z=current.phase-streamLength/2,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
       current.line.position.set(x*site.scale,-.079,z*site.scale);
       current.line.rotation.y=Math.atan(-.6435*Math.cos(z*.39)-.44*Math.sin(z*.55));
     }

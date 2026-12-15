@@ -7,6 +7,7 @@ const stock = {
 };
 const natural = {
   field_stone:["stone"],field_stump:["wood"],field_pine:["wood","foliage"],field_aspen:["wood","foliage"],
+  desert_agave:["vegetation"],sandstone_ledge:["sandstone"],hay_bale:["straw","twine"],
   fan_palm:["wood","foliage"],saguaro:["vegetation"],mesa:["sandstone"],earth_hollow:["soil"],
   silk_web:["silk","wood"],orb_weaver:["wildlife"],violet_caps:["fungi"],
   solar_array:["solar glass","metal"],camp_tent:["fabric","frame"]
@@ -135,20 +136,39 @@ export function groundDetail(T,root,terrain,site,rng){
   const lake=site.kind==="synevyr",magic=site.kind==="spider",coast=site.kind==="coast";
   const desert=site.kind==="canyon",farm=site.kind==="fields";
   const river=["camp","valley"].includes(site.kind);
+  // Compute a single UV frame for the whole authored mesh, including the
+  // outer ridges. The final texel must never be smeared across the apron.
+  const geometry=terrain.geometry.clone();
+  geometry.computeBoundingBox();
+  const {min,max}=geometry.boundingBox;
+  const spanX=max.x-min.x,spanZ=max.z-min.z;
+  const {width,depth,islands}=site.biome;
   const n=2048,c=document.createElement("canvas");
   c.width=c.height=n;
-  const ctx=c.getContext("2d");
+  const ctx=c.getContext("2d",{alpha:false});
   ctx.fillStyle="#e6ebed";ctx.fillRect(0,0,n,n);
   const rnd=rng(site.seed^94012);
-  const sx=n/36,sz=n/28;
-  ctx.setTransform(sx,0,0,sz,n/2,n/2);
+  const sx=n/spanX,sz=n/spanZ;
+  ctx.setTransform(sx,0,0,sz,-min.x*sx,-min.z*sz);
   function fleck(x,z,r,hue,ratio){
     ctx.fillStyle=hue;
     ctx.beginPath();ctx.ellipse(x,z,r,r*ratio,rnd()*3,0,Math.PI*2);ctx.fill();
   }
-  for(let i=0;i<1250;i++){
-    const x=rnd()*36-18,z=rnd()*28-14;
-    fleck(x,z,.045+rnd()*.46,i%2?"#5b674011":"#fffffa20",.26+rnd()*.52);
+  for(let i=0;i<7100;i++){
+    const x=min.x+rnd()*spanX,z=min.z+rnd()*spanZ;
+    fleck(x,z,.08+rnd()**3*1.36,i%2?"#54402e19":"#fffffa37",.18+rnd()*.55);
+  }
+  if(desert){
+    // Wind ripples follow the same bends as the sandstone track.
+    for(let i=0;i<1350;i++){
+      const x=(rnd()-.5)*width,z=(rnd()-.5)*depth;
+      ctx.save();ctx.translate(x,z);ctx.rotate(.36*Math.sin(z*.38)+.15*Math.cos(x*.7));
+      for(let j=0;j<5;j++){
+        ctx.beginPath();ctx.moveTo(-.75,j*.145);ctx.quadraticCurveTo(0,j*.145-.18,.48+rnd()*.6,j*.145);
+        ctx.strokeStyle=j%2?"#6c432a26":"#fff4c959";ctx.lineWidth=.046;ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
   const blades=[],colors=[];
   function blade(x,z,h,r,angle,color){
@@ -158,25 +178,30 @@ export function groundDetail(T,root,terrain,site,rng){
   }
   const palette=(desert?["#de953e","#e6bc71","#a67437"]:magic?["#547ccc","#984ecc","#70dfcf"]:
     farm?["#e8b651","#cd9643","#e8d780"]:["#87bb4b","#adc862","#5a9146"]).map(c=>new T.Color(c));
-  for(let i=0;i<3300;i++){
-    const x=36*rnd()-18,z=28*rnd()-14;
+  for(let i=0;i<9800;i++){
+    const x=(rnd()-.5)*width,z=(rnd()-.5)*depth;
     const riverX=1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
-    const wet=(river&&Math.abs(x-riverX)<2.35)||(coast&&(x<-5.8||x>5.2))||(lake&&Math.max(Math.abs(x),Math.abs(z))<9.4);
+    const wet=(river&&Math.abs(x-riverX)<2.35)||(coast&&!islands.some(([cx,cz,rx,rz])=>Math.hypot((x-cx)/rx,(z-cz)/rz)<.74))||(lake&&Math.max(Math.abs(x),Math.abs(z))<9.4);
     if(wet)continue;
-    const bare=(farm||desert)&&Math.abs(x)<1.9;
+    const bare=(farm||magic)?Math.abs(x)<1.9:desert&&Math.abs(x+1.2*Math.sin(z*.43)-.56*Math.cos(z*.67)+2.45*Math.sin(z*.15))<1.55;
     const hue=palette[i%palette.length];
-    for(let j=0;j<8;j++){
+    for(let j=0;j<5;j++){
       const px=x+(rnd()-.5)*.42,pz=z+(rnd()-.5)*.42;
-      fleck(px,pz,.012+rnd()*.04,j%3?"#4e441e42":"#fffdcc72",.52);
-      if(!bare&&j<4&&(!desert||i%6===0))blade(px,pz,.046+rnd()*.15,.026,rnd()*6.28,hue);
+      fleck(px,pz,.024+rnd()*.062,j%3?"#4e441e42":"#fffdcc72",.52);
+      if(!bare&&j<3&&(!desert||i%6===0))blade(px,pz,.046+rnd()*.15,.026,rnd()*6.28,hue);
     }
     if(i%6===0&&!bare&&!desert){
       const petal=new T.Color(magic?"#c388ff":i%2?"#ffcc5f":"#fffce2");
       blade(x,z,.18,.048,2,petal);
     }
   }
-  for(const [x,z,w,d] of site.boxes){
+  for(const [x,z,w,d,h] of site.boxes){
     ctx.save();ctx.translate(x/site.scale,z/site.scale);
+    // Preserve grounding when a prop falls outside the live shadow window.
+    ctx.save();ctx.rotate(-.54);
+    const reach=.54*h/site.scale;
+    ctx.fillStyle="#20112138";ctx.beginPath();
+    ctx.ellipse(reach/2,0,(reach+.88*w/site.scale)/2,.42*d/site.scale,0,0,Math.PI*2);ctx.fill();ctx.restore();
     ctx.scale((w+.65)/site.scale,(d+.65)/site.scale);
     const contact=ctx.createRadialGradient(0,0,0,0,0,.71);
     contact.addColorStop(0,"#13211ecd");contact.addColorStop(.56,"#14221a56");contact.addColorStop(1,"#0b203000");
@@ -184,9 +209,8 @@ export function groundDetail(T,root,terrain,site,rng){
   }
   const tex=new T.CanvasTexture(c);
   tex.anisotropy=8;
-  const geometry=terrain.geometry.clone();
   const coords=geometry.attributes.position,uv=[];
-  for(let i=0;i<coords.count;i++)uv.push(coords.getX(i)/36+.5,.5-coords.getZ(i)/28);
+  for(let i=0;i<coords.count;i++)uv.push((coords.getX(i)-min.x)/spanX,(max.z-coords.getZ(i))/spanZ);
   geometry.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
   const materials=terrain.materials.map(source=>{
     const mat=source.clone();

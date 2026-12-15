@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE))
 
 import bmesh
 import bpy
+from terrain_land import ISLANDS
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -428,6 +429,13 @@ def prune(names: set[str]) -> None:
                 stale.unlink()
 
 
+def tier_info(entry: dict[str, object], key: str) -> dict[str, object]:
+    tier = entry[key]
+    if not isinstance(tier, dict):
+        raise ValueError(f"Invalid {key} tier for {entry['name']}")
+    return tier
+
+
 def main() -> None:
     global SPECS
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -469,7 +477,7 @@ def main() -> None:
             print(f"FAILED {spec.name} {exc}", flush=True)
             failed.append(spec.name)
             continue
-        hero, far = item["hero"], item["far"]
+        hero, far = tier_info(item, "hero"), tier_info(item, "far")
         print(f"MODEL {spec.name} hero={hero['triangles']} room={item['triangles']} far={far['triangles']} "
               f"bytes={item['bytes']}/{far['bytes']}/{hero['bytes']} sha256={item['sha256']}", flush=True)
         publish({**existing(True), **entries} if partial else entries)
@@ -482,11 +490,12 @@ def main() -> None:
 
 def publish(entries: dict[str, dict[str, object]]) -> None:
     listed = sorted(entries.values(), key=order)
-    digest = hashlib.sha256("".join(f"{item['name']}:{item['sha256']}:{item['far']['sha256']}:{item['hero']['sha256']};"
-                                    for item in listed).encode()).hexdigest()
+    signatures = (f"{item['name']}:{item['sha256']}:{tier_info(item, 'far')['sha256']}:"
+                  f"{tier_info(item, 'hero')['sha256']};" for item in listed)
+    digest = hashlib.sha256("".join(signatures).encode()).hexdigest()
     manifest = dict(format=LIBRARY, version=VERSION, generator="assets/blender/build_models.py",
                     blender=bpy.app.version_string, budgets=BUDGET, hero_cap=HERO_CAP, families=list(FAMILIES),
-                    tags=list(TAGS), max_stretch=MAX_STRETCH, library_sha256=digest, models=listed)
+                    tags=list(TAGS), max_stretch=MAX_STRETCH, library_sha256=digest, models=listed, islands=ISLANDS)
     temporary = MODEL_DIR / "manifest.json.tmp"
     temporary.write_bytes(json.dumps(manifest, sort_keys=True, indent=1).encode() + b"\n")
     temporary.replace(MODEL_DIR / "manifest.json")

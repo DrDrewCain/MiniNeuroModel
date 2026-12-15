@@ -111,6 +111,22 @@ node scripts/valley_layout.mjs 11 > river-valley.json
 blender -b --factory-startup --python-exit-code 1 --python assets/blender/assemble_valley.py -- river-valley.json River-Valley.blend
 ```
 
+## Outdoor surveys
+
+The seven outdoor sites use Blender terrain dimensions for the survey area.
+At small scale the 90 × 72 m area has twelve outer sectors beyond the six
+parcel stations. Successive survey passes alternate between reading the
+labels and exploring the sectors. Press Home for an overview.
+
+After preparing the library and lake data in [the model guide](assets/MODELS.md),
+rebuild the outdoor assets and export an editable example with
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/build_models.py -- --family expedition,field
+node scripts/valley_layout.mjs 11 canyon > Copper-Basin.json
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/assemble_valley.py -- Copper-Basin.json Copper-Basin.blend
+```
+
 ## City districts
 
 Type a place in the task field or open [Chicago](http://127.0.0.1:7464/?place=Chicago).

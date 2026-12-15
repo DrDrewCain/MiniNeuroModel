@@ -5,6 +5,7 @@ import {airspace,createFleet,expedition,formation,packagesFor,regions,worldReque
 import {hash,rng} from "../../scripts/living_world.js";
 import {placeIndex} from "../../scripts/places.js";
 import {materialTags} from "../../scripts/field_detail.js";
+import {viewNear} from "../../scripts/lab_controls.js";
 
 const json=path=>JSON.parse(readFileSync(new URL("../../assets/"+path,import.meta.url)));
 const assets=json("models/manifest.json");
@@ -109,5 +110,48 @@ test("named cities generate a whole district with distributed survey positions",
     }
     assert.equal(fleet.held,false,name);
     assert.ok(events.filter(e=>e.event==="assignment").length>=3);
+  }
+});
+
+test("each biome uses the authored ground and surveys the land beyond the parcel stations",()=>{
+  for(const kind of Object.keys(regions).filter(k=>k!=="city")){
+    const site=expedition(kind,11,"small",rng(11),assets);
+    const [width,depth]=assets.models.find(m=>m.name===site.terrain).box;
+    assert.deepEqual(site.extent,[-width/2,width/2,-depth/2,depth/2]);
+    assert.ok(width>=90&&depth>=72);
+    assert.ok(site.boxes.filter(([x,z])=>Math.abs(x)>18||Math.abs(z)>14).length>=100,kind);
+    for(const {name,rect:[a,b,c,d]} of site.zones.slice(0,12)){
+      assert.ok(site.boxes.some(([x,z])=>x>a&&x<b&&z>c&&z<d),kind+" "+name);
+    }
+    const space=airspace(site,packagesFor(site,rng(hash(11,"parcels"))));
+    const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
+    const events=[];
+    const fleet=createFleet(space,poses,e=>events.push(e),()=>{});
+    fleet.send("survey");
+    const blank=new Uint8ClampedArray(160*96*4);
+    for(let i=0;i<100;i++){
+      fleet.tick(5);
+      if(fleet.scanning)fleet.observe(blank,160,96);
+    }
+    const assignments=events.filter(e=>e.event==="assignment");
+    assert.ok(assignments.length>=4,kind);
+    const reach=[...assignments[1].targets,...assignments[3].targets];
+    assert.equal(new Set(reach.map(([x,,z])=>x+","+z)).size,12);
+    assert.ok(reach.every(([x,y,z])=>space.safe(x,y,z)&&(Math.abs(x)>18||Math.abs(z)>14)));
+    assert.equal(fleet.held,false);
+  }
+});
+
+test("aerial depth precision resolves roof layers and keeps the closest view corner clear",()=>{
+  assert.equal(viewNear(0,39,1.5),.05);
+  for(const aspect of [.46,1,1.8,3.6]){
+    for(const distance of [100,210,360,780]){
+      const gap=distance-38;
+      const near=viewNear(gap,39,aspect);
+      const slope=Math.tan(39*Math.PI/360);
+      assert.ok(near*Math.hypot(1,slope,slope*aspect)<gap);
+      const step=distance**2*(1/near-1/(distance+340))/(2**24-1);
+      assert.ok(step<.001,"less than one millimetre per 24-bit depth step");
+    }
   }
 });

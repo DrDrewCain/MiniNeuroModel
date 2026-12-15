@@ -8,6 +8,7 @@ import bmesh
 from mathutils import Vector
 
 from families.workshop import torus
+from terrain_land import WIDTH, DEPTH, rim
 from minimac_kit import BLACK, INK, RUBBER, ZINC, Model, Spec, shade
 
 
@@ -91,11 +92,11 @@ def cache(m: Model, w: float, d: float, h: float) -> None:
 def river_valley(m: Model, w: float, d: float, h: float) -> None:
     """A walkable meadow split by a meandering stream. Ground at local Z=0."""
     rng = random.Random(41)
-    segments = m.seg(88, 28)
+    segments = m.seg(116, 58)
     strips = ("#73934b", "#86a85a", "#94b464", "#adc66e", "#bfc96e", "#e1c27e",
               "#77c8b1", "#239ea6", "#237f95", "#36afb2", "#88cbb5", "#dec58a",
               "#adbf65", "#9bb95b", "#89ac54", "#7fa451", "#76974f")
-    prev = []
+    prev: list[tuple[float, float, float]] = []
     for row in range(segments + 1):
         y = d * (row / segments - .5)
         center = 1.65 * math.sin(y * .39) + .8 * math.cos(y * .55)
@@ -121,14 +122,15 @@ def river_valley(m: Model, w: float, d: float, h: float) -> None:
         prev = points
     m.box((-w/2, -d/2, -1.1), (w/2, d/2, -.1), "#775437", "wood", .055)
     m.box((-w/2+.12, -d/2+.12, -1.55), (w/2-.12, d/2-.12, -1.05), "#484b46", "concrete", .14)
-    for k in range(m.seg(150, 52)):
+    rim(m, w, d, "meadow")
+    for k in range(m.seg(195, 65)):
         y = rng.uniform(-d/2+.32, d/2-.32)
         x = 1.65 * math.sin(.39*y) + .8 * math.cos(.55*y) + rng.uniform(-.75, .75)
         m.box((x, y, -.087), (x+.047, y+rng.uniform(.07, .29), -.083), "#a7e2d1", "paint")
 
 
 SPECS = (
-    Spec("river_valley", "dressing", "field", (36., 28., 1.55), river_valley, family="meadow", solid=False,
+    Spec("river_valley", "dressing", "field", (WIDTH, DEPTH, 1.55), river_valley, family="meadow", solid=False,
          far_budget=900),
     Spec("survey_quad", "robot", "field", (.82, .82, .28), quad, family="quadrotor", variant="survey"),
     Spec("field_pine", "dressing", "field", (2.8, 2.8, 4.6), tree, family="evergreen", solid=False),

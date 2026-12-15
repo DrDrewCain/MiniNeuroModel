@@ -14,7 +14,7 @@ const site=expedition(kind,seed,"small",rng(seed),manifest,city?.profile);
 const packages=packagesFor(site,rng(hash(seed,"parcels")));
 const space=airspace(site,packages);
 const props=site.boxes.map(([x,z,w],i)=>{
-  if(site.models){
+  if(site.models?.[i]){
     const {name,k,turn,stretch}=site.models[i];
     return {name,x,z,altitude:0,scale:stretch?[stretch[0],stretch[2],stretch[1]]:k,turn:turn*Math.PI/2};
   }
@@ -23,4 +23,4 @@ const props=site.boxes.map(([x,z,w],i)=>{
     turn:(hash(site.seed,i,"model")%4)*Math.PI/2};
 });
 const tagged=packages.map(p=>({...p,cells:labelCells(p.color[2])}));
-console.log(JSON.stringify({seed,terrain:site.terrain??"river_valley",title:city?.label??regions[kind],district:site.district,props,agents:formation(space,space.home,6),packages:tagged}));
+console.log(JSON.stringify({seed,terrain:site.terrain??"river_valley",title:city?.label??regions[kind],district:site.district,biome:site.biome,props,agents:formation(space,space.home,6),packages:tagged}));

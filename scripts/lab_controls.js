@@ -1,5 +1,13 @@
 const $=id=>document.getElementById(id);
 
+// At the corners of a perspective view the ray travels farther than its
+// camera-space depth. Keep the entire near plane inside the clear space.
+export function viewNear(clearance,verticalFov,aspect){
+  const slope=Math.tan(verticalFov*Math.PI/360);
+  const corner=Math.hypot(1,slope,aspect*slope);
+  return Math.max(.05,.65*clearance/corner);
+}
+
 export function showView(name){
   for(const b of document.querySelectorAll("[data-view]")){
     b.setAttribute("aria-pressed",String(name===b.dataset.view));

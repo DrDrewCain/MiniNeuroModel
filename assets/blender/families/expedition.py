@@ -9,93 +9,85 @@ from random import Random
 
 import bmesh
 from minimac_kit import Model, Spec, shade
+from terrain_land import DEPTH, WIDTH, archipelago, rim
 
 DARK, CREAM, RED, WOOD = "#203449", "#fff3d3", "#da622d", "#945632"
 
 
-def landscape(m: Model, w: float, d: float, h: float, coast: bool = False) -> None:
-    """Faceted shoals or sandstone flats with a winding track."""
-    rng = Random(784 if coast else 619)
-    if coast:
-        palette = [
-            "#196e93",
-            "#1493ad",
-            "#2ab8c3",
-            "#57dad0",
-            "#9ee6d4",
-            "#f9e1a7",
-            "#f5ce84",
-            "#d7c96e",
-            "#94bb6a",
-            "#71ae6c",
-            "#669f63",
-            "#97bb6a",
-            "#fae1a8",
-        ]
-        cuts = [-18, -15, -13, -11, -9, -7.5, -6.7, -5.6, -4, -2, 1, 4, 6, 7.5]
-        m.box((-55.0, -50.0, -0.34), (55.0, 50.0, -0.17), "#147491", "fabric")
-    else:
-        palette = [
-            "#b65539",
-            "#cd6439",
-            "#d87947",
-            "#ed9650",
-            "#ebaa60",
-            "#eb994b",
-            "#e9ad65",
-            "#f2bd79",
-            "#ffcf87",
-            "#efab5a",
-            "#ed9c48",
-            "#e2934b",
-            "#bf5b37",
-        ]
-        cuts = [-18, -15, -12, -9, -6, -4, -2.4, -1.4, -0.91, 0.91, 1.4, 4, 9, 18]
-        m.box((-45.0, -40.0, -0.4), (45.0, 40.0, -0.15), "#d47849", "fabric")
-    rows = 12 if m.far else m.seg(67, 32)
+def landscape(m: Model, w: float, d: float, h: float) -> None:
+    """A braided wash, worn track and terraces of red sandstone."""
+    rng = Random(619)
+    colors = ("#b35a39", "#c2613c", "#d27244", "#bd5537", "#e18143", "#ed9650",
+              "#edab64", "#ce8246", "#ffc880", "#f3b469", "#dca15a", "#ee984d",
+              "#e9894b", "#ce6940", "#bc5d39", "#aa4934")
+    cuts = [-w/2, -39, -32, -26, -20, -14, -8, -3.6, -1.3, 1.3, 4, 8, 15, 22, 30, 38, w/2]
+    m.box((-w/2, -d/2, -.44), (w/2, d/2, -.105), "#b65735", "fabric")
     previous: list[tuple[float, float, float]] = []
-    for row in range(rows + 1):
-        y = d * (row / rows - 0.5)
-        meander = (
-            0.62 * sin(y * 0.62) + 0.31 * cos(y * 1.4)
-            if coast
-            else 1.2 * sin(y * 0.43) + 0.56 * cos(y * 0.67)
-        )
+    rows = 18 if m.far else m.seg(126, 66)
+    for j in range(rows+1):
+        y = d*(j/rows-.5)
+        track = 1.2*sin(y*.43)+.56*cos(y*.67)+2.45*sin(y*.15)
         points = []
         for i, cut in enumerate(cuts):
-            x = cut if not i else cut + meander + rng.uniform(-0.16, 0.16)
-            z = (-0.11 if i < 5 else -0.02) if coast else rng.uniform(-0.085, -0.01)
-            points.append((x, y, z))
+            width = min(1., abs(cut)/13)
+            drift = (1-width)*track + width*(1.8*cos(y*.19+i*.61)+1.2*sin(y*.32))
+            x = cut+drift+rng.uniform(-.14, .14) if i not in (0, len(cuts)-1) else cut
+            points.append((x, y, rng.uniform(-.067,-.012)))
         if previous:
-            for i, color in enumerate(palette):
+            for i, tone in enumerate(colors):
                 piece = bmesh.new()
-                v = [piece.verts.new(p) for p in (previous[i], previous[i + 1], points[i + 1], points[i])]
+                v = [piece.verts.new(p) for p in (previous[i], previous[i+1], points[i+1], points[i])]
                 piece.faces.new(v[:3])
                 piece.faces.new((v[0], v[2], v[3]))
-                m.merge(piece, shade(color, rng.uniform(0.95, 1.045)), "fabric", recalc=False)
+                m.merge(piece, shade(tone, rng.uniform(.946, 1.05)), "fabric", recalc=False)
         previous = points
-    if coast:
-        # A second reef opposite the main island.
-        for radius, z, tone in [
-            (1.0, -0.081, "#58d6d0"),
-            (0.88, -0.053, "#ffe3a4"),
-            (0.74, -0.018, "#97bc65"),
-        ]:
-            m.prism(
-                [(14 + 6.8 * radius * cos(i * tau / 18), 16 * radius * sin(i * tau / 18)) for i in range(18)],
-                -0.16,
-                z,
-                tone,
-                "fabric",
-            )
-    for i in range(12 if m.far else 115):
-        if coast:
-            x = rng.choice([rng.uniform(-17.9, -9.1), rng.uniform(7.6, 9.1)])
-            y = rng.uniform(-13.0, 13.0)
-            m.box((x, y, -0.105), (x + rng.uniform(0.15, 0.64), y + 0.042, -0.092), "#d7fff9", "fabric")
-        else:
-            x, y = rng.uniform(-17, 17), rng.uniform(-13, 13)
-            m.cylinder((x, y, 0.012), "Z", rng.uniform(0.03, 0.18), 0.092, "#b76b41", "masonry", 5, top=0.023)
+    rim(m, w, d, "desert")
+    if not m.far:
+        for _ in range(m.seg(160, 46)):
+            x, y = rng.uniform(-w/2,w/2), rng.uniform(-d/2,d/2)
+            m.cylinder((x,y,.01), "Z", rng.uniform(.09,.34), .14, "#bb653e", "masonry", 5, top=.04)
+
+
+def shelf(m: Model, w: float, d: float, h: float) -> None:
+    """A collapsed sandstone ledge with exposed strata and a broken lip."""
+    rng = Random(751)
+    edges = [(cos(i*tau/11)*r, sin(i*tau/11)*r) for i in range(11) for r in [rng.uniform(.78, .99)]]
+    for base, top, k, tint in (
+        (0., .24, 1., "#913d2f"), (.24, .38, .96, "#d97138"), (.38, .68, .81, "#ae4b30"),
+        (.68, .76, .84, "#ffbd68"), (.76, .94, .73, "#c45e33"), (.94, 1., .74, "#f1954e"),
+    ):
+        offset = .11*base
+        shape = [((x*k+offset)*w*.5, (y*k-offset)*d*.5) for x,y in edges]
+        m.prism(shape, base*h, top*h, tint, "masonry")
+    for i in range(6):
+        a = tau*i/6
+        m.cylinder((.39*w*cos(a), .39*d*sin(a), .21*h), "Z", .32, .42*h, "#c45d34", "masonry", 6, top=.21)
+
+
+def agave(m: Model, w: float, d: float, h: float) -> None:
+    for i in range(22 if m.hero else 13):
+        a = i*2.4
+        u, v = cos(a), sin(a)
+        length = .44*w*(1-.44*(i%4)/3)
+        leaf = bmesh.new()
+        pts = [(0.,0.,0.), (length*.4*u-.095*v, length*.4*v+.095*u, h*.25),
+               (length*u,length*v,h*(.45+.16*(i%4))),
+               (length*.4*u+.095*v, length*.4*v-.095*u, h*.25), (length*.43*u,length*.43*v,h*.18)]
+        vs = [leaf.verts.new(p) for p in pts]
+        for j in range(4):
+            leaf.faces.new((vs[(j-1)%4],vs[j],vs[4]))
+        leaf.faces.new(vs[:3])
+        leaf.faces.new((vs[0],vs[2],vs[3]))
+        m.merge(leaf, ("#6b9448","#467363","#91ac50","#afbe5e")[i%4], "foliage")
+
+
+def hay_bale(m: Model, w: float, d: float, h: float) -> None:
+    m.cylinder((0.,0.,h*.5), "X", h*.48, w, "#e3ad47", "wood", 14)
+    for sign in (-1,1):
+        m.cylinder((sign*w*.32,0.,h*.5), "X", h*.5, .052, "#79512e", "fabric", 14)
+        for r in (.38,.29,.20,.11):
+            m.cylinder((sign*(w*.5-.01+.016*(.4-r)),0.,h*.5), "X", h*r, .022,
+                       "#ad702c" if r in (.38,.20) else "#f5ca62", "wood", 12)
 
 
 def mesa(m: Model, w: float, d: float, h: float) -> None:
@@ -333,49 +325,33 @@ def observatory(m: Model, w: float, d: float, h: float) -> None:
 
 def biome_floor(m: Model, w: float, d: float, h: float, forest: bool = False) -> None:
     rng = Random(234)
-    palette = (
-        ("#193443", "#235049", "#304957", "#332957", "#344165", "#1a3e42")
-        if forest
-        else ("#909350", "#e1ab46", "#817b44", "#b99554", "#ccb464", "#848653")
-    )
-    m.box((-38.0, -30.0, -0.3), (38.0, 30.0, -0.08), palette[0], "fabric")
-    for sign in (-1, 1):
-        for i in range(7):
-            y = (i - 3) * 4.3
-            m.box(
-                (1.55 if sign > 0 else -18.0, y - 2.15, -0.1),
-                (18.0 if sign > 0 else -1.55, y + 2.15, -0.04),
-                palette[(i + sign) % 6],
-                "fabric",
-            )
-            if not forest and not m.far:
-                for k in range(10):
-                    py = y - 2.0 + 0.42 * k
-                    m.box(
-                        (2.0 if sign > 0 else -18.0, py, -0.04),
-                        (18.0 if sign > 0 else -2.0, py + 0.06, -0.028),
-                        shade(palette[(i + sign) % 6], 0.8),
-                        "fabric",
-                    )
-    path = "#503b6a" if forest else "#9e8058"
-    m.box((-1.56, -17.0, -0.12), (1.56, 17.0, -0.03), path, "fabric")
+    palette = (("#193443", "#235049", "#304957", "#332957", "#344165", "#1a3e42")
+               if forest else ("#909350", "#e1ab46", "#817b44", "#b99554", "#ccb464", "#848653"))
+    m.box((-w/2, -d/2, -.34), (w/2, d/2, -.08), palette[0], "fabric")
     if not forest:
-        for sign in [-1, 1]:
-            x = sign * 0.82
-            m.box((x - 0.11, -16.0, -0.03), (x + 0.11, 16.0, -0.022), "#735a44", "fabric")
-    for k in range(15 if m.far else (120 if forest else 66)):
-        x, y = rng.uniform(-18.0, 18.0), rng.uniform(-14.0, 14.0)
-        r = rng.uniform(0.4, 2.6) if forest else rng.uniform(0.09, 0.56)
-        m.cylinder(
-            (x, y, -0.037),
-            "Z",
-            r,
-            0.056,
-            rng.choice(palette) if forest else "#665442",
-            "fabric",
-            7,
-            top=r * 0.88,
-        )
+        for sign in (-1, 1):
+            for col, (u, v) in enumerate(((1.55, 22.), (22.45, w/2))):
+                x0, x1 = sorted((sign*u, sign*v))
+                for i in range(8):
+                    y = -d/2+i*d/8
+                    tone = palette[(i+sign+3*col) % 6]
+                    m.box((x0,y,-.1), (x1,y+d/8-.25,-.04), tone, "fabric")
+                    if not m.far:
+                        for k in range(6):
+                            py = y+.5+(d/8-.65)*k/6
+                            m.box((x0+.25,py,-.04), (x1-.25,py+.11,-.028), shade(tone,.85), "fabric")
+            x = sign*.82
+            m.box((x-.11,-d/2,-.03), (x+.11,d/2,-.022), "#735a44", "fabric")
+    path = "#503b6a" if forest else "#9e8058"
+    m.box((-1.56,-d/2,-.078), (1.56,d/2,-.03), path, "fabric")
+    if forest:
+        for k in range(16 if m.far else m.seg(380, 119)):
+            x, y = rng.uniform(-w/2+2,w/2-2), rng.uniform(-d/2+2,d/2-2)
+            if abs(x)<5:
+                continue
+            r = rng.uniform(.6,3.8)
+            m.cylinder((x,y,-.059), "Z", r, .08+rng.random()*.02, rng.choice(palette), "fabric", 7, top=r*.88)
+    rim(m, w, d, "forest" if forest else "farm")
 
 
 def silk(m: Model, w: float, d: float, h: float) -> None:
@@ -473,7 +449,8 @@ def synevyr(m: Model, w: float, d: float, h: float) -> None:
     Shoreline, island and trails are mapped. Grades and water colours are art.
     """
     data = json.loads((Path(__file__).resolve().parents[1] / "synevyr.json").read_text())
-    m.box((-27.0, -22.0, -0.44), (27.0, 22.0, -0.096), "#739953", "fabric")
+    m.box((-w/2, -d/2, -.44), (w/2, d/2, -.096), "#739953", "fabric")
+    rim(m, w, d, "meadow")
     for key, factor, top, color in (
         ("shore", 1.04, -0.082, "#c9c490"),
         ("shore", 1.0, -0.065, "#55c2ab"),
@@ -589,7 +566,7 @@ def tower(m: Model, w: float, d: float, h: float, style: str) -> None:
     for n, fraction in profile:
         x, y = w * .476 * fraction, d * .476 * fraction
         top = z + floor * n
-        m.box((-x, -y, z), (x, y, top), skin, "glass")
+        m.box((-x, -y, z), (x, y, top-.104), skin, "glass")
         for i in range(n):
             lo = z + floor * i
             m.box((-x-.04, -y-.04, lo), (x+.04, y+.04, lo+floor*.18), frame, "metal")
@@ -602,8 +579,8 @@ def tower(m: Model, w: float, d: float, h: float, style: str) -> None:
         for j in range(9):
             u = (j-4)*.245
             for side in (-1, 1):
-                m.box((x*u-.024, y*side-.036, z), (x*u+.024, y*side+.036, top), frame, "metal")
-                m.box((x*side-.036, y*u-.024, z), (x*side+.036, y*u+.024, top), frame, "metal")
+                m.box((x*u-.024, y*side-.036, z), (x*u+.024, y*side+.036, top-.104), frame, "metal")
+                m.box((x*side-.036, y*u-.024, z), (x*side+.036, y*u+.024, top-.104), frame, "metal")
         m.box((-x-.055, -y-.055, top-.104), (x+.055, y+.055, top), frame, "concrete")
         m.box((-x+.04, -y+.04, top), (x-.04, y-.04, top+.024), roof, "paint")
         z = top
@@ -648,16 +625,19 @@ SPECS = (
     field("city_brick", (4.6, 4.4, 5.8), city_block),
     field("city_stone", (4.6, 4.4, 4.6), city_block, style="stone"),
     field("city_shop", (4.6, 4.4, 3.1), city_block, style="shop"),
-    field("lake_synevyr", (36.0, 28.0, 0.44), synevyr),
-    field("silk_forest", (36.0, 28.0, 0.4), biome_floor, forest=True),
-    field("golden_fields", (36.0, 28.0, 0.4), biome_floor),
+    field("lake_synevyr", (WIDTH, DEPTH, .44), synevyr),
+    field("silk_forest", (WIDTH, DEPTH, .44), biome_floor, forest=True),
+    field("golden_fields", (WIDTH, DEPTH, .44), biome_floor),
     field("silk_web", (4.2, 0.7, 4.0), silk),
     field("orb_weaver", (2.2, 2.0, 1.0), spider),
     field("violet_caps", (1.9, 1.9, 1.4), mushrooms),
     field("farm_ruin", (4.4, 3.5, 3.3), ruin),
     field("earth_hollow", (3.1, 3.1, 0.4), hollow),
-    field("sandstone_basin", (36.0, 28.0, 0.4), landscape),
-    field("island_sound", (36.0, 28.0, 0.4), landscape, coast=True),
+    field("sandstone_basin", (WIDTH, DEPTH, .44), landscape),
+    field("island_sound", (WIDTH, DEPTH, .44), archipelago),
+    field("sandstone_ledge", (5.6, 3.7, 2.3), shelf),
+    field("desert_agave", (1.4, 1.4, .79), agave),
+    field("hay_bale", (1.5, 1.14, 1.14), hay_bale),
     field("mesa", (5.0, 5.0, 4.8), mesa),
     field("saguaro", (1.6, 1.6, 2.7), cactus),
     field("fan_palm", (3.4, 3.4, 3.6), palm),

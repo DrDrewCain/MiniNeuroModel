@@ -103,6 +103,31 @@ async function verify(page, out) {
       assert.deepEqual(scans.map(r=>r.observed).sort((a,b)=>a-b),[45,90,114,135,153,198]);
       assert.ok(scans.every(r=>r.support?.materials?.length));
     }
+    if(kind==="city"){
+      await page.keyboard.press("Home");
+      await page.waitForFunction(()=>lab.camMode==="overview"&&lab.camera.position.y>300);
+      const {near,far}=await page.evaluate(()=>({near:lab.camera.near,far:lab.camera.far}));
+      // At city scale, the depth buffer needs to distinguish 2 cm roof layers.
+      assert.ok(360**2*(1/near-1/far)/2**24<.001);
+      await page.mouse.move(670,400);
+      await page.mouse.down();
+      await page.mouse.move(670,355,{steps:5});
+      await page.mouse.up();
+      await page.waitForFunction(()=>lab.camMode==="orbit");
+      const before=await page.evaluate(()=>lab.camera.position.z);
+      await page.keyboard.down("w");
+      await page.waitForFunction(z=>Math.abs(lab.camera.position.z-z)>1,before);
+      await page.keyboard.up("w");
+      assert.ok(await page.evaluate(()=>lab.camera.near>1));
+      await screenshot("city-pan");
+      await page.click("#fleetView");
+    }
+    if(kind==="canyon"){
+      await page.keyboard.press("Home");
+      await page.waitForFunction(()=>lab.camMode==="overview");
+      await screenshot("canyon-overview");
+      await page.click("#fleetView");
+    }
     await screenshot(kind);
     console.log(kind,"surveyed",await page.evaluate(()=>window.lab.inventory.filter(r=>r.materials.length).length),"tagged");
   }

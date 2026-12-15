@@ -343,19 +343,120 @@ function district(seed,size,random,manifest,profile){
   return site;
 }
 
+// The six parcel stations anchor the first pass. Survey the surrounding
+// terrain in alternating groups that span both sides of the map.
+function populateBiome(site,place,random){
+  const {kind,scale,biome:{width,depth,islands}}=site;
+  const w=width/2,d=depth/2,coast=kind==="coast",desert=kind==="canyon";
+  const river=kind==="camp"||kind==="valley",farm=kind==="fields";
+  const lake=kind==="synevyr",silk=kind==="spider";
+  const between=(a,b)=>a+random()*(b-a);
+  const choose=values=>values[Math.floor(random()*values.length)];
+  const outer=[];
+  for(const sign of [-1,1]){
+    const side=sign<0?"west":"east";
+    const [x0,x1]=sign<0?[-w,-18]:[18,w];
+    for(const [z0,z1,label] of [[-d,-14,"north"],[-14,14,""],[14,d,"south"]]){
+      outer.push({name:label+side+" reach",kind:"yard",rect:[x0,x1,z0,z1].map(v=>v*scale)});
+    }
+    for(let j=0;j<3;j++){
+      const [z0,z1]=sign<0?[-d,-14]:[14,d];
+      outer.push({name:(sign<0?"north":"south")+" "+["west","central","east"][j]+" pass",
+        kind:"yard",rect:[-18+j*12,-6+j*12,z0,z1].map(v=>v*scale)});
+    }
+  }
+  site.zones.unshift(...[0,4,2,6,10,8,3,1,5,9,7,11].map(i=>outer[i]));
+  const turn=()=>Math.floor(random()*4);
+  if(desert){
+    for(const [x,z] of [[-30,-22],[26,-25],[33,9],[-32,19],[-16,27],[18,22]]){
+      const a=between(-2,2),b=between(-2,2);
+      place("mesa",x+a,z+b,turn(),between(1.18,1.84));
+      for(let i=0;i<7;i++){
+        const angle=between(0,2*Math.PI),r=between(5.8,10.2);
+        place("sandstone_ledge",x+a+Math.cos(angle)*r,z+b+Math.sin(angle)*r,turn(),between(.61,1.5));
+      }
+    }
+    for(const sign of [-1,1]){
+      const x=sign*22,z=sign*-15;
+      for(let j=0;j<4;j++)place("solar_array",x+(j%2)*4,z+Math.floor(j/2)*2.5,0,.94);
+      place("container_teal",x-1,z-4,0,.86);
+    }
+  }else if(coast){
+    for(const [i,[x,z,rx,rz]] of islands.entries()){
+      if(i<2)continue;
+      if(i===2||i===6)place("ranger_cabin",x,z,turn());
+      for(let j=0;j<rx*rz*.43;j++){
+        const t=random()*Math.PI*2,r=Math.sqrt(random())*.74;
+        place(random()<.7?"fan_palm":"field_stone",x+rx*r*Math.cos(t),z+rz*r*Math.sin(t),turn(),between(.45,1.08));
+      }
+    }
+    for(const [x,z] of [[-12,13],[-24,-3],[21,14],[6,-20],[31,-27],[-38,-23]]){
+      place("harbour_boat",x,z,turn(),between(.69,1.12));
+    }
+  }else if(farm){
+    for(const x of [-35,-25,-14,12,26,38])for(const z of [-27,19,28]){
+      for(let j=0;j<3;j++)place("hay_bale",x+j*1.67,z+between(-.35,.35),0,between(.72,.91));
+    }
+    for(const x of [-22.4,22.4])for(let z=-33;z<34;z+=3.25)place("field_aspen",x,z,turn(),between(.57,.92));
+  }else if(river){
+    for(const z of [-24,23]){
+      const x=1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
+      place("timber_bridge",x,z,0,scale);
+      place("camp_tent",x-7,z-2,turn());
+      place("ranger_cabin",x+8,z+3,turn());
+    }
+  }else if(silk){
+    for(const [x,z] of [[-24,11],[29,21],[-13,-23],[21,-19]]){
+      place("silk_web",x,z,turn(),1.6);
+      place("orb_weaver",x-3.6,z+3,turn(),1.45);
+      place("violet_caps",x+3.5,z-2,turn(),1.3);
+    }
+  }else if(lake){
+    for(const [x,z] of [[-24,14],[13,26],[-16,-20]])place("ranger_cabin",x,z,turn(),.91);
+  }
+  const trees=["field_pine","field_pine","field_pine","field_aspen","field_stone","field_stump"];
+  const scatter=desert?["sandstone_ledge","mesa","saguaro","saguaro","desert_agave","field_stone","desert_agave"]:
+    farm?["field_aspen","field_stone","earth_hollow","field_stump","hay_bale"]:
+    silk?[...trees,"silk_web","violet_caps","violet_caps","orb_weaver"]:
+    coast?["fan_palm","field_stone","field_stone"]:trees;
+  // Lopsided clusters break up repeated rows, and the cell pass leaves no
+  // fixed empty margin at the old survey boundary.
+  const pitch=desert?3.1:farm?4.3:coast?2.65:2.8;
+  for(let u=-w;u<w;u+=pitch)for(let v=-d;v<d;v+=pitch){
+    const dense=Math.sin(u*.23+site.seed)+Math.cos(v*.39-u*.14)>.35;
+    const attempts=Math.round((dense?2.7:1.2)*Math.min(scale*scale,2.5));
+    for(let j=0;j<attempts;j++){
+      const x=u+random()*pitch,z=v+random()*pitch;
+      if(Math.hypot(x,z-site.start[1]/scale)<3.5||Math.abs(x)>=w||Math.abs(z)>=d)continue;
+      if(river&&Math.abs(x-(1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55)))<3.45)continue;
+      if(lake&&Math.max(Math.abs(x),Math.abs(z))<10.1)continue;
+      if((silk||farm)&&Math.abs(x)<2.4)continue;
+      if(desert&&Math.abs(x-(-1.2*Math.sin(z*.43)+.56*Math.cos(z*.67)-2.45*Math.sin(z*.15)))<2)continue;
+      if(coast&&!islands.some(([cx,cz,rx,rz])=>Math.hypot((x-cx)/rx,(z-cz)/rz)<.77))continue;
+      const name=choose(scatter);
+      const k=name==="mesa"?between(.58,1.45):name==="sandstone_ledge"?between(.52,1.2):
+        name==="field_pine"&&dense?between(.86,1.67):between(.42,1.12);
+      place(name,x,z,turn(),k);
+    }
+  }
+  return site;
+}
+
 // Each site shares Blender's metre scale and pads. The survey sees the support
 // locations, while parcel identities stay private to the camera renderer.
 export function expedition(kind,seed,size,random,manifest,profile){
-  if(kind==="valley")return valley(seed,size,random);
+  const meadow=kind==="valley"?valley(seed,size,random):null;
   if(kind==="city")return district(seed,size,random,manifest,profile);
-  const coast=kind==="coast",camp=kind==="camp",spider=kind==="spider",fields=kind==="fields";
-  const scale=({small:1,medium:1.35,large:1.8})[size]??1;
-  const w=18*scale,d=14*scale;
+  const coast=kind==="coast",camp=kind==="camp"||!!meadow,spider=kind==="spider",fields=kind==="fields";
+  const scale=meadow?.scale??({small:1,medium:1.35,large:1.8})[size]??1;
   const lake=kind==="synevyr";
   const terrain=lake?"lake_synevyr":spider?"silk_forest":fields?"golden_fields":coast?"island_sound":camp?"river_valley":"sandstone_basin";
-  const site={kind,seed,size,scale,terrain,shell:"field",extent:[-w,w,-d,d],
-    start:[0,(camp?3.5:4.6)*scale,-Math.PI/2],boxes:[],tags:[],models:[],stations:[],zones:[],goals:[[0,0]]};
   const assets=new Map(manifest.models.map(a=>[a.name,a.box]));
+  const [width,depth]=assets.get(terrain);
+  const w=width*scale/2,d=depth*scale/2;
+  const biome={width,depth,islands:coast?manifest.islands:[]};
+  const site={kind,seed,size,scale,terrain,biome,shell:"field",extent:[-w,w,-d,d],
+    start:[0,(camp?3.5:4.6)*scale,-Math.PI/2],boxes:[],tags:[],models:[],stations:[],zones:[],goals:[[0,0]]};
   const free=(x,z,width,depth)=>Math.abs(x)+width/2<w && Math.abs(z)+depth/2<d &&
     !site.boxes.some(([bx,bz,bw,bd])=>Math.abs(x-bx)<(width+bw)/2+.22 && Math.abs(z-bz)<(depth+bd)/2+.22);
   function place(name,x,z,turn=0,k=1,tag=name.replace(/^field_/,"")){
@@ -374,6 +475,15 @@ export function expedition(kind,seed,size,random,manifest,profile){
   const turn=()=>Math.floor(4*random());
   function landmark(name,x,z,angle=0,k=1){
     if(!place(name,x,z,angle,k))throw Error("Cannot fit "+name);
+  }
+  if(meadow){
+    site.start=meadow.start;
+    site.tags=meadow.tags;
+    site.boxes=meadow.boxes;
+    site.models=Array(meadow.boxes.length).fill(null);
+    site.zones=meadow.zones;
+    site.stations=[0,1,2,3,4,5];
+    return populateBiome(site,place,random);
   }
   if(lake){
     landmark("field_pine",2.62,-1.46,0,.42);
@@ -459,24 +569,8 @@ export function expedition(kind,seed,size,random,manifest,profile){
     const [left,end]=right?[coast?8:3,18]:[coast?-7:-18,coast?8:-3];
     site.zones.push({name:names[i],kind:"yard",rect:[left*scale,end*scale,(row*28/3-14)*scale,((row+1)*28/3-14)*scale]});
   }
-  if(!coast)site.zones.push({name:lake?"lake":camp?"river":spider?"silk trail":fields?"farm road":"canyon road",kind:"yard",rect:[-3*scale,3*scale,-d,d]});
-  const scatter=lake?["field_pine","field_pine","field_aspen","field_stone"]:
-    spider?["silk_web","orb_weaver","field_pine","field_pine","violet_caps","field_stone"]:
-    fields?["field_aspen","field_stone","farm_ruin","earth_hollow","field_stump"]:
-    camp?["field_pine","field_pine","field_aspen","field_stone"]:
-    coast?["fan_palm","field_stone","field_stone"]:["mesa","saguaro","field_stone"];
-  for(let i=0;i<Math.round(230*scale*scale);i++){
-    const x=between(-17.6,17.6),z=between(-13.6,13.6);
-    if(lake?Math.max(Math.abs(x),Math.abs(z))<10.25:Math.abs(x)<(camp?4.5:2.8)||Math.hypot(x,z-site.start[1]/scale)<4.2)continue;
-    const name=choose(scatter);
-    if(coast){
-      const reef=Math.hypot((x-14)/5.4,z/12);
-      if((x<-6||x>5)&&reef>1&&(name==="fan_palm"||random()<.88))continue;
-    }
-    const k=name==="mesa"?between(.52,1.48):between(.45,1.12);
-    place(name,x,z,turn(),k);
-  }
-  return site;
+  if(!coast)site.zones.push({name:lake?"lake":camp?"river":spider?"silk trail":fields?"farm road":"canyon road",kind:"yard",rect:[-3*scale,3*scale,-14*scale,14*scale]});
+  return populateBiome(site,place,random);
 }
 
 export function valley(seed, size, random) {
@@ -624,7 +718,7 @@ export function createFleet(space,poses,record,report){
       for(let i=0;i<pads.length;i++)candidates.push(pads[(cursor+i)%pads.length]);
       cursor=(cursor+Math.min(count,Math.max(1,pads.length-1)))%pads.length;
     }else if(coverage.length){
-      const start=space.site.district?(pass/2-1)*count:Math.floor(pass/2);
+      const start=(space.site.district||space.site.biome)?(pass/2-1)*count:Math.floor(pass/2);
       for(let i=0;i<coverage.length;i++)candidates.push(coverage[(i+start)%coverage.length]);
     }
     const place=p=>{

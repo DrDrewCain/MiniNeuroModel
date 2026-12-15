@@ -13,7 +13,7 @@ from mathutils import Vector
 def district_ground(scene: bpy.types.Scene, district: dict) -> None:
     """Layer editable pavement, river, gardens, and street markings on the map."""
     width, depth = district["width"] / 2, district["depth"] / 2
-    surfaces = {}
+    surfaces: dict[tuple[str, str], tuple[list[tuple[float, float, float]], list[list[int]]]] = {}
 
     def polygon(name, rgb, height, points):
         # Clip to the visible rectangle. Map ways can run kilometres past it.
@@ -158,6 +158,11 @@ def assemble(layout: dict, output: Path) -> None:
         span = max(district["width"], district["depth"])
         camera.location = (.28*span, -1.38*span, 1.88*span)
         camera.data.clip_end = 6*span
+    elif layout.get("biome"):
+        span = max(layout["biome"]["width"], layout["biome"]["depth"])
+        camera.name = "Survey overview"
+        camera.location = (.18*span,-1.16*span,1.68*span)
+        camera.data.clip_end = 5*span
     else:
         camera.location = 4., -32., 38.
     camera.rotation_euler = (Vector((0.,-1.,1.))-camera.location).to_track_quat("-Z","Y").to_euler()
