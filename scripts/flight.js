@@ -1,6 +1,5 @@
 import {chooseVehicle} from "./dispatch.js";
 import {hoverOver} from "./delivery.js";
-// Local, kinematic inspection missions in the open-top simulator. Y is altitude.
 export const parcels = [
   ["red",0xe13a39,45], ["blue",0x2471ef,114], ["green",0x27bc78,153],
   ["yellow",0xf9bf20,198], ["purple",0x9041de,135], ["orange",0xff7325,90]
@@ -14,7 +13,6 @@ const names = site => site.boxes.map(([x,z,w,d,h],i)=>({x,z,w,d,h,i,name:norm(si
 const isInside = ({extent:[x0,x1,z0,z1]},x,z) =>
   x>=x0+clearance && x<=x1-clearance && z>=z0+clearance && z<=z1-clearance;
 
-// Only the scene renderer receives the mapping between a parcel ID and a location.
 export function packagesFor(site, random) {
   const pool = names(site).filter(b => (!site.stations || site.stations.includes(b.i))
     && Math.min(b.w,b.d)>=.56 && isInside(site,b.x,b.z)
@@ -31,8 +29,6 @@ export function packagesFor(site, random) {
     chosen.push(item);
     from = item;
   }
-  // Sparse yards may have no shelves. Place cases on clear, separated ground
-  // waypoints in drone mode without changing the rover's floor layout.
   for(const [x,z] of site.waypoints??[]){
     if(chosen.length===parcels.length)break;
     if(!isInside(site,x,z)||distance(origin,{x,z})<1.5||chosen.some(p=>distance(p,{x,z})<1.35))continue;
@@ -47,7 +43,6 @@ export function packagesFor(site, random) {
   return chosen.map(({x,z,h},i)=>({x,z,top:h+.32,color:colors[i]}));
 }
 
-// Six-by-six label. The cyan border locates the code, the bottom byte checks the top.
 export function labelCells(id) {
   return Array.from({length:36},(_,i)=>{
     const x=i%6,y=Math.floor(i/6);
@@ -57,8 +52,6 @@ export function labelCells(id) {
   });
 }
 
-// Read only the down-facing camera's top-down RGBA image. No object IDs, scene
-// transforms, requested color or label pass are available to this decoder.
 export function readLabel(pixels,w,h) {
   const cyan = i => pixels[i]<70 && pixels[i+1]>180 && pixels[i+2]>190;
   const at=(x,y)=>4*(y*w+x);
@@ -108,7 +101,6 @@ function boxCells(boxes){
 }
 
 export function airspace(site,packages) {
-  // Strip identities before routing. Candidate positions are known, contents are not.
   const pads=packages.map(({x,z,top})=>({x,z,y:top+1.12}));
   const solids=new Map([...(site.chargers??[]),...(site.points??[])].map(item=>[item.box,item.solids]));
   const local=[...site.boxes.flatMap((box,i)=>solids.get(i)??[box]),...packages.map(({x,z,top})=>[x,z,.54,.5,top])];
@@ -120,7 +112,6 @@ export function airspace(site,packages) {
   const safe=(x,y,z)=>[x,y,z].every(Number.isFinite)&&isInside(site,x,z)&&y<=maxAltitude(site)&&y>=height(x,z);
   const home={x:site.start[0],z:site.start[1]};
   home.y=Math.max(2.3,height(home.x,home.z));
-  // Some old maps start a rover closer to a boundary than a quadrotor can fly.
   const [x0,x1,z0,z1]=site.extent;
   home.x=Math.max(x0+clearance,Math.min(x1-clearance,home.x));
   home.z=Math.max(z0+clearance,Math.min(z1-clearance,home.z));
@@ -128,8 +119,6 @@ export function airspace(site,packages) {
   return {site,pads,height,safe,home,boxes};
 }
 
-// Intersect the entire horizontal segment with each expanded obstacle. The
-// climb and descent stay over the endpoints, even after an interrupted trip.
 export function flightPlan(space,pose,to) {
   return drain(flightPlanning(space,pose,to));
 }
@@ -271,8 +260,6 @@ export function command(space,pose,raw) {
 export const regions = {coast:"Beacon Isles", canyon:"Copper Basin", camp:"Pine Crossing",city:"City blocks",
   valley:"River Valley", spider:"Silkwood", fields:"Farmland · simulation", synevyr:"Lake Synevyr"};
 
-// World requests are local templates. A navigation verb keeps its meaning even
-// if a destination (such as the river camp) contains a landscape keyword.
 export function worldRequest(raw){
   const text=norm(raw).replace(/[.!?]+$/,"").replace(/^please /,"");
   if(/^(?:find|inspect|monitor|patrol|fly|go|survey|return|stop|hold|resume|move|visit|locate|head|check)\b/.test(text))return null;
@@ -299,8 +286,6 @@ export function worldRequest(raw){
   return {kind,size};
 }
 
-// The Loop uses a local scaled map. Other places get a seeded street plan.
-// A single layout supplies positions, extents and collision bounds to both renderers.
 function district(seed,size,random,manifest,profile){
   const map=profile?.map;
   const cols=({small:8,medium:10,large:12})[size]??8,rows=cols;
@@ -330,8 +315,6 @@ function district(seed,size,random,manifest,profile){
     const h=Math.min(26,Math.max(2.2,height));
     const style=h>12?choose(["city_silver","city_copper","city_night","city_limestone","city_terrace"]):
       h<4?"city_shop":choose(["city_brick","city_stone","city_glass","city_terrace","city_limestone"]);
-    // Fit the authored facade inside its map envelope. Shared walls and
-    // concave footprints can give overlapping axis-aligned envelopes.
     if(Math.min(a,b)<1.1)return;
     for(const factor of [.965,.87,.72,.54]){
       if(place(style,x,z,random()<.5?0:2,1,[a*factor,b*factor,h]))return;
@@ -414,7 +397,6 @@ function district(seed,size,random,manifest,profile){
       roadside(random()<.85?tree:"planter_trough",x-dz*offset,z+dx*offset,turn,.45+random()*.23);
     }
   }
-  // Interleave sectors so a six-drone survey spans the whole district on each pass.
   for(let i=0;i<cols*rows;i++){
     const col=(i*(cols===12?5:3))%cols,row=(Math.floor(i/cols)+3*col)%rows;
     const x=-w+col*2*w/cols,z=-d+row*2*d/rows;
@@ -423,8 +405,6 @@ function district(seed,size,random,manifest,profile){
   return site;
 }
 
-// The six parcel stations anchor the first pass. Survey the surrounding
-// terrain in alternating groups that span both sides of the map.
 function populateBiome(site,place,random){
   const {kind,scale,biome:{width,depth,islands}}=site;
   const w=width/2,d=depth/2,coast=kind==="coast",desert=kind==="canyon";
@@ -499,8 +479,6 @@ function populateBiome(site,place,random){
     farm?["field_aspen","field_stone","earth_hollow","field_stump","hay_bale"]:
     silk?[...trees,"silk_web","violet_caps","violet_caps","orb_weaver"]:
     coast?["fan_palm","field_stone","field_stone"]:trees;
-  // Lopsided clusters break up repeated rows, and the cell pass leaves no
-  // fixed empty margin at the old survey boundary.
   const pitch=desert?3.1:farm?4.3:coast?2.65:2.8;
   for(let u=-w;u<w;u+=pitch)for(let v=-d;v<d;v+=pitch){
     const dense=Math.sin(u*.23+site.seed)+Math.cos(v*.39-u*.14)>.35;
@@ -522,8 +500,6 @@ function populateBiome(site,place,random){
   return site;
 }
 
-// Each site shares Blender's metre scale and pads. The survey sees the support
-// locations, while parcel identities stay private to the camera renderer.
 export function expedition(kind,seed,size,random,manifest,profile){
   const meadow=kind==="valley"?valley(seed,size,random):null;
   if(kind==="city")return district(seed,size,random,manifest,profile);
@@ -683,8 +659,6 @@ export function valley(seed, size, random) {
   return layout;
 }
 
-// Prefer an evenly spaced ring. At the edge or under canopy, move each slot
-// toward nearby clear ground before accepting a higher station.
 export function formation(space,anchor,count,angle=0,spread=2.5) {
   const points=[anchor];
   for(let slot=0;slot<count-1;slot++){
@@ -710,8 +684,6 @@ export function formation(space,anchor,count,angle=0,spread=2.5) {
   return points;
 }
 
-// A bit per available endpoint. Six aircraft require only 64 subsets.
-// Keep a stationary observer paired with its confirmed location.
 function assign(poses,points,fixed=-1){
   const costs=poses.map(p=>points.map(q=>distance(p,q)));
   const memo=new Map();
@@ -746,8 +718,6 @@ function* fleetPlanning(space,poses,targets) {
   const base=Math.max(...poses.map(p=>p.y),...targets.map(p=>p.y),...legs.flatMap(l=>l.map(s=>s.end.y)));
   if(base+(poses.length-1)*1.05>maxAltitude(space.site))throw Error("Not enough airspace for this formation");
   const fixed=poses.map((p,i)=>distance(p,targets[i])<1e-8 && p.y===targets[i].y);
-  // Reserve the lowest lanes for hovering aircraft. Even when directly
-  // overhead, moving craft clear all fixed stations by at least one lane.
   let lane=fixed.filter(Boolean).length;
   const routes=poses.map((p,i)=>{
     const y=fixed[i]?p.y:base+lane++*1.05;
@@ -2128,7 +2098,6 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
       let next;
       try{ next=command(space,poses[0],text); }
       catch(error){
-        // An unrecognized request must not cancel a valid standing order.
         log("unrecognized",{message:error.message});
         return error.message;
       }
