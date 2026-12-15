@@ -17,10 +17,13 @@ export const skyUniforms = Object.freeze({
   skyDrift: {value: new Float32Array([0, 0])},
 });
 
+export const SITE_WATER = Object.freeze([0.028, 0.159, 0.238]);
+
 export const SKY_COLOURS = Object.freeze({
   windowWarm: [1, 0.62, 0.3], windowOffice: [1, 0.83, 0.6], windowCool: [0.8, 0.87, 1],
   lampSodium: [1, 0.52, 0.17], lampWhite: [1, 0.9, 0.74], headlight: [1, 0.93, 0.78], taillight: [0.9, 0.1, 0.03],
   rain: [0.52, 0.57, 0.64], snow: [0.86, 0.89, 0.93], lightning: [0.86, 0.9, 1], stars: [0.86, 0.89, 1], sunDisc: [1, 0.9, 0.72],
+  surroundLand: [0.4, 0.385, 0.34], foam: [0.3, 0.42, 0.44],
   zenithDay: [0.18, 0.34, 0.74], horizonDay: [0.64, 0.75, 0.88], zenithOvercast: [0.46, 0.5, 0.56], horizonOvercast: [0.66, 0.69, 0.73],
   zenithNight: [0.005, 0.008, 0.024], horizonNight: [0.028, 0.036, 0.062], dusk: [1, 0.5, 0.26], fogDay: [0.7, 0.72, 0.75],
 });
@@ -412,7 +415,7 @@ vec3 skyWaves(vec2 p, vec3 albedo){
   float ripple = sin(p.x * 3.3 + p.y * 10.0 - skyClock * 3.0 + wave * 1.55);
   float swell = sin(dot(p, vec2(0.21, 0.37)) - skyClock * 0.6);
   float foam = mix(0.0204, 0.55 * smoothstep(1.55, 2.0, wave + ripple), fine);
-  return 0.95 * (albedo * (0.97 + 0.05 * wave * fine + 0.04 * swell * broad) + vec3(0.30, 0.42, 0.44) * foam);
+  return 0.95 * (albedo * (0.97 + 0.05 * wave * fine + 0.04 * swell * broad) + vec3(${SKY_COLOURS.foam.join(", ")}) * foam);
 }
 vec4 skyGroundAt(vec3 d){
   float lift = max(cameraPosition.y, 0.5);
@@ -453,8 +456,9 @@ void main(){
   vec3 cell = floor(d * 900.0);
   float star = step(0.99935, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
   colour += skyStars * star * clearNight * smoothstep(0.02, 0.3, h);
-  if (cloud > 0.025) {
-    vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
+  float need = 1.0 - 1.25 * cloud;
+  vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
+  if (need < 0.97 && 0.5 * skyNoise(uv) + 0.47 > need) {
     float billow = skyBillow(uv);
     float cover = smoothstep(1.0 - cloud * 0.95, 1.25 - cloud * 0.6, billow + 0.3 * cloud) * smoothstep(0.0, 0.1, h);
     if (cover > 0.001) {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {solarPosition,sunVector,skyState,weatherAt,conditionsFor,exposedWeather,windDrift,labelSight,veilLabel,
-  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,DAY_SECONDS,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
+  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,SITE_WATER,DAY_SECONDS,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
 import {readLabel,labelCells,parcels} from "../../scripts/flight.js";
 import {rng,kelvin,TICK_HZ} from "../../scripts/living_world.js";
 
@@ -295,4 +295,11 @@ test("place coordinates come from the mapped district, then the city index, then
   const canyon=placeFor({kind:"canyon"},index,300);
   assert.equal(canyon.lon,-75);
   assert.ok(canyon.lat>30&&canyon.lat<40);
+});
+
+test("water past the edge of a city is exactly the city's own water colour so it adds no new hue to the drone camera",()=>{
+  const lin=c=>(c/=255)<=.04045?c/12.92:((c+.055)/1.055)**2.4;
+  const cityWater=[0x2f,0x6f,0x86].map(lin);
+  SITE_WATER.forEach((v,i)=>assert.ok(Math.abs(v-cityWater[i])<0.002,"channel "+i));
+  assert.ok(SKY_COLOURS.surroundLand&&SKY_COLOURS.foam);
 });
