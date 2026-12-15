@@ -27,6 +27,9 @@ button[aria-pressed=true]{color:#68f2ca;background:#11332f;border-color:#377a68}
 #flightLabels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 #flightLabels button{position:absolute;left:0;top:0;pointer-events:auto;background:#0a2026e6;color:#edfff9;padding:2px 6px;border:1px solid #74e7d7;box-shadow:0 2px 6px #0b1a2355;font:600 11px ui-monospace,monospace}
 #flightLabels button[aria-pressed=true]{background:#80ffe3;color:#052e2b}
+#flightLabels button[data-charge]{background-image:linear-gradient(90deg,var(--meter,#78f4d0) var(--charge),#ffffff26 var(--charge));background-size:100% 3px;background-repeat:no-repeat;background-position:0 100%;padding-bottom:4px}
+#flightLabels button.low{--meter:#ffb74e}
+#flightLabels button.charging{--meter:#51ceff}
 #flightLabels button.near:not(:hover,:focus-visible){width:12px;height:12px;border-radius:50%;padding:0;color:transparent;overflow:hidden;margin:3px 0 0 8px}
 #flightLabels button:is(:hover,:focus-visible){z-index:1}
 #scene:active{cursor:grabbing}
@@ -141,6 +144,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <div id="inset"><canvas id="camera" width="480" height="288"></canvas><span id="cameraStatus"></span></div>
 <canvas id="map" width="520" height="390" aria-label="Site map"></canvas>
 <h2>Weather reading</h2><div class="mono" id="weatherReads"></div>
+<h2>Energy</h2><div class="mono" id="energy"></div>
 <h2>Asset materials</h2>
 <div class="muted" id="modelCount"></div><div id="inventory"></div>
 <h2>Environment</h2><div class="mono" id="state"></div>
@@ -173,6 +177,7 @@ import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/l
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
 import {packagesFor} from "/flight.js";
+import {createPov} from "/pov.js";
 import {placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
 installHeightFog(T);
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null).then(withMappedCities);
@@ -890,7 +895,7 @@ async function loadCity(seed, request) {
     const city = await cityScene;
     if (!city) throw Error("Mapped cities unavailable");
     const manifest = library.manifest ?? await (await fetch("/models/manifest.json")).json();
-    const layout = await city.loadCitySite({...request, seed}, manifest);
+    const layout = droneModule.placeChargers(await city.loadCitySite({...request, seed}, manifest));
     skyPlace = await skyFor("city", seed, request);
     await loadSiteData(layout);
   } catch (error) {
@@ -910,7 +915,7 @@ async function loadSite(kind, seed, size, request={}) {
   if(droneModule&&Object.hasOwn(droneModule.regions,kind)){
     if(!Number.isInteger(seed)||seed<0||seed>=2**31){put("status","Use an integer seed from 0 to 2147483647");return false;}
     const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
-    const layout=droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile);
+    const layout=droneModule.placeChargers(droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile));
     if(request.label)layout.place=request.label;
     skyPlace=await skyFor(kind,seed,request);
     await loadSiteData(layout);
@@ -1221,13 +1226,33 @@ function updateLabels(){
     label.style.transform="translate("+(x-14)+"px,"+(y-lift)+"px)";
     label.setAttribute("aria-pressed",String(drone.poses[i]===drone.focus));
   });
+  showCharge();
+}
+function showCharge(){
+  const {charge,drones}=drone.energy;
+  [...$("flightLabels").children].forEach((label,i)=>{
+    const percent=Math.round(charge[i]);
+    if(label.dataset.charge===String(percent)&&label.dataset.state===drones[i])return;
+    label.dataset.charge=String(percent);label.dataset.state=drones[i];
+    label.textContent="D"+(i+1)+" "+percent+"%";
+    label.style.setProperty("--charge",percent+"%");
+    label.classList.toggle("low",percent<25);
+    label.classList.toggle("charging",drones[i]==="charging");
+  });
+}
+function showEnergy(){
+  if(!drone)return;
+  const {charge,used,drones,chargers}=drone.energy;
+  const rows=charge.map((value,i)=>("D"+(i+1)).padEnd(4)+(Math.round(value)+"%").padStart(5)+"  "+drones[i].padEnd(11)+"used "+used[i].toFixed(1));
+  const bays=chargers.map(c=>c.id.padEnd(4)+c.bays.map(holder=>holder<0?"free":"D"+(holder+1)).join(" · "));
+  put("energy",rows.join("\n")+"\n\n"+(bays.length?bays.join("\n"):"no chargers on this site"));
 }
 function sendCommand(text){
   if(!drone||state.busy)return;
   trackRobot=true;
   const error=drone.send(text);
   drone.status();
-  if(error){put("notice",error);$("notice").hidden=false;}
+  if(error){put("notice",site.city&&/couldn.t match/i.test(error)?site.city.hint(drone.focus):error);$("notice").hidden=false;}
   return !error;
 }
 let changing=false;
@@ -1274,8 +1299,10 @@ $("command").onsubmit=async e=>{
   if(!drone||state.busy||changing||!text)return;
   $("notice").hidden=true;
   const local=site.zones.some(z=>z.name.toLowerCase()===text.toLowerCase())||site.tags.includes(text.toLowerCase());
-  const request=local?null:((await gazetteer)(text)??droneModule.worldRequest(text));
+  const spot=local?null:site.city?.place(text,drone.focus);
+  const request=local||spot?.exact?null:((await gazetteer)(text)??droneModule.worldRequest(text));
   if(request){await switchWorld(request);return;}
+  if(spot){const error=drone.go(spot.x,spot.z,spot.name);drone.status();if(error){put("notice",error);$("notice").hidden=false;input.select();}else{input.value="";input.blur();}return;}
   if(!sendCommand(text))input.select();
   else {input.value="";input.blur();}
 };
@@ -1342,8 +1369,8 @@ function inspect(event){
   if(!drone||!siteRoot||event.button!==0)return;
   const rect=host.getBoundingClientRect();
   ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera);
-  const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&h.object.userData.boxIds);
-  const item=hit&&inventory[hit.object.userData.boxIds[hit.instanceId]];
+  const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&(h.object.userData.boxIds||h.object.userData.pick));
+  const item=hit&&(hit.object.userData.pick?hit.object.userData.pick(hit):inventory[hit.object.userData.boxIds[hit.instanceId]]);
   $("inspection").hidden=true;
   if(!item)return;
   put("itemName",(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim());
@@ -1404,6 +1431,9 @@ window.addEventListener("keydown",e=>{
 window.addEventListener("keyup",e=>panKeys.delete(e.key.toLowerCase()));
 window.addEventListener("blur",()=>{panKeys.clear();pointers.clear()});
 
+const pov = createPov(T, {host, camera, fleet: () => drone, metres: v => v / (site?.city?.scale ?? 1), view: () => ({mode: camMode, following: camMode === "follow" || camMode === "orbit" && trackRobot, closest: camMode === "follow" || orbit.distance <= 1.401})});
+let frontPose = null;
+
 function setCam(next) {
   if(next==="fleet")fleetDistance=0;
   camMode = next;
@@ -1444,6 +1474,7 @@ function aimFront(pose) {
 }
 
 function renderFront(pose, rgb, depth, label = null, async = false) {
+  frontPose = {x: pose.x, y: pose.y ?? EYE.height, z: pose.z};
   const reads = [];
   const read = (target, buffer) => {
     if (!async) { renderer.readRenderTargetPixels(target, 0, 0, W, H, buffer); return; }
@@ -1626,6 +1657,8 @@ function frame(now) {
   if (focusKey !== lastFocus) { world.focus(fx.x, fx.z); lastFocus = focusKey; }
   const t0 = performance.now();
   placeCamera(dt);
+  pov.frame(dt, now);
+  site?.city?.focus?.(frontPose ? [camera.position, frontPose] : [camera.position]);
   lod(camera.position);
   renderMain();
   const mainShadow = renderer.shadowMap.needsUpdate;
@@ -1649,16 +1682,18 @@ function frame(now) {
   }
 }
 
-const SURROUND = {city: [0.36, 0.35, 0.31], water: [0.03, 0.2, 0.23]}, SIDES = ["north", "east", "south", "west"];
+const SURROUND = {city: [0.4, 0.385, 0.34], water: [0.028, 0.159, 0.238]}, SIDES = ["north", "east", "south", "west"];
 function sideKinds(place) {
   const given = place.surround, fallback = place.kind === "coast" ? "water" : "land";
   return SIDES.map((side, k) => (Array.isArray(given) ? given[k] : given?.[side]) ?? fallback);
 }
 function surroundFor(place, terrain, root) {
-  const kinds = sideKinds(place), paint = (tone, k) => kinds[k] === "water" ? SURROUND.water : tone;
-  if (place.district) return {sides: SIDES.map((_, k) => paint(root.userData.groundTone ?? SURROUND.city, k)), centre: [0, 0], half: [place.district.width / 2, place.district.depth / 2]};
+  const kinds = sideKinds(place), water = kinds.map(kind => kind === "water"), sea = root.userData.waterTone ?? SURROUND.water;
+  const paint = (tone, k) => water[k] ? sea : tone;
+  const [x0, x1, z0, z1] = place.extent;
+  if (place.district) return {sides: SIDES.map((_, k) => paint(root.userData.groundTone ?? SURROUND.city, k)), water, centre: [(x0 + x1) / 2, (z0 + z1) / 2], half: [(x1 - x0) / 2, (z1 - z0) / 2]};
   const {sides, centre, half} = edgeColours(terrain.geometry);
-  return {sides: sides.map((rgb, k) => paint(rgb.map(v => v * 0.8), k)), centre, half};
+  return {sides: sides.map((rgb, k) => paint(rgb.map(v => v * 0.8), k)), water, centre, half};
 }
 const skylightDay = new T.Color(0xf7fbff), skyglow = new T.Color().setRGB(...SKY_COLOURS.lampSodium);
 
@@ -1721,7 +1756,7 @@ function updateSky(now, dt) {
   skyDome.update(look, now / 1000, dt * world.motionRate, groundIrradiance(look));
   writeSkyUniforms(sky);
   tallyReads(sky);
-  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); }
+  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); showEnergy(); }
   advanceSkyDrift(sky.wind, dt * world.motionRate);
   skyFog.color.setRGB(...look.skyColours.fog);
   skyFog.density = sky.fogDensity;
@@ -1737,7 +1772,8 @@ function showState() {
   const zi = world.zoneAt(r.x, r.z), zone = world.zones[zi], zs = world.zoneStates[zi];
   const hh = Math.floor(s.day * 24), mm = Math.floor((s.day * 24 - hh) * 60);
   const craft=drone?"D"+(drone.poses.indexOf(r)+1)+" · ":"";
-  put("pose", craft+"X " + r.x.toFixed(2) + "  Z " + r.z.toFixed(2) + (drone?"  Alt "+r.y.toFixed(2)+" m":"") + "  " + Math.round(((r.yaw * 180 / Math.PI) % 360 + 360) % 360) + "° · " + zone.name);
+  const metres = v => (v / (site.city?.scale ?? 1)).toFixed(site.city ? 1 : 2);
+  put("pose", craft+"X " + metres(r.x) + "  Z " + metres(r.z) + (drone?"  Alt "+metres(r.y)+" m":"") + "  " + Math.round(((r.yaw * 180 / Math.PI) % 360 + 360) % 360) + "° · " + zone.name);
   if(!inspecting)return;
   put("state", "seed  " + s.seed + "  (base " + s.base + ")\ntick  " + s.tick + "  ·  " + s.mode + " · " + s.range + (s.paused ? " · paused" : "") + "\nepisode " + s.episode + "  ·  " + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + "  daylight " + s.daylight.toFixed(2) + "\nsun " + Math.round(s.sunKelvin) + " K  haze " + s.haze.toFixed(3) +
     (zs ? "\nzone " + zone.kind + "  light " + zs.grade.level.toFixed(2) + "\n  fixtures " + zs.fixtures.intensity.toFixed(2) + "  wet " + zs.env.wet.toFixed(2) + "  dust " + zs.env.dust.toFixed(2) + "\n  puddles " + zs.floor.puddles.toFixed(2) + "  tyres " + zs.floor.tyres.toFixed(2) : "") +

@@ -3,6 +3,8 @@ export const GRID_CELL=.5;
 export const CITY_CREDIT="© OpenStreetMap contributors, ODbL 1.0";
 
 const TREE_RADIUS=.8,TREE_METRES=[7,12],RAIL_HALF=1.2,TRAIN_METRES=4.5;
+const PLANT_MIN_M2=350,PLANT_MIN_METRES=10,PLANT_M2_EACH=500,PLANT_MAX=8,PLANT_EDGE_M=1;
+const LAMP_SPACING_M=30,LAMP_METRES=7,LAMP_SETBACK_M=1.6,LAMP_CLEAR_M=.6,LAMP_MIN_WIDTH_M=6;
 const LANE_GAP=1.05,LANES=6,CORRIDOR=.85,HEADROOM=1;
 const PAD_CLEAR=1.6,HOME_CLEAR=4,ZONE_CLEAR=1.2,ZONE_HALF=6,SURVEY_REACH=230,ZONE_LIMIT=30,ZONE_FLOOR=12;
 const CRATES=["crate_slatted","crate_low","crate_painted"];
@@ -220,7 +222,92 @@ function tallestIn({data}){
   return top;
 }
 
-export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true}={}){
+export function footprintArea(rings){
+  return rings.reduce((sum,ring,i)=>sum+(i?-1:1)*Math.abs(signedArea(ring)),0);
+}
+
+function longestEdgeYaw(ring){
+  let best=0,yaw=0;
+  for(let i=0;i<ring.length;i++){
+    const [px,pz]=ring[i],[qx,qz]=ring[(i+1)%ring.length],length=Math.hypot(qx-px,qz-pz);
+    if(length>best){best=length;yaw=Math.atan2(qz-pz,qx-px);}
+  }
+  return yaw;
+}
+
+export function unitRing({x,z,yaw,w,d},grow=0){
+  const c=Math.cos(yaw),s=Math.sin(yaw),a=w/2+grow,b=d/2+grow;
+  return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([u,v])=>[x+u*c-v*s,z+u*s+v*c]);
+}
+
+function seatedOn(rings,unit,edge){
+  const outer=unitRing(unit,edge);
+  const probes=[...outer,...unitRing(unit),[unit.x,unit.z],...outer.map((p,i)=>{const q=outer[(i+1)%4];return [(p[0]+q[0])/2,(p[1]+q[1])/2];})];
+  if(!probes.every(([x,z])=>insideRings(rings,x,z)))return false;
+  return !rings.some(ring=>ring.some(([x,z])=>insideRings([outer],x,z)));
+}
+
+function plantOn(f,scale){
+  const metres=footprintArea(f.rings)/(scale*scale);
+  if(metres<PLANT_MIN_M2||f.h/scale<PLANT_MIN_METRES||(f.rs&&f.rs!=="flat"))return [];
+  const random=seeded(textSeed(f.id)),yaw=longestEdgeYaw(f.rings[0]);
+  const xs=f.rings[0].map(p=>p[0]),zs=f.rings[0].map(p=>p[1]);
+  const [x0,x1,z0,z1]=[Math.min(...xs),Math.max(...xs),Math.min(...zs),Math.max(...zs)];
+  const count=Math.min(PLANT_MAX,Math.max(1,Math.round(metres/PLANT_M2_EACH))),units=[];
+  for(let tries=0;tries<count*24&&units.length<count;tries++){
+    const unit={x:x0+random()*(x1-x0),z:z0+random()*(z1-z0),yaw,base:f.h,of:f.id,
+      w:(2.4+2.2*random())*scale,d:(1.8+1.4*random())*scale,h:(1.6+1.4*random())*scale};
+    if(!seatedOn(f.rings,unit,PLANT_EDGE_M*scale))continue;
+    if(units.some(u=>Math.hypot(u.x-unit.x,u.z-unit.z)<(Math.max(u.w,u.d)+Math.max(unit.w,unit.d))/2+.2))continue;
+    units.push(unit);
+  }
+  return units;
+}
+
+export function roofPlant(area,hidden=new Set()){
+  const {outlines,parts}=drawnSolids(area,hidden),[x0,x1,z0,z1]=area.extent;
+  const within=u=>unitRing(u).every(([x,z])=>x>x0&&x<x1&&z>z0&&z<z1);
+  return [...outlines,...parts].flatMap(f=>plantOn(f,area.scale)).filter(within);
+}
+
+function lampSpots(r,spacing,reach){
+  const spots=[];
+  let carry=spacing/2;
+  for(let i=1;i<r.line.length;i++){
+    const [px,pz]=r.line[i-1],[qx,qz]=r.line[i],length=Math.hypot(qx-px,qz-pz);
+    if(length<1e-6)continue;
+    const ux=(qx-px)/length,uz=(qz-pz)/length;
+    for(;carry<length;carry+=spacing){
+      for(const side of [-1,1])spots.push({x:px+ux*carry-uz*side*reach,z:pz+uz*carry+ux*side*reach,yaw:Math.atan2(uz,ux)+(side>0?Math.PI/2:-Math.PI/2)});
+    }
+    carry-=length;
+  }
+  return spots;
+}
+
+export function streetLamps(area,{heights,water,roads}){
+  const scale=area.scale,spacing=LAMP_SPACING_M*scale,height=LAMP_METRES*scale,lamps=[],taken=new Map();
+  const near=(x,z)=>{
+    const i=Math.floor(x/spacing),j=Math.floor(z/spacing);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(const l of taken.get((i+a)+":"+(j+b))??[])if(Math.hypot(l.x-x,l.z-z)<spacing*.6)return true;
+    return false;
+  };
+  for(const r of area.roads){
+    if(r.t||r.b||r.w<LAMP_MIN_WIDTH_M*scale)continue;
+    for(const spot of lampSpots(r,spacing,r.w/2+LAMP_SETBACK_M*scale)){
+      const {x,z}=spot,clear=LAMP_CLEAR_M*scale;
+      if(!insideRings([area.outline],x,z)||gridMax(heights,x-clear,x+clear,z-clear,z+clear)>0||gridAt(water,x,z)||gridAt(roads,x,z)||near(x,z))continue;
+      const lamp={...spot,h:height};
+      lamps.push(lamp);
+      const key=Math.floor(x/spacing)+":"+Math.floor(z/spacing);
+      if(!taken.has(key))taken.set(key,[]);
+      taken.get(key).push(lamp);
+    }
+  }
+  return lamps;
+}
+
+export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,furniture=true}={}){
   const heights=createGrid(area.extent);
   const {outlines,parts}=drawnSolids(area,hidden);
   for(const f of outlines)fillRings(heights,f.rings,f.h);
@@ -232,7 +319,11 @@ export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true}=
   for(const w of area.water)fillRings(water,w.rings,1);
   const roads=createGrid(area.extent,GRID_CELL,Uint8Array);
   for(const r of area.roads)if(!r.t)fillStroke(roads,r.line,Math.max(r.w/2,.5),1);
-  return {heights,water,roads,solids:gridBoxes(heights),tallest:tallestIn(heights)};
+  const plant=furniture?roofPlant(area,hidden):[];
+  const lamps=furniture?streetLamps(area,{heights,water,roads}):[];
+  for(const u of plant)fillRings(heights,[unitRing(u)],u.base+u.h);
+  for(const l of lamps)fillSquare(heights,l.x,l.z,LAMP_CLEAR_M*area.scale,l.h);
+  return {heights,water,roads,plant,lamps,solids:gridBoxes(heights),tallest:tallestIn(heights)};
 }
 
 export const ceilingFor=tallest=>Math.ceil(tallest+CORRIDOR+(LANES-1)*LANE_GAP+HEADROOM);
@@ -271,17 +362,25 @@ function homeOf(area,world){
   return home;
 }
 
-function padSpots(area,world,home,random){
-  const spots=[],turn=random()*Math.PI*2;
+function ringSpots(area,world,home,turn,random,roads){
+  const spots=[];
   for(let k=0;k<6;k++){
-    for(let attempt=0;attempt<10&&spots.length===k;attempt++){
-      const a=turn+k*Math.PI/3+(random()-.5)*.7,d=38+attempt*16+random()*18;
-      const spot=openGround(area,world,[home[0]+Math.cos(a)*d,home[1]+Math.sin(a)*d],PAD_CLEAR,22,{roads:attempt<6});
+    for(let attempt=0;attempt<12&&spots.length===k;attempt++){
+      const a=turn+k*Math.PI/3+(random()-.5)*.7,d=20+attempt*10+random()*12;
+      const spot=openGround(area,world,[home[0]+Math.cos(a)*d,home[1]+Math.sin(a)*d],PAD_CLEAR,22,{roads});
       if(spot&&gap(spot,home)>8&&spots.every(s=>gap(s,spot)>6))spots.push(spot);
     }
   }
-  if(spots.length<6)throw Error("Not enough open ground for six parcel stations in "+area.name);
   return spots;
+}
+
+function padSpots(area,world,home,random){
+  const turn=random()*Math.PI*2;
+  for(const roads of [true,false]){
+    const spots=ringSpots(area,world,home,turn,random,roads);
+    if(spots.length===6)return spots;
+  }
+  throw Error("Not enough open ground for six parcel stations in "+area.name);
 }
 
 function centroid(ring){
@@ -414,4 +513,155 @@ export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,man
   const roofAt=(x,z,margin)=>gridMax(world.heights,x-margin,x+margin,z-margin,z+margin);
   Object.defineProperty(site,"city",{value:Object.freeze({...area,world,roofAt,solids:world.solids,...attach}),enumerable:false});
   return site;
+}
+
+const LOOKUP_CELL=16;
+const FLEET_WORDS=/^(stop|resume|hold|halt|go home|home|return|survey|patrol|find|search|monitor|land|take off|up|down|left|right|climb|descend)\b/;
+const GO_WORDS=/^(?:please )?(?:(?:fly|go|head|move|send (?:the )?(?:fleet|drones?))(?: over)? to|take (?:me|us) to|show me|visit|inspect|check out|check|look at|fly over|over|to) /;
+const KIND_LABEL=k=>k&&k!=="yes"?k.replaceAll("_"," "):"building";
+
+function centroidOf(ring){
+  const [sx,sz]=ring.reduce(([a,b],[x,z])=>[a+x,b+z],[0,0]);
+  return [sx/ring.length,sz/ring.length];
+}
+
+function bucketed(){
+  const cells=new Map();
+  const add=(item,x0,x1,z0,z1)=>{
+    for(let i=Math.floor(x0/LOOKUP_CELL);i<=Math.floor(x1/LOOKUP_CELL);i++)for(let j=Math.floor(z0/LOOKUP_CELL);j<=Math.floor(z1/LOOKUP_CELL);j++){
+      const key=i+":"+j;
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push(item);
+    }
+  };
+  const near=(x,z)=>cells.get(Math.floor(x/LOOKUP_CELL)+":"+Math.floor(z/LOOKUP_CELL))??[];
+  return {add,near};
+}
+
+function boundsOf(points){
+  const xs=points.map(p=>p[0]),zs=points.map(p=>p[1]);
+  return [Math.min(...xs),Math.max(...xs),Math.min(...zs),Math.max(...zs)];
+}
+
+function segmentGap(x,z,[ax,az],[bx,bz]){
+  const dx=bx-ax,dz=bz-az,l=dx*dx+dz*dz;
+  const t=l?Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/l)):0;
+  return Math.hypot(ax+t*dx-x,az+t*dz-z);
+}
+
+const nameOf=f=>f.ne??f.n??null;
+
+function spotsIndex(area){
+  const spots=[],named=(kind,f,x,z,rank)=>{for(const n of new Set([f.n,f.ne].filter(Boolean)))spots.push({kind,name:n,key:bare(n),x,z,rank,known:Boolean(f.wd)});};
+  for(const l of area.landmarks)named("landmark",l,l.x,l.z,0);
+  for(const b of area.buildings)named("building",b,...centroidOf(b.rings[0]),1);
+  for(const p of area.places)if(p.c!=="address")named(p.c,p,p.x,p.z,2);
+  for(const g of area.green)named("park",g,...centroidOf(g.rings[0]),3);
+  for(const s of area.surfaces)named(s.k,s,...centroidOf(s.rings[0]),3);
+  for(const w of area.water)named("water",w,...centroidOf(w.rings[0]),4);
+  for(const r of area.roads)named("street",r,...r.line[r.line.length>>1],5);
+  for(const p of area.places)if(p.c==="address"&&p.a)spots.push({kind:"address",name:p.n??p.a,key:bare(p.n??p.a),x:p.x,z:p.z,rank:6});
+  return spots;
+}
+
+export function placeQuery(text){
+  const raw=plain(text);
+  if(!raw||FLEET_WORDS.test(raw))return "";
+  return raw.replace(GO_WORDS,"").replace(/^(?:the|a|an) /,"").trim();
+}
+
+const STREET_WORDS=/ (street|avenue|drive|road|boulevard|parkway|lane|way|court|place|row|wacker|st|ave|blvd|rd)$/;
+
+function matchScore(s,query,words,streetLike){
+  if(s.key===query)return 3;
+  if(streetLike&&s.kind==="street"&&words.every(w=>s.key.split(" ").includes(w)))return 2.5;
+  if(query.length>=4&&s.key.startsWith(query+" "))return 2;
+  if(query.length>=5&&words.every(w=>s.key.split(" ").includes(w)))return 1;
+  return 0;
+}
+
+export function cityLookup(area){
+  const index=bucketed(),byId=Map.groupBy(area.buildings,b=>b.id),landmarkOf=new Map(),tipOf=new Map();
+  for(const p of area.parts)if(p.of)tipOf.set(p.of,Math.max(tipOf.get(p.of)??0,p.h));
+  for(const l of area.landmarks)if(l.b&&!landmarkOf.has(l.b))landmarkOf.set(l.b,l);
+  const put=(kind,f,points)=>index.add({kind,f},...boundsOf(points));
+  for(const b of area.buildings)put("building",b,b.rings[0]);
+  for(const p of area.parts)put("part",p,p.rings[0]);
+  for(const w of area.water)put("water",w,w.rings[0]);
+  for(const g of area.green)put("park",g,g.rings[0]);
+  for(const s of area.surfaces)put(s.k,s,s.rings[0]);
+  for(const r of area.roads)if(!r.t)for(let i=1;i<r.line.length;i++){
+    const [x0,x1,z0,z1]=boundsOf([r.line[i-1],r.line[i]]),pad=r.w/2+.5;
+    index.add({kind:"street",f:r,i},x0-pad,x1+pad,z0-pad,z1+pad);
+  }
+  for(const p of area.places)if(p.a||p.c==="address")index.add({kind:"address",f:p},p.x,p.x,p.z,p.z);
+  const spots=spotsIndex(area);
+
+  function addressIn(f){
+    const [x0,x1,z0,z1]=boundsOf(f.rings[0]);
+    for(let i=Math.floor(x0/LOOKUP_CELL);i<=Math.floor(x1/LOOKUP_CELL);i++)for(let j=Math.floor(z0/LOOKUP_CELL);j<=Math.floor(z1/LOOKUP_CELL);j++){
+      for(const e of index.near(i*LOOKUP_CELL,j*LOOKUP_CELL))if(e.kind==="address"&&insideRings(f.rings,e.f.x,e.f.z))return e.f.a??e.f.n;
+    }
+    return null;
+  }
+
+  function outlineFor(f,x,z){
+    if(!f.of)return f;
+    return byId.get(f.of)?.find(b=>insideRings(b.rings,x,z))??byId.get(f.of)?.[0]??f;
+  }
+
+  function card(f,x,z){
+    const outline=outlineFor(f,x,z),scale=area.scale;
+    const [cx,cz]=centroidOf(outline.rings[0]);
+    const tall=Math.max(outline.h,f.h,tipOf.get(outline.id)??0);
+    const name=nameOf(outline)??nameOf(f)??nameOf(landmarkOf.get(outline.id)??{})??addressIn(outline)??KIND_LABEL(outline.k);
+    const source={tag:"tagged height",levels:"height from levels",parts:"height of its tallest part",outline:"height of its outline",estimate:"estimated height"}[outline.hs]??"height";
+    const tip=tipOf.get(outline.id)??0;
+    const tags=[KIND_LABEL(outline.k),Math.round(outline.h/scale)+" m "+source,tip>outline.h+1e-6?Math.round(tip/scale)+" m to the top":null,outline.lv?outline.lv+" levels":null,
+      outline.m?outline.m.replaceAll("_"," "):null,outline.rs?outline.rs+" roof":null,outline.c?outline.c+" walls":null].filter(Boolean);
+    return {kind:"building",id:outline.id,name,label:name,models:[],source:"OpenStreetMap",materials:tags,box:[cx,cz,0,0,tall],x:cx,z:cz};
+  }
+
+  function at(x,z){
+    const here=index.near(x,z);
+    const solids=here.filter(e=>(e.kind==="building"||e.kind==="part")&&insideRings(e.f.rings,x,z)).sort((a,b)=>b.f.h-a.f.h);
+    if(solids.length)return card(solids[0].f,x,z);
+    const inside=kind=>here.find(e=>e.kind===kind&&insideRings(e.f.rings,x,z));
+    const water=inside("water");
+    if(water)return {kind:"water",name:nameOf(water.f)??"water",x,z,id:water.f.id};
+    const street=here.filter(e=>e.kind==="street").map(e=>({e,gap:segmentGap(x,z,e.f.line[e.i-1],e.f.line[e.i])}))
+      .filter(({e,gap})=>gap<=e.f.w/2+.25).sort((a,b)=>a.gap-b.gap)[0];
+    if(street)return {kind:"street",name:nameOf(street.e.f)??KIND_LABEL(street.e.f.c)+" road",x,z,id:street.e.f.id};
+    const surface=here.find(e=>["plaza","pier","bridge"].includes(e.kind)&&insideRings(e.f.rings,x,z));
+    if(surface)return {kind:surface.kind,name:nameOf(surface.f)??surface.kind,x,z,id:surface.f.id};
+    const park=inside("park");
+    if(park)return {kind:"park",name:nameOf(park.f)??KIND_LABEL(park.f.k),x,z,id:park.f.id};
+    return {kind:"ground",name:area.area,x,z,id:null};
+  }
+
+  function place(text,near=null){
+    const query=placeQuery(text);
+    if(query.length<3)return null;
+    const words=query.split(" "),streetLike=STREET_WORDS.test(" "+query);
+    const score=s=>matchScore(s,query,words,streetLike);
+    let best=null,bestScore=0;
+    const gap=s=>near?Math.hypot(s.x-near.x,s.z-near.z):0;
+    for(const s of spots){
+      const v=score(s);
+      if(!v||v<bestScore)continue;
+      if(v>bestScore||s.rank<best.rank||(s.rank===best.rank&&gap(s)<gap(best))){best=s;bestScore=v;}
+    }
+    return best&&{name:best.name,kind:best.kind,x:best.x,z:best.z,exact:bestScore===3};
+  }
+
+  function examples(near={x:0,z:0},count=3){
+    const gap=s=>Math.hypot(s.x-near.x,s.z-near.z);
+    const tower=spots.filter(s=>s.kind==="building"&&byId.get(area.buildings.find(b=>nameOf(b)===s.name)?.id)).sort((a,b)=>gap(a)-gap(b));
+    const tallest=area.buildings.filter(b=>nameOf(b)).sort((a,b)=>b.h-a.h)[0];
+    const sight=spots.filter(s=>s.kind==="landmark"&&s.known&&s.name.split(" ").length<=3).sort((a,b)=>gap(a)-gap(b))[0];
+    const park=spots.filter(s=>s.kind==="park").sort((a,b)=>gap(a)-gap(b))[0];
+    return [...new Set([tallest&&nameOf(tallest),sight?.name,park?.name,tower[0]?.name].filter(Boolean))].slice(0,count);
+  }
+
+  return {at,place,card,examples};
 }

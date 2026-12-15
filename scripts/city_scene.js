@@ -1,9 +1,10 @@
-import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,CITY_CREDIT} from "./city_layer.js";
+import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,CITY_CREDIT} from "./city_layer.js";
+import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 
 export {cityRequest};
 
-const CHUNK=200,CLEAR_CELL=8,CLEAR_REACH=8,CLEAR_PAD=1.5,LAYER_UNITS=8;
-const LAYER={apron:0,land:1,green:2,water:3,surface:4,ballast:5,road:6,path:7,rail:8};
+const CHUNK=400,CLEAR_CELL=8,CLEAR_REACH=8,CLEAR_PAD=1.5,LAYER_UNITS=8,TREE_SWAP=80;
+const LAYER={land:1,green:2,water:3,surface:4,ballast:5,road:6,path:7,rail:8};
 const GREEN={park:0x6f9a55,garden:0x75a05a,grass:0x7fa860,wood:0x4b7340,scrub:0x7e8b57,pitch:0x5f9d4f,
   playground:0xb49a73,golf:0x79ad5f,cemetery:0x6c8e59};
 const SURFACE={plaza:0xcdc6b6,pier:0x9a8466,bridge:0x8d9094};
@@ -16,14 +17,28 @@ const TALL=[0x6d8595,0x8b9ba6,0x4e5d69,0x9db0bb,0x697580,0xa49f94,0x7f8a8f];
 const MID=[0x9f6f59,0xb79e7f,0x8b6550,0xc7b598,0x9a8e83,0x7c695d,0xa8a196];
 const LOW=[0xa6755d,0xb79f82,0x8e6b57,0xc1b7a5,0x998a79,0xb08a6c];
 const ROOF=[0x6f7275,0x7d7c77,0x5f6467,0x8a8780,0x696b6c];
-const WATER=0x2f6f86,LAND=0xb9b5aa,APRON=0x9c9b92,ROAD=0x4b5056,BALLAST=0x6e655c,STEEL=0x3b4844,RAILS=0x2a2c2e;
+const WATER=0x2f6f86,LAND=0xb9b5aa,ROAD=0x4b5056,BALLAST=0x6e655c,STEEL=0x3b4844,RAILS=0x2a2c2e,LAMP=0x3d4247,PLANT=[0x9aa0a3,0x8b9094,0xb3b6b2,0x7f8a86];
 
 export async function loadCitySite(request,manifest){
   const layer=await fetchLayer(request.city.slug);
   const site=citySite(layer,{area:request.city.area??0,seed:request.seed??textSeed(request.city.slug),label:request.label,manifest,
     attach:{build:(T,root)=>buildCity(T,root,site),clearance:(position,points)=>cityClearance(site,position,points),
-      drawMap:(ctx,frame)=>drawCityMap(ctx,site,frame),caption:()=>cityCaption(site)}});
+      drawMap:(ctx,frame)=>drawCityMap(ctx,site,frame),caption:()=>cityCaption(site),
+      focus:points=>scenes.get(site.city)?.focus(points)??0,tiles:()=>scenes.get(site.city)?.stats??null,
+      at:(x,z)=>lookupOf(site).at(x,z),place:(text,near)=>lookupOf(site).place(text,near),
+      hint:near=>hintFor(lookupOf(site).examples(near??{x:site.start[0],z:site.start[1]}))}});
   return site;
+}
+
+const lookups=new WeakMap(),scenes=new WeakMap();
+
+function lookupOf(site){
+  if(!lookups.has(site.city))lookups.set(site.city,cityLookup(site.city));
+  return lookups.get(site.city);
+}
+
+function hintFor(names){
+  return names.length?"I couldn’t match that. Try "+names.map(n=>"“"+n+"”").join(", ")+" or “Find the red parcel”.":"I couldn’t match that.";
 }
 
 async function fetchLayer(slug){
@@ -198,19 +213,29 @@ function centreOf(ring){
 }
 
 function solidInto(T,s,f,scale){
-  const wall=buildingColour(T,f,scale),roof=roofColour(T,f);
+  const wall=buildingColour(T,f,scale),roof=roofColour(T,f),before=s.position.length/9;
   const rings=[oriented(f.rings[0],-1),...f.rings.slice(1).map(r=>oriented(r,1))];
   for(const ring of rings)walls(s,ring,f.mh,f.h,wall,scale);
   flat(T,s,rings,f.h,roof,scale);
   if(f.mh>.05)flat(T,s,rings,f.mh,wall,scale,-1);
+  s.owners.push([before,s.position.length/9,f]);
 }
 
-function buildingMeshes(T,group,area,hidden,materials){
+function ownerOf(owners,face){
+  let lo=0,hi=owners.length-1;
+  while(lo<=hi){
+    const mid=(lo+hi)>>1,[start,end]=owners[mid];
+    if(face<start)hi=mid-1;else if(face>=end)lo=mid+1;else return owners[mid][2];
+  }
+  return null;
+}
+
+function buildingMeshes(T,group,area,hidden,materials,card){
   const {outlines,parts}=drawnSolids(area,hidden);
   const chunks=new Map();
   const add=(f,kind)=>{
     const key=chunkKey(centreOf(f.rings[0]));
-    if(!chunks.has(key))chunks.set(key,{solid:sink(),under:sink()});
+    if(!chunks.has(key))chunks.set(key,{solid:{...sink(),owners:[]},under:{...sink(),owners:[]}});
     solidInto(T,chunks.get(key)[kind],f,area.scale);
   };
   for(const f of outlines)add(f,f.parts?"under":"solid");
@@ -224,6 +249,7 @@ function buildingMeshes(T,group,area,hidden,materials){
       mesh.name="City buildings "+kind+" "+key;
       mesh.receiveShadow=true;
       mesh.userData.role="wall";
+      mesh.userData.pick=hit=>{const f=ownerOf(s.owners,hit.faceIndex);return f?card(f,hit.point.x,hit.point.z):null;};
       group.add(mesh);
       triangles+=s.position.length/9;
     }
@@ -281,10 +307,23 @@ function offsetLine(line,offset){
   });
 }
 
+export function meanTone(sinks){
+  const sum=[0,0,0];
+  let total=0;
+  for(const s of sinks){
+    const p=s.position,c=s.color;
+    for(let k=0;k<p.length;k+=9){
+      const area=Math.abs((p[k+3]-p[k])*(p[k+8]-p[k+2])-(p[k+6]-p[k])*(p[k+5]-p[k+2]))/2;
+      for(let i=0;i<3;i++)sum[i]+=area*(c[k+i]+c[k+3+i]+c[k+6+i])/3;
+      total+=area;
+    }
+  }
+  return total?sum.map(v=>v/total):null;
+}
+
 function groundLayers(T,group,area,materials){
-  const scale=area.scale,[x0,x1,z0,z1]=area.extent,w=x1-x0,d=z1-z0;
+  const scale=area.scale;
   const s=Object.fromEntries(Object.keys(LAYER).map(k=>[k,sink()]));
-  quad(s.apron,[x0-w,z1+d],[x0-w,z0-d],[x1+w,z0-d],[x1+w,z1+d],0,new T.Color(APRON));
   flat(T,s.land,[area.outline],0,new T.Color(LAND),scale);
   for(const g of area.green)flat(T,s.green,g.rings,0,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),scale);
   for(const f of area.water)flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
@@ -296,12 +335,12 @@ function groundLayers(T,group,area,materials){
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);
     for(const side of [-.36,.36])ribbon(s.rail,offsetLine(r.line,side),.05,0,new T.Color(RAILS),scale);
   }
-  const names={apron:"City apron",land:"City ground",green:"City parks",water:"City water",surface:"City plazas and piers",
+  const names={land:"City ground",green:"City parks",water:"City water",surface:"City plazas and piers",
     ballast:"City rail beds",road:"City streets",path:"City paths",rail:"City rails"};
   const meshes=Object.keys(LAYER).map(k=>groundMesh(T,group,names[k],s[k],materials[k])).filter(Boolean);
   const water=meshes.find(m=>m.material===materials.water);
   if(water)water.onBeforeRender=()=>{materials.water.userData.clock.value=performance.now()/1000%3600;};
-  return meshes;
+  return meanTone([s.land,s.green,s.surface,s.road,s.path]);
 }
 
 function columns(s,[px,pz],[qx,qz],offset,top,spacing,color){
@@ -337,14 +376,18 @@ function elevated(T,group,area,material){
   return mesh;
 }
 
-function treeShape(T){
-  const canopy=new T.IcosahedronGeometry(1,0);
+function treeShape(T,detailed){
+  const canopy=detailed?new T.IcosahedronGeometry(1,0):new T.OctahedronGeometry(1,0);
   canopy.scale(.32,.4,.32);
   canopy.translate(0,.6,0);
-  const trunk=new T.CylinderGeometry(.04,.055,.4,3,1,true).toNonIndexed();
-  trunk.translate(0,.2,0);
-  const s=sink(),leaf=new T.Color(0x4f7d3f),bark=new T.Color(0x3a3530);
-  for(const [geometry,color] of [[canopy,leaf],[trunk,bark]]){
+  const parts=[[canopy,new T.Color(0x4f7d3f)]];
+  if(detailed){
+    const trunk=new T.CylinderGeometry(.04,.055,.4,3,1,true).toNonIndexed();
+    trunk.translate(0,.2,0);
+    parts.push([trunk,new T.Color(0x3a3530)]);
+  }
+  const s=sink();
+  for(const [geometry,color] of parts){
     const p=geometry.getAttribute("position"),n=geometry.getAttribute("normal");
     for(let i=0;i<p.count;i++)vertex(s,p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i),color);
     geometry.dispose();
@@ -352,31 +395,104 @@ function treeShape(T){
   return s;
 }
 
-function trees(T,group,area,material){
-  const chunks=new Map();
-  for(const t of area.trees){
-    const key=chunkKey([t.x,t.z]);
-    if(!chunks.has(key))chunks.set(key,[]);
-    chunks.get(key).push(t);
-  }
-  const shape=treeShape(T),matrix=new T.Matrix4(),colour=new T.Color(),turn=new T.Quaternion(),up=new T.Vector3(0,1,0);
-  const at=new T.Vector3(),size=new T.Vector3();
-  for(const [key,list] of chunks){
-    const mesh=new T.InstancedMesh(geometryOf(T,shape),material,list.length);
-    list.forEach((t,i)=>{
-      const seed=Math.round(t.x*131+t.z*977);
-      const spread=.9+.2*unit(seed);
-      turn.setFromAxisAngle(up,unit(seed+1)*6.28);
-      matrix.compose(at.set(t.x,0,t.z),turn,size.set(t.h*spread,t.h,t.h*spread));
-      mesh.setMatrixAt(i,matrix);
-      mesh.setColorAt(i,colour.setHSL(.24+.08*unit(seed+2),.35+.2*unit(seed+3),.5+.12*unit(seed+4)));
-    });
-    mesh.computeBoundingSphere();
-    mesh.name="City trees "+key;
+function treeMaterial(T,near){
+  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.95});
+  const swap={value:TREE_SWAP};
+  material.customProgramCacheKey=()=>near?"city-tree-near":"city-tree-far";
+  material.onBeforeCompile=program=>{
+    program.uniforms.cityTreeSwap=swap;
+    program.vertexShader="uniform float cityTreeSwap;\n"+program.vertexShader.replace("#include <project_vertex>",`
+      #include <project_vertex>
+      #ifdef USE_INSTANCING
+      vec3 cityTreeAt=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
+      if(length(cityTreeAt-cameraPosition)${near?">=":"<"}cityTreeSwap)gl_Position=vec4(0.,0.,2.,1.);
+      #endif
+    `);
+  };
+  return material;
+}
+
+function treeMesh(T,list,shape,material,name){
+  const mesh=new T.InstancedMesh(geometryOf(T,shape),material,list.length);
+  const matrix=new T.Matrix4(),colour=new T.Color(),turn=new T.Quaternion(),up=new T.Vector3(0,1,0),at=new T.Vector3(),size=new T.Vector3();
+  list.forEach((t,i)=>{
+    const seed=Math.round(t.x*131+t.z*977);
+    const spread=.9+.2*unit(seed);
+    turn.setFromAxisAngle(up,unit(seed+1)*6.28);
+    matrix.compose(at.set(t.x,0,t.z),turn,size.set(t.h*spread,t.h,t.h*spread));
+    mesh.setMatrixAt(i,matrix);
+    mesh.setColorAt(i,colour.setHSL(.24+.08*unit(seed+2),.35+.2*unit(seed+3),.5+.12*unit(seed+4)));
+  });
+  mesh.computeBoundingSphere();
+  mesh.name=name;
+  mesh.receiveShadow=true;
+  mesh.userData.role="wall";
+  return mesh;
+}
+
+function farTrees(T,group,area,material){
+  const chunks=Map.groupBy(area.trees,t=>chunkKey([t.x,t.z])),shape=treeShape(T,false);
+  for(const [key,list] of chunks)group.add(treeMesh(T,list,shape,material,"City trees far "+key));
+}
+
+function prism(T,s,ring,y0,y1,color){
+  const outer=oriented(ring,-1);
+  walls(s,outer,y0,y1,color,1);
+  flat(T,s,[outer],y1,color,1);
+}
+
+function lampInto(T,s,{x,z,yaw,h},colour){
+  const square=(cx,cz,half)=>[[cx-half,cz+half],[cx+half,cz+half],[cx+half,cz-half],[cx-half,cz-half]];
+  const reach=.55,dx=-Math.cos(yaw),dz=-Math.sin(yaw);
+  prism(T,s,square(x,z,.035),0,h,colour);
+  beam(s,[x,z],[x+dx*reach,z+dz*reach],.025,h-.05,h,colour);
+  prism(T,s,square(x+dx*reach,z+dz*reach,.07),h-.1,h-.02,colour);
+}
+
+function plantInto(T,s,u){
+  const colour=new T.Color(PLANT[textSeed(u.of+":"+u.x.toFixed(2))%PLANT.length]);
+  prism(T,s,unitRing(u),u.base,u.base+u.h,colour);
+}
+
+function tileContents(site){
+  const area=site.city,{lamps,plant}=area.world,byTile=new Map();
+  const slot=(x,z)=>{
+    const key=tileKey(...tileOf(x,z));
+    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[]});
+    return byTile.get(key);
+  };
+  for(const t of area.trees)slot(t.x,t.z).trees.push(t);
+  for(const l of lamps)slot(l.x,l.z).lamps.push(l);
+  for(const u of plant)slot(u.x,u.z).plant.push(u);
+  return byTile;
+}
+
+function nearTile(T,group,contents,materials,shape,i,j){
+  const items=contents.get(tileKey(i,j));
+  const tile=new T.Group();
+  tile.name="City tile "+tileKey(i,j);
+  if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+tileKey(i,j)));
+  const s=sink(),lamp=new T.Color(LAMP);
+  for(const l of items?.lamps??[])lampInto(T,s,l,lamp);
+  for(const u of items?.plant??[])plantInto(T,s,u);
+  if(s.position.length){
+    const mesh=new T.Mesh(geometryOf(T,s),materials.steel);
+    mesh.name="City street and roof fixtures "+tileKey(i,j);
     mesh.receiveShadow=true;
     mesh.userData.role="wall";
-    group.add(mesh);
+    tile.add(mesh);
   }
+  group.add(tile);
+  return tile;
+}
+
+function disposeTile(tile){
+  tile.traverse(o=>{
+    if(!o.isMesh)return;
+    o.geometry.dispose();
+    if(o.isInstancedMesh)o.dispose();
+  });
+  tile.removeFromParent();
 }
 
 function cityMaterials(T){
@@ -385,11 +501,11 @@ function cityMaterials(T){
   under.polygonOffset=true;
   under.polygonOffsetFactor=0;
   under.polygonOffsetUnits=LAYER_UNITS;
-  return {apron:layerMaterial(T,LAYER.apron),land:layerMaterial(T,LAYER.land),green:layerMaterial(T,LAYER.green,{roughness:.96}),
+  return {land:layerMaterial(T,LAYER.land),green:layerMaterial(T,LAYER.green,{roughness:.96}),
     water:waterMaterial(T),surface:layerMaterial(T,LAYER.surface),ballast:layerMaterial(T,LAYER.ballast),
     road:layerMaterial(T,LAYER.road,{roughness:.88}),path:layerMaterial(T,LAYER.path),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
     solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),
-    tree:new T.MeshStandardMaterial({vertexColors:true,roughness:.95})};
+    treeFar:treeMaterial(T,false),treeNear:treeMaterial(T,true)};
 }
 
 function clearanceGrid(site){
@@ -432,12 +548,21 @@ export function buildCity(T,root,site){
   root.add(group);
   const materials=cityMaterials(T);
   const started=performance.now();
-  groundLayers(T,group,area,materials);
-  const triangles=buildingMeshes(T,group,area,new Set(),materials);
+  const tone=groundLayers(T,group,area,materials);
+  if(tone)root.userData.groundTone=tone;
+  root.userData.waterTone=new T.Color(WATER).toArray();
+  const triangles=buildingMeshes(T,group,area,new Set(),materials,(f,x,z)=>lookupOf(site).card(f,x,z));
   elevated(T,group,area,materials.steel);
-  trees(T,group,area,materials.tree);
+  farTrees(T,group,area,materials.treeFar);
+  const near=new T.Group(),contents=tileContents(site),shape=treeShape(T,true);
+  near.name="Mapped city near tiles";
+  group.add(near);
+  const manager=tileManager({extent:area.extent,build:(i,j)=>nearTile(T,near,contents,materials,shape,i,j),dispose:disposeTile});
+  scenes.set(site.city,manager);
   group.userData.summary={buildingTriangles:triangles,meshes:group.children.length,ms:Math.round(performance.now()-started)};
   return ()=>{
+    manager.release();
+    scenes.delete(site.city);
     group.traverse(o=>{
       if(!o.isMesh)return;
       o.geometry.dispose();

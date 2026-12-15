@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {decodeLine,decodePolygon,signedArea,frameAt,insideRings,cityArea,cityWorld,drawnSolids,createGrid,fillRings,
-  gridAt,gridMax,gridBoxes,WORLD_SCALE,GRID_CELL} from "../../scripts/city_layer.js";
+  gridAt,gridMax,gridBoxes,unitRing,WORLD_SCALE,GRID_CELL} from "../../scripts/city_layer.js";
 import {landmarksFor} from "../../scripts/city_landmarks.js";
 
 const chicago=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
@@ -111,7 +111,7 @@ test("merged boxes cover exactly the filled cells",()=>{
 });
 
 test("the Loop height grid agrees with exact point-in-polygon heights, differing only at footprint edges",()=>{
-  const world=cityWorld(loop,{trees:false,rail:false});
+  const world=cityWorld(loop,{trees:false,rail:false,furniture:false});
   const {outlines,parts}=drawnSolids(loop);
   const solids=[...outlines,...parts].map(f=>({...f,box:f.rings[0].reduce(([a,b,c,d],[x,z])=>[Math.min(a,x),Math.max(b,x),Math.min(c,z),Math.max(d,z)],[Infinity,-Infinity,Infinity,-Infinity])}));
   const nearEdge=(f,x,z,r)=>f.rings.some(ring=>ring.some((p,i)=>{
@@ -174,4 +174,60 @@ test("an indexed city resolves by name, alias, slug or area, and other places fa
   assert.notEqual(ask("Tokyo").seed,ask("Tokyo Yaesu 2").seed);
   assert.equal(cities.length,36);
   for(const city of cities)assert.equal(ask(city.name)?.city.slug,city.slug,city.name);
+});
+
+test("street lamps stand on pavement beside the carriageway and roof plant sits on flat roofs, both inside the height grid",()=>{
+  const world=cityWorld(loop);
+  const bare=cityWorld(loop,{furniture:false});
+  assert.ok(world.lamps.length>1000,"lamps "+world.lamps.length);
+  assert.ok(world.plant.length>1000,"roof units "+world.plant.length);
+  for(const l of world.lamps){
+    assert.equal(gridAt(bare.heights,l.x,l.z),0,"lamp inside a building or tree");
+    assert.equal(gridAt(world.water,l.x,l.z),0,"lamp in water");
+    assert.equal(gridAt(world.roads,l.x,l.z),0,"lamp on a carriageway");
+    assert.ok(gridAt(world.heights,l.x,l.z)>=l.h);
+  }
+  const roofs=Map.groupBy([...loop.buildings,...loop.parts],f=>f.id);
+  for(const u of world.plant){
+    const roof=roofs.get(u.of).find(f=>unitRing(u).every(([x,z])=>insideRings(f.rings,x,z)));
+    assert.ok(roof,"roof unit overhangs "+u.of);
+    assert.equal(u.base,roof.h);
+    assert.ok(gridAt(world.heights,u.x,u.z)>=u.base+u.h-1e-3);
+  }
+});
+
+test("a named place in the city resolves to where it is, and fleet orders are left alone",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const lookup=cityLookup(loop),home={x:0,z:0};
+  const willis=loop.buildings.find(b=>b.id==="w380868216");
+  const [wx,wz]=willis.rings[0].reduce(([a,b],[x,z])=>[a+x/willis.rings[0].length,b+z/willis.rings[0].length],[0,0]);
+  const near=(spot,x,z,metres)=>Math.hypot(spot.x-x,spot.z-z)/WORLD_SCALE<metres;
+  const to=lookup.place("fly to Willis Tower",home);
+  assert.equal(to.name,"Willis Tower");
+  assert.ok(near(to,wx,wz,60),"Willis spot "+JSON.stringify(to));
+  const bean=loop.landmarks.find(l=>l.n==="Cloud Gate");
+  assert.ok(near(lookup.place("Cloud Gate",home),bean.x,bean.z,1));
+  assert.equal(lookup.place("Navy Pier",home).name,"Navy Pier");
+  assert.match(lookup.place("Art Institute",home).name,/Art Institute of Chicago/);
+  assert.equal(lookup.place("go to Michigan Avenue",home).kind,"street");
+  for(const text of ["survey","go home","find the red parcel","stop","xyzzy","up 1 m"])assert.equal(lookup.place(text,home),null,text);
+  for(const name of lookup.examples(home))assert.ok(lookup.place(name,home)?.exact,name);
+});
+
+test("what is at a point in the city: building with its real height, water, street or park",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const lookup=cityLookup(loop),S=WORLD_SCALE;
+  const tower=lookup.at(-351,49.4);
+  assert.equal(tower.kind,"building");
+  assert.equal(tower.name,"Willis Tower");
+  assert.ok(tower.materials.some(t=>t.startsWith("442 m")),tower.materials.join(","));
+  assert.deepEqual([lookup.at(-415*S,-899.7*S).kind,lookup.at(-415*S,-899.7*S).name],["water","Chicago River"]);
+  assert.equal(lookup.at(0,0).kind,"park");
+  const street=loop.roads.find(r=>r.n==="South Michigan Avenue"&&!r.t&&!r.b);
+  const [a,b]=street.line;
+  assert.deepEqual([lookup.at((a[0]+b[0])/2,(a[1]+b[1])/2).kind,lookup.at((a[0]+b[0])/2,(a[1]+b[1])/2).name],["street","South Michigan Avenue"]);
+  const unnamed=loop.buildings.find(b=>!b.n&&!b.ne&&!b.skip&&loop.places.some(p=>p.c==="address"&&insideRings(b.rings,p.x,p.z)));
+  const [ux,uz]=unnamed.rings[0][0];
+  const card=lookup.card(unnamed,ux,uz);
+  assert.ok(/\d/.test(card.name),"unnamed building is named by its address: "+card.name);
 });
