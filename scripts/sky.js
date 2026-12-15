@@ -13,6 +13,8 @@ export const skyUniforms = Object.freeze({
   skyCloud: {value: 0},
   skySun: {value: new Float32Array([0.32, 0.86, 0.4])},
   skyWind: {value: new Float32Array([0, 0])},
+  skySnow: {value: 0},
+  skyDrift: {value: new Float32Array([0, 0])},
 });
 
 export const SKY_COLOURS = Object.freeze({
@@ -325,6 +327,47 @@ export function writeSkyUniforms(state) {
   u.skyCloud.value = state.cloud;
   u.skySun.value.set(state.sun.dir);
   u.skyWind.value.set(state.wind);
+  u.skySnow.value = state.snowCover;
+}
+
+export function advanceSkyDrift(wind, dt) {
+  const drift = skyUniforms.skyDrift.value;
+  drift[0] = (drift[0] + wind[0] * dt) % 4096;
+  drift[1] = (drift[1] + wind[1] * dt) % 4096;
+}
+
+const glslNumber = v => Number.isInteger(v) ? v.toFixed(1) : String(v);
+
+export function installHeightFog(T) {
+  const low = glslNumber(FOG.top - FOG.soft / 2), high = glslNumber(FOG.top + FOG.soft / 2), clearAir = glslNumber(FOG.clearAir);
+  const chunk = T.ShaderChunk;
+  chunk.fog_pars_vertex = "#ifdef USE_FOG\n\tvarying float vFogDepth;\n\tvarying vec3 vFogWorld;\n#endif";
+  chunk.fog_vertex = "#ifdef USE_FOG\n\tvFogDepth = - mvPosition.z;\n\tvFogWorld = transpose( mat3( viewMatrix ) ) * ( mvPosition.xyz - viewMatrix[ 3 ].xyz );\n#endif";
+  chunk.fog_pars_fragment = `#ifdef USE_FOG
+\tuniform vec3 fogColor;
+\tvarying float vFogDepth;
+\tvarying vec3 vFogWorld;
+\t#ifdef FOG_EXP2
+\t\tuniform float fogDensity;
+\t\tfloat fogLayer( float y ) { float m = clamp( y, ${low}, ${high} ) - ${low}; return min( y, ${low} ) + m - m * m / ( 2.0 * ( ${high} - ${low} ) ); }
+\t\tfloat fogDepthAlong( vec3 from, vec3 to ) {
+\t\t\tfloat dy = to.y - from.y;
+\t\t\tfloat mean = abs( dy ) > 0.01 ? ( fogLayer( to.y ) - fogLayer( from.y ) ) / dy : clamp( ( ${high} - 0.5 * ( to.y + from.y ) ) / ( ${high} - ${low} ), 0.0, 1.0 );
+\t\t\treturn length( to - from ) * ( fogDensity * mean + ${clearAir} );
+\t\t}
+\t#else
+\t\tuniform float fogNear;
+\t\tuniform float fogFar;
+\t#endif
+#endif`;
+  chunk.fog_fragment = `#ifdef USE_FOG
+\t#ifdef FOG_EXP2
+\t\tfloat fogFactor = 1.0 - exp( - fogDepthAlong( cameraPosition, vFogWorld ) );
+\t#else
+\t\tfloat fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+\t#endif
+\tgl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+#endif`;
 }
 
 const SKY_VERTEX = `

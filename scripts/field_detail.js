@@ -1,5 +1,6 @@
 import {cityTraffic,onStreet,stepTraffic,signalLight,floorTraffic,stepFloor,floorFixtures,fieldRows,waterLoops,
   packagesFor} from "./flight.js";
+import {skyUniforms} from "./sky.js";
 
 const CAR=[0xf2b631,0xf1efe6,0xd9412e,0x2a3f6e,0xa7adb2,0x2b2f33,0x3d6b3a,0xe07a2c];
 const CLOTHES=[0x2a3f6e,0xd9412e,0xf1efe6,0x3b4a5c,0x8a5a3c,0xc9a227,0x5a6e3a,0x7b2d26];
@@ -248,7 +249,8 @@ function movingLight(material,clock,water=false,grass=false){
   material.customProgramCacheKey=()=>"field-light-"+water+"-"+grass;
   material.onBeforeCompile=program=>{
     program.uniforms.fieldTime=clock;
-    const shared="uniform float fieldTime; varying vec3 fieldPoint;\n";
+    Object.assign(program.uniforms,skyUniforms);
+    const shared="uniform float fieldTime; uniform float skyCloud; uniform float skyNight; uniform float skyWet; uniform float skySnow; uniform vec2 skyWind; uniform vec2 skyDrift; varying vec3 fieldPoint;\n";
     program.vertexShader=shared+program.vertexShader.replace("#include <begin_vertex>",`
       #include <begin_vertex>
       vec4 localPoint = vec4(transformed,1.);
@@ -256,21 +258,33 @@ function movingLight(material,clock,water=false,grass=false){
         localPoint = instanceMatrix * localPoint;
       #endif
       fieldPoint = (modelMatrix*localPoint).xyz;
-      ${grass?`float wind = sin(dot(fieldPoint.xz,vec2(.87,.49))-fieldTime*3.2);
-      transformed.x += max(0.,position.y)*(.48*wind+.16*sin(position.z*2.-fieldTime*5.));`:""}
+      ${grass?`float windSpeed = length(skyWind);
+      vec2 windWay = windSpeed > .001 ? skyWind/windSpeed : vec2(.87,.49);
+      float wind = sin(dot(fieldPoint.xz,windWay)-fieldTime*(2.2+windSpeed));
+      transformed.xz += windWay*max(0.,position.y)*min(.9,.2+.26*windSpeed)*(wind+.33*sin(position.z*2.-fieldTime*5.));`:""}
     `);
     program.fragmentShader=shared+program.fragmentShader.replace("#include <color_fragment>",`
       #include <color_fragment>
       vec2 p = fieldPoint.xz;
-      vec2 q = p*.20 - vec2(.38,.16)*fieldTime;
+      vec2 q = (p - 3.*skyDrift)*.20;
       float cover = sin(q.x+.75*cos(q.y*1.4))+.55*cos(q.y-.6*sin(2.*q.x))+.27*sin(dot(q,vec2(1.4,2.6)));
-      diffuseColor.rgb *= 1.025-.22*smoothstep(.20,1.56,cover);
+      float cloudEdge = mix(1.9,-1.7,skyCloud);
+      diffuseColor.rgb *= 1.02-.3*smoothstep(cloudEdge-.35,cloudEdge+.35,cover)*(1.-skyNight)*(1.-smoothstep(.8,1.,skyCloud));
       ${water?`if (vColor.b>vColor.r*1.35 && vColor.g>vColor.r*1.3) {
         float wave = sin(p.y*6.+fieldTime*2.3+1.8*sin(p.x*.71+fieldTime*.85));
         float ripple = sin(p.x*3.3+p.y*10.-fieldTime*3.+wave*1.55);
         diffuseColor.rgb *= .99+.085*wave;
         diffuseColor.rgb += vec3(.44,.61,.64)*smoothstep(1.45,2.,wave+ripple);
       }`:""}
+    `).replace("#include <normal_fragment_maps>",`
+      #include <normal_fragment_maps>
+      float skyUp = smoothstep(.55,.92,dot(normal,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz)));
+      float skyPuddle = skyWet*skyUp*(1.-skySnow);
+      diffuseColor.rgb *= 1.-.38*skyPuddle;
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.86,.89,.93),skySnow*skyUp);
+      #ifdef STANDARD
+        roughnessFactor = mix(roughnessFactor,.22,skyPuddle);
+      #endif
     `);
   };
 }
@@ -607,6 +621,7 @@ function sway(T,root,clock,updates){
     const pose=mesh.instanceMatrix.array,rest=pose.slice();
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     updates.push(t=>{
+      const [windX,windZ]=skyUniforms.skyWind.value,strength=Math.min(1.8,.55+.35*Math.hypot(windX,windZ));
       for(let i=0;i<rest.length;i+=16){
         const phase=rest[i+12]*.43+rest[i+14]*.25;
         if(boat){
@@ -614,8 +629,8 @@ function sway(T,root,clock,updates){
           pose[i+6]=rest[i+5]*.054*Math.sin(phase+t*1.97);
         }else{
           const gust=Math.sin(phase-t*(web?1.3:1.95))+.43*Math.sin(phase*2.2-t*3.2);
-          pose[i+4]=rest[i+5]*(web?.05:.032)*gust;
-          pose[i+6]=rest[i+5]*(web?.03:.017)*gust;
+          pose[i+4]=rest[i+5]*(web?.05:.032)*gust*strength;
+          pose[i+6]=rest[i+5]*(web?.03:.017)*gust*strength;
         }
       }
       mesh.instanceMatrix.needsUpdate=true;

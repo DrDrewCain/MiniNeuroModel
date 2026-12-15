@@ -171,7 +171,8 @@ import * as LW from "/living_world.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
-import {placeFor,createSkyDome,writeSkyUniforms,TICK_SECONDS,SKY_RATE} from "/sky.js";
+import {placeFor,createSkyDome,writeSkyUniforms,advanceSkyDrift,installHeightFog,TICK_SECONDS,SKY_RATE} from "/sky.js";
+installHeightFog(T);
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null);
 const cityIndex=fetch("/cities.json").then(r=>r.ok?r.json():{}).then(d=>d.cities??[]).catch(()=>[]);
 setupViews();
@@ -250,6 +251,7 @@ scene.add(sun.target);
 const skyDome = createSkyDome(T);
 scene.add(skyDome.mesh);
 const skyLayers = [skyDome.mesh];
+const skyFog = new T.FogExp2(0xb4b8bd, 0);
 let skyPlace = null, skylightBase = 1.54;
 const unit = new T.BoxGeometry(1, 1, 1);
 const plainCache = new Map();
@@ -757,6 +759,7 @@ function build(preserve=false) {
   }
   $("inspection").hidden=true;
   skylightBase=site.kind==="spider"?.72:1.54;
+  scene.fog=terrain?skyFog:null;
   skylight.intensity=skylightBase;
   skylight.color.setHex(site.kind==="spider"?0xbba1ff:0xf7fbff);
   buildObstacles(siteRoot);
@@ -1590,6 +1593,9 @@ function updateSky(now, dt) {
   if (!sky) return;
   skyDome.update(look, now / 1000, dt * world.motionRate);
   writeSkyUniforms(sky);
+  advanceSkyDrift(sky.wind, dt * world.motionRate);
+  skyFog.color.setRGB(...look.skyColours.fog);
+  skyFog.density = sky.fogDensity;
   skylight.intensity = skylightBase * (0.14 + 0.86 * sky.daylight) * (1 - 0.2 * sky.cloud);
 }
 
