@@ -17,11 +17,14 @@ test("every tile that reaches within the radius of a focus point is wanted, and 
   assert.equal(tilesNear([{x:NaN,y:0,z:0}]).size,0);
 });
 
-test("a higher viewpoint wants a wider ring of tiles, up to a cap, and none from far overhead",()=>{
-  const low=tilesNear([{x:0,y:1,z:0}]).size,high=tilesNear([{x:0,y:120,z:0}]).size;
-  assert.ok(high>low,low+" vs "+high);
-  assert.equal(tilesNear([{x:0,y:250,z:0}]).size,high);
-  assert.equal(tilesNear([{x:0,y:1800,z:0}]).size,0);
+test("tile need is the 3D distance from the viewpoint to the tallest thing in the tile",()=>{
+  const flat=()=>0;
+  assert.equal(tilesNear([{x:10,y:200,z:10}],{top:flat}).size,0);
+  const ground=tilesNear([{x:10,y:0,z:10}],{top:flat}).size,raised=tilesNear([{x:10,y:60,z:10}],{top:flat}).size;
+  assert.ok(raised>0&&raised<ground,ground+" vs "+raised);
+  const tower=(i,j)=>i===0&&j===0?180:0;
+  assert.deepEqual([...tilesNear([{x:10,y:200,z:10}],{top:tower}).keys()],["0:0"]);
+  assert.equal(tilesNear([{x:10,y:-5,z:10}],{top:flat}).size,ground);
 });
 
 test("tile work per frame stays within the budget and finishes over later frames",()=>{

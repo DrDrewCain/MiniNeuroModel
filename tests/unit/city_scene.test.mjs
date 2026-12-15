@@ -55,7 +55,7 @@ test("the city root carries its ground and water tones for the land past the edg
 
 test("near detail streams in around a focus point and every tile is freed after a fly-through and on release",async()=>{
   const root=new T.Group();
-  let freed=0;
+  const freed=new Set();
   const proto=T.BufferGeometry.prototype,{dispose}=proto;
   const count=()=>meshesIn(root).length;
   const release=site.city.build(T,root);
@@ -71,10 +71,10 @@ test("near detail streams in around a focus point and every tile is freed after 
   const stats=site.city.tiles();
   assert.ok(stats.disposed>0&&stats.built>stats.disposed,JSON.stringify(stats));
   assert.ok(stats.frameWork<8,"tile work per frame "+stats.frameWork.toFixed(2)+" ms");
-  proto.dispose=function(){freed++;return dispose.call(this);};
-  const live=count();
+  proto.dispose=function(){freed.add(this);return dispose.call(this);};
+  const live=new Set(meshesIn(root).map(m=>m.geometry));
   try{release();}finally{proto.dispose=dispose;}
   assert.equal(count(),0);
-  assert.ok(freed>=live,"freed "+freed+" of "+live);
+  assert.equal([...live].filter(g=>!freed.has(g)).length,0,"every geometry is freed on release");
   assert.equal(site.city.focus([{x:0,y:3,z:0}]),0);
 });

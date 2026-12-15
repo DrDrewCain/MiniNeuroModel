@@ -231,3 +231,84 @@ test("what is at a point in the city: building with its real height, water, stre
   const card=lookup.card(unnamed,ux,uz);
   assert.ok(/\d/.test(card.name),"unnamed building is named by its address: "+card.name);
 });
+
+test("naming another city or a world kind switches worlds, while a named local feature still wins over a gazetteer guess",async()=>{
+  const {cityLookup,cityRequest}=await import("../../scripts/city_layer.js");
+  const cities=JSON.parse(readFileSync(new URL("../../assets/cities/index.json",import.meta.url))).cities;
+  const lookup=cityLookup(loop),home={x:0,z:0};
+  const mapped=text=>cityRequest(cities,text,null);
+  assert.equal(lookup.place("Paris",home,mapped("Paris")),null);
+  assert.equal(lookup.place("Chicago",home,mapped("Chicago")),null);
+  assert.equal(lookup.place("forest",home,{kind:"camp",size:"small"}),null);
+  const guess={...mapped("New York"),city:{...mapped("New York").city,named:false}};
+  assert.equal(lookup.place("Tribune Tower",home,guess).name,"Tribune Tower");
+  assert.equal(lookup.place("Navy Pier",home,{...mapped("Chicago"),city:{...mapped("Chicago").city,named:false}}).name,"Navy Pier");
+  assert.equal(lookup.place("Art Institute",home,{kind:"offices",size:"x9"}),null);
+  assert.match(lookup.place("Art Institute",home,null).name,/Art Institute of Chicago/);
+  assert.equal(mapped("Paris").city.named,true);
+});
+
+test("short names in Han or Hangul script, place names starting with a fleet word, and ledger aliases all resolve",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const beijing=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/beijing.json.gz",import.meta.url)))),0);
+  assert.equal(cityLookup(beijing).place("太庙",{x:0,z:0})?.name,"太庙");
+  const york=cityArea(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/new-york.json.gz",import.meta.url)))),1);
+  assert.equal(cityLookup(york).place("Home Insurance Plaza",{x:0,z:0})?.name,"Home Insurance Plaza");
+  assert.equal(cityLookup(loop).place("go home",{x:0,z:0}),null);
+  const bean=landmarksFor("chicago-downtown").find(l=>l.name==="Cloud Gate");
+  const [bx,bz]=loop.frame.fromLatLon(...bean.at);
+  const lookup=cityLookup(loop,{aliases:landmarksFor("chicago-downtown").flatMap(l=>(l.aliases??[]).map(name=>({name,lat:l.at[0],lon:l.at[1]})))});
+  for(const text of ["the Bean","fly to the bean","Bean"]){
+    const spot=lookup.place(text,{x:0,z:0});
+    assert.ok(spot&&Math.hypot(spot.x-bx,spot.z-bz)<1,text+" "+JSON.stringify(spot));
+  }
+  assert.equal(lookup.place("Hancock",{x:0,z:0})?.kind,"landmark");
+});
+
+test("a single common word is too vague to fly to, but a rare one still finds its place",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const lookup=cityLookup(loop),home={x:0,z:0};
+  for(const text of ["lake","river","central","fly to the river"])assert.equal(lookup.place(text,home),null,text);
+  assert.equal(lookup.place("Willis",home)?.name,"Willis Tower");
+  assert.equal(lookup.place("Chicago River",home)?.kind,"water");
+});
+
+test("a bare world word switches worlds even when a local feature shares it, but a full local street name stays local",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const {worldRequest}=await import("../../scripts/flight.js");
+  const lookup=cityLookup(loop),home={x:0,z:0};
+  assert.ok(worldRequest("Lake Shore Drive"));
+  assert.equal(lookup.place("Lake Shore Drive",home,worldRequest("Lake Shore Drive"))?.kind,"street");
+  assert.equal(lookup.place("harbor",home,worldRequest("harbor")),null);
+  assert.equal(lookup.place("Financial District Ace",home),null);
+});
+
+test("a building card never pairs a tall height with a low outline's level count",async()=>{
+  const {cityLookup}=await import("../../scripts/city_layer.js");
+  const lookup=cityLookup(loop);
+  const card=name=>{const b=loop.buildings.find(b=>b.n===name);return lookup.card(b,...b.rings[0][0]);};
+  assert.deepEqual(card("Tribune Tower").materials.slice(0,3),["office","141 m tagged height","34 levels"]);
+  const trump=card("Trump International Hotel & Tower Chicago").materials;
+  assert.deepEqual(trump.slice(0,4),["tower","357 m tagged height","423 m to the top","98 levels"]);
+  assert.deepEqual(lookup.at(-351,49.4).materials.slice(0,3),["commercial","442 m tagged height","527 m to the top"]);
+});
+
+test("facades come from the building's own levels, type and material, and shopfronts from real shops inside it",async()=>{
+  const {facadeOf,storefronts}=await import("../../scripts/city_layer.js");
+  const S=WORLD_SCALE,plain={id:"w1",k:"yes",h:30*S,mh:0};
+  const [floor,bay,glass,mark]=facadeOf(plain,S,false);
+  assert.ok(floor>2.6&&floor<4.5&&bay>1&&glass>0&&mark<1);
+  assert.equal(facadeOf({...plain,lv:10,h:41*S},S,false)[0],4.1);
+  assert.ok(facadeOf({...plain,m:"glass"},S,false)[2]>facadeOf({...plain,m:"brick"},S,false)[2]);
+  assert.ok(facadeOf({...plain,k:"house",h:8*S},S,false)[1]>facadeOf({...plain,k:"office"},S,false)[1]);
+  assert.equal(facadeOf({...plain,k:"garage"},S,false)[2],0);
+  assert.equal(facadeOf({...plain,k:"roof"},S,false)[2],0);
+  assert.ok(facadeOf(plain,S,true)[3]>=1);
+  const twin=facadeOf({...plain,id:"w2"},S,false);
+  assert.deepEqual(twin.slice(0,3),[floor,bay,glass]);
+  const shops=storefronts(loop);
+  assert.ok(shops.size>50,"buildings with a shop or restaurant inside: "+shops.size);
+  const shop=loop.places.find(p=>p.c==="restaurant");
+  const holder=loop.buildings.find(b=>!b.skip&&insideRings(b.rings,shop.x,shop.z));
+  assert.ok(holder&&shops.has(holder.id));
+});

@@ -6,6 +6,10 @@ const TREE_RADIUS=.8,TREE_METRES=[7,12],RAIL_HALF=1.2,TRAIN_METRES=4.5;
 const PLANT_MIN_M2=350,PLANT_MIN_METRES=10,PLANT_M2_EACH=500,PLANT_MAX=8,PLANT_EDGE_M=1;
 const LAMP_SPACING_M=30,LAMP_METRES=7,LAMP_SETBACK_M=1.6,LAMP_CLEAR_M=.6,LAMP_MIN_WIDTH_M=6;
 const LANE_GAP=1.05,LANES=6,CORRIDOR=.85,HEADROOM=1;
+const CORE_CELL=10,CORE_REACH=8;
+const CORE_HOME=[[4,60,true],[4,60,false],[3,80,false],[2.5,100,false]];
+const VIEW_ELEVATION=.26,VIEW_DISTANCE=150,VIEW_TURNS=24,VIEW_SAMPLES=24,VIEW_BLOCKED=.12,VIEW_FAN=[-.35,-.17,0,.17,.35],
+  VIEW_NEAR=10,VIEW_FAR=300,VIEW_STEP=8,VIEW_TOWER_CAP=120,VIEW_LANDMARK=30,VIEW_FALLBACK=.14;
 const PAD_CLEAR=1.6,HOME_CLEAR=4,ZONE_CLEAR=1.2,ZONE_HALF=6,SURVEY_REACH=230,ZONE_LIMIT=30,ZONE_FLOOR=12;
 const CRATES=["crate_slatted","crate_low","crate_painted"];
 
@@ -356,10 +360,69 @@ export function openGround(area,world,[x,z],r,reach=120,{roads=true}={}){
 
 const gap=([ax,az],[bx,bz])=>Math.hypot(ax-bx,az-bz);
 
+export function denseCore(area){
+  const {outlines,parts}=drawnSolids(area,new Set()),volume=new Map();
+  const cellOf=v=>Math.floor(v/CORE_CELL);
+  for(const f of [...outlines,...parts]){
+    const [cx,cz]=centroid(f.rings[0]),key=cellOf(cx)+":"+cellOf(cz);
+    volume.set(key,(volume.get(key)??0)+footprintArea(f.rings)*(f.h-f.mh));
+  }
+  const [x0,x1,z0,z1]=area.extent;
+  let best={total:-1,at:[0,0]};
+  for(let i=cellOf(x0);i<=cellOf(x1);i++)for(let j=cellOf(z0);j<=cellOf(z1);j++){
+    const at=[(i+.5)*CORE_CELL,(j+.5)*CORE_CELL];
+    if(!insideRings([area.outline],...at))continue;
+    let total=0;
+    for(let a=-CORE_REACH;a<=CORE_REACH;a++)for(let b=-CORE_REACH;b<=CORE_REACH;b++)if(a*a+b*b<=CORE_REACH*CORE_REACH)total+=volume.get((i+a)+":"+(j+b))??0;
+    if(total>best.total)best={total,at};
+  }
+  return best.at;
+}
+
 function homeOf(area,world){
-  const home=openGround(area,world,[0,0],HOME_CLEAR,260)??openGround(area,world,[0,0],HOME_CLEAR,400,{roads:false});
+  const core=denseCore(area);
+  const near=CORE_HOME.reduce((found,[clear,reach,roads])=>found??openGround(area,world,core,clear,reach,{roads}),null);
+  const home=near??openGround(area,world,[0,0],HOME_CLEAR,260)??openGround(area,world,[0,0],HOME_CLEAR,400,{roads:false});
   if(!home)throw Error("No open ground for the fleet in "+area.name);
   return home;
+}
+
+function sightBlocked(world,[cx,cz],y,[hx,hz]){
+  let blocked=0;
+  for(let k=1;k<VIEW_SAMPLES;k++){
+    const t=k/VIEW_SAMPLES;
+    if(gridAt(world.heights,cx+(hx-cx)*t,cz+(hz-cz)*t)>y*(1-t))blocked++;
+  }
+  return blocked/VIEW_SAMPLES;
+}
+
+function skylineBehind(area,world,[hx,hz],azimuth){
+  let total=0;
+  for(const turn of VIEW_FAN)for(let d=VIEW_NEAR;d<=VIEW_FAR;d+=VIEW_STEP){
+    const a=azimuth+Math.PI+turn;
+    total+=Math.min(VIEW_TOWER_CAP,gridAt(world.heights,hx+Math.sin(a)*d,hz+Math.cos(a)*d));
+  }
+  for(const l of area.landmarks){
+    if(!l.wd||l.k==="artwork")continue;
+    const dx=l.x-hx,dz=l.z-hz,d=Math.hypot(dx,dz);
+    const off=Math.abs(Math.atan2(Math.sin(Math.atan2(dx,dz)-azimuth-Math.PI),Math.cos(Math.atan2(dx,dz)-azimuth-Math.PI)));
+    if(d<=VIEW_FAR*1.3&&off<=VIEW_FAN.at(-1)+.1)total+=VIEW_LANDMARK;
+  }
+  return total;
+}
+
+export function openingView(area,world,home){
+  const elevation=VIEW_ELEVATION,distance=VIEW_DISTANCE,flat=distance*Math.cos(elevation),y=distance*Math.sin(elevation);
+  const [x0,x1,z0,z1]=area.extent;
+  let best=null;
+  for(let k=0;k<VIEW_TURNS;k++){
+    const azimuth=2*Math.PI*k/VIEW_TURNS,cx=home[0]+Math.sin(azimuth)*flat,cz=home[1]+Math.cos(azimuth)*flat;
+    if(cx<x0||cx>x1||cz<z0||cz>z1)continue;
+    if(gridMax(world.heights,cx-3,cx+3,cz-3,cz+3)>=y-3||sightBlocked(world,[cx,cz],y,home)>VIEW_BLOCKED)continue;
+    const score=skylineBehind(area,world,home,azimuth);
+    if(!best||score>best.score)best={azimuth,score};
+  }
+  return {azimuth:best?.azimuth??VIEW_FALLBACK,elevation,distance};
 }
 
 function ringSpots(area,world,home,turn,random,roads){
@@ -477,9 +540,9 @@ function areaMatch(cities,city,text){
   return -1;
 }
 
-function mappedRequest(city,area){
+function mappedRequest(city,area,named){
   return {kind:"city",size:"mapped",seed:textSeed(city.slug+"/"+area),label:city.name,profile:{},
-    city:{slug:city.slug,area,name:city.name,areaName:city.areas?.[area]?.name??""}};
+    city:{slug:city.slug,area,name:city.name,areaName:city.areas?.[area]?.name??"",named}};
 }
 
 export function cityRequest(cities,raw,named=null){
@@ -487,12 +550,90 @@ export function cityRequest(cities,raw,named=null){
   if(!text||!Array.isArray(cities))return null;
   for(const city of cities){
     const area=areaMatch(cities,city,text);
-    if(area>=0)return mappedRequest(city,area);
+    if(area>=0)return mappedRequest(city,area,true);
   }
   if(named?.kind!=="city"||typeof named.label!=="string")return null;
   const name=bare(named.label.split(",")[0]),band=named.profile?.latitude;
   const city=cities.find(c=>cityNames(c).includes(name)&&(!Number.isFinite(band)||Math.abs(c.center[0]-band)<=3));
-  return city?mappedRequest(city,0):null;
+  return city?mappedRequest(city,0,false):null;
+}
+
+const NO_WINDOWS=new Set(["roof","column","garage","garages","parking","greenhouse","hut","shed","carport","storage_tank","silo","tank","ruins","bridge","service","kiosk"]);
+const GLAZING={glass:.9,metal:.68,steel:.68,concrete:.52,cement_block:.4,brick:.42,masonry:.4,stone:.36,limestone:.36,sandstone:.36,marble:.36,granite:.36,plaster:.44,plastered:.44,wood:.4};
+const KIND_FACADE={office:[3.9,1.6,.66],commercial:[3.8,1.8,.6],retail:[4.2,2.4,.55],hotel:[3.2,2,.5],
+  apartments:[3,2.4,.46],residential:[3,2.4,.46],house:[2.9,2.8,.34],detached:[2.9,2.8,.34],terrace:[3,2.3,.4],
+  school:[3.8,2.4,.5],college:[3.8,2.2,.5],university:[3.8,2.2,.5],hospital:[3.8,2,.52],public:[4,2.4,.45],government:[4,2.4,.42],
+  civic:[4,2.4,.45],church:[6,3.2,.28],cathedral:[6,3.2,.28],temple:[6,3.2,.28],train_station:[5,3,.5],industrial:[5,4,.3],warehouse:[5.5,4.5,.24]};
+const SHOPFRONT_PLACES=new Set(["shop","restaurant","cafe","fast_food","pharmacy"]);
+const FLOOR_RANGE=[2.6,7];
+
+function heightBandFacade(metres){
+  if(metres>60)return [3.8,1.7,.62];
+  if(metres>20)return [3.4,2,.5];
+  return [3.1,2.3,.44];
+}
+
+export function facadeOf(b,scale,storefront){
+  const mark=(textSeed(b.id)%997)/997+(storefront?1:0);
+  const tall=b.h/scale;
+  if(NO_WINDOWS.has(b.k)||tall-(b.mh??0)/scale<2.2)return [3,2,0,mark];
+  const [kindFloor,kindBay,kindGlass]=KIND_FACADE[b.k]??heightBandFacade(tall);
+  const floor=b.lv>0?Math.min(FLOOR_RANGE[1],Math.max(FLOOR_RANGE[0],Math.round(tall/b.lv*100)/100)):kindFloor;
+  const glass=GLAZING[b.m]??kindGlass;
+  const bay=b.m==="glass"?1.5:kindBay;
+  return [floor,bay,glass,mark];
+}
+
+export function storefronts(area){
+  const cell=16,buckets=new Map(),found=new Set();
+  for(const p of area.places){
+    if(!SHOPFRONT_PLACES.has(p.c))continue;
+    const key=Math.floor(p.x/cell)+":"+Math.floor(p.z/cell);
+    if(!buckets.has(key))buckets.set(key,[]);
+    buckets.get(key).push(p);
+  }
+  for(const b of area.buildings){
+    const [x0,x1,z0,z1]=boundsOf(b.rings[0]);
+    for(let i=Math.floor(x0/cell);i<=Math.floor(x1/cell)&&!found.has(b.id);i++)for(let j=Math.floor(z0/cell);j<=Math.floor(z1/cell);j++){
+      if((buckets.get(i+":"+j)??[]).some(p=>insideRings(b.rings,p.x,p.z))){found.add(b.id);break;}
+    }
+  }
+  return found;
+}
+
+function wayEdges(way,kind,nodeAt,uses){
+  const edges=[];
+  let start=0;
+  for(let i=1;i<way.line.length;i++){
+    if(i<way.line.length-1&&uses.get(vertexKey(way.line[i]))<2)continue;
+    const points=way.line.slice(start,i+1);
+    edges.push({kind,from:nodeAt(points[0]),to:nodeAt(points.at(-1)),points,length:lineLength(points),
+      id:way.id,class:way.c,width:way.w,name:way.n??way.ne??null,oneway:way.o===1,bridge:way.b===1,tunnel:way.t===1,layer:way.l??0,deck:way.y??0});
+    start=i;
+  }
+  return edges;
+}
+
+const vertexKey=([x,z])=>x+":"+z;
+
+function lineLength(points){
+  let total=0;
+  for(let i=1;i<points.length;i++)total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
+  return total;
+}
+
+export function streetGraph(area){
+  const uses=new Map(),nodes=[],index=new Map();
+  const ways=[...area.roads.map(w=>[w,"road"]),...area.paths.map(w=>[w,"path"])].filter(([w])=>w.line.length>1);
+  for(const [w] of ways)for(const p of w.line)uses.set(vertexKey(p),(uses.get(vertexKey(p))??0)+1);
+  const nodeAt=([x,z])=>{
+    const key=vertexKey([x,z]);
+    if(!index.has(key)){index.set(key,nodes.length);nodes.push({id:nodes.length,x,z,degree:0});}
+    return index.get(key);
+  };
+  const edges=ways.flatMap(([w,kind])=>wayEdges(w,kind,nodeAt,uses)).map((e,i)=>({...e,edge:i}));
+  for(const e of edges){nodes[e.from].degree++;nodes[e.to].degree++;}
+  return {nodes,edges};
 }
 
 export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,manifest,attach={}}={}){
@@ -511,12 +652,15 @@ export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,man
     place:label??area.name,ceiling:ceilingFor(world.tallest),surround:surround.kind,surroundWater:surround.share,
     district:{mapped:true,roads:[],parks:[],water:[],width:x1-x0,depth:z1-z0}};
   const roofAt=(x,z,margin)=>gridMax(world.heights,x-margin,x+margin,z-margin,z+margin);
-  Object.defineProperty(site,"city",{value:Object.freeze({...area,world,roofAt,solids:world.solids,...attach}),enumerable:false});
+  const view=openingView(area,world,home);
+  Object.defineProperty(site,"city",{value:Object.freeze({...area,world,roofAt,solids:world.solids,view,...attach}),enumerable:false});
   return site;
 }
 
 const LOOKUP_CELL=16;
-const FLEET_WORDS=/^(stop|resume|hold|halt|go home|home|return|survey|patrol|find|search|monitor|land|take off|up|down|left|right|climb|descend)\b/;
+const FLEET_WORDS=/^(?:(?:go |fly |return )?home|return)$|^(?:stop|resume|hold|halt|survey|patrol|find|search|monitor|land|take off|up|down|left|right|climb|descend)\b/;
+const DENSE_SCRIPT=/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const WEAK_KINDS=new Set(["address","shop","restaurant","cafe","fast_food","pharmacy","office","hotel"]);
 const GO_WORDS=/^(?:please )?(?:(?:fly|go|head|move|send (?:the )?(?:fleet|drones?))(?: over)? to|take (?:me|us) to|show me|visit|inspect|check out|check|look at|fly over|over|to) /;
 const KIND_LABEL=k=>k&&k!=="yes"?k.replaceAll("_"," "):"building";
 
@@ -551,7 +695,7 @@ function segmentGap(x,z,[ax,az],[bx,bz]){
 
 const nameOf=f=>f.ne??f.n??null;
 
-function spotsIndex(area){
+function spotsIndex(area,aliases){
   const spots=[],named=(kind,f,x,z,rank)=>{for(const n of new Set([f.n,f.ne].filter(Boolean)))spots.push({kind,name:n,key:bare(n),x,z,rank,known:Boolean(f.wd)});};
   for(const l of area.landmarks)named("landmark",l,l.x,l.z,0);
   for(const b of area.buildings)named("building",b,...centroidOf(b.rings[0]),1);
@@ -561,7 +705,20 @@ function spotsIndex(area){
   for(const w of area.water)named("water",w,...centroidOf(w.rings[0]),4);
   for(const r of area.roads)named("street",r,...r.line[r.line.length>>1],5);
   for(const p of area.places)if(p.c==="address"&&p.a)spots.push({kind:"address",name:p.n??p.a,key:bare(p.n??p.a),x:p.x,z:p.z,rank:6});
+  for(const {name,lat,lon} of aliases){
+    const [x,z]=area.frame.fromLatLon(lat,lon);
+    spots.push({kind:"landmark",name,key:bare(name),x,z,rank:0,known:true});
+  }
   return spots;
+}
+
+const HEIGHT_SOURCE={tag:"tagged height",levels:"height from levels",parts:"height of its tallest part",outline:"height of its outline",estimate:"estimated height"};
+const VAGUE_WORD_USES=3,OPEN_KINDS=new Set(["landmark","water","park","plaza","street"]);
+
+function wordCounts(spots){
+  const counts=new Map();
+  for(const key of new Set(spots.map(s=>s.key)))for(const word of new Set(key.split(" ")))counts.set(word,(counts.get(word)??0)+1);
+  return counts;
 }
 
 export function placeQuery(text){
@@ -570,19 +727,19 @@ export function placeQuery(text){
   return raw.replace(GO_WORDS,"").replace(/^(?:the|a|an) /,"").trim();
 }
 
+const STREET_SCORE=2.5;
 const STREET_WORDS=/ (street|avenue|drive|road|boulevard|parkway|lane|way|court|place|row|wacker|st|ave|blvd|rd)$/;
 
 function matchScore(s,query,words,streetLike){
   if(s.key===query)return 3;
-  if(streetLike&&s.kind==="street"&&words.every(w=>s.key.split(" ").includes(w)))return 2.5;
+  if(streetLike&&s.kind==="street"&&words.every(w=>s.key.split(" ").includes(w)))return STREET_SCORE;
   if(query.length>=4&&s.key.startsWith(query+" "))return 2;
   if(query.length>=5&&words.every(w=>s.key.split(" ").includes(w)))return 1;
   return 0;
 }
 
-export function cityLookup(area){
-  const index=bucketed(),byId=Map.groupBy(area.buildings,b=>b.id),landmarkOf=new Map(),tipOf=new Map();
-  for(const p of area.parts)if(p.of)tipOf.set(p.of,Math.max(tipOf.get(p.of)??0,p.h));
+export function cityLookup(area,{aliases=[]}={}){
+  const index=bucketed(),byId=Map.groupBy(area.buildings,b=>b.id),landmarkOf=new Map(),partsOf=Map.groupBy(area.parts.filter(p=>p.of),p=>p.of);
   for(const l of area.landmarks)if(l.b&&!landmarkOf.has(l.b))landmarkOf.set(l.b,l);
   const put=(kind,f,points)=>index.add({kind,f},...boundsOf(points));
   for(const b of area.buildings)put("building",b,b.rings[0]);
@@ -595,7 +752,7 @@ export function cityLookup(area){
     index.add({kind:"street",f:r,i},x0-pad,x1+pad,z0-pad,z1+pad);
   }
   for(const p of area.places)if(p.a||p.c==="address")index.add({kind:"address",f:p},p.x,p.x,p.z,p.z);
-  const spots=spotsIndex(area);
+  const spots=spotsIndex(area,aliases),wordUse=wordCounts(spots);
 
   function addressIn(f){
     const [x0,x1,z0,z1]=boundsOf(f.rings[0]);
@@ -613,13 +770,20 @@ export function cityLookup(area){
   function card(f,x,z){
     const outline=outlineFor(f,x,z),scale=area.scale;
     const [cx,cz]=centroidOf(outline.rings[0]);
-    const tall=Math.max(outline.h,f.h,tipOf.get(outline.id)??0);
+    const {height,tip,levels}=heightOf(outline);
     const name=nameOf(outline)??nameOf(f)??nameOf(landmarkOf.get(outline.id)??{})??addressIn(outline)??KIND_LABEL(outline.k);
-    const source={tag:"tagged height",levels:"height from levels",parts:"height of its tallest part",outline:"height of its outline",estimate:"estimated height"}[outline.hs]??"height";
-    const tip=tipOf.get(outline.id)??0;
-    const tags=[KIND_LABEL(outline.k),Math.round(outline.h/scale)+" m "+source,tip>outline.h+1e-6?Math.round(tip/scale)+" m to the top":null,outline.lv?outline.lv+" levels":null,
+    const tags=[KIND_LABEL(outline.k),Math.round(height.h/scale)+" m "+(HEIGHT_SOURCE[height.hs]??"height"),
+      tip.h>height.h+1e-6?Math.round(tip.h/scale)+" m to the top":null,levels?levels+" levels":null,
       outline.m?outline.m.replaceAll("_"," "):null,outline.rs?outline.rs+" roof":null,outline.c?outline.c+" walls":null].filter(Boolean);
-    return {kind:"building",id:outline.id,name,label:name,models:[],source:"OpenStreetMap",materials:tags,box:[cx,cz,0,0,tall],x:cx,z:cz};
+    return {kind:"building",id:outline.id,name,label:name,models:[],source:"OpenStreetMap",materials:tags,box:[cx,cz,0,0,tip.h],x:cx,z:cz};
+  }
+
+  function heightOf(outline){
+    const parts=partsOf.get(outline.id)??[];
+    const tip=parts.reduce((best,p)=>p.h>best.h?p:best,outline);
+    const height=outline.hs==="tag"||tip===outline?outline:tip;
+    const levels=Math.max(outline.lv??0,...parts.map(p=>p.lv??0));
+    return {height,tip,levels};
   }
 
   function at(x,z){
@@ -639,9 +803,21 @@ export function cityLookup(area){
     return {kind:"ground",name:area.area,x,z,id:null};
   }
 
-  function place(text,near=null){
+  function claim(spot,request){
+    if(!spot||!request)return spot;
+    if(request.city?.named)return null;
+    if(request.city?.slug===area.slug)return spot;
+    const keyword=!request.city&&typeof request.label!=="string";
+    return spot.specific&&(spot.words>1||!keyword)?spot:null;
+  }
+
+  function place(text,near=null,request=null){
+    return claim(bestSpot(text,near),request);
+  }
+
+  function bestSpot(text,near){
     const query=placeQuery(text);
-    if(query.length<3)return null;
+    if([...query].length<(DENSE_SCRIPT.test(query)?2:3))return null;
     const words=query.split(" "),streetLike=STREET_WORDS.test(" "+query);
     const score=s=>matchScore(s,query,words,streetLike);
     let best=null,bestScore=0;
@@ -651,7 +827,12 @@ export function cityLookup(area){
       if(!v||v<bestScore)continue;
       if(v>bestScore||s.rank<best.rank||(s.rank===best.rank&&gap(s)<gap(best))){best=s;bestScore=v;}
     }
-    return best&&{name:best.name,kind:best.kind,x:best.x,z:best.z,exact:bestScore===3};
+    if(!best)return null;
+    const exact=bestScore===3,strong=!WEAK_KINDS.has(best.kind);
+    if(!exact&&!strong)return null;
+    if(!exact&&words.length===1&&(!OPEN_KINDS.has(best.kind)||(wordUse.get(query)??0)>VAGUE_WORD_USES))return null;
+    const specific=strong&&(exact||bestScore===STREET_SCORE);
+    return {name:best.name,kind:best.kind,x:best.x,z:best.z,exact,strong,specific,words:words.length};
   }
 
   function examples(near={x:0,z:0},count=3){

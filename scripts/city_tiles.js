@@ -1,4 +1,4 @@
-export const TILE=64,NEAR_RADIUS=96,NEAR_LIFT=64,NEAR_CEILING=260,KEEP_MS=2500,BUILD_BUDGET_MS=4,FRAME_MS=12;
+export const TILE=64,NEAR_RADIUS=96,KEEP_MS=2500,BUILD_BUDGET_MS=4,FRAME_MS=12;
 
 export const tileKey=(i,j)=>i+":"+j;
 
@@ -11,17 +11,19 @@ function rectGap(x,z,i,j,size){
   return Math.hypot(dx,dz);
 }
 
-export function tilesNear(points,{size=TILE,radius=NEAR_RADIUS,extent}={}){
+const groundLevel=()=>0;
+
+export function tilesNear(points,{size=TILE,radius=NEAR_RADIUS,extent,top=groundLevel}={}){
   const wanted=new Map();
   const [x0,x1,z0,z1]=extent??[-Infinity,Infinity,-Infinity,Infinity];
   const [i0,j0]=tileOf(x0,z0,size),[i1,j1]=tileOf(x1,z1,size);
   for(const p of points){
-    if(!Number.isFinite(p?.x)||!Number.isFinite(p?.z)||(p.y??0)>NEAR_CEILING)continue;
-    const reach=radius+Math.min(NEAR_LIFT,Math.max(0,p.y??0))*.5;
-    const [a,b]=tileOf(p.x-reach,p.z-reach,size),[c,d]=tileOf(p.x+reach,p.z+reach,size);
+    if(!Number.isFinite(p?.x)||!Number.isFinite(p?.z))continue;
+    const y=Number.isFinite(p.y)?p.y:0;
+    const [a,b]=tileOf(p.x-radius,p.z-radius,size),[c,d]=tileOf(p.x+radius,p.z+radius,size);
     for(let i=Math.max(a,i0);i<=Math.min(c,i1);i++)for(let j=Math.max(b,j0);j<=Math.min(d,j1);j++){
-      const gap=rectGap(p.x,p.z,i,j,size);
-      if(gap>reach)continue;
+      const gap=Math.hypot(rectGap(p.x,p.z,i,j,size),Math.max(0,y-top(i,j)));
+      if(gap>radius)continue;
       const key=tileKey(i,j);
       wanted.set(key,{i,j,gap:Math.min(gap,wanted.get(key)?.gap??Infinity)});
     }
@@ -29,7 +31,7 @@ export function tilesNear(points,{size=TILE,radius=NEAR_RADIUS,extent}={}){
   return wanted;
 }
 
-export function tileManager({build,dispose,extent,size=TILE,radius=NEAR_RADIUS,keep=KEEP_MS,budget=BUILD_BUDGET_MS,now=()=>performance.now()}){
+export function tileManager({build,dispose,extent,top,size=TILE,radius=NEAR_RADIUS,keep=KEEP_MS,budget=BUILD_BUDGET_MS,now=()=>performance.now()}){
   const live=new Map(),stats={built:0,disposed:0,slowest:0,frameWork:0};
   let windowStart=-Infinity,spent=0;
   function sweep(time){
@@ -58,7 +60,7 @@ export function tileManager({build,dispose,extent,size=TILE,radius=NEAR_RADIUS,k
   }
   function focus(points){
     const time=now();
-    const wanted=tilesNear(points,{size,radius,extent});
+    const wanted=tilesNear(points,{size,radius,extent,top});
     for(const key of wanted.keys()){
       const tile=live.get(key);
       if(tile)tile.seen=time;

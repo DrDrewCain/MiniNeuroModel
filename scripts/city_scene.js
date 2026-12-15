@@ -1,4 +1,6 @@
-import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,CITY_CREDIT} from "./city_layer.js";
+import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,CITY_CREDIT} from "./city_layer.js";
+import {skyUniforms,SKY_COLOURS} from "./sky.js";
+import {landmarksFor} from "./city_landmarks.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 
 export {cityRequest};
@@ -25,16 +27,25 @@ export async function loadCitySite(request,manifest){
     attach:{build:(T,root)=>buildCity(T,root,site),clearance:(position,points)=>cityClearance(site,position,points),
       drawMap:(ctx,frame)=>drawCityMap(ctx,site,frame),caption:()=>cityCaption(site),
       focus:points=>scenes.get(site.city)?.focus(points)??0,tiles:()=>scenes.get(site.city)?.stats??null,
-      at:(x,z)=>lookupOf(site).at(x,z),place:(text,near)=>lookupOf(site).place(text,near),
+      at:(x,z)=>lookupOf(site).at(x,z),streets:()=>streetsOf(site),place:(text,near,request)=>lookupOf(site).place(text,near,request),
       hint:near=>hintFor(lookupOf(site).examples(near??{x:site.start[0],z:site.start[1]}))}});
   return site;
 }
 
-const lookups=new WeakMap(),scenes=new WeakMap();
+const lookups=new WeakMap(),scenes=new WeakMap(),graphs=new WeakMap();
+
+function streetsOf(site){
+  if(!graphs.has(site.city))graphs.set(site.city,streetGraph(site.city));
+  return graphs.get(site.city);
+}
 
 function lookupOf(site){
-  if(!lookups.has(site.city))lookups.set(site.city,cityLookup(site.city));
+  if(!lookups.has(site.city))lookups.set(site.city,cityLookup(site.city,{aliases:ledgerAliases(site.city.slug)}));
   return lookups.get(site.city);
+}
+
+function ledgerAliases(slug){
+  return landmarksFor(slug).flatMap(l=>(l.aliases??[]).map(name=>({name,lat:l.at[0],lon:l.at[1]})));
 }
 
 function hintFor(names){
@@ -58,7 +69,7 @@ export function cityCaption(site){
 }
 
 function sink(){
-  return {position:[],normal:[],color:[],uv:[]};
+  return {position:[],normal:[],color:[],uv:[],facade:[]};
 }
 
 function vertex(s,x,y,z,nx,ny,nz,c,u=0,v=0){
@@ -74,6 +85,7 @@ function geometryOf(T,s){
   g.setAttribute("normal",new T.Float32BufferAttribute(s.normal,3));
   g.setAttribute("color",new T.Float32BufferAttribute(s.color,3));
   g.setAttribute("uv",new T.Float32BufferAttribute(s.uv,2));
+  if(s.facade.length)g.setAttribute("facade",new T.Float32BufferAttribute(s.facade,4));
   g.computeBoundingBox();
   g.computeBoundingSphere();
   return g;
@@ -212,12 +224,13 @@ function centreOf(ring){
   return [sx/ring.length,sz/ring.length];
 }
 
-function solidInto(T,s,f,scale){
+function solidInto(T,s,f,scale,facade){
   const wall=buildingColour(T,f,scale),roof=roofColour(T,f),before=s.position.length/9;
   const rings=[oriented(f.rings[0],-1),...f.rings.slice(1).map(r=>oriented(r,1))];
   for(const ring of rings)walls(s,ring,f.mh,f.h,wall,scale);
   flat(T,s,rings,f.h,roof,scale);
   if(f.mh>.05)flat(T,s,rings,f.mh,wall,scale,-1);
+  for(let v=before*3;v<s.position.length/3;v++)s.facade.push(...facade);
   s.owners.push([before,s.position.length/9,f]);
 }
 
@@ -232,11 +245,11 @@ function ownerOf(owners,face){
 
 function buildingMeshes(T,group,area,hidden,materials,card){
   const {outlines,parts}=drawnSolids(area,hidden);
-  const chunks=new Map();
+  const chunks=new Map(),shops=storefronts(area);
   const add=(f,kind)=>{
     const key=chunkKey(centreOf(f.rings[0]));
     if(!chunks.has(key))chunks.set(key,{solid:{...sink(),owners:[]},under:{...sink(),owners:[]}});
-    solidInto(T,chunks.get(key)[kind],f,area.scale);
+    solidInto(T,chunks.get(key)[kind],f,area.scale,facadeOf(f,area.scale,shops.has(f.of??f.id)));
   };
   for(const f of outlines)add(f,f.parts?"under":"solid");
   for(const f of parts)add(f,"solid");
@@ -277,9 +290,68 @@ function groundMesh(T,group,name,s,material){
   return mesh;
 }
 
-function waterMaterial(T){
+const FAR_GLOW=.3;
+const glslColour=rgb=>"vec3("+rgb.map(v=>v.toFixed(3)).join(",")+")";
+
+const FACADE_VERTEX=`
+  #include <begin_vertex>
+  cityFacade=facade;
+  cityFacadeUv=uv;
+  cityFacadeNormal=normal;
+`;
+
+const FACADE_COLOUR=`
+  #include <color_fragment>
+  float cityWall=1.-step(.5,abs(cityFacadeNormal.y));
+  float cityShop=step(1.,cityFacade.w);
+  float citySeed=fract(cityFacade.w);
+  vec2 cityCell=vec2(cityFacadeUv.x/cityFacade.y,cityFacadeUv.y/cityFacade.x);
+  vec2 cityId=floor(cityCell);
+  vec2 citySpan=fwidth(cityCell);
+  float cityGroundFloor=cityShop*(1.-step(1.,cityCell.y));
+  vec2 cityHalf=mix(vec2(.5*cityFacade.z,.2+.2*cityFacade.z),vec2(.46,.4),cityGroundFloor);
+  vec2 cityEdge=abs(fract(cityCell)-vec2(.5,mix(.56,.46,cityGroundFloor)))-cityHalf;
+  vec2 citySoft=citySpan*.75+.002;
+  vec2 cityPane=1.-smoothstep(-citySoft,citySoft,cityEdge);
+  vec2 citySharp=1.-smoothstep(vec2(.22),vec2(.5),citySpan);
+  vec2 cityOpen=mix(2.*cityHalf,cityPane,citySharp);
+  float cityDetail=citySharp.x*citySharp.y;
+  float cityWindow=cityWall*step(.01,cityFacade.z)*cityOpen.x*cityOpen.y;
+  float cityRoll=cityHash(vec3(cityId,citySeed*97.));
+  vec3 cityGlass=mix(vec3(.07,.09,.115),vec3(.2,.25,.3),mix(.45,cityRoll,cityDetail));
+  cityGlass=mix(cityGlass,diffuseColor.rgb*.55,step(.85,cityFacade.z)*.5);
+  diffuseColor.rgb=mix(diffuseColor.rgb,cityGlass,cityWindow);
+`;
+
+const FACADE_LIGHT=`
+  #include <emissivemap_fragment>
+  float cityOn=smoothstep(0.,.35,skyNight);
+  float cityShare=skyNight*(.2+.55*fract(citySeed*7.31));
+  float cityFlick=cityHash(vec3(cityId,floor(cityTime/43.+cityRoll*11.)+citySeed*13.));
+  float cityLit=max(mix(cityShare*FAR_GLOW,step(cityFlick,cityShare),cityDetail),cityGroundFloor*.9)*cityOn;
+  vec3 cityTone=cityRoll<.5?${glslColour(SKY_COLOURS.windowWarm)}:cityRoll<.84?${glslColour(SKY_COLOURS.windowOffice)}:${glslColour(SKY_COLOURS.windowCool)};
+  cityTone=mix(${glslColour(SKY_COLOURS.windowOffice)},cityTone,cityDetail);
+  totalEmissiveRadiance+=cityTone*cityLit*cityWindow*(.8+.4*cityRoll*cityDetail);
+`;
+
+function facadeMaterial(T,clock){
+  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.04});
+  material.customProgramCacheKey=()=>"city-facade";
+  material.onBeforeCompile=program=>{
+    Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,cityTime:clock});
+    const varyings="varying vec4 cityFacade;\nvarying vec2 cityFacadeUv;\nvarying vec3 cityFacadeNormal;\n";
+    program.vertexShader="attribute vec4 facade;\n"+varyings+program.vertexShader.replace("#include <begin_vertex>",FACADE_VERTEX);
+    program.fragmentShader="#define FAR_GLOW "+FAR_GLOW.toFixed(2)+"\nuniform float skyNight;\nuniform float cityTime;\n"+varyings+
+      "float cityHash(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}\n"+
+      program.fragmentShader.replace("#include <color_fragment>",FACADE_COLOUR)
+        .replace("#include <roughnessmap_fragment>","#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.18,cityWindow);")
+        .replace("#include <emissivemap_fragment>",FACADE_LIGHT);
+  };
+  return material;
+}
+
+function waterMaterial(T,clock){
   const material=layerMaterial(T,LAYER.water,{roughness:.32,metalness:.05});
-  const clock={value:0};
   material.userData.clock=clock;
   material.customProgramCacheKey=()=>"city-water";
   material.onBeforeCompile=program=>{
@@ -395,17 +467,34 @@ function treeShape(T,detailed){
   return s;
 }
 
-function treeMaterial(T,near){
+function tileReadiness(T,[x0,x1,z0,z1]){
+  const [i0,j0]=tileOf(x0,z0),[i1,j1]=tileOf(x1,z1),width=i1-i0+1,height=j1-j0+1;
+  const data=new Uint8Array(width*height);
+  const texture=new T.DataTexture(data,width,height,T.RedFormat,T.UnsignedByteType);
+  texture.unpackAlignment=1;
+  texture.needsUpdate=true;
+  const mark=(i,j,ready)=>{
+    if(i<i0||i>i1||j<j0||j>j1)return;
+    data[(j-j0)*width+(i-i0)]=ready?255:0;
+    texture.needsUpdate=true;
+  };
+  return {texture,origin:new T.Vector2(i0,j0),mark};
+}
+
+function treeMaterial(T,near,readiness){
   const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.95});
-  const swap={value:TREE_SWAP};
+  const uniforms={cityTreeSwap:{value:TREE_SWAP},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE}};
+  const hide=near?"length(cityTreeAt-cameraPosition)>=cityTreeSwap":
+    "length(cityTreeAt-cameraPosition)<cityTreeSwap&&texelFetch(cityTileReady,ivec2(floor(cityTreeAt.xz/cityTileSize)-cityTileOrigin),0).r>.5";
   material.customProgramCacheKey=()=>near?"city-tree-near":"city-tree-far";
   material.onBeforeCompile=program=>{
-    program.uniforms.cityTreeSwap=swap;
-    program.vertexShader="uniform float cityTreeSwap;\n"+program.vertexShader.replace("#include <project_vertex>",`
+    Object.assign(program.uniforms,uniforms);
+    program.vertexShader="uniform float cityTreeSwap;\nuniform sampler2D cityTileReady;\nuniform vec2 cityTileOrigin;\nuniform float cityTileSize;\n"+
+      program.vertexShader.replace("#include <project_vertex>",`
       #include <project_vertex>
       #ifdef USE_INSTANCING
       vec3 cityTreeAt=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
-      if(length(cityTreeAt-cameraPosition)${near?">=":"<"}cityTreeSwap)gl_Position=vec4(0.,0.,2.,1.);
+      if(${hide})gl_Position=vec4(0.,0.,2.,1.);
       #endif
     `);
   };
@@ -458,19 +547,22 @@ function tileContents(site){
   const area=site.city,{lamps,plant}=area.world,byTile=new Map();
   const slot=(x,z)=>{
     const key=tileKey(...tileOf(x,z));
-    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[]});
+    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[],top:0});
     return byTile.get(key);
   };
-  for(const t of area.trees)slot(t.x,t.z).trees.push(t);
-  for(const l of lamps)slot(l.x,l.z).lamps.push(l);
-  for(const u of plant)slot(u.x,u.z).plant.push(u);
+  const put=(list,x,z,item,top)=>{const tile=slot(x,z);tile[list].push(item);tile.top=Math.max(tile.top,top);};
+  for(const t of area.trees)put("trees",t.x,t.z,t,t.h);
+  for(const l of lamps)put("lamps",l.x,l.z,l,l.h);
+  for(const u of plant)put("plant",u.x,u.z,u,u.base+u.h);
   return byTile;
 }
 
-function nearTile(T,group,contents,materials,shape,i,j){
+function nearTile(T,group,contents,materials,shape,readiness,i,j){
   const items=contents.get(tileKey(i,j));
   const tile=new T.Group();
   tile.name="City tile "+tileKey(i,j);
+  tile.userData.tile=[i,j];
+  readiness.mark(i,j,true);
   if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+tileKey(i,j)));
   const s=sink(),lamp=new T.Color(LAMP);
   for(const l of items?.lamps??[])lampInto(T,s,l,lamp);
@@ -486,7 +578,8 @@ function nearTile(T,group,contents,materials,shape,i,j){
   return tile;
 }
 
-function disposeTile(tile){
+function disposeTile(tile,readiness){
+  readiness.mark(...tile.userData.tile,false);
   tile.traverse(o=>{
     if(!o.isMesh)return;
     o.geometry.dispose();
@@ -495,17 +588,18 @@ function disposeTile(tile){
   tile.removeFromParent();
 }
 
-function cityMaterials(T){
-  const solid=()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.04});
+function cityMaterials(T,readiness){
+  const clock={value:0};
+  const solid=()=>facadeMaterial(T,clock);
   const under=solid();
   under.polygonOffset=true;
   under.polygonOffsetFactor=0;
   under.polygonOffsetUnits=LAYER_UNITS;
   return {land:layerMaterial(T,LAYER.land),green:layerMaterial(T,LAYER.green,{roughness:.96}),
-    water:waterMaterial(T),surface:layerMaterial(T,LAYER.surface),ballast:layerMaterial(T,LAYER.ballast),
+    water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface),ballast:layerMaterial(T,LAYER.ballast),
     road:layerMaterial(T,LAYER.road,{roughness:.88}),path:layerMaterial(T,LAYER.path),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
     solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),
-    treeFar:treeMaterial(T,false),treeNear:treeMaterial(T,true)};
+    treeFar:treeMaterial(T,false,readiness),treeNear:treeMaterial(T,true,readiness)};
 }
 
 function clearanceGrid(site){
@@ -546,7 +640,8 @@ export function buildCity(T,root,site){
   const area=site.city,group=new T.Group();
   group.name="Mapped city";
   root.add(group);
-  const materials=cityMaterials(T);
+  const readiness=tileReadiness(T,area.extent);
+  const materials=cityMaterials(T,readiness);
   const started=performance.now();
   const tone=groundLayers(T,group,area,materials);
   if(tone)root.userData.groundTone=tone;
@@ -557,7 +652,8 @@ export function buildCity(T,root,site){
   const near=new T.Group(),contents=tileContents(site),shape=treeShape(T,true);
   near.name="Mapped city near tiles";
   group.add(near);
-  const manager=tileManager({extent:area.extent,build:(i,j)=>nearTile(T,near,contents,materials,shape,i,j),dispose:disposeTile});
+  const manager=tileManager({extent:area.extent,top:(i,j)=>contents.get(tileKey(i,j))?.top??0,
+    build:(i,j)=>nearTile(T,near,contents,materials,shape,readiness,i,j),dispose:tile=>disposeTile(tile,readiness)});
   scenes.set(site.city,manager);
   group.userData.summary={buildingTriangles:triangles,meshes:group.children.length,ms:Math.round(performance.now()-started)};
   return ()=>{
@@ -569,6 +665,7 @@ export function buildCity(T,root,site){
       if(o.isInstancedMesh)o.dispose();
     });
     for(const m of Object.values(materials))m.dispose();
+    readiness.texture.dispose();
     root.remove(group);
   };
 }
