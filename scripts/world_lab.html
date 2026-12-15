@@ -169,7 +169,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 import * as T from "/three.js";
 import * as LW from "/living_world.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
-import {groundDetail,inventoryFor} from "/field_detail.js";
+import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null);
 setupViews();
@@ -568,6 +568,7 @@ function buildObstacles(root) {
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.userData.crate = true;
     mesh.userData.boxIds = g.ids;
+    mesh.name=g.extra.model??g.variant;
     mesh.userData.role = g.role === "wall" || g.role === "structure" ? "wall" : "crate";
     root.add(mesh);
     let parts;
@@ -642,7 +643,13 @@ async function loadLibrary(layout=site) {
     if (key === library.digest) return false;
     library.manifest = JSON.parse(text);
     const wanted = new Set(["robot","dock","survey_quad"]);
-    if(layout.shell==="field")wanted.add(layout.terrain??"river_valley");
+    if(layout.shell==="field"){
+      wanted.add(layout.terrain??"river_valley");
+      wanted.add("field_swift");
+      if(layout.district)for(const name of MOVERS.city)wanted.add(name);
+      if(layout.kind==="fields")wanted.add("field_tractor");
+      if(layout.kind==="coast")wanted.add("city_tour_boat");
+    }else for(const name of MOVERS.floor)wanted.add(name);
     layout.boxes.forEach((_,i) => placementsFor(library.manifest, layout, i).forEach(p=>wanted.add(p.name)));
     let changed = false;
     const names = new Set(library.manifest.models.map(m => m.name));
@@ -650,13 +657,14 @@ async function loadLibrary(layout=site) {
     await Promise.all(library.manifest.models.map(async entry => {
       if (selector && !wanted.has(entry.name)) return;
       const stamp = entry.sha256 + (entry.far?.sha256 ?? "");
-      if (library.data.get(entry.name)?.stamp===stamp && (layout.shell==="field"||!entry.far?.file||library.geometry.get(entry.name)?.far))return;
+      const farWanted = layout.shell!=="field" || MOVERS.city.includes(entry.name);
+      if (library.data.get(entry.name)?.stamp===stamp && (!farWanted||!entry.far?.file||library.geometry.get(entry.name)?.far))return;
       const res = await fetch("/models/" + entry.name + ".json", {cache: "no-store"});
       if (!res.ok) throw Error("Missing model");
       const data = await res.json();
       data.stamp = stamp;
       const model = modelGeometry(data);
-      if (layout.shell!=="field" && entry.far?.file) {
+      if (farWanted && entry.far?.file) {
         const far = await fetch("/models/far/" + entry.name + ".json", {cache: "no-store"});
         if (far.ok) model.far = modelGeometry(await far.json());
       }
@@ -695,7 +703,15 @@ function modelGeometry(data) {
   return {geometry: g, materials, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
 }
 
+const MOVERS={
+  city:["city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
+    "city_mast","city_steam","city_fan","city_fan_rotor"],
+  floor:["floor_forklift","floor_tugger","floor_cart","floor_agv","floor_worker","floor_scrubber","floor_trolley",
+    "floor_fan","floor_fan_blades","floor_stacklight","floor_wrapper","floor_wrapper_load","floor_conveyor","floor_tote",
+    "city_lamp"]
+};
 function disposeRoot(root) {
+  root.userData.motion?.dispose();
   root.userData.releaseField?.();
   root.traverse(o => {
     if (!o.isMesh) return;
@@ -737,6 +753,9 @@ function build(preserve=false) {
   skylight.intensity=site.kind==="spider"?.72:1.54;
   skylight.color.setHex(site.kind==="spider"?0xbba1ff:0xf7fbff);
   buildObstacles(siteRoot);
+  const motionRandom=LW.rng(LW.hash(site.seed,"motion")),parcelRandom=LW.rng(LW.hash(site.seed,"parcels"));
+  if(terrain)siteRoot.userData.motion=fieldMotion(T,siteRoot,site,library.geometry,motionRandom,parcelRandom);
+  else if(!startGround&&droneModule)siteRoot.userData.motion=floorMotion(T,siteRoot,site,library.geometry,motionRandom,parcelRandom);
   buildRobot();
   buildDock();
   if (!preserve) goal = site.goals?.[0] ?? [0, 0];
@@ -753,7 +772,7 @@ function build(preserve=false) {
   refreshInventory();
   if(!preserve) initVehicle();
   viewBounds.setFromObject(siteRoot);
-  viewBounds.max.y=Math.max(viewBounds.max.y,drone?(site.district?37:17):2);
+  viewBounds.max.y=Math.max(viewBounds.max.y,terrain?(site.district?43:22):drone?17:2);
   viewBounds.expandByScalar(1);
   dock.visible=marker.visible=!drone;
   world.set({layout: [site.kind, site.size, site.seed].join(":")});
@@ -1358,7 +1377,11 @@ const labelMaterials = [0, 1, 2, 3, 4].map(i => new T.ShaderMaterial({
   vertexShader: "void main(){vec4 p=vec4(position,1.0);\n#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\ngl_Position=projectionMatrix*modelViewMatrix*p;}",
   fragmentShader: `void main(){gl_FragColor=vec4(${i}.0/255.0,0.0,0.0,1.0);}`
 }));
-const hiddenInCamera = () => [bot, dock, startPad, ...(drone?[drone.body,drone.ring]:[]), ...(siteRoot ? siteRoot.children.filter(o => o.userData.hideInCamera) : [])];
+const hiddenInCamera = () => {
+  const hidden = [bot, dock, startPad, ...(drone?[drone.body,drone.ring]:[])];
+  siteRoot?.traverse(o => { if (o.userData.hideInCamera) hidden.push(o); });
+  return hidden;
+};
 
 function aimFront(pose) {
   if(drone)drone.camera(front,pose);else robotEye(pose, front);
@@ -1509,6 +1532,7 @@ function frame(now) {
   if (lastFrame) { frameTimes.push(now - lastFrame); if (frameTimes.length > 300) frameTimes.shift(); adapt(now, now - lastFrame); }
   lastFrame = now;
   stepRobot(dt);
+  if(siteRoot.userData.motion&&world.motionRate>0&&dt)siteRoot.userData.motion.tick(dt*world.motionRate);
   if(panKeys.size)pan(620*dt*(Number(panKeys.has("a"))-Number(panKeys.has("d"))),
                       620*dt*(Number(panKeys.has("w"))-Number(panKeys.has("s"))));
   const robotKey = robotState.x.toFixed(3) + robotState.z.toFixed(3) + robotState.yaw.toFixed(3)+(robotState.y??0).toFixed(3);
@@ -1635,7 +1659,7 @@ async function post(path, body, headers = {}) {
   return text ? JSON.parse(text) : null;
 }
 const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get goal() { return goal; }, refreshTime: () => { const t = performance.now(); world.refresh(); return performance.now() - t; }, world, scene, renderer, camera, front, get site() { return site; }, loadSite, renderFront, capture, post, levelCheck, lod, setCam, snapshot, state, stats, frameTimes, cpuTimes, marker, dyn, W, H, chunks: () => chunks, blocked,
-  get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, LW, T};
+  get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, motion: () => siteRoot?.userData.motion?.summary() ?? null, LW, T};
 window.lab = lab;
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }

@@ -1547,5 +1547,6 @@ export function createLivingWorld(T, options) {
 
   refresh();
   return {set, setSite, zoneAt, bind, release, withPlain, update, start, stop, focus, state, recipes, dispose, refresh, flush,
+    get motionRate() { return paused || mode === "plain" ? 0 : speed; },
     get look() { return current; }, get zones() { return zones; }, get zoneStates() { return zoneStates; }, get materials() { return pool; }, get siteMask() { return shared.lwSite.value; }};
 }

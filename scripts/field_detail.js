@@ -1,3 +1,12 @@
+import {cityTraffic,onStreet,stepTraffic,signalLight,floorTraffic,stepFloor,floorFixtures,fieldRows,waterLoops,
+  packagesFor} from "./flight.js";
+
+const CAR=[0xf2b631,0xf1efe6,0xd9412e,0x2a3f6e,0xa7adb2,0x2b2f33,0x3d6b3a,0xe07a2c];
+const CLOTHES=[0x2a3f6e,0xd9412e,0xf1efe6,0x3b4a5c,0x8a5a3c,0xc9a227,0x5a6e3a,0x7b2d26];
+const LIGHT={red:0xff3b2a,amber:0xffa830,green:0x56e04a,off:0x2a1c18};
+const TOTE=[0x2a3f6e,0xa7adb2,0xe0b23a,0xd9412e,0x3d6b3a];
+export const paints=[...new Set([...CAR,...CLOTHES,...Object.values(LIGHT),...TOTE])];
+
 // Inventory semantics come from authored parts. Never infer an item's contents
 // or a parcel ID from a mesh name, a paint colour, or the requested target.
 const stock = {
@@ -233,4 +242,506 @@ export function groundDetail(T,root,terrain,site,rng){
     tex.dispose();geometry.dispose();materials.forEach(m=>m.dispose());grass.dispose();grassMat.dispose();
     root.remove(cover,ground);
   };
+}
+
+function movingLight(material,clock,water=false,grass=false){
+  material.customProgramCacheKey=()=>"field-light-"+water+"-"+grass;
+  material.onBeforeCompile=program=>{
+    program.uniforms.fieldTime=clock;
+    const shared="uniform float fieldTime; varying vec3 fieldPoint;\n";
+    program.vertexShader=shared+program.vertexShader.replace("#include <begin_vertex>",`
+      #include <begin_vertex>
+      vec4 localPoint = vec4(transformed,1.);
+      #ifdef USE_INSTANCING
+        localPoint = instanceMatrix * localPoint;
+      #endif
+      fieldPoint = (modelMatrix*localPoint).xyz;
+      ${grass?`float wind = sin(dot(fieldPoint.xz,vec2(.87,.49))-fieldTime*3.2);
+      transformed.x += max(0.,position.y)*(.48*wind+.16*sin(position.z*2.-fieldTime*5.));`:""}
+    `);
+    program.fragmentShader=shared+program.fragmentShader.replace("#include <color_fragment>",`
+      #include <color_fragment>
+      vec2 p = fieldPoint.xz;
+      vec2 q = p*.20 - vec2(.38,.16)*fieldTime;
+      float cover = sin(q.x+.75*cos(q.y*1.4))+.55*cos(q.y-.6*sin(2.*q.x))+.27*sin(dot(q,vec2(1.4,2.6)));
+      diffuseColor.rgb *= 1.025-.22*smoothstep(.20,1.56,cover);
+      ${water?`if (vColor.b>vColor.r*1.35 && vColor.g>vColor.r*1.3) {
+        float wave = sin(p.y*6.+fieldTime*2.3+1.8*sin(p.x*.71+fieldTime*.85));
+        float ripple = sin(p.x*3.3+p.y*10.-fieldTime*3.+wave*1.55);
+        diffuseColor.rgb *= .99+.085*wave;
+        diffuseColor.rgb += vec3(.44,.61,.64)*smoothstep(1.45,2.,wave+ripple);
+      }`:""}
+    `);
+  };
+}
+
+function actorMaterial(T,{basic=false,opacity=1,walk=null}={}){
+  const material=basic?new T.MeshBasicMaterial({vertexColors:true})
+    :new T.MeshStandardMaterial({vertexColors:true,roughness:.58,metalness:.08});
+  if(opacity<1){material.transparent=true;material.opacity=opacity;material.depthWrite=false;}
+  material.customProgramCacheKey=()=>"actor-"+basic+"-"+opacity+"-"+(walk?walk.join(","):"");
+  material.onBeforeCompile=program=>{
+    program.vertexShader=program.vertexShader.replace("#include <color_vertex>",`
+      #include <color_vertex>
+      #if defined( USE_INSTANCING_COLOR ) && defined( USE_COLOR )
+        vColor.rgb = color.rgb*mix(vec3(1.),instanceColor.rgb,step(.8,min(color.r,min(color.g,color.b))));
+      #endif
+    `);
+    if(!walk)return;
+    const [hip,shoulder,arm]=walk.map(v=>v.toFixed(3));
+    program.vertexShader="attribute float stride;\n"+program.vertexShader.replace("#include <begin_vertex>",`
+      #include <begin_vertex>
+      float swing = sin(stride);
+      float side = position.z > 0. ? 1. : -1.;
+      float limb = step(${arm}, abs(position.z));
+      float leg = (1.-limb)*max(0., ${hip} - position.y);
+      float reach = limb*max(0., ${shoulder} - position.y);
+      transformed.x += side*swing*(leg*.55 - reach*.5);
+    `);
+  };
+  return material;
+}
+
+function actorKit(T,assets){
+  const group=new T.Group(),updates=[],release=[],meshes=[],missing=[];
+  const transform=new T.Object3D(),color=new T.Color();
+  group.name="Moving actors";
+  function batch(label,model,count,material,{hidden=false,stride=false,far=false}={}){
+    const asset=assets.get(model);
+    if(!asset||!count){
+      if(count&&!asset)missing.push(model);
+      material.dispose();
+      return null;
+    }
+    const source=far&&asset.far?asset.far.geometry:asset.geometry;
+    const geometry=new T.BufferGeometry();
+    for(const [name,attribute] of Object.entries(source.attributes))geometry.setAttribute(name,attribute);
+    geometry.setIndex(source.index);
+    geometry.boundingBox=source.boundingBox;
+    geometry.boundingSphere=source.boundingSphere;
+    const phase=stride?new T.InstancedBufferAttribute(new Float32Array(count),1):null;
+    if(phase){phase.setUsage(T.DynamicDrawUsage);geometry.setAttribute("stride",phase);}
+    const mesh=new T.InstancedMesh(geometry,material,count);
+    mesh.name=label;mesh.frustumCulled=false;
+    mesh.userData.model=model;mesh.userData.tier=source===asset.geometry?"room":"far";mesh.userData.hideInCamera=hidden;
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    group.add(mesh);meshes.push(mesh);
+    release.push(()=>{
+      for(const name of Object.keys(source.attributes))geometry.deleteAttribute(name);
+      geometry.setIndex(null);
+      geometry.dispose();mesh.dispose();material.dispose();
+    });
+    return mesh;
+  }
+  function paint(mesh,colors){
+    if(!mesh)return;
+    colors.forEach((hex,i)=>mesh.setColorAt(i,color.setHex(hex)));
+    mesh.instanceColor.needsUpdate=true;
+  }
+  function place(mesh,i,x,y,z,yaw,scale,pitch=0,roll=0){
+    transform.position.set(x,y,z);
+    transform.rotation.set(pitch,yaw,roll,"YXZ");
+    transform.scale.setScalar(scale);
+    transform.updateMatrix();
+    mesh.setMatrixAt(i,transform.matrix);
+  }
+  function pose(mesh,i,x,y,z,c,s,scale){
+    const m=mesh.instanceMatrix.array,o=i*16;
+    m[o]=c*scale;m[o+1]=0;m[o+2]=-s*scale;m[o+3]=0;
+    m[o+4]=0;m[o+5]=scale;m[o+6]=0;m[o+7]=0;
+    m[o+8]=s*scale;m[o+9]=0;m[o+10]=c*scale;m[o+11]=0;
+    m[o+12]=x;m[o+13]=y;m[o+14]=z;m[o+15]=1;
+  }
+  function summary(){
+    return {actors:meshes.map(m=>({name:m.name,model:m.userData.model,tier:m.userData.tier,count:m.count})),missing:[...missing]};
+  }
+  function dispose(){
+    group.removeFromParent();
+    for(const fn of release)fn();
+  }
+  return {group,updates,release,batch,paint,place,pose,summary,dispose,color};
+}
+
+function heading(route,distance,span){
+  const a=onStreet(route,distance-span),b=onStreet(route,distance+span);
+  return -Math.atan2(b.z-a.z,b.x-a.x);
+}
+
+function substeps(dt,step){
+  if(!(dt>0))return;
+  const n=Math.min(6,Math.max(1,Math.ceil(dt/.1)));
+  for(let k=0;k<n;k++)step(dt/n);
+}
+
+const VEHICLES={hatchback:"city_hatchback",taxi:"city_taxi",van:"city_van",truck:"city_truck",bus:"city_bus"};
+const CITY_SCALE=.26;
+
+function streetLife(T,kit,site,random,parcels,clock){
+  const traffic=cityTraffic(site,random,parcels);
+  const groups=new Map();
+  traffic.cars.forEach(car=>{
+    if(!groups.has(car.kind))groups.set(car.kind,[]);
+    groups.get(car.kind).push(car);
+  });
+  const fleets=[...groups].map(([kind,cars])=>{
+    const mesh=kit.batch("Street "+kind,VEHICLES[kind],cars.length,actorMaterial(T),{far:true});
+    kit.paint(mesh,cars.map(car=>CAR[car.paint%CAR.length]));
+    return {mesh,cars};
+  }).filter(f=>f.mesh);
+  const walkers=traffic.walkers;
+  const people=kit.batch("Pedestrians","city_pedestrian",walkers.length,actorMaterial(T,{walk:[.9,1.43,.19]}),{stride:true,far:true});
+  kit.paint(people,walkers.map(w=>CLOTHES[w.paint%CLOTHES.length]));
+  const poles=[];
+  for(const signal of traffic.signals){
+    const reach=signal.width/2+.32;
+    for(const phase of [0,1]){
+      const a=signal.axis+(phase?Math.PI/2:0)+Math.PI/4;
+      const x=signal.x+Math.cos(a)*reach*Math.SQRT2,z=signal.z+Math.sin(a)*reach*Math.SQRT2;
+      if(site.boxes.some(([bx,bz,w,d])=>Math.abs(bx-x)<w/2+.12&&Math.abs(bz-z)<d/2+.12))continue;
+      poles.push({signal,phase,x,z,yaw:-(signal.axis+(phase?Math.PI/2:0))+Math.PI});
+    }
+  }
+  const pole=kit.batch("Traffic signals","city_signal",poles.length,actorMaterial(T));
+  const heads=kit.batch("Signal lights","city_lamp",poles.length,actorMaterial(T,{basic:true}));
+  poles.forEach((p,i)=>{
+    if(pole)kit.place(pole,i,p.x,0,p.z,p.yaw,CITY_SCALE);
+    if(heads){
+      const c=Math.cos(p.yaw),s=Math.sin(p.yaw),off=.4*CITY_SCALE;
+      kit.place(heads,i,p.x+c*off,2.9*CITY_SCALE,p.z-s*off,p.yaw,CITY_SCALE*1.25);
+    }
+  });
+  const p={x:0,z:0,dx:1,dz:0,hidden:false};
+  kit.updates.push((time,dt)=>{
+    substeps(dt,step=>stepTraffic(traffic,time,step));
+    for(const {mesh,cars} of fleets){
+      for(let i=0;i<cars.length;i++){
+        onStreet(traffic.routes[cars[i].route],cars[i].distance,p);
+        kit.pose(mesh,i,p.x,0,p.z,p.dx,-p.dz,p.hidden?0:CITY_SCALE);
+      }
+      mesh.instanceMatrix.needsUpdate=true;
+    }
+    if(people){
+      const stride=people.geometry.getAttribute("stride");
+      for(let i=0;i<walkers.length;i++){
+        onStreet(traffic.routes[walkers[i].route],walkers[i].distance,p);
+        kit.pose(people,i,p.x,0,p.z,p.dx,-p.dz,CITY_SCALE);
+        stride.array[i]=walkers[i].distance/(1.4*CITY_SCALE)*Math.PI;
+      }
+      stride.needsUpdate=true;
+      people.instanceMatrix.needsUpdate=true;
+    }
+    if(heads){
+      poles.forEach((p,i)=>heads.setColorAt(i,kit.color.setHex(LIGHT[signalLight(p.signal,p.phase,clock.value)])));
+      heads.instanceColor.needsUpdate=true;
+    }
+  });
+  return traffic;
+}
+
+function rooftops(T,kit,site,random){
+  const stations=new Set(site.stations??[]);
+  const roofs=site.boxes.map((box,i)=>({box,i,name:site.models?.[i]?.name??""}))
+    .filter(({i,name,box})=>!stations.has(i)&&name.startsWith("city_")&&box[4]>3&&Math.min(box[2],box[3])>2.2)
+    .sort((a,b)=>b.box[4]-a.box[4]||a.i-b.i);
+  const tall=roofs.slice(0,8),plant=roofs.slice(8).filter((_,k)=>k%3===0).slice(0,24);
+  const vents=roofs.slice(8).filter((_,k)=>k%3===1).slice(0,30);
+  const mast=kit.batch("Roof masts","city_mast",tall.length,actorMaterial(T));
+  const beacon=kit.batch("Obstruction beacons","city_lamp",tall.length,actorMaterial(T,{basic:true}));
+  tall.forEach(({box:[x,z,w,d,h]},k)=>{
+    const ox=(random()-.5)*(w-1.2),oz=(random()-.5)*(d-1.2);
+    if(mast)kit.place(mast,k,x+ox,h,z+oz,random()*6.28,.55);
+    if(beacon)kit.place(beacon,k,x+ox,h+3.2*.55,z+oz,0,1.6);
+  });
+  const wind=random()*Math.PI*2,gx=Math.cos(wind),gz=Math.sin(wind),puffs=[];
+  plant.forEach(({box:[x,z,w,d,h]})=>{
+    const ox=(random()-.5)*(w-1.6),oz=(random()-.5)*(d-1.6),life=6+random()*3,size=.7+random()*.5;
+    for(let k=0;k<5;k++)puffs.push({x:x+ox,z:z+oz,h,life,size,offset:k/5+random()*.04});
+  });
+  const steam=kit.batch("Roof plant steam","city_steam",puffs.length,actorMaterial(T,{opacity:.62}),{hidden:true});
+  const fans=[];
+  vents.forEach(({box:[x,z,w,d,h]})=>{
+    const n=w*d>16?2:1;
+    for(let k=0;k<n;k++)fans.push({x:x+(random()-.5)*(w-1.2),z:z+(random()-.5)*(d-1.2),h,spin:5+random()*3});
+  });
+  const housing=kit.batch("Roof fans","city_fan",fans.length,actorMaterial(T));
+  const rotor=kit.batch("Roof fan rotors","city_fan_rotor",fans.length,actorMaterial(T));
+  fans.forEach((f,i)=>{if(housing)kit.place(housing,i,f.x,f.h,f.z,0,.42);});
+  if(housing)housing.instanceMatrix.needsUpdate=true;
+  kit.updates.push(time=>{
+    if(beacon){
+      const on=(time*.667)%1<.24;
+      tall.forEach((_,k)=>beacon.setColorAt(k,kit.color.setHex(on?LIGHT.red:LIGHT.off)));
+      beacon.instanceColor.needsUpdate=true;
+    }
+    if(steam){
+      puffs.forEach((p,i)=>{
+        const u=(time/p.life+p.offset)%1,grow=Math.min(1,u*5)*(1-Math.max(0,u-.7)/.3);
+        kit.place(steam,i,p.x+gx*u*2.4,p.h+.2+u*2.2,p.z+gz*u*2.4,u*2,p.size*(.6+1.9*u)*grow);
+      });
+      steam.instanceMatrix.needsUpdate=true;
+    }
+    if(rotor){
+      fans.forEach((f,i)=>kit.place(rotor,i,f.x,f.h+.8*.42-.03,f.z,time*f.spin,.42));
+      rotor.instanceMatrix.needsUpdate=true;
+    }
+  });
+}
+
+function swifts(T,kit,site,random,clock,city){
+  const flocks=Array.from({length:city?5:3},(_,i)=>({
+    x:site.extent[1]*(i%3-1)*.50,z:site.extent[3]*(random()-.5)*.72,
+    phase:random()*6.28,speed:(i%2?-1:1)*(.19+random()*.07)/(city?1.8:site.scale)
+  }));
+  const birds=flocks.flatMap(flock=>Array.from({length:5},(_,i)=>({
+    flock,lag:i*.116+random()*.024,lane:(i%2?-1:1)*i*.48,scale:.60+random()*.29
+  })));
+  const plumage=new T.MeshStandardMaterial({vertexColors:true,roughness:.92});
+  plumage.onBeforeCompile=program=>{
+    program.uniforms.fieldTime=clock;
+    program.vertexShader="uniform float fieldTime;\n"+program.vertexShader.replace("#include <begin_vertex>",`
+      #include <begin_vertex>
+      float phase=float(gl_InstanceID)*2.3;
+      float flap=smoothstep(-.42,.36,sin(phase+fieldTime*1.68));
+      transformed.y+=abs(position.z)*(.18+.53*flap*sin(phase+fieldTime*16.));
+    `);
+  };
+  const mesh=kit.batch("Swifts","field_swift",birds.length,plumage,{hidden:true});
+  if(!mesh)return;
+  kit.updates.push(t=>{
+    birds.forEach(({flock,lag,lane,scale},i)=>{
+      const {x,z,phase,speed}=flock,a=phase+speed*t-Math.sign(speed)*lag;
+      const radius=(city?40:18*site.scale)+lane;
+      const dx=-radius*speed*Math.sin(a),dz=.72*radius*speed*Math.cos(a);
+      kit.place(mesh,i,x+radius*Math.cos(a),(city?39:19)+Math.sin(a*2+i*.4)+i*.07,z+.72*radius*Math.sin(a),
+        -Math.atan2(dz,dx),scale*(city?1.48:1),-speed*1.1,.04*Math.cos(2*a));
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+  });
+}
+
+function airborne(T,kit,site,random){
+  const dust=site.kind==="canyon";
+  const texture=document.createElement("canvas");
+  texture.width=texture.height=64;
+  const ctx=texture.getContext("2d"),glow=ctx.createRadialGradient(32,32,0,32,32,32);
+  glow.addColorStop(0,"white");glow.addColorStop(.28,"#ffffff86");glow.addColorStop(1,"#ffffff00");
+  ctx.fillStyle=glow;ctx.fillRect(0,0,64,64);
+  const map=new T.CanvasTexture(texture),plane=new T.PlaneGeometry();
+  const motes=Array.from({length:dust?120:180},(_,i)=>({x:random(),z:random(),phase:random()*6.28,group:Math.floor(i/12)}));
+  const air=new T.InstancedMesh(plane,new T.MeshBasicMaterial({
+    map,color:dust?0xffcd87:0x7affde,transparent:true,opacity:dust?.15:.92,
+    blending:dust?T.NormalBlending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide
+  }),motes.length);
+  air.name=dust?"Windblown sand":"Fireflies";air.frustumCulled=false;air.userData.hideInCamera=true;
+  air.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  kit.group.add(air);
+  kit.release.push(()=>{air.dispose();air.material.dispose();map.dispose();plane.dispose();});
+  const transform=new T.Object3D(),width=site.extent[1]*2,depth=site.extent[3]*2;
+  kit.updates.push(t=>{
+    motes.forEach(({x,z,phase,group},i)=>{
+      if(dust){
+        const u=(group*.618+t*(.023+.003*(group%4)))%1;
+        const fade=Math.min(1,u*10,(1-u)*10);
+        transform.position.set((u-.5)*width+(x-.5)*8,.5+z+.36*Math.cos(t*2+phase),
+          (group*.096-.44)*depth+(z-.5)*3+Math.sin(phase+t*1.4));
+        transform.scale.set((6+4*x)*fade,(2+2*z)*fade,1);
+      }else{
+        transform.position.set((x-.5)*width+Math.sin(t+phase),.9+.71*Math.sin(phase+t*1.9),(z-.5)*depth+Math.cos(t*.83+phase));
+        transform.scale.setScalar(.37+.33*Math.sin(phase+t*2.5));
+      }
+      transform.rotation.set(-1.12,0,.13);
+      transform.updateMatrix();air.setMatrixAt(i,transform.matrix);
+    });
+    air.instanceMatrix.needsUpdate=true;
+  });
+}
+
+function farmWork(T,kit,site,random,parcels){
+  const tractors=fieldRows(site,random,parcels);
+  const mesh=kit.batch("Tractors","field_tractor",tractors.length,actorMaterial(T));
+  if(!mesh)return;
+  kit.updates.push((time,dt)=>{
+    tractors.forEach((t,i)=>{
+      t.distance+=t.speed*dt;
+      const p=onStreet(t.route,t.distance);
+      kit.place(mesh,i,p.x,0,p.z,heading(t.route,t.distance,.8),1,0,.012*Math.sin(time*7+i));
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+  });
+}
+
+function harbour(T,kit,site,random,parcels){
+  const boats=waterLoops(site,random,parcels);
+  const mesh=kit.batch("Tour boats","city_tour_boat",boats.length,actorMaterial(T));
+  if(!mesh)return;
+  kit.updates.push((time,dt)=>{
+    boats.forEach((b,i)=>{
+      b.distance+=b.speed*dt;
+      const p=onStreet(b.route,b.distance);
+      kit.place(mesh,i,p.x,-.12+.05*Math.sin(time*1.7+i),p.z,heading(b.route,b.distance,1.2),.62,.02*Math.sin(time*1.3+i),.03*Math.sin(time*1.1));
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+  });
+}
+
+function sway(T,root,clock,updates){
+  const canopy=new Set(["field_aspen","field_pine","fan_palm","desert_agave","saguaro","silk_web","violet_caps"]);
+  const clones=new Map(),water=["valley","coast","camp","synevyr"].includes(root.userData.kind);
+  for(const mesh of root.children){
+    if(!mesh.isMesh)continue;
+    if(!mesh.isInstancedMesh){
+      const floor=mesh.userData.role==="floor";
+      for(const mat of [].concat(mesh.material))movingLight(mat,clock,floor&&water,!floor);
+      continue;
+    }
+    if(Array.isArray(mesh.material))mesh.material=mesh.material.map(mat=>{
+      if(!clones.has(mat)){
+        const clone=mat.clone();
+        movingLight(clone,clock);
+        clones.set(mat,clone);
+      }
+      return clones.get(mat);
+    });
+    const boat=mesh.name==="harbour_boat",web=mesh.name==="silk_web"||mesh.name==="violet_caps";
+    if(!boat&&!canopy.has(mesh.name))continue;
+    const pose=mesh.instanceMatrix.array,rest=pose.slice();
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    updates.push(t=>{
+      for(let i=0;i<rest.length;i+=16){
+        const phase=rest[i+12]*.43+rest[i+14]*.25;
+        if(boat){
+          pose[i+13]=rest[i+13]+.054*Math.sin(phase+t*2.6);
+          pose[i+6]=rest[i+5]*.054*Math.sin(phase+t*1.97);
+        }else{
+          const gust=Math.sin(phase-t*(web?1.3:1.95))+.43*Math.sin(phase*2.2-t*3.2);
+          pose[i+4]=rest[i+5]*(web?.05:.032)*gust;
+          pose[i+6]=rest[i+5]*(web?.03:.017)*gust;
+        }
+      }
+      mesh.instanceMatrix.needsUpdate=true;
+    });
+  }
+  return clones;
+}
+
+function motion(kit,clock,extra=()=>{}){
+  function tick(dt){
+    clock.value+=dt;
+    for(const update of kit.updates)update(clock.value,dt);
+  }
+  return {tick,summary:kit.summary,dispose:()=>{kit.dispose();extra();}};
+}
+
+export function fieldMotion(T,root,site,assets,random,parcelRandom){
+  const clock={value:0},kit=actorKit(T,assets);
+  const parcels=packagesFor(site,parcelRandom);
+  root.userData.kind=site.kind;
+  const clones=sway(T,root,clock,kit.updates);
+  const city=Boolean(site.district);
+  if(city){
+    streetLife(T,kit,site,random,parcels,clock);
+    rooftops(T,kit,site,random);
+  }
+  swifts(T,kit,site,random,clock,city);
+  if(site.kind==="canyon"||site.kind==="spider")airborne(T,kit,site,random);
+  if(site.kind==="fields")farmWork(T,kit,site,random,parcels);
+  if(site.kind==="coast")harbour(T,kit,site,random,parcels);
+  root.add(kit.group);
+  const result=motion(kit,clock,()=>{for(const clone of clones.values())clone.dispose();});
+  result.tick(0);
+  return result;
+}
+
+const FLOOR={forklift:"floor_forklift",tugger:"floor_tugger",cart:"floor_cart",agv:"floor_agv",worker:"floor_worker",
+  scrubber:"floor_scrubber",trolley:"floor_trolley"};
+
+const FLOOR_CALLS=7;
+
+export function floorMotion(T,root,site,assets,random,parcelRandom){
+  const clock={value:0},kit=actorKit(T,assets);
+  const parcels=packagesFor(site,parcelRandom);
+  const traffic=floorTraffic(site,random,parcels);
+  const groups=new Map();
+  traffic.movers.forEach(mover=>{
+    if(!groups.has(mover.kind))groups.set(mover.kind,[]);
+    groups.get(mover.kind).push(mover);
+  });
+  const crews=[...groups].map(([kind,movers])=>{
+    const walk=kind==="worker";
+    const mesh=kit.batch("Floor "+kind,FLOOR[kind],movers.length,actorMaterial(T,walk?{walk:[.926,1.47,.2]}:{}),{stride:walk});
+    if(walk)kit.paint(mesh,movers.map((_,i)=>CLOTHES[(i*3)%CLOTHES.length]));
+    return {kind,mesh,movers};
+  }).filter(c=>c.mesh);
+  const fixtures=floorFixtures(site,traffic.routes,parcels,random);
+  let calls=crews.length;
+  const fit=list=>{
+    if(!list.length||calls+2>FLOOR_CALLS)return [];
+    calls+=2;
+    return list;
+  };
+  const conveyors=fit(fixtures.conveyors),wrappers=fit(fixtures.wrappers),lights=fit(fixtures.lights),fans=fit(fixtures.fans);
+  const belt=kit.batch("Conveyor loops","floor_conveyor",conveyors.reduce((n,c)=>n+c.segments.length,0),actorMaterial(T));
+  const totes=conveyors.flatMap(c=>c.totes.map(t=>({...t,loop:c})));
+  const bins=kit.batch("Conveyor totes","floor_tote",totes.length,actorMaterial(T));
+  kit.paint(bins,totes.map(t=>TOTE[t.paint%TOTE.length]));
+  if(belt){
+    conveyors.flatMap(c=>c.segments).forEach((g,i)=>kit.place(belt,i,g.x,0,g.z,g.yaw,1));
+    belt.instanceMatrix.needsUpdate=true;
+  }
+  const wrap=kit.batch("Stretch wrappers","floor_wrapper",wrappers.length,actorMaterial(T));
+  const load=kit.batch("Wrapping loads","floor_wrapper_load",wrappers.length,actorMaterial(T));
+  wrappers.forEach((w,i)=>{if(wrap)kit.place(wrap,i,w.x,0,w.z,w.yaw,1);});
+  if(wrap)wrap.instanceMatrix.needsUpdate=true;
+  const cage=kit.batch("Floor fans","floor_fan",fans.length,actorMaterial(T));
+  const blades=kit.batch("Floor fan blades","floor_fan_blades",fans.length,actorMaterial(T));
+  const stack=kit.batch("Stack lights","floor_stacklight",lights.length,actorMaterial(T));
+  const lamps=kit.batch("Stack lamps","city_lamp",lights.length,actorMaterial(T,{basic:true}));
+  lights.forEach((l,i)=>{if(stack)kit.place(stack,i,l.x,l.y,l.z,0,1);});
+  if(stack)stack.instanceMatrix.needsUpdate=true;
+  root.add(kit.group);
+  const pose={x:0,z:0,dx:1,dz:0,hidden:false};
+  kit.updates.push((time,dt)=>{
+    substeps(dt,step=>stepFloor(traffic,time,step));
+    for(const {kind,mesh,movers} of crews){
+      const stride=mesh.geometry.getAttribute("stride");
+      movers.forEach((m,i)=>{
+        const route=traffic.routes[m.route],p=onStreet(route,m.distance);
+        kit.place(mesh,i,p.x,0,p.z,heading(route,m.distance,kind==="worker"?.15:.45),1);
+        if(stride)stride.array[i]=m.distance/1.3*Math.PI;
+      });
+      if(stride)stride.needsUpdate=true;
+      mesh.instanceMatrix.needsUpdate=true;
+    }
+    if(bins){
+      totes.forEach((t,i)=>{
+        t.distance+=t.loop.speed*dt;
+        onStreet(t.loop.route,t.distance,pose);
+        kit.pose(bins,i,pose.x,.78,pose.z,pose.dx,-pose.dz,1);
+      });
+      bins.instanceMatrix.needsUpdate=true;
+    }
+    fans.forEach((f,i)=>{
+      const yaw=f.yaw+.5*Math.sin(time*.35+i*1.7);
+      if(cage)kit.place(cage,i,f.x,0,f.z,yaw,1);
+      if(blades)kit.place(blades,i,f.x,1.05,f.z,yaw,1,0,time*9+i);
+    });
+    if(load){
+      wrappers.forEach((w,i)=>kit.place(load,i,w.x,.02,w.z,w.yaw+time*w.speed,1));
+      load.instanceMatrix.needsUpdate=true;
+    }
+    if(cage)cage.instanceMatrix.needsUpdate=true;
+    if(blades)blades.instanceMatrix.needsUpdate=true;
+    if(lamps){
+      lights.forEach((l,i)=>{
+        const u=((time+l.offset)%l.cycle)/l.cycle,amber=u>.82;
+        kit.place(lamps,i,l.x,l.y+(amber?.35:.265),l.z,0,.32);
+        lamps.setColorAt(i,kit.color.setHex(amber?LIGHT.amber:LIGHT.green));
+      });
+      lamps.instanceMatrix.needsUpdate=true;
+      lamps.instanceColor.needsUpdate=true;
+    }
+  });
+  const result=motion(kit,clock);
+  result.tick(0);
+  return result;
 }

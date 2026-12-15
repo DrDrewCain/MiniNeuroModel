@@ -324,14 +324,27 @@ function district(seed,size,random,manifest,profile){
       throw Error("Cannot fit inspection point");
     site.stations.push(site.boxes.length-1);
   }
+  const lanes=[];
+  for(const [width,line] of roads){
+    if(width<3)continue;
+    for(let i=1;i<line.length;i++){
+      const [x,z]=line[i-1],[u,v]=line[i];
+      lanes.push([Math.min(x,u),Math.max(x,u),Math.min(z,v),Math.max(z,v)]);
+    }
+  }
+  function roadside(name,x,z,turn,k){
+    const box=assets.get(name),w=box[turn%2]*k/2+1.68,d=box[1-turn%2]*k/2+1.68;
+    if(!lanes.some(([a,b,c,e])=>x>a-w&&x<b+w&&z>c-d&&z<e+d))place(name,x,z,turn,k);
+  }
   for(const [x,z,dx,dz,width] of streets){
     if(Math.hypot(x-hx,z-hz)<4)continue;
     const side=random()<.5?1:-1;
     const turn=Math.abs(dx)>Math.abs(dz)?0:1;
-    if(random()<.065)place("vehicle_van",x-dz*side*.72,z+dx*side*.72,turn,.57);
+    const curb=side*(width/2+.59);
+    if(random()<.065)roadside("vehicle_van",x-dz*curb,z+dx*curb,turn,.49);
     if(random()<.19){
       const offset=side*(width/2+1.05);
-      place(random()<.85?tree:"planter_trough",x-dz*offset,z+dx*offset,turn,.45+random()*.23);
+      roadside(random()<.85?tree:"planter_trough",x-dz*offset,z+dx*offset,turn,.45+random()*.23);
     }
   }
   // Interleave sectors so a six-drone survey spans the whole district on each pass.
@@ -842,4 +855,929 @@ export function createFleet(space,poses,record,report){
     get targets(){return state.kind==="transit"?state.points:[];},
     get scanning(){return state.kind==="scan";}
   };
+}
+
+const vehicles={
+  hatchback:{length:1.14,share:.38},taxi:{length:1.25,share:.16},van:{length:1.53,share:.2},
+  truck:{length:2.08,share:.12},bus:{length:3.12,share:.14}
+};
+const signalCycle=16,signalGreen=6.4;
+
+function roadGraph({roads,mapped},minimum){
+  const nodes=new Map();
+  const vertex=(x,z)=>{
+    const key=x+","+z;
+    if(!nodes.has(key))nodes.set(key,{x,z,edges:new Map(),key});
+    return nodes.get(key);
+  };
+  const usable=roads.filter(([width])=>width>=minimum);
+  for(const [width,line] of usable){
+    const vertical=line[0][0]===line.at(-1)[0];
+    const path=mapped?line:usable.filter(([,other])=>vertical!==(other[0][0]===other.at(-1)[0]))
+      .map(([,other])=>vertical?[line[0][0],other[0][1]]:[other[0][0],line[0][1]])
+      .sort((p,q)=>vertical?p[1]-q[1]:p[0]-q[0]);
+    for(let i=1;i<path.length;i++){
+      const a=vertex(...path[i-1]),b=vertex(...path[i]);
+      if(a===b)continue;
+      a.edges.set(b,Math.max(width,a.edges.get(b)??0));
+      b.edges.set(a,a.edges.get(b));
+    }
+  }
+  return nodes;
+}
+
+function disconnect(nodes,a,b){
+  a.edges.delete(b);b.edges.delete(a);
+  for(const v of [a,b])if(!v.edges.size)nodes.delete(v.key);
+}
+
+function prune(nodes,keep){
+  for(let changed=true;changed;){
+    changed=false;
+    for(const v of [...nodes.values()]){
+      if(v.edges.size>1||keep(v))continue;
+      for(const u of [...v.edges.keys()])disconnect(nodes,v,u);
+      nodes.delete(v.key);
+      changed=true;
+    }
+  }
+}
+
+function faceWalks(nodes){
+  const order=new Map();
+  for(const v of nodes.values()){
+    order.set(v,[...v.edges.keys()].sort((p,q)=>Math.atan2(p.z-v.z,p.x-v.x)-Math.atan2(q.z-v.z,q.x-v.x)));
+  }
+  const seen=new Set(),walks=[];
+  for(const a of nodes.values())for(const b of order.get(a)){
+    if(seen.has(a.key+">"+b.key))continue;
+    const walk=[];
+    let p=a,q=b,area=0;
+    do{
+      seen.add(p.key+">"+q.key);
+      area+=p.x*q.z-p.z*q.x;
+      walk.push(p);
+      const ring=order.get(q);
+      const next=ring[(ring.indexOf(p)+ring.length-1)%ring.length];
+      p=q;q=next;
+    }while(p!==a||q!==b);
+    walks.push({walk,area:area/2});
+  }
+  return walks;
+}
+
+function legsOf(points,hidden=[]){
+  const legs=[];
+  let length=0;
+  for(let i=0;i<points.length;i++){
+    const [x,z]=points[i],[u,v]=points[(i+1)%points.length];
+    const span=Math.hypot(u-x,v-z);
+    if(span<1e-4)continue;
+    legs.push({x,z,dx:(u-x)/span,dz:(v-z)/span,start:length,hidden:Boolean(hidden[i])});
+    length+=span;
+  }
+  return {legs,length};
+}
+
+function offsetLoop(walk,offset,portal,round=1.8){
+  const points=[],hidden=[],corners=[];
+  const width=(a,b)=>offset(a.edges.get(b)??b.edges.get(a)??0);
+  for(let i=0;i<walk.length;i++){
+    const a=walk.at(i-1),b=walk[i],c=walk[(i+1)%walk.length];
+    const ab=Math.hypot(b.x-a.x,b.z-a.z),bc=Math.hypot(c.x-b.x,c.z-b.z);
+    const dx=(b.x-a.x)/ab,dz=(b.z-a.z)/ab,ux=(c.x-b.x)/bc,uz=(c.z-b.z)/bc;
+    const o1=width(a,b),o2=width(b,c),dot=dx*ux+dz*uz;
+    corners.push({node:b,index:points.length,dx,dz});
+    if(a===c||dot<-.94){
+      const back=portal(b)?Math.min(1.6,ab*.45):0,cx=b.x-dx*back,cz=b.z-dz*back;
+      for(let j=0;j<=10;j++){
+        const t=Math.PI*j/10;
+        points.push([cx+o1*(-dz*Math.cos(t)+dx*Math.sin(t)),cz+o1*(dx*Math.cos(t)+dz*Math.sin(t))]);
+        hidden.push(back>0&&j<10);
+      }
+      continue;
+    }
+    const px=b.x-o1*dz,pz=b.z+o1*dx,qx=b.x-o2*uz,qz=b.z+o2*ux;
+    const det=dx*uz-dz*ux;
+    if(Math.abs(det)<.02){points.push([(px+qx)/2,(pz+qz)/2]);hidden.push(false);continue;}
+    const t=((qx-px)*uz-(qz-pz)*ux)/det;
+    const x=px+dx*t,z=pz+dz*t;
+    const r=Math.min(round,ab*.38,bc*.38);
+    for(let j=0;j<=8;j++){
+      const k=j/8,s=1-k;
+      points.push([x+r*(k*k*ux-s*s*dx),z+r*(k*k*uz-s*s*dz)]);
+      hidden.push(false);
+    }
+  }
+  return {...legsOf(points,hidden),points,hidden,corners:corners.map(c=>({...c,point:points[c.index]}))};
+}
+
+function onGround(route,[x0,x1,z0,z1],margin){
+  const inside=([x,z])=>x>=x0+margin&&x<=x1-margin&&z>=z0+margin&&z<=z1-margin;
+  const points=[],hidden=[];
+  const {points:source}=route,flags=route.hidden;
+  for(let i=0;i<source.length;i++){
+    const a=source[i],b=source[(i+1)%source.length];
+    points.push(a);hidden.push(flags[i]||!inside(a));
+    const cuts=[];
+    for(const [axis,edge] of [[0,x0+margin],[0,x1-margin],[1,z0+margin],[1,z1-margin]]){
+      const t=(edge-a[axis])/(b[axis]-a[axis]);
+      if(t>1e-6&&t<1-1e-6)cuts.push(t);
+    }
+    for(const t of cuts.sort((p,q)=>p-q)){
+      const p=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+      const after=[a[0]+(b[0]-a[0])*Math.min(1,t+1e-4),a[1]+(b[1]-a[1])*Math.min(1,t+1e-4)];
+      points.push(p);hidden.push(flags[i]||!inside(after));
+    }
+  }
+  return {...route,...legsOf(points,hidden),points,hidden,corners:route.corners.map(c=>({...c,point:source[c.index]}))};
+}
+
+export function onStreet(route,distance,out={x:0,z:0,dx:1,dz:0,hidden:false}){
+  const d=((distance%route.length)+route.length)%route.length;
+  let lo=0,hi=route.legs.length;
+  while(lo+1<hi){
+    const mid=(lo+hi)>>1;
+    if(route.legs[mid].start<=d)lo=mid;else hi=mid;
+  }
+  const leg=route.legs[lo];
+  out.x=leg.x+(d-leg.start)*leg.dx;out.z=leg.z+(d-leg.start)*leg.dz;
+  out.dx=leg.dx;out.dz=leg.dz;out.hidden=leg.hidden;
+  return out;
+}
+
+function sampleRoute(route,step,visit){
+  for(let s=0;s<route.length;s+=step){
+    const p=onStreet(route,s);
+    if(!p.hidden&&visit(p,s))return p;
+  }
+  return null;
+}
+
+function streetHazards(site,parcels){
+  const [x0,x1,z0,z1]=site.extent;
+  const stations=new Set(site.stations??[]);
+  const crates=site.boxes.filter((_,i)=>stations.has(i));
+  const others=site.boxes.filter((_,i)=>!stations.has(i));
+  const cell=8,grid=new Map();
+  others.forEach(box=>{
+    const [x,z,w,d]=box;
+    for(let i=Math.floor((x-w/2-1)/cell);i<=Math.floor((x+w/2+1)/cell);i++)
+      for(let j=Math.floor((z-d/2-1)/cell);j<=Math.floor((z+d/2+1)/cell);j++){
+        const key=i+","+j;
+        if(!grid.has(key))grid.set(key,[]);
+        grid.get(key).push(box);
+      }
+  });
+  return (x,z,body,offMap=true)=>{
+    if(offMap&&(x<x0+.3||x>x1-.3||z<z0+.3||z>z1-.3))return true;
+    if(crates.some(([cx,cz,w,d])=>Math.abs(cx-x)<w/2+.83&&Math.abs(cz-z)<d/2+.83))return true;
+    if(parcels.some(p=>Math.hypot(p.x-x,p.z-z)<1.1))return true;
+    for(const [bx,bz,w,d] of grid.get(Math.floor(x/cell)+","+Math.floor(z/cell))??[]){
+      if(Math.hypot(Math.max(0,Math.abs(x-bx)-w/2),Math.max(0,Math.abs(z-bz)-d/2))<body+.02)return true;
+    }
+    return false;
+  };
+}
+
+const laneOffset=width=>width>=3.3?.85:width*.25;
+
+function laneRoutes(site,blocked,random){
+  const [x0,x1,z0,z1]=site.extent;
+  const nodes=roadGraph(site.district,2.4);
+  const portal=v=>v.edges.size===1&&(v.x<x0+3||v.x>x1-3||v.z<z0+3||v.z>z1-3);
+  for(const v of [...nodes.values()])for(const u of [...v.edges.keys()]){
+    if(!nodes.has(v.key)||!v.edges.has(u))continue;
+    const o=laneOffset(v.edges.get(u)),length=Math.hypot(u.x-v.x,u.z-v.z);
+    const dx=(u.x-v.x)/length,dz=(u.z-v.z)/length,trim=Math.min(2.2,length/2);
+    for(let t=trim;t<=length-trim;t+=.3){
+      const x=v.x+dx*t,z=v.z+dz*t;
+      if(blocked(x-o*dz,z+o*dx,.45,false)||blocked(x+o*dz,z-o*dx,.45,false)){disconnect(nodes,v,u);break;}
+    }
+  }
+  prune(nodes,portal);
+  let routes=[];
+  for(let pass=0;pass<24;pass++){
+    routes=[];
+    let cut=false;
+    for(const {walk,area} of faceWalks(nodes)){
+      if(walk.length<2)continue;
+      const route=onGround(offsetLoop(walk,laneOffset,portal),site.extent,.3);
+      const fault=sampleRoute(route,.3,p=>blocked(p.x,p.z,.45));
+      if(!fault){
+        if(route.legs.some(l=>!l.hidden))routes.push({...route,walk,area});
+        continue;
+      }
+      if(area<0&&Math.abs(area)>site.district.width*site.district.depth*.25)continue;
+      let best=null,near=Infinity;
+      for(let i=0;i<walk.length;i++){
+        const a=walk[i],b=walk[(i+1)%walk.length],l=Math.hypot(b.x-a.x,b.z-a.z)||1;
+        const t=Math.max(0,Math.min(1,((fault.x-a.x)*(b.x-a.x)+(fault.z-a.z)*(b.z-a.z))/(l*l)));
+        const gap=Math.hypot(a.x+(b.x-a.x)*t-fault.x,a.z+(b.z-a.z)*t-fault.z);
+        if(gap<near&&a!==b){near=gap;best=[a,b];}
+      }
+      if(best&&best[0].edges.has(best[1])){disconnect(nodes,...best);cut=true;}
+    }
+    if(!cut)break;
+    prune(nodes,portal);
+  }
+  return {routes,nodes};
+}
+
+function walkRoutes(site,blocked){
+  const full=roadGraph(site.district,0);
+  const side=width=>width/2+(width<2?.2:.38);
+  const routes=[];
+  const runs=(route)=>{
+    const step=.25,clear=[];
+    for(let s=0;s<route.length;s+=step){
+      const p=onStreet(route,s);
+      clear.push(!p.hidden&&!blocked(p.x,p.z,.25));
+    }
+    if(clear.every(Boolean))return [route.points];
+    const start=clear.indexOf(false),out=[];
+    let run=[];
+    for(let k=1;k<=clear.length;k++){
+      const i=(start+k)%clear.length;
+      if(clear[i]){const p=onStreet(route,i*step);run.push([p.x,p.z]);continue;}
+      if(run.length*step>=6)out.push(run.slice(2,-2));
+      run=[];
+    }
+    return out;
+  };
+  for(const {walk} of faceWalks(full)){
+    if(walk.length<3)continue;
+    const loop=offsetLoop(walk,side,()=>false,.9);
+    for(const path of runs(loop)){
+      if(path===loop.points){
+        routes.push({...loop,kind:"walk"});
+        routes.push({...legsOf(loop.points.slice().reverse()),kind:"walk"});
+      }else routes.push({...pingPong(path,.12),kind:"walk"});
+    }
+  }
+  return routes.filter(route=>route.length>=6&&!sampleRoute(route,.3,p=>blocked(p.x,p.z,.25)));
+}
+
+function pingPong(path,side){
+  const out=[],back=[];
+  for(let i=0;i<path.length;i++){
+    const [x,z]=path[i],[u,v]=path[Math.min(path.length-1,i+1)],[a,b]=path[Math.max(0,i-1)];
+    const dx=u-a,dz=v-b,l=Math.hypot(dx,dz)||1;
+    out.push([x-dz/l*side,z+dx/l*side]);
+    back.push([x+dz/l*side,z-dx/l*side]);
+  }
+  return legsOf(out.concat(back.reverse()));
+}
+
+function signalStops(routes,nodes,random){
+  const signals=new Map();
+  for(const v of nodes.values()){
+    if(v.edges.size<3)continue;
+    const [first]=v.edges.keys();
+    const axis=Math.atan2(first.z-v.z,first.x-v.x);
+    signals.set(v,{x:v.x,z:v.z,axis,offset:random()*signalCycle,index:signals.size,width:Math.max(...v.edges.values())});
+  }
+  for(const route of routes){
+    route.stops=[];
+    for(const {node,point:[px,pz],dx,dz} of route.corners){
+      const signal=signals.get(node);
+      if(!signal)continue;
+      let at=0;
+      for(const leg of route.legs)if(Math.hypot(leg.x-px,leg.z-pz)<1e-6){at=leg.start;break;}
+      const phase=Math.abs(dx*Math.cos(signal.axis)+dz*Math.sin(signal.axis))>Math.SQRT1_2?0:1;
+      route.stops.push({at:(at-.5+route.length)%route.length,signal:signal.index,phase});
+    }
+    route.stops.sort((a,b)=>a.at-b.at);
+  }
+  return [...signals.values()];
+}
+
+function signalClock(signal,phase,time){
+  return ((time+signal.offset)%signalCycle+signalCycle)%signalCycle-phase*signalCycle/2;
+}
+
+export function signalOpen(signal,phase,time){
+  const t=signalClock(signal,phase,time);
+  return t>=0&&t<signalGreen;
+}
+
+export function signalLight(signal,phase,time){
+  const t=signalClock(signal,phase,time);
+  if(t<0||t>=signalGreen)return "red";
+  return t>signalGreen-1.6?"amber":"green";
+}
+
+function vehicleKind(random,length){
+  let r=random();
+  for(const [kind,{share}] of Object.entries(vehicles)){
+    if(kind==="bus"&&length<60)continue;
+    if((r-=share)<0)return kind;
+  }
+  return "hatchback";
+}
+
+export function cityTraffic(site,random,parcels=[]){
+  if(!site.district)return {routes:[],cars:[],walkers:[],signals:[]};
+  const blocked=streetHazards(site,parcels);
+  const {routes:lanes,nodes}=laneRoutes(site,blocked,random);
+  const walks=walkRoutes(site,blocked);
+  const routes=[...lanes.map(({walk,area,...route})=>({...route,kind:"lane"})),...walks];
+  const signals=signalStops(routes.filter(r=>r.kind==="lane"),nodes,random);
+  const cars=[],walkers=[];
+  routes.forEach((route,index)=>{
+    if(route.kind==="walk"){
+      for(let s=random()*16;s<route.length-1;s+=16+random()*30){
+        walkers.push({route:index,distance:s,speed:.3+random()*.14,kind:"pedestrian",paint:Math.floor(random()*8)});
+      }
+      return;
+    }
+    const visible=route.legs.reduce((sum,leg)=>sum+(leg.hidden?0:route.legs[route.legs.indexOf(leg)+1]?.start-leg.start||0),0);
+    const cruise=2.5+random()*.9;
+    let s=random()*6,first=null;
+    while(true){
+      const kind=vehicleKind(random,visible),length=vehicles[kind].length;
+      const at=s+length/2;
+      if(first!==null&&at+length/2+1.2>first+route.length)break;
+      if(at>route.length)break;
+      if(first===null)first=at-length/2;
+      cars.push({route:index,distance:at,speed:cruise,cruise:cruise*(.92+random()*.16),kind,length,
+        paint:kind==="taxi"?0:Math.floor(random()*8)});
+      s=at+length/2+3.2+random()*7;
+    }
+  });
+  const queues=new Map();
+  cars.forEach(car=>{
+    if(!queues.has(car.route))queues.set(car.route,[]);
+    queues.get(car.route).push(car);
+  });
+  return {routes,cars,walkers,signals,queues:[...queues.values()]};
+}
+
+let moves=new Float64Array(64);
+
+export function stepTraffic(traffic,time,dt){
+  const {routes,signals}=traffic;
+  for(const queue of traffic.queues){
+    if(queue.length>moves.length)moves=new Float64Array(queue.length*2);
+    const route=routes[queue[0].route],length=route.length,stops=route.stops;
+    for(let i=0;i<queue.length;i++){
+      const car=queue[i],ahead=queue[(i+1)%queue.length];
+      let room=ahead===car?Infinity:((ahead.distance-car.distance)%length+length)%length-(car.length+ahead.length)/2-.25;
+      const nose=car.distance+car.length/2;
+      for(const stop of stops){
+        const to=((stop.at-nose)%length+length)%length;
+        if(to>14)continue;
+        if(signalOpen(signals[stop.signal],stop.phase,time))continue;
+        if(to<car.speed*(car.speed/12-dt))continue;
+        room=Math.min(room,to);
+      }
+      const safe=Math.sqrt(6*Math.max(0,room));
+      const target=Math.min(car.cruise,safe);
+      const speed=room<=.02?0:car.speed<target?Math.min(target,car.speed+2.2*dt):target;
+      moves[i]=Math.max(0,Math.min(speed*dt,room));
+    }
+    for(let i=0;i<queue.length;i++){
+      queue[i].speed=moves[i]>0?moves[i]/dt:0;
+      queue[i].distance+=moves[i];
+    }
+  }
+  for(const walker of traffic.walkers)walker.distance+=walker.speed*dt;
+}
+
+export function streetCoverage(site,routes){
+  const nodes=roadGraph(site.district,2.4),[x0,x1,z0,z1]=site.extent;
+  const cell=2,grid=new Map();
+  for(const route of routes){
+    if(route.kind!=="lane")continue;
+    sampleRoute(route,.4,p=>{
+      const key=Math.floor(p.x/cell)+","+Math.floor(p.z/cell);
+      if(!grid.has(key))grid.set(key,[]);
+      grid.get(key).push(p);
+    });
+  }
+  let total=0,covered=0;
+  const near=(x,z,dx,dz)=>{
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+      for(const p of grid.get((Math.floor(x/cell)+i)+","+(Math.floor(z/cell)+j))??[]){
+        if(Math.hypot(p.x-x,p.z-z)<.45&&p.dx*dx+p.dz*dz>.7)return true;
+      }
+    }
+    return false;
+  };
+  for(const v of nodes.values())for(const [u,width] of v.edges){
+    const o=laneOffset(width),length=Math.hypot(u.x-v.x,u.z-v.z),dx=(u.x-v.x)/length,dz=(u.z-v.z)/length;
+    for(let t=Math.min(2.2,length/2);t<=length-Math.min(2.2,length/2);t+=1){
+      const x=v.x+dx*t-o*dz,z=v.z+dz*t+o*dx;
+      if(x<x0+.5||x>x1-.5||z<z0+.5||z>z1-.5)continue;
+      total++;
+      if(near(x,z,dx,dz))covered++;
+    }
+  }
+  return total?covered/total:0;
+}
+
+export const footprint={
+  forklift:{radius:.72,width:1.1,length:2.4,height:2,speed:1.5},
+  tugger:{radius:.6,width:.9,length:1.6,height:1.7,speed:1.3},
+  cart:{radius:.6,width:.9,length:1.45,height:1.35,speed:1.3},
+  agv:{radius:.62,width:.95,length:1.15,height:1.75,speed:1.05},
+  scrubber:{radius:.55,width:.8,length:1.25,height:1.42,speed:.7},
+  trolley:{radius:.5,width:.75,length:1.5,height:1.71,speed:.95},
+  worker:{radius:.36,width:.5,length:.5,height:1.8,speed:1.15}
+};
+const crews={
+  racking:["forklift","tugger","agv","forklift","worker","agv","tugger","worker","forklift","worker","agv","forklift","worker"],
+  workshop:["tugger","forklift","agv","worker","trolley","worker","forklift","agv","worker","forklift","agv","worker"],
+  offices:["scrubber","trolley","worker","worker","trolley","worker","scrubber","worker","worker","trolley","worker"],
+  yard:["forklift","tugger","worker","forklift","agv","worker","tugger","worker","forklift","agv","forklift","worker"],
+  site:["forklift","tugger","agv","scrubber","worker","trolley","worker","forklift","worker","agv","forklift","worker"]
+};
+
+function floorRoom(site,parcels){
+  const [x0,x1,z0,z1]=site.extent,cell=2,grid=new Map();
+  const put=(item,lx,hx,lz,hz)=>{
+    for(let i=Math.floor(lx/cell);i<=Math.floor(hx/cell);i++)for(let j=Math.floor(lz/cell);j<=Math.floor(hz/cell);j++){
+      const key=(i+512)*1024+j+512;
+      if(!grid.has(key))grid.set(key,[]);
+      grid.get(key).push(item);
+    }
+  };
+  for(const [bx,bz,w,d] of site.boxes)put({box:[bx,bz,w,d]},bx-w/2,bx+w/2,bz-d/2,bz+d/2);
+  for(const p of parcels){
+    const pad=p.top<.5?1.25:.65;
+    put({parcel:p,pad},p.x-pad,p.x+pad,p.z-pad,p.z+pad);
+  }
+  return (x,z)=>{
+    let room=Math.min(x-x0,x1-x,z-z0,z1-z,2*cell);
+    const gx=Math.floor(x/cell),gz=Math.floor(z/cell);
+    for(let i=gx-2;i<=gx+2;i++)for(let j=gz-2;j<=gz+2;j++){
+      for(const item of grid.get((i+512)*1024+j+512)??[]){
+        if(item.box){
+          const [bx,bz,w,d]=item.box;
+          room=Math.min(room,Math.hypot(Math.max(0,Math.abs(x-bx)-w/2),Math.max(0,Math.abs(z-bz)-d/2)));
+        }else room=Math.min(room,Math.hypot(item.parcel.x-x,item.parcel.z-z)-item.pad);
+      }
+    }
+    return room;
+  };
+}
+
+function bodyClear(route,room,{radius,width,length},step=.2){
+  return !sampleRoute(route,step,({x,z,dx,dz})=>{
+    if(room(x,z)<radius)return true;
+    for(const [a,b] of [[1,1],[1,-1],[-1,1],[-1,-1],[0,1],[0,-1]]){
+      const u=a*length/2,v=b*width/2;
+      if(room(x+dx*u-dz*v,z+dz*u+dx*v)<.06)return true;
+    }
+    return false;
+  });
+}
+
+function rounded(points,radius){
+  const out=[];
+  for(let i=0;i<points.length;i++){
+    const a=points.at(i-1),b=points[i],c=points[(i+1)%points.length];
+    const ab=Math.hypot(b[0]-a[0],b[1]-a[1]),bc=Math.hypot(c[0]-b[0],c[1]-b[1]);
+    const dx=(b[0]-a[0])/ab,dz=(b[1]-a[1])/ab,ux=(c[0]-b[0])/bc,uz=(c[1]-b[1])/bc;
+    const r=Math.min(radius,ab*.45,bc*.45);
+    if(dx*ux+dz*uz>.995||r<.05){out.push(b);continue;}
+    for(let j=0;j<=8;j++){
+      const k=j/8,s=1-k;
+      out.push([b[0]+r*(k*k*ux-s*s*dx),b[1]+r*(k*k*uz-s*s*dz)]);
+    }
+  }
+  return out;
+}
+
+function aisleGraph(site,room){
+  const points=site.waypoints??[];
+  const adjacent=points.map(()=>[]);
+  const links=[];
+  for(const [i,j] of site.edges??[]){
+    const [x,z]=points[i],[u,v]=points[j],length=Math.hypot(u-x,v-z);
+    if(length<.05)continue;
+    let clear=Infinity;
+    for(let t=0;t<=length;t+=.15)clear=Math.min(clear,room(x+(u-x)*t/length,z+(v-z)*t/length));
+    clear=Math.min(clear,room(u,v));
+    const link={i,j,length,clear,id:links.length};
+    links.push(link);
+    adjacent[i].push(link);adjacent[j].push(link);
+  }
+  return {points,adjacent,links};
+}
+
+function shortestLoop({points,adjacent},start,ok){
+  const {i:a,j:b}=start,best=new Map([[b,0]]),from=new Map(),queue=[[0,b]];
+  while(queue.length){
+    queue.sort((p,q)=>p[0]-q[0]);
+    const [cost,n]=queue.shift();
+    if(n===a)break;
+    if(cost>best.get(n))continue;
+    for(const link of adjacent[n]){
+      if(link===start||!ok(link))continue;
+      const m=link.i===n?link.j:link.i,next=cost+link.length;
+      if(next<(best.get(m)??Infinity)){best.set(m,next);from.set(m,link);queue.push([next,m]);}
+    }
+  }
+  if(!from.has(a))return null;
+  const nodes=[a],used=[start];
+  for(let n=a;n!==b;){
+    const link=from.get(n);
+    used.push(link);
+    n=link.i===n?link.j:link.i;
+    nodes.push(n);
+  }
+  nodes.reverse();
+  return {nodes,used,length:start.length+best.get(a)};
+}
+
+function openPath({adjacent},start,ok,limit=14){
+  const used=[start],nodes=[start.i,start.j];
+  let length=start.length;
+  for(const end of [0,1]){
+    while(length<limit){
+      const tip=end?nodes.at(-1):nodes[0];
+      const options=adjacent[tip].filter(l=>ok(l)&&!used.includes(l)&&![l.i,l.j].some(n=>n!==tip&&nodes.includes(n)));
+      if(!options.length)break;
+      const link=options[0],next=link.i===tip?link.j:link.i;
+      used.push(link);
+      length+=link.length;
+      if(end)nodes.push(next);else nodes.unshift(next);
+    }
+  }
+  return {nodes,used};
+}
+
+function nearFirst({points},links,[hx,hz],random){
+  return links.map(link=>{
+    const [x,z]=points[link.i],[u,v]=points[link.j];
+    return {link,key:Math.hypot((x+u)/2-hx,(z+v)/2-hz)+random()*6};
+  }).sort((a,b)=>a.key-b.key).map(({link})=>link);
+}
+
+function shuffled(list,random){
+  const out=list.slice();
+  for(let i=out.length-1;i>0;i--){
+    const j=Math.floor(random()*(i+1));
+    [out[i],out[j]]=[out[j],out[i]];
+  }
+  return out;
+}
+
+function conflictZones(movers,routes){
+  const reach=m=>Math.max(footprint[m.kind].radius,footprint[m.kind].length/2);
+  const cell=3,grid=new Map(),samples=[];
+  movers.forEach((mover,i)=>{
+    if(mover.leader!==undefined)return;
+    const route=routes[mover.route],r=reach(mover);
+    for(let s=0;s<route.length;s+=.25){
+      const {x,z}=onStreet(route,s),key=Math.floor(x/cell)+","+Math.floor(z/cell);
+      if(!grid.has(key))grid.set(key,[]);
+      grid.get(key).push(samples.length);
+      samples.push({i,s,x,z,r});
+    }
+  });
+  const parent=new Int32Array(samples.length).map((_,k)=>k),hit=new Uint8Array(samples.length);
+  const find=k=>{
+    while(parent[k]!==k){parent[k]=parent[parent[k]];k=parent[k];}
+    return k;
+  };
+  for(const [key,list] of grid){
+    const [gx,gz]=key.split(",").map(Number);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++){
+      const other=grid.get((gx+a)+","+(gz+b));
+      if(!other)continue;
+      for(const u of list){
+        const p=samples[u];
+        for(const v of other){
+          const q=samples[v];
+          if(q.i<=p.i)continue;
+          const dx=p.x-q.x,dz=p.z-q.z,limit=p.r+q.r+.3;
+          if(dx*dx+dz*dz>=limit*limit)continue;
+          hit[u]=1;hit[v]=1;
+          parent[find(u)]=find(v);
+        }
+      }
+    }
+  }
+  const zones=new Map(),groups=movers.map(()=>new Map());
+  samples.forEach((p,k)=>{
+    if(!hit[k])return;
+    const zone=find(k);
+    if(!groups[p.i].has(zone))groups[p.i].set(zone,[]);
+    groups[p.i].get(zone).push(p.s);
+  });
+  movers.forEach((mover,i)=>{
+    if(mover.leader!==undefined)return;
+    const L=routes[mover.route].length,train=mover.train??0;
+    mover.zones=[...groups[i]].map(([zone,list])=>{
+      let gap=L-list.at(-1)+list[0],at=0;
+      for(let k=1;k<list.length;k++)if(list[k]-list[k-1]>gap){gap=list[k]-list[k-1];at=k;}
+      if(!zones.has(zone))zones.set(zone,zones.size);
+      return {zone:zones.get(zone),start:list[at]-.1,span:Math.min(L,L-gap+.2+train)};
+    }).sort((a,b)=>a.start-b.start);
+  });
+  return zones.size;
+}
+
+const ahead=(from,to,length)=>((to-from)%length+length)%length;
+
+export function floorTraffic(site,random,parcels=[]){
+  const crew=crews[site.kind];
+  if(!crew||!site.waypoints?.length)return {routes:[],movers:[],holders:[]};
+  const room=floorRoom(site,parcels);
+  const graph=aisleGraph(site,room);
+  const used=new Set(),routes=[],movers=[];
+  const area=(site.extent[1]-site.extent[0])*(site.extent[3]-site.extent[2]);
+  const count=Math.max(4,Math.min(crew.length,Math.round(area/50)));
+  const plan=crew.slice(0,count);
+  const add=(nodes,kind,closed)=>{
+    const body=footprint[kind];
+    const path=nodes.map(n=>graph.points[n]);
+    const route=closed?legsOf(rounded(path,kind==="worker"?.35:.9)):pingPong(path,.2);
+    if(route.length<6||!bodyClear(route,room,body))return false;
+    if(kind==="tugger"&&sampleRoute(route,.2,(p,s)=>{
+      const back=onStreet(route,s-footprint.cart.length-.2);
+      return Math.hypot(p.x-back.x,p.z-back.z)<footprint.cart.length;
+    }))return false;
+    routes.push({...route,kind:"aisle"});
+    const index=movers.length;
+    movers.push({route:routes.length-1,distance:random()*route.length,speed:0,kind,cruise:body.speed*(.9+random()*.2)});
+    if(kind==="tugger"){
+      movers[index].train=(body.length+footprint.cart.length)/2+footprint.cart.length+.6;
+      for(let k=1;k<=2;k++)movers.push({route:routes.length-1,distance:0,speed:0,kind:"cart",leader:index,
+        gap:(body.length+footprint.cart.length)/2+.2+(k-1)*(footprint.cart.length+.2)});
+    }
+    conflictZones(movers,routes);
+    const hog=movers.some(m=>m.leader===undefined&&m.zones.some(z=>z.span-(m.train??0)>9));
+    if(!hog&&placeOutside(movers[index],routes,random))return true;
+    movers.splice(index);
+    routes.pop();
+    return false;
+  };
+  for(const kind of plan){
+    const body=footprint[kind];
+    const ok=link=>!used.has(link.id)&&link.clear>=body.radius;
+    let placed=false;
+    for(const start of nearFirst(graph,graph.links.filter(ok),site.start,random).slice(0,24)){
+      const loop=shortestLoop(graph,start,ok);
+      if(loop&&loop.length>=10&&loop.length<=90&&add(loop.nodes,kind,true)){
+        loop.used.forEach(l=>used.add(l.id));placed=true;break;
+      }
+      if(kind!=="worker"&&kind!=="trolley")continue;
+      const path=openPath(graph,start,ok);
+      if(add(path.nodes,kind,false)){path.used.forEach(l=>used.add(l.id));placed=true;break;}
+    }
+    if(!placed&&kind!=="worker"){
+      const ok2=link=>!used.has(link.id)&&link.clear>=footprint.worker.radius;
+      for(const start of shuffled(graph.links.filter(ok2),random).slice(0,24)){
+        const path=openPath(graph,start,ok2);
+        if(add(path.nodes,"worker",false)){path.used.forEach(l=>used.add(l.id));break;}
+      }
+    }
+  }
+  const walkable=link=>!used.has(link.id)&&link.clear>=footprint.worker.radius;
+  for(const start of shuffled(graph.links.filter(walkable),random)){
+    if(!walkable(start)||movers.length>=count*3)continue;
+    const path=openPath(graph,start,walkable);
+    if(add(path.nodes,"worker",false))path.used.forEach(l=>used.add(l.id));
+  }
+  for(let guard=0;guard<64;guard++){
+    conflictZones(movers,routes);
+    const hog=movers.findLastIndex(m=>m.leader===undefined&&m.zones.some(z=>z.span-(m.train??0)>9));
+    const drop=hog>=0?hog:movers.findLastIndex(m=>m.leader===undefined&&!placeOutside(m,routes,random));
+    if(drop<0)break;
+    const route=movers[drop].route,index=[];
+    let n=0;
+    movers.forEach((m,i)=>{index[i]=m.route===route?-1:n++;});
+    const kept=movers.filter(m=>m.route!==route).map(m=>({...m,route:m.route>route?m.route-1:m.route,
+      ...(m.leader===undefined?{}:{leader:index[m.leader]})}));
+    movers.splice(0,movers.length,...kept);
+    routes.splice(route,1);
+  }
+  movers.forEach(m=>{m.held=[];m.wants=[];});
+  const traffic={routes,movers,holders:[],ticket:0};
+  follow(traffic);
+  return traffic;
+}
+
+const inside=(zone,distance,length)=>ahead(zone.start,distance,length)<=zone.span;
+
+function placeOutside(mover,routes,random){
+  const L=routes[mover.route].length;
+  const free=s=>mover.zones.every(z=>!inside(z,s,L)&&!inside(z,s+.6,L));
+  for(let k=0;k<40&&!free(mover.distance);k++)mover.distance=random()*L;
+  return free(mover.distance);
+}
+
+function follow({movers}){
+  for(const mover of movers){
+    if(mover.leader===undefined)continue;
+    const lead=movers[mover.leader];
+    mover.distance=lead.distance-mover.gap;
+    mover.speed=lead.speed;
+  }
+}
+
+function chainAhead(mover,L){
+  const zones=mover.zones;
+  if(!zones.length)return null;
+  const order=zones.map(z=>({z,to:ahead(mover.distance,z.start,L)})).filter(({z})=>!mover.held.includes(z.zone))
+    .sort((a,b)=>a.to-b.to);
+  if(!order.length)return null;
+  const chain=[order[0].z];
+  let reach=order[0].to+order[0].z.span;
+  for(const {z,to} of order.slice(1)){
+    if(to-reach>.5)break;
+    chain.push(z);
+    reach=Math.max(reach,to+z.span);
+  }
+  return {to:order[0].to,chain};
+}
+
+export function stepFloor(traffic,time,dt){
+  const {routes,movers,holders}=traffic;
+  movers.forEach((mover,i)=>{
+    if(mover.leader!==undefined)return;
+    const L=routes[mover.route].length;
+    mover.held=mover.held.filter(id=>{
+      const z=mover.zones.find(q=>q.zone===id);
+      const now=inside(z,mover.distance,L);
+      if(now){z.entered=true;return true;}
+      if(z.entered){z.entered=false;holders[id]=undefined;return false;}
+      return true;
+    });
+    let room=Infinity;
+    const next=chainAhead(mover,L);
+    if(next&&next.to<=mover.speed*mover.speed/3+.6){
+      const ids=next.chain.map(z=>z.zone),mine=mover.ticket??Infinity;
+      const free=ids.every(id=>holders[id]===undefined||holders[id]===i);
+      const first=!movers.some(m=>m!==mover&&m.ticket!==undefined&&m.ticket<mine&&m.wants.some(id=>ids.includes(id)));
+      if(free&&first){
+        for(const id of ids){holders[id]=i;if(!mover.held.includes(id))mover.held.push(id);}
+        mover.ticket=undefined;mover.wants=[];
+      }else{
+        if(mover.ticket===undefined)mover.ticket=traffic.ticket++;
+        mover.wants=ids;
+        room=Math.max(0,next.to-.02);
+      }
+    }else if(next)room=next.to;
+    const target=Math.min(mover.cruise,Math.sqrt(3*room));
+    const speed=room<=.01?0:mover.speed<target?Math.min(target,mover.speed+1.4*dt):target;
+    const move=Math.max(0,Math.min(speed*dt,room));
+    mover.speed=move/dt;
+    mover.distance+=move;
+  });
+  follow(traffic);
+}
+
+export function floorCoverage(site,routes,parcels=[]){
+  const room=floorRoom(site,parcels),graph=aisleGraph(site,room);
+  const cell=1,grid=new Map();
+  for(const route of routes)sampleRoute(route,.25,p=>{
+    const key=Math.floor(p.x/cell)+","+Math.floor(p.z/cell);
+    if(!grid.has(key))grid.set(key,[]);
+    grid.get(key).push(p);
+  });
+  const near=(x,z)=>{
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)
+      for(const p of grid.get((Math.floor(x/cell)+i)+","+(Math.floor(z/cell)+j))??[])if(Math.hypot(p.x-x,p.z-z)<.45)return true;
+    return false;
+  };
+  let total=0,covered=0;
+  for(const link of graph.links){
+    if(link.clear<footprint.worker.radius)continue;
+    const [x,z]=graph.points[link.i],[u,v]=graph.points[link.j];
+    for(let t=.25;t<link.length;t+=.5){
+      total++;
+      if(near(x+(u-x)*t/link.length,z+(v-z)*t/link.length))covered++;
+    }
+  }
+  return total?covered/total:0;
+}
+
+export function floorFixtures(site,routes,parcels,random){
+  const room=floorRoom(site,parcels),[x0,x1,z0,z1]=site.extent;
+  const samples=new Map(),key=(i,j)=>(i+512)*1024+j+512;
+  for(const route of routes)sampleRoute(route,.3,p=>{
+    const k=key(Math.floor(p.x),Math.floor(p.z));
+    if(!samples.has(k))samples.set(k,[]);
+    samples.get(k).push(p);
+  });
+  const near=(x,z,limit)=>{
+    const r=Math.ceil(limit),gx=Math.floor(x),gz=Math.floor(z);
+    for(let i=gx-r;i<=gx+r;i++)for(let j=gz-r;j<=gz+r;j++){
+      for(const p of samples.get(key(i,j))??[])if(Math.hypot(p.x-x,p.z-z)<limit)return true;
+    }
+    return false;
+  };
+  const conveyors=site.kind==="offices"?[]:conveyorLoops(site,room,near,random);
+  const onBelt=(x,z,margin)=>conveyors.some(c=>Math.abs(x-c.x)<c.reach[0]+margin&&Math.abs(z-c.z)<c.reach[1]+margin);
+  const fans=[];
+  for(let k=0;k<160&&fans.length<4;k++){
+    const edge=Math.floor(random()*4),t=random();
+    const x=edge<2?x0+(x1-x0)*t:edge===2?x0+.75:x1-.75;
+    const z=edge>=2?z0+(z1-z0)*t:edge===0?z0+.75:z1-.75;
+    if(room(x,z)<.55||near(x,z,1.25)||onBelt(x,z,1)||fans.some(f=>Math.hypot(f.x-x,f.z-z)<5))continue;
+    fans.push({x,z,yaw:Math.atan2(-(z-(z0+z1)/2),-(x-(x0+x1)/2))});
+  }
+  const wrappers=[];
+  for(let k=0;k<400&&wrappers.length<2&&site.kind!=="offices";k++){
+    const x=x0+1.6+(x1-x0-3.2)*random(),z=z0+1.6+(z1-z0-3.2)*random();
+    if(room(x,z)<1.35||near(x,z,2.1)||onBelt(x,z,1.6)||fans.some(f=>Math.hypot(f.x-x,f.z-z)<2.5)
+      ||wrappers.some(w=>Math.hypot(w.x-x,w.z-z)<4))continue;
+    const yaw=[0,Math.PI/2,Math.PI,-Math.PI/2].find(a=>room(x-Math.cos(a)*1.1,z+Math.sin(a)*1.1)>.25);
+    if(yaw===undefined)continue;
+    wrappers.push({x,z,yaw,speed:1.1+random()*.3});
+  }
+  const lights=[];
+  const holding=new Set(parcels.map(p=>site.boxes.findIndex(([bx,bz,w,d])=>Math.abs(p.x-bx)<w/2&&Math.abs(p.z-bz)<d/2)));
+  site.boxes.forEach(([x,z,w,d,h],i)=>{
+    if(!["machine","bench","cabinet","rack","container"].includes(site.tags[i])||holding.has(i))return;
+    if(h<.6||h>1.75||lights.length>=10)return;
+    lights.push({x:x+w/2-.08,z:z+d/2-.08,y:h,cycle:6+random()*6,offset:random()*12});
+  });
+  return {fans,lights,wrappers,conveyors};
+}
+
+const BELT={segment:2,width:.84,lane:.5};
+
+function conveyorLoops(site,room,near,random){
+  const [sx,sz]=site.start,[x0,x1,z0,z1]=site.extent,loops=[];
+  for(let k=0;k<700&&loops.length<2;k++){
+    const runs=2+Math.floor(random()*4),length=BELT.width*2+runs*BELT.segment;
+    const along=random()<.5,close=k<450;
+    const cx=close?sx+(random()*2-1)*12:x0+(x1-x0)*random(),cz=close?sz+(random()*2-1)*10:z0+(z1-z0)*random();
+    const half=[length/2,BELT.segment/2+.05];
+    const reach=along?half:[half[1],half[0]];
+    if(cx-reach[0]<x0+.4||cx+reach[0]>x1-.4||cz-reach[1]<z0+.4||cz+reach[1]>z1-.4)continue;
+    if(loops.some(l=>Math.abs(l.x-cx)<l.reach[0]+reach[0]+1.5&&Math.abs(l.z-cz)<l.reach[1]+reach[1]+1.5))continue;
+    let clear=true;
+    for(let u=-reach[0];u<=reach[0]+1e-6&&clear;u+=.25)for(let v=-reach[1];v<=reach[1]+1e-6&&clear;v+=.25){
+      const x=cx+u,z=cz+v;
+      if(room(x,z)<.15||near(x,z,.85))clear=false;
+    }
+    if(!clear)continue;
+    const turn=along?0:-Math.PI/2,c=Math.cos(turn),s=Math.sin(turn);
+    const at=(u,v)=>[cx+u*c+v*s,cz-u*s+v*c];
+    const segments=[];
+    for(let i=0;i<runs;i++){
+      const u=-length/2+BELT.width+BELT.segment*(i+.5);
+      for(const side of [-1,1]){const [x,z]=at(u,side*BELT.lane);segments.push({x,z,yaw:turn});}
+    }
+    for(const side of [-1,1]){const [x,z]=at(side*(length/2-BELT.width/2),0);segments.push({x,z,yaw:turn+Math.PI/2});}
+    const u=length/2-BELT.width/2,corners=[[-u,-BELT.lane],[u,-BELT.lane],[u,BELT.lane],[-u,BELT.lane]].map(([p,q])=>at(p,q));
+    const route={...legsOf(rounded(corners,.42)),kind:"belt"};
+    const totes=[];
+    for(let d=random()*.6;d<route.length-.7;d+=.85+random()*.5)totes.push({distance:d,paint:Math.floor(random()*5)});
+    loops.push({x:cx,z:cz,reach,segments,route,totes,speed:.7});
+  }
+  return loops;
+}
+
+export function fieldRows(site,random,parcels=[]){
+  const [x0,x1,z0,z1]=site.extent,stations=new Set(site.stations??[]);
+  const clear=(x,z)=>{
+    if(x<x0+3||x>x1-3||z<z0+3||z>z1-3)return false;
+    if(Math.hypot(x-site.start[0],z-site.start[1])<6)return false;
+    if(parcels.some(p=>Math.hypot(p.x-x,p.z-z)<3.2))return false;
+    return site.boxes.every(([bx,bz,w,d],i)=>Math.hypot(Math.max(0,Math.abs(x-bx)-w/2),Math.max(0,Math.abs(z-bz)-d/2))>=(stations.has(i)?2.6:1.2));
+  };
+  const rows=[];
+  for(let k=0;k<2400&&rows.length<3;k++){
+    const angle=random()*Math.PI,length=3+random()*9,turn=1.5;
+    const cx=x0+(x1-x0)*random(),cz=z0+(z1-z0)*random();
+    const dx=Math.cos(angle),dz=Math.sin(angle);
+    const ends=[[cx-dx*length/2,cz-dz*length/2],[cx+dx*length/2,cz+dz*length/2]];
+    const points=[];
+    for(let t=0;t<=length;t+=1)points.push([ends[0][0]+dx*t,ends[0][1]+dz*t]);
+    const loop=offsetLoop(points.map(([x,z],i)=>({x,z,key:String(i),edges:new Map()})).filter((_,i,all)=>i===0||i===all.length-1),()=>turn,()=>false,turn);
+    const route={...legsOf(loop.points),kind:"row"};
+    if(sampleRoute(route,.4,p=>!clear(p.x,p.z)||rows.some(r=>sampleRoute(r,1,q=>Math.hypot(q.x-p.x,q.z-p.z)<6))))continue;
+    rows.push(route);
+  }
+  return rows.map((route,i)=>({route,distance:random()*route.length,speed:1.6+random()*.5,index:i}));
+}
+
+export function waterLoops(site,random,parcels=[]){
+  const islands=site.biome?.islands;
+  if(!islands)return [];
+  const [x0,x1,z0,z1]=site.extent;
+  const wet=(x,z)=>islands.every(([cx,cz,rx,rz])=>Math.hypot((x-cx)/(rx+1.6),(z-cz)/(rz+1.6))>1);
+  const clear=(x,z)=>x>x0+2&&x<x1-2&&z>z0+2&&z<z1-2&&wet(x,z)
+    &&parcels.every(p=>Math.hypot(p.x-x,p.z-z)>4)
+    &&site.boxes.every(([bx,bz,w,d])=>Math.hypot(Math.max(0,Math.abs(x-bx)-w/2),Math.max(0,Math.abs(z-bz)-d/2))>2.4);
+  const loops=[];
+  for(let k=0;k<1500&&loops.length<3;k++){
+    const cx=x0+(x1-x0)*random(),cz=z0+(z1-z0)*random(),rx=4+random()*5,rz=2.5+random()*3,turn=random()*Math.PI;
+    const points=[];
+    for(let j=0;j<48;j++){
+      const a=j/48*Math.PI*2,u=rx*Math.cos(a),v=rz*Math.sin(a);
+      points.push([cx+u*Math.cos(turn)-v*Math.sin(turn),cz+u*Math.sin(turn)+v*Math.cos(turn)]);
+    }
+    const route={...legsOf(points),kind:"water"};
+    if(sampleRoute(route,.5,p=>!clear(p.x,p.z)||loops.some(l=>sampleRoute(l.route,1,q=>Math.hypot(q.x-p.x,q.z-p.z)<8))))continue;
+    loops.push({route,distance:random()*route.length,speed:1.1+random()*.5});
+  }
+  return loops;
 }

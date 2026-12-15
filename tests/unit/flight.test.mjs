@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createFleet,airspace,advanceFlight,command,formation,fleetPlan,packagesFor,readLabel,valley} from "../../scripts/flight.js";
+import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {createFleet,airspace,advanceFlight,command,formation,fleetPlan,packagesFor,readLabel,valley,expedition,
+  cityTraffic,onStreet,stepTraffic,streetCoverage,floorTraffic,stepFloor,floorCoverage,footprint,
+  fieldRows,waterLoops,floorFixtures} from "../../scripts/flight.js";
 import {hash,rng} from "../../scripts/living_world.js";
+import {placeIndex} from "../../scripts/places.js";
+import {paints} from "../../scripts/field_detail.js";
 
 function sample(seed=11,size="small"){
   const site=valley(seed,size,rng(seed));
@@ -202,4 +208,231 @@ test("a sparse yard offers inspectable cases at clear ground waypoints",()=>{
     waypoints:[[0,0],[1,2],[3,3],[3.1,3],[6,1],[-3,-3]]};
   const cases=packagesFor(yard,rng(11));
   assert.deepEqual(cases.map(({x,z})=>[x,z]),[[3,3],[6,1],[-3,-3]]);
+});
+
+const asset=path=>JSON.parse(readFileSync(new URL("../../assets/"+path,import.meta.url)));
+const manifest=asset("models/manifest.json");
+const gazetteer=placeIndex(asset("places.json"));
+function district(name){
+  const {seed,profile}=gazetteer(name);
+  return expedition("city",seed,"small",rng(seed),manifest,profile);
+}
+const chicago=district("Chicago"),denver=district("Denver");
+
+function closedAndContinuous(route,label){
+  const first=onStreet(route,0),wrap=onStreet(route,route.length);
+  assert.ok(Math.hypot(first.x-wrap.x,first.z-wrap.z)<1e-6,label+" is not closed");
+  let last=first;
+  for(let s=.2;s<route.length+.2;s+=.2){
+    const p=onStreet(route,s);
+    assert.ok(Math.hypot(p.x-last.x,p.z-last.z)<=.2+1e-6,label+" jumps at "+s.toFixed(2));
+    last=p;
+  }
+}
+
+function gap([bx,bz,w,d],x,z){
+  return Math.hypot(Math.max(0,Math.abs(x-bx)-w/2),Math.max(0,Math.abs(z-bz)-d/2));
+}
+
+test("city traffic and pavement routes are closed loops without jumps",()=>{
+  for(const site of [chicago,denver]){
+    const traffic=cityTraffic(site,rng(hash(site.seed,"motion")));
+    assert.ok(traffic.routes.some(r=>r.kind==="lane")&&traffic.routes.some(r=>r.kind==="walk"));
+    traffic.routes.forEach((route,i)=>closedAndContinuous(route,site.seed+" route "+i));
+  }
+});
+
+test("cars and walkers keep clear of inspection crates, parcels, buildings and the map edge",()=>{
+  for(const site of [chicago,denver]){
+    const [x0,x1,z0,z1]=site.extent;
+    const traffic=cityTraffic(site,rng(hash(site.seed,"motion")));
+    const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+    const crates=site.stations.map(i=>site.boxes[i]);
+    for(const route of traffic.routes){
+      const body=route.kind==="lane"?.45:.25;
+      for(let s=0;s<route.length;s+=.3){
+        const {x,z,hidden}=onStreet(route,s);
+        if(hidden)continue;
+        assert.ok(x>x0+.3&&x<x1-.3&&z>z0+.3&&z<z1-.3,"off the map at "+x+","+z);
+        for(const [cx,cz,w,d] of crates)assert.ok(Math.abs(cx-x)>=w/2+.83||Math.abs(cz-z)>=d/2+.83,"crate at "+cx+","+cz);
+        for(const p of parcels)assert.ok(Math.hypot(p.x-x,p.z-z)>=1.1);
+        for(const box of site.boxes)assert.ok(gap(box,x,z)>=body,route.kind+" touches a box at "+x+","+z);
+      }
+    }
+  }
+});
+
+test("the same site seed gives the same traffic and another seed changes it",()=>{
+  const layout=traffic=>JSON.stringify(traffic.cars.concat(traffic.walkers).map(({route,distance,kind,paint})=>[route,distance.toFixed(3),kind,paint]));
+  const a=cityTraffic(chicago,rng(hash(chicago.seed,"motion"))),b=cityTraffic(chicago,rng(hash(chicago.seed,"motion")));
+  assert.equal(layout(a),layout(b));
+  assert.notEqual(layout(a),layout(cityTraffic(chicago,rng(hash(chicago.seed+1,"motion")))));
+  const kinds=new Set(a.cars.map(c=>c.kind));
+  for(const kind of ["hatchback","taxi","van","bus","truck"])assert.ok(kinds.has(kind),kind);
+});
+
+test("traffic reaches most of the Chicago street network and the generated grid",()=>{
+  const loop=streetCoverage(chicago,cityTraffic(chicago,rng(1)).routes);
+  const grid=streetCoverage(denver,cityTraffic(denver,rng(1)).routes);
+  assert.ok(loop>=.8,"Chicago lanes covered "+loop.toFixed(3));
+  assert.ok(grid>=.8,"Denver lanes covered "+grid.toFixed(3));
+  assert.ok(cityTraffic(chicago,rng(1)).cars.length>=300);
+});
+
+test("signals stop queues without overlap and every car keeps moving through the cycle",()=>{
+  const traffic=cityTraffic(chicago,rng(4));
+  const start=traffic.cars.map(c=>c.distance);
+  let waited=0;
+  for(let t=0;t<90;t+=.05){
+    stepTraffic(traffic,t,.05);
+    for(const route of new Set(traffic.cars.map(c=>c.route))){
+      const queue=traffic.cars.filter(c=>c.route===route).sort((p,q)=>p.distance-q.distance);
+      const length=traffic.routes[route].length;
+      queue.forEach((car,i)=>{
+        const ahead=queue[(i+1)%queue.length];
+        if(ahead===car)return;
+        const space=((ahead.distance-car.distance)%length+length)%length;
+        assert.ok(space>=(car.length+ahead.length)/2+.15,"cars overlap on route "+route);
+      });
+    }
+    waited+=traffic.cars.filter(c=>c.speed===0).length;
+  }
+  assert.ok(waited>0);
+  traffic.cars.forEach((car,i)=>assert.ok(car.distance-start[i]>25,"car "+i+" stalled"));
+});
+
+test("moving actors use paint that light cannot turn into label cyan or dock magenta",()=>{
+  const lin=c=>(c/=255)<=.04045?c/12.92:((c+.055)/1.055)**2.4;
+  for(const hex of paints){
+    const [r,g,b]=[hex>>16,(hex>>8)&255,hex&255].map(lin);
+    const magenta=Math.max(lin(201)/Math.max(r,1e-9),lin(136)/Math.max(b,1e-9))/(g>0?Math.min(6,lin(94)/g):6);
+    const cyan=Math.max(lin(181)/Math.max(g,1e-9),lin(191)/Math.max(b,1e-9))/(r>0?Math.min(6,lin(69)/r):6);
+    assert.ok(magenta>=2.5&&cyan>=2.5,hex.toString(16));
+  }
+});
+
+test("built indoor mover models stay under the drone hover floor",()=>{
+  const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url),"utf8"));
+  for(const kind of Object.keys(footprint)){
+    const name="floor_"+kind;
+    if(!manifest.models.some(m=>m.name===name))continue;
+    const model=JSON.parse(readFileSync(new URL("../../assets/models/"+name+".json",import.meta.url),"utf8"));
+    assert.ok(model.bounds[1][1]<=2.05,name+" is "+model.bounds[1][1]+" m tall");
+    assert.ok(model.bounds[1][1]<=footprint[kind].height+.02,name+" is taller than its footprint");
+  }
+});
+
+function indoorSite(kind,seed){
+  const script="import json,sys\nfrom src.continual.robot_sites import build\nprint(json.dumps(build(sys.argv[1],int(sys.argv[2]),'x9').to_json()))";
+  const run=spawnSync(process.env.PYTHON??"python3",["-c",script,kind,String(seed)],
+    {cwd:new URL("../..",import.meta.url),encoding:"utf8"});
+  assert.equal(run.status,0,run.stderr);
+  return JSON.parse(run.stdout);
+}
+const indoor=["racking","workshop","offices","yard","site"].flatMap(kind=>[11,3].map(seed=>indoorSite(kind,seed)));
+
+test("indoor vehicles and people drive closed loops on clear aisles away from parcels",()=>{
+  for(const site of indoor){
+    const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+    const traffic=floorTraffic(site,rng(hash(site.seed,"motion")),parcels);
+    const label=site.kind+" "+site.seed;
+    assert.ok(traffic.movers.length>=4,label);
+    assert.ok(new Set(traffic.movers.map(m=>m.kind)).size>=2,label);
+    const [x0,x1,z0,z1]=site.extent;
+    traffic.routes.forEach((route,i)=>closedAndContinuous(route,label+" route "+i));
+    for(const mover of traffic.movers){
+      const route=traffic.routes[mover.route],{radius,height}=footprint[mover.kind];
+      assert.ok(height<=2.05,mover.kind);
+      for(let s=0;s<route.length;s+=.2){
+        const {x,z}=onStreet(route,s);
+        assert.ok(x-radius>x0&&x+radius<x1&&z-radius>z0&&z+radius<z1,label+" leaves the site");
+        for(const box of site.boxes)assert.ok(gap(box,x,z)>=radius,label+" "+mover.kind+" hits a box at "+x.toFixed(2)+","+z.toFixed(2));
+        for(const p of parcels)assert.ok(Math.hypot(p.x-x,p.z-z)>=radius+(p.top<.5?1.2:.6),label+" "+mover.kind+" passes a parcel");
+      }
+    }
+  }
+});
+
+test("indoor traffic is repeatable per seed and covers at least 35% of clear aisles",()=>{
+  for(const site of indoor){
+    const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+    const layout=()=>JSON.stringify(floorTraffic(site,rng(hash(site.seed,"motion")),parcels).movers);
+    assert.equal(layout(),layout());
+    const other=JSON.stringify(floorTraffic(site,rng(hash(site.seed+1,"motion")),parcels).movers);
+    assert.notEqual(layout(),other,site.kind);
+    const share=floorCoverage(site,floorTraffic(site,rng(2),parcels).routes,parcels);
+    assert.ok(share>=.35,site.kind+" "+site.seed+" covers "+share.toFixed(3));
+  }
+});
+
+test("indoor movers never run into each other",()=>{
+  for(const site of indoor){
+    const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+    const traffic=floorTraffic(site,rng(hash(site.seed,"motion")),parcels);
+    const start=traffic.movers.map(m=>m.distance);
+    for(let t=0;t<60;t+=.05){
+      stepFloor(traffic,t,.05);
+      const at=traffic.movers.map(m=>onStreet(traffic.routes[m.route],m.distance));
+      traffic.movers.forEach((a,i)=>traffic.movers.slice(i+1).forEach((b,k)=>{
+        if(a.leader===i+1+k||b.leader===i)return;
+        const j=i+1+k,space=Math.hypot(at[i].x-at[j].x,at[i].z-at[j].z);
+        assert.ok(space>=footprint[a.kind].radius+footprint[b.kind].radius-.05,site.kind+" "+a.kind+" meets "+b.kind+" at t="+t.toFixed(2));
+      }));
+    }
+    assert.ok(traffic.movers.some((m,i)=>m.distance-start[i]>10),site.kind+" nothing moved");
+  }
+});
+
+test("tractors, boats and floor machines keep clear of parcels and crates",()=>{
+  const assets=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url),"utf8"));
+  let rows=0,boats=0;
+  for(const seed of [11,3]){
+    for(const kind of ["fields","coast"]){
+      const site=expedition(kind,seed,"small",rng(seed),assets);
+      const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+      const movers=kind==="fields"?fieldRows(site,rng(hash(site.seed,"motion")),parcels):waterLoops(site,rng(hash(site.seed,"motion")),parcels);
+      if(kind==="fields")rows+=movers.length;else boats+=movers.length;
+      for(const {route} of movers){
+        closedAndContinuous(route,kind+" "+seed);
+        for(let s=0;s<route.length;s+=.5){
+          const {x,z}=onStreet(route,s);
+          for(const p of parcels)assert.ok(Math.hypot(p.x-x,p.z-z)>=3,kind+" "+seed+" passes a parcel");
+          for(const box of site.boxes)assert.ok(gap(box,x,z)>=1.2,kind+" "+seed+" hits a box");
+        }
+      }
+    }
+  }
+  assert.ok(rows>=2&&boats>=2,"rows "+rows+" boats "+boats);
+  let belts=0;
+  for(const site of indoor){
+    const parcels=packagesFor(site,rng(hash(site.seed,"parcels")));
+    const traffic=floorTraffic(site,rng(hash(site.seed,"motion")),parcels);
+    const {wrappers,lights,conveyors}=floorFixtures(site,traffic.routes,parcels,rng(hash(site.seed,"fixtures")));
+    belts+=conveyors.length;
+    for(const c of conveyors){
+      closedAndContinuous(c.route,site.kind+" belt");
+      const [rx,rz]=c.reach;
+      for(let u=-rx;u<=rx+1e-6;u+=.25)for(let v=-rz;v<=rz+1e-6;v+=.25){
+        for(const box of site.boxes)assert.ok(gap(box,c.x+u,c.z+v)>=.1,site.kind+" belt inside a box");
+        for(const p of parcels)assert.ok(Math.hypot(p.x-c.x-u,p.z-c.z-v)>=1.3,site.kind+" belt by a parcel");
+      }
+      for(const route of traffic.routes)for(let s=0;s<route.length;s+=.25){
+        const {x,z}=onStreet(route,s);
+        assert.ok(Math.abs(x-c.x)>=rx+.8||Math.abs(z-c.z)>=rz+.8,site.kind+" route crosses a belt");
+      }
+      for(let s=0;s<c.route.length;s+=.2){
+        const {x,z}=onStreet(c.route,s);
+        assert.ok(Math.abs(x-c.x)<rx&&Math.abs(z-c.z)<rz,site.kind+" tote leaves its belt");
+      }
+    }
+    for(const w of wrappers){
+      for(const p of parcels)assert.ok(Math.hypot(p.x-w.x,p.z-w.z)>=1.5,site.kind+" wrapper on a parcel");
+      for(const route of traffic.routes)for(let s=0;s<route.length;s+=.25){
+        const {x,z}=onStreet(route,s);
+        assert.ok(Math.hypot(x-w.x,z-w.z)>=2,site.kind+" wrapper on a route");
+      }
+    }
+    for(const l of lights)assert.ok(l.y<=1.8&&parcels.every(p=>Math.hypot(p.x-l.x,p.z-l.z)>.6),site.kind+" light by a parcel");
+  }
+  assert.ok(belts>=4,"conveyor loops "+belts);
 });
