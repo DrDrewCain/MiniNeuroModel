@@ -142,7 +142,16 @@ test("a vehicle's record lists its own recent orders newest first", () => {
 test("each vehicle's own model says honestly that it is not trained yet", () => {
   assert.deepEqual(modelSummary(standing("D1", "drone", 3, 50, {reward: 0})), {state: "Not trained yet · using the baseline rule", lines: []});
   assert.deepEqual(modelSummary(standing("D1", "drone", 3, 50, {reward: 12.345})), {state: "Not trained yet · using the baseline rule", lines: ["Reward so far 12.3"]});
-  const trained = modelSummary(standing("D1", "drone", 3, 50, {reward: 40, model: {trained: true, weights: 1280, baselineReward: 32}}));
-  assert.equal(trained.state, "Own policy in use");
-  assert.deepEqual(trained.lines, ["Reward so far 40.0", "1,280 weights", "25% above the baseline rule"]);
+  assert.deepEqual(modelSummary(standing("D1", "drone", 3, 50, {reward: 2, model: {updates: 0, words: [], rewardPerOrder: null, expectedPerOrder: null}})), {state: "Not trained yet · using the baseline rule", lines: ["Reward so far 2.0"]});
+});
+
+test("a trained vehicle's own model shows what it learned from, in plain words, and how its reward compares with what it expected", () => {
+  const model = {updates: 372, words: ["avoids long windy trips", "prefers short trips"], rewardPerOrder: 0.4213, expectedPerOrder: 0.3871};
+  assert.deepEqual(modelSummary(standing("D2", "drone", 3, 50, {reward: 156.7, model})), {
+    state: "Learned from 372 of its own orders",
+    lines: ["Avoids long windy trips · prefers short trips", "Reward per order 0.42 · its model expected 0.39", "Reward so far 156.7"]
+  });
+  const one = modelSummary(standing("D2", "drone", 3, 50, {reward: 1.5, model: {updates: 1, words: [], rewardPerOrder: 1.5, expectedPerOrder: 1}}));
+  assert.equal(one.state, "Learned from 1 of its own orders");
+  assert.deepEqual(one.lines, ["No strong habits yet", "Reward per order 1.50 · its model expected 1.00", "Reward so far 1.5"]);
 });

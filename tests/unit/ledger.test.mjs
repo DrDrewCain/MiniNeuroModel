@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLedger, rewardFor, REWARD, browserStore} from "../../scripts/ledger.js";
+import {createLedger, rewardFor, orderReward, REWARD, browserStore} from "../../scripts/ledger.js";
 
 const vehicles = [
   {id: "D1", kind: "drone", air: true, speed: 4.25, payload: 2, range: 900},
@@ -206,6 +206,51 @@ test("visits survive a reload and older stored tallies without a visit count sti
   store.values[key] = JSON.stringify(saved);
   const older = make(store).totals();
   assert.deepEqual([older.delivered, older.visited], [1, 0]);
+});
+
+test("each closed order is reported once with its own reward and the features it was won with", () => {
+  const ledger = make(), closed = [];
+  const stop = ledger.onClose(order => closed.push(order));
+  const features = {seconds: 120, energy: 5, climb: 3, wind: 1, load: 0, payload: 1, capacity: 2, charge: 70, slack: 40};
+  ledger.record({type: "order", id: "a", kind: "deliver", from: where("Lou Malnati's"), to: where("Union Station"), at: 0, due: 100});
+  ledger.record({type: "assigned", id: "a", vehicle: "D1", at: 1, bid: {value: 180.5, features}});
+  features.seconds = 999;
+  ledger.record({type: "pickup", id: "a", vehicle: "D1", at: 10});
+  ledger.record({type: "delivered", id: "a", vehicle: "D1", at: 60, distance: 100, energy: 5});
+  ledger.record({type: "delivered", id: "a", vehicle: "D1", at: 61, distance: 100, energy: 5});
+  deliver(ledger, "late", "D2", {due: 30, took: 80, energy: 10});
+  ledger.record({type: "order", id: "f", kind: "deliver", from: null, to: where("Navy Pier"), at: 0, due: 90});
+  ledger.record({type: "assigned", id: "f", vehicle: "R1", at: 2, bid: {value: 400, features: "fast"}});
+  ledger.record({type: "failed", id: "f", vehicle: "R1", at: 9, reason: "Blocked"});
+  visit(ledger, "v", "D1");
+  stop();
+  deliver(ledger, "after", "D1");
+  assert.deepEqual(closed.map(o => [o.id, o.vehicle, o.status]), [["a", "D1", "delivered"], ["late", "D2", "delivered"], ["f", "R1", "failed"], ["v", "D1", "arrived"]]);
+  assert.deepEqual(closed[0].features, {...features, seconds: 120});
+  assert.equal(closed[2].features, null);
+  assert.equal(closed[0].reward, REWARD.delivered + REWARD.onTime + REWARD.energy * 5);
+  assert.equal(closed[1].reward, REWARD.delivered + REWARD.energy * 10);
+  assert.equal(closed[2].reward, REWARD.failed);
+  assert.equal(closed[3].reward, 0);
+  assert.equal(closed[1].features, null);
+  const d1 = closed.filter(o => o.vehicle === "D1").reduce((sum, o) => sum + o.reward, 0);
+  assert.ok(Math.abs(d1 - (orderReward({status: "delivered", onTime: true, energy: 5}) + orderReward({status: "arrived", energy: 3}))) < 1e-12);
+});
+
+test("the rewards reported per closed order add up to each vehicle's standing reward", () => {
+  const ledger = make(), sums = new Map(), random = seeded(23);
+  ledger.onClose(order => { if (order.vehicle) sums.set(order.vehicle, (sums.get(order.vehicle) ?? 0) + order.reward); });
+  for (let k = 0; k < 60; k++) {
+    const vehicle = ["D1", "D2", "R1"][Math.floor(random() * 3)], id = "o" + k, roll = random();
+    if (roll < 0.6) deliver(ledger, id, vehicle, {due: random() < 0.2 ? null : 40 + 80 * random(), took: 20 + 100 * random(), energy: 10 * random()});
+    else if (roll < 0.8) visit(ledger, id, vehicle);
+    else {
+      ledger.record({type: "order", id, kind: "deliver", from: null, to: where("Navy Pier"), at: 0, due: 90});
+      ledger.record({type: "assigned", id, vehicle, at: 1});
+      ledger.record({type: "failed", id, vehicle, at: 5, reason: "Blocked"});
+    }
+  }
+  for (const row of ledger.standings()) assert.ok(Math.abs(row.reward - (sums.get(row.id) ?? 0)) < 1e-9, row.id + " " + row.reward + " against " + sums.get(row.id));
 });
 
 function seeded(seed) {

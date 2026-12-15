@@ -14,6 +14,15 @@ export function rewardFor({delivered, onTime, failed, energy}) {
   return delivered * REWARD.delivered + onTime * REWARD.onTime + failed * REWARD.failed + energy * REWARD.energy;
 }
 
+export function orderReward({status, onTime = false, energy = 0}) {
+  const spent = Number.isFinite(energy) ? Math.max(0, energy) * REWARD.energy : 0;
+  if (status === "delivered") return REWARD.delivered + (onTime ? REWARD.onTime : 0) + spent;
+  if (status === "failed") return REWARD.failed;
+  return 0;
+}
+
+const wonWith = event => event.bid?.features && typeof event.bid.features === "object" ? {...event.bid.features} : null;
+
 export function browserStore(storage) {
   return {
     get(key) {
@@ -105,7 +114,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   const kinds = new Map(vehicles.map(v => [v.id, v.kind]));
   const stored = readStored(store, key) ?? {};
   const tallies = new Map(vehicles.map(v => [v.id, validTally(stored[v.id]) ? {...emptyTally(), ...structuredClone(stored[v.id])} : emptyTally()]));
-  const orders = new Map(), listeners = new Set(), refusals = [];
+  const orders = new Map(), listeners = new Set(), closers = new Set(), refusals = [];
 
   function save() {
     const state = {version: VERSION, vehicles: Object.fromEntries(tallies)};
@@ -115,6 +124,13 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   function notify() {
     for (const listener of listeners) {
       try { listener(); } catch (error) { queueMicrotask(() => { throw error; }); }
+    }
+  }
+
+  function closed(order, outcome) {
+    const report = {id: order.id, kind: order.kind, vehicle: order.vehicle, status: order.status, reward: orderReward({status: order.status, ...outcome}), features: order.features};
+    for (const closer of closers) {
+      try { closer(report); } catch (error) { queueMicrotask(() => { throw error; }); }
     }
   }
 
@@ -156,32 +172,38 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     tally.last = {order: order.id, to: order.to, at: now()};
     Object.assign(order, {status: "delivered", seconds});
     save();
+    closed(order, {onTime: Number.isFinite(order.due) && event.at <= order.due, energy: event.energy});
   }
 
   function arrive(order, event) {
     tallies.get(event.vehicle).visited += 1;
     Object.assign(order, {status: "arrived", seconds: event.at - order.at});
     save();
+    closed(order, {energy: event.energy});
   }
 
-  function fail(order, event) {
-    order.status = "failed";
-    order.reason = event.reason ?? null;
-    if (!order.vehicle) return;
-    const tally = tallies.get(order.vehicle);
+  function countFailure(vehicle) {
+    const tally = tallies.get(vehicle);
     tally.failed += 1;
     tally.streak = 0;
     save();
   }
 
+  function fail(order, event) {
+    order.status = "failed";
+    order.reason = event.reason ?? null;
+    if (order.vehicle) countFailure(order.vehicle);
+    closed(order, {});
+  }
+
   function apply(event) {
     if (event.type === "order") {
-      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null});
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null});
       prune();
       return;
     }
     const order = orders.get(event.id);
-    if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned"});
+    if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned", features: wonWith(event)});
     else if (event.type === "pickup") order.status = "carrying";
     else if (event.type === "delivered") deliver(order, event);
     else if (event.type === "arrived") arrive(order, event);
@@ -236,5 +258,10 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     return () => listeners.delete(listener);
   }
 
-  return {record, standings, orders: listOrders, totals, subscribe, rejected: () => refusals.map(r => ({...r}))};
+  function onClose(closer) {
+    closers.add(closer);
+    return () => closers.delete(closer);
+  }
+
+  return {record, standings, orders: listOrders, totals, subscribe, onClose, rejected: () => refusals.map(r => ({...r}))};
 }

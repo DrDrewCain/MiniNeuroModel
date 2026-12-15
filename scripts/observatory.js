@@ -106,17 +106,19 @@ function outcome(order) {
   return "waiting";
 }
 
+const habits = words => {
+  if (!words?.length) return "No strong habits yet";
+  const line = words.join(" · ");
+  return line[0].toUpperCase() + line.slice(1);
+};
+
 export function modelSummary(row) {
-  const model = row.model;
-  const reward = Number.isFinite(row.reward) && (row.reward !== 0 || model?.trained) ? ["Reward so far " + row.reward.toFixed(1)] : [];
-  if (!model?.trained) return {state: UNTRAINED, lines: reward};
-  const lines = [...reward];
-  if (Number.isFinite(model.weights)) lines.push(model.weights.toLocaleString("en-US") + " weights");
-  if (Number.isFinite(model.baselineReward) && model.baselineReward !== 0) {
-    const change = Math.round((row.reward - model.baselineReward) / Math.abs(model.baselineReward) * 100);
-    lines.push(change === 0 ? "Level with the baseline rule" : Math.abs(change) + "% " + (change > 0 ? "above" : "below") + " the baseline rule");
-  }
-  return {state: "Own policy in use", lines};
+  const model = row.model, trained = Number.isInteger(model?.updates) && model.updates > 0;
+  const reward = Number.isFinite(row.reward) && (row.reward !== 0 || trained) ? ["Reward so far " + row.reward.toFixed(1)] : [];
+  if (!trained) return {state: UNTRAINED, lines: reward};
+  const lines = [habits(model.words)];
+  if (Number.isFinite(model.rewardPerOrder) && Number.isFinite(model.expectedPerOrder)) lines.push("Reward per order " + model.rewardPerOrder.toFixed(2) + " · its model expected " + model.expectedPerOrder.toFixed(2));
+  return {state: "Learned from " + model.updates.toLocaleString("en-US") + " of its own orders", lines: [...lines, ...reward]};
 }
 
 export function vehicleRecord(id, standings, orders, limit = 8) {
@@ -251,7 +253,7 @@ function installStyle() {
   document.head.append(style);
 }
 
-export function createObservatory(root, {ledger, follow}) {
+export function createObservatory(root, {ledger, follow, models = () => null}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0;
   const views = new Map();
@@ -303,7 +305,7 @@ export function createObservatory(root, {ledger, follow}) {
   }
 
   function showRecord(standings, orders) {
-    const found = vehicleRecord(open, standings, orders);
+    const found = vehicleRecord(open, standings.map(row => row.id === open ? {...row, model: models(open)} : row), orders);
     if (!found) { open = null; return false; }
     title.replaceChildren(glyph(found.kind), make("b", null, found.label));
     setText(recordDoing, found.doing);
