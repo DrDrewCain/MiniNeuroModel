@@ -1,0 +1,455 @@
+[
+ {
+  "seed": 1,
+  "stalled": true,
+  "lastDeliveryMinute": 4.3,
+  "ranMinutes": 24.3,
+  "delivered": 6,
+  "failed": 1,
+  "placed": 10,
+  "assigned": 14,
+  "open": 3,
+  "openPickups": [
+   "BenjYehuda"
+  ],
+  "charges": [
+   100,
+   92,
+   100,
+   99,
+   35,
+   25
+  ]
+ },
+ {
+  "seed": 2,
+  "stalled": true,
+  "lastDeliveryMinute": 19.4,
+  "ranMinutes": 39.4,
+  "delivered": 19,
+  "failed": 1,
+  "placed": 23,
+  "assigned": 25,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's",
+   "BenjYehuda"
+  ],
+  "charges": [
+   0,
+   45,
+   0,
+   86,
+   16,
+   0
+  ]
+ },
+ {
+  "seed": 3,
+  "stalled": true,
+  "lastDeliveryMinute": 10.4,
+  "ranMinutes": 30.4,
+  "delivered": 15,
+  "failed": 2,
+  "placed": 20,
+  "assigned": 20,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "BenjYehuda"
+  ],
+  "charges": [
+   0,
+   0,
+   14,
+   40,
+   0,
+   0
+  ]
+ },
+ {
+  "seed": 4,
+  "stalled": true,
+  "lastDeliveryMinute": 18,
+  "ranMinutes": 38,
+  "delivered": 15,
+  "failed": 2,
+  "placed": 20,
+  "assigned": 20,
+  "open": 3,
+  "openPickups": [
+   "BenjYehuda"
+  ],
+  "charges": [
+   0,
+   70,
+   0,
+   0,
+   15,
+   0
+  ]
+ },
+ {
+  "seed": 5,
+  "stalled": true,
+  "lastDeliveryMinute": 1.9,
+  "ranMinutes": 21.9,
+  "delivered": 2,
+  "failed": 3,
+  "placed": 8,
+  "assigned": 11,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's",
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   47,
+   0,
+   61,
+   34,
+   80,
+   76
+  ]
+ },
+ {
+  "seed": 6,
+  "stalled": true,
+  "lastDeliveryMinute": 10.3,
+  "ranMinutes": 30.3,
+  "delivered": 14,
+  "failed": 2,
+  "placed": 19,
+  "assigned": 20,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   40,
+   100,
+   0,
+   16,
+   29,
+   100
+  ]
+ },
+ {
+  "seed": 7,
+  "stalled": true,
+  "lastDeliveryMinute": 39.1,
+  "ranMinutes": 59.1,
+  "delivered": 10,
+  "failed": 6,
+  "placed": 19,
+  "assigned": 22,
+  "open": 3,
+  "openPickups": [
+   "BenjYehuda"
+  ],
+  "charges": [
+   16,
+   16,
+   4,
+   0,
+   87,
+   0
+  ]
+ },
+ {
+  "seed": 8,
+  "stalled": true,
+  "lastDeliveryMinute": 72.1,
+  "ranMinutes": 92.1,
+  "delivered": 31,
+  "failed": 8,
+  "placed": 42,
+  "assigned": 47,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's"
+  ],
+  "charges": [
+   81,
+   0,
+   13,
+   12,
+   91,
+   0
+  ]
+ },
+ {
+  "seed": 9,
+  "stalled": false,
+  "lastDeliveryMinute": 119.4,
+  "ranMinutes": 120,
+  "delivered": 92,
+  "failed": 10,
+  "placed": 105,
+  "assigned": 109,
+  "open": 3,
+  "openPickups": [
+   "BenjYehuda",
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   48,
+   93,
+   61,
+   48,
+   27,
+   83
+  ]
+ },
+ {
+  "seed": 10,
+  "stalled": true,
+  "lastDeliveryMinute": 19.6,
+  "ranMinutes": 39.6,
+  "delivered": 8,
+  "failed": 5,
+  "placed": 16,
+  "assigned": 18,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "Jimmy John's"
+  ],
+  "charges": [
+   100,
+   35,
+   30,
+   100,
+   69,
+   3
+  ]
+ },
+ {
+  "seed": 11,
+  "stalled": true,
+  "lastDeliveryMinute": 29.1,
+  "ranMinutes": 49.1,
+  "delivered": 16,
+  "failed": 8,
+  "placed": 27,
+  "assigned": 28,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's",
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   0,
+   17,
+   0,
+   0,
+   32,
+   0
+  ]
+ },
+ {
+  "seed": 12,
+  "stalled": false,
+  "lastDeliveryMinute": 119.8,
+  "ranMinutes": 120,
+  "delivered": 91,
+  "failed": 13,
+  "placed": 107,
+  "assigned": 109,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "Jimmy John's",
+   "BenjYehuda"
+  ],
+  "charges": [
+   68,
+   53,
+   56,
+   100,
+   65,
+   82
+  ]
+ },
+ {
+  "seed": 13,
+  "stalled": false,
+  "lastDeliveryMinute": 119.2,
+  "ranMinutes": 120,
+  "delivered": 115,
+  "failed": 5,
+  "placed": 123,
+  "assigned": 126,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "BenjYehuda"
+  ],
+  "charges": [
+   94,
+   74,
+   55,
+   73,
+   30,
+   52
+  ]
+ },
+ {
+  "seed": 14,
+  "stalled": true,
+  "lastDeliveryMinute": 80.1,
+  "ranMinutes": 100.1,
+  "delivered": 49,
+  "failed": 9,
+  "placed": 61,
+  "assigned": 65,
+  "open": 3,
+  "openPickups": [
+   "BenjYehuda",
+   "Jimmy John's"
+  ],
+  "charges": [
+   26,
+   92,
+   20,
+   100,
+   100,
+   9
+  ]
+ },
+ {
+  "seed": 15,
+  "stalled": true,
+  "lastDeliveryMinute": 19.8,
+  "ranMinutes": 39.8,
+  "delivered": 14,
+  "failed": 3,
+  "placed": 20,
+  "assigned": 22,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   16,
+   0,
+   0,
+   50,
+   0,
+   0
+  ]
+ },
+ {
+  "seed": 16,
+  "stalled": true,
+  "lastDeliveryMinute": 9,
+  "ranMinutes": 29,
+  "delivered": 5,
+  "failed": 3,
+  "placed": 11,
+  "assigned": 13,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   0,
+   0,
+   88,
+   0,
+   72,
+   53
+  ]
+ },
+ {
+  "seed": 17,
+  "stalled": true,
+  "lastDeliveryMinute": 10,
+  "ranMinutes": 30,
+  "delivered": 14,
+  "failed": 2,
+  "placed": 19,
+  "assigned": 21,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's"
+  ],
+  "charges": [
+   95,
+   9,
+   44,
+   77,
+   0,
+   0
+  ]
+ },
+ {
+  "seed": 18,
+  "stalled": true,
+  "lastDeliveryMinute": 28,
+  "ranMinutes": 48,
+  "delivered": 15,
+  "failed": 2,
+  "placed": 20,
+  "assigned": 24,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "BenjYehuda"
+  ],
+  "charges": [
+   0,
+   50,
+   0,
+   75,
+   68,
+   0
+  ]
+ },
+ {
+  "seed": 19,
+  "stalled": true,
+  "lastDeliveryMinute": 84.9,
+  "ranMinutes": 104.9,
+  "delivered": 48,
+  "failed": 12,
+  "placed": 63,
+  "assigned": 67,
+  "open": 3,
+  "openPickups": [
+   "Jersey Mike's Subs",
+   "BenjYehuda"
+  ],
+  "charges": [
+   63,
+   0,
+   76,
+   0,
+   61,
+   0
+  ]
+ },
+ {
+  "seed": 20,
+  "stalled": true,
+  "lastDeliveryMinute": 19.1,
+  "ranMinutes": 39.1,
+  "delivered": 25,
+  "failed": 4,
+  "placed": 32,
+  "assigned": 33,
+  "open": 3,
+  "openPickups": [
+   "Jimmy John's",
+   "Jersey Mike's Subs"
+  ],
+  "charges": [
+   34,
+   0,
+   100,
+   100,
+   13,
+   80
+  ]
+ }
+]
