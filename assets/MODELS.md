@@ -122,7 +122,7 @@ Each model entry holds:
 | `file`, `bytes`, `sha256`, `triangles` | The room tier. |
 | `far`, `hero` | `{file, bytes, sha256, triangles}`. The hero entry also has `vertices` and `encoding: "gzip"`. |
 | `maps` (optional) | `{hero, room}`, each `{colour, orm}` of `{file, sha256, bytes}`. |
-| `source` (optional) | For a part split from an imported model: `{part_of, parent, pivot}`, the whole model's name, the part it hangs from and its pivot in model space. |
+| `source` (optional) | For a part: `{part_of, parent, pivot}`, the whole model's name, the part it hangs from and its pivot in model space, plus `range` (`"lo,hi"` in degrees) and rig points where a section below names them. For a carrier: `{carries, release}`, the parcel models that fit (a list) and how it lets one go (`lid`, `winch` or `slide`). |
 
 ## Choosing a model for a box
 
@@ -279,6 +279,7 @@ nose faces +x. Its hero and room tiers are baked.
 | --- | --- |
 | Wheel axles | x −0.32, 0, 0.32 at z ±0.345, radius 0.12. Bogie pivots at (−0.06, 0.27, ±0.296). |
 | Bay floor | (0, 0.366, 0). The lid hinge is at (−0.44, 0.70, 0). |
+| Carries | `source.carries`: `delivery_carton_small`, `delivery_carton_medium`, `delivery_pizza_stack` and `delivery_pharmacy_tote`, the parcels that fit the well (0.80 × 0.54 m, 0.30 m from the mat to the closed lid's underside). `source.release` is `lid`. |
 | Sensor mast | (−0.30, y, −0.34), outside the lid's sweep. The lidar housing spans y 0.975 to 1.041 (radius 0.04), the pennant flies toward −x between y 1.42 and 1.58, and an amber beacon tops it at y 1.605. |
 | Light bars | Warm white across the nose at x 0.47 and red across the tail at x −0.47, both y 0.405 to 0.43 and z ±0.2. Amber side markers sit at each corner, y 0.378 to 0.398. |
 | Reflectors | Red on the tail and clear on the nose at y 0.225 to 0.25; amber on both flanks of the tub at y 0.305 to 0.322. |
@@ -297,6 +298,7 @@ weave on the arms, brushed motor bells, painted hull).
 | Motor axes | (±0.228, y, ±0.228). Blades are not modelled: the page draws them in the plane y 0.26. |
 | Top deck (light bar seat) | y 0.271, x and z within ±0.04 and ±0.09. |
 | Winch hook saddle | (−0.02, 0.092, 0); the line pays out straight down. |
+| Carries | `source.carries`: `delivery_carton_small`, `delivery_food_bag` and `delivery_pharmacy_tote`, hung from the hook by the top centre. `source.release` is `winch`. The list is a size judgement: no parcel has a modelled hook loop and no weights are modelled. |
 | Navigation lights | Red on the front port arm tip (−z), green on the front starboard arm tip (+z), white on both rear arm tips and a white strobe at the tail (−x), as on aircraft. |
 | Tail number | `0127` on both flanks. |
 | Fleet band | Cobalt (`#2f5fb3`) around the hull shoulder, y 0.236 to 0.2445, matching the rover's band. |
@@ -337,7 +339,7 @@ The entry's `source` is `{part_of, parent, pivot}`:
 | `foot_l`, `foot_r` | Shoe | Ankle |
 
 Placing every part at its pivot with no rotation rebuilds the whole exactly in every tier: the same vertices and
-the same triangle count. `test_people_parts_assemble_into_their_whole` checks this.
+the same triangle count. `test_parts_assemble_into_their_whole` checks this.
 
 ### Draw contract
 
@@ -400,3 +402,129 @@ the same triangle count. `test_people_parts_assemble_into_their_whole` checks th
   With these triples no torso or leg vertex is swung as an arm, and no body vertex below the hip threshold
   crosses the centre line. A few deltoid vertices within 7 cm of the shoulder stay with the torso, which
   stretches them by at most 3.3 cm at full swing.
+
+## Couriers (`families/couriers.py`)
+
+### Walker courier (`walker_courier`, category `robot`)
+
+A four-legged kerbside courier for doorsteps that a wheeled rover cannot reach: steps, kerbs and broken paving.
+It is 1.04 m long from the stereo cameras to the gate handle, 0.56 m wide over the cradle walls and 0.81 m to
+the top of the walls; the mast's beacon reaches 1.155 m. The origin is on the ground under the trunk's centre. The nose faces +x and its left is −z. The
+shell is the rover's white (`#e9ece8`, every channel at least sRGB 231, so it takes the fleet tint the same way)
+over a grey lower shell, with the fleet's cobalt band (`#2f5fb3`), a graphite tail and carbon shins on rubber
+ball feet. A parcel rides in an open cradle on its back and leaves over a hinged tail gate.
+
+| Point | Model space (x, y, z) |
+| --- | --- |
+| Sensor head | Box x 0.43 to 0.515, y 0.50 to 0.598. Warm white headlamps (glass) at (0.512, 0.513, ±0.085), a stereo camera pair at (0.524, 0.5625, ±0.06) and dark side windows. |
+| Lidar | Centred on (0.38, y, 0), y 0.615 to 0.669, radius 0.05. |
+| Mast | (0.36, y, −0.12), from the trunk top at y 0.615. An amber beacon (a marker colour, not a lamp) spans y 1.125 to 1.155, and the flag flies toward −x between y 1.0 and 1.11. |
+| Tail | Graphite housing x −0.47 to −0.445, y 0.51 to 0.57, z ±0.11. Red tail lamps (glass) at z ±0.075. A rear camera sits between them: a dark window at y 0.526 to 0.556, z ±0.032, with two plastic lenses. It is not glass, so the page does not light it. |
+| Fleet number | `0611` on both flanks of the trunk and on both cradle walls. |
+| Carries | `source.carries`: `delivery_carton_small` and `delivery_carton_medium`. `source.release` is `slide`. |
+
+| Model | Room / far / hero triangles |
+| --- | --- |
+| `walker_courier` | 7336 / 888 / 44592 |
+| `walker_courier_body` | 2448 / 268 / 16000 |
+| `walker_courier_cradle` | 692 / 84 / 3404 |
+| `walker_courier_gate` | 212 / 24 / 564 |
+| each `walker_courier_thigh_*` | 528 / 60 / 2112 |
+| each `walker_courier_shin_*` | 468 / 68 / 4044 |
+
+### Parts
+
+The whole `walker_courier` has eleven parts, each a `dressing` entry with variant `part`, family `couriers` and no
+collision. The entry's `source` is `{part_of, parent, pivot}` as for people, with each part's geometry stored with
+its pivot at the origin, plus:
+
+- `range`: `"lo,hi"`, the joint's limits in degrees, on every part but the body;
+- `knee` on each thigh: `back` (front legs) or `forward` (rear legs), the side the knee bends to;
+- `foot` and `foot_radius` on each shin: the rest centre of the ball foot in whole-model space, and its radius
+  (0.035);
+- `seat` on the cradle: where a parcel's origin (its bottom centre) sits, in cradle-part space.
+
+| Part | Holds | Parent | Pivot | Range |
+| --- | --- | --- | --- | --- |
+| `body` | Trunk, hips, sensor head, lidar, mast, tail, handle, cradle rails | `walker_courier` | (0, 0.535, 0) | none |
+| `thigh_fl`, `thigh_fr` | Thigh with hip and knee drums | `body` | (0.33, 0.535, ∓0.235) | −30, 30 |
+| `thigh_rl`, `thigh_rr` | The same | `body` | (−0.33, 0.535, ∓0.235) | −30, 30 |
+| `shin_fl`, `shin_fr` | Shin, ankle collar and ball foot | `thigh_f*` | (0.1372, 0.3052, ∓0.235) | −20, 30 |
+| `shin_rl`, `shin_rr` | The same | `thigh_r*` | (−0.1372, 0.3052, ∓0.235) | −60, 20 |
+| `cradle` | Floor, liner, walls and livery | `body` | (−0.475, 0.64, 0) | 0, 30 |
+| `gate` | Tail gate with handle, stripe and reflectors | `cradle` | (−0.481, 0.645, 0) | 0, 95 |
+
+Placing every part at its pivot with no rotation rebuilds the whole in every tier, and the parts' triangles sum
+to the whole's. `test_parts_assemble_into_their_whole` checks this for the walker and the people.
+
+### Walking contract
+
+All values are metres and degrees in model space. The rest pose (every joint at 0) stands the walker on its four
+balls: the lowest vertex is at y −0.0001.
+
+- **Transforms.** As for people: every joint turns about z, and a positive angle swings toward +x (raises the
+  front of the body, the cradle and the gate; swings a thigh or shin forward).
+  - `M_body = M_walker · T(p_body + (0, lift, 0)) · Rz(pitch)`
+  - `M_part = M_parent · T(p_part − p_parent) · Rz(θ_part)`
+- **Legs.** Hips at (±0.33, 0.535, ∓0.235). The thigh is `Lt` = 0.30 from hip to knee and the shin is `Ls` = 0.33
+  from knee to the ball centre. At rest the front knees point back and the rear knees forward (an X stance):
+  the thigh leaves the hip at −40° (front) or +40° (rear) from straight down, and the shin at +35° or −35°. The
+  rest ball centres are (±0.3264, 0.0349, ∓0.235); the ball radius is 0.035, so the ball touches the ground.
+- **Two-link IK.** Work in the body's rest frame: take the ball target in model space, subtract `(0, lift)`,
+  then rotate it by −pitch about the body pivot. Let `dir(v) = atan2(v.x, −v.y)` (0 is straight down, positive
+  toward +x) and `σ` = +1 for a `back` knee and −1 for a `forward` knee. With `r = |T − H|`:
+  - `β = acos((Lt² + r² − Ls²) / (2·Lt·r))` and `upper = dir(T − H) − σ·β`;
+  - the knee is `K = H + Lt·(sin upper, −cos upper)`;
+  - `thigh = upper − dir(K₀ − H)` and `shin = dir(T − K) − dir(F₀ − K₀) − thigh`, where `K₀` and `F₀` are the
+    rest knee pivot and ball centre from the manifest.
+  With the wrong `σ` the trot asks for thigh angles near ±80°, outside every range, so
+  `test_walker_trot_fails_with_the_knees_reversed` catches a reversed knee.
+- **Trot (foot-centre paths).** Diagonal pairs move together: `fl` with `rr` at leg phase `ψ = φ`, and `fr` with
+  `rl` at `ψ = φ + 180°`. Each ball moves about its rest centre `(fx, fy)` in the body frame, with stance sweep
+  `S` = 0.36 and lift `h` = 0.08:
+  - stance, `0 ≤ ψ < 180°`: `x = fx + S/2 − S·ψ/180°`, `y = fy`;
+  - swing, `180° ≤ ψ < 360°`, `u = (ψ − 180°)/180°`: `x = fx − S/2 + S·(1 − cos 180°u)/2`,
+    `y = fy + h·sin²(180°u)`.
+  One cycle covers a stride of 0.72 (two steps of 0.36).
+- **Phase by distance.** Drive `φ` by the distance walked `d`, not by time: after the start step,
+  `φ = 360°·(d − 0.18)/0.72`. A planted ball then stays exactly still; the test measures it within 1 mm on the
+  posed chain. At 1.2 m/s a cycle takes 0.6 s.
+- **Body.** Height and pitch are fixed in the trot: `lift` = 0 and `pitch` = 0. There is no bob.
+- **Start.** From rest, `fl` and `rr` take a half step: over the first 0.18 of travel they go from `fx` to
+  `fx + 0.18` with the same `h·sin²` lift, while `fr` and `rl` stay planted (`fx` to `fx − 0.18` in the body
+  frame). That is the trot at `φ = 0`.
+- **Stop.** Stop only at `φ ≡ 0` or `φ ≡ 180°`. At `φ ≡ 0`, `fr` and `rl` finish: over 0.18 of travel they step
+  from `fx − 0.18` to `fx` while `fl` and `rr` stay planted. At `φ ≡ 180°`, `fl` and `rr` finish the same way.
+  All four balls are then at rest.
+- **Ranges in the trot.** Measured over start, one cycle and stop: front thighs −23.0 to 25.0, front shins −10.4 to 21.5, rear
+  thighs −25.0 to 23.0, rear shins −21.5 to 10.4. The lowest vertex stays between −0.2 and 0.5 mm.
+
+### Sit and release
+
+The release is a doorstep slide. The walker stops with its tail to the drop spot, sits back, tips the cradle
+and opens the gate into a chute, and the parcel slides off the end. Each joint step eases with
+`(1 − cos 180°u)/2` over its duration. The feet stay planted at their rest centres throughout, so every leg
+angle comes from the IK above. The parcel is the medium carton; its origin (bottom centre) and its z rotation are
+given in model space.
+
+| t (s) | Step | Joints at the end of the step | Parcel origin, rotation |
+| --- | --- | --- | --- |
+| 0 | Halted at rest, loaded | All 0 | (−0.191, 0.654, 0), 0° |
+| 0 to 0.8 | Sit | `pitch` 0 → 20, `lift` 0 → −0.135 (body pivot down to y 0.40); front thighs −21.0, front shins 6.3, rear thighs 9.0, rear shins −58.0 | rides on the seat: (−0.220, 0.446, 0), 20° |
+| 0.8 to 1.4 | Tip | `cradle` 0 → 30; the floor slopes 50° to the rear | (−0.310, 0.563, 0), 50° |
+| 1.4 to 1.9 | Open | `gate` 0 → 90; it lies in the floor's plane as a chute ending at (−0.612, 0.189, 0) | held, (−0.310, 0.563, 0), 50° |
+| 1.9 to 2.5 | Slide | Held | slides 0.45 along the floor toward the rear, `s = 0.45·(τ/0.6)²`, to (−0.600, 0.218, 0), 50°; its lowest corner is then 0.011 above the ground |
+| 2.5 to 2.7 | Drop | Held | set down flat behind the lip: (−0.912, 0, 0), 0° |
+| 2.7 to 3.1 | Close | `gate` 90 → 0 | on the ground |
+| 3.1 to 3.6 | Untip | `cradle` 30 → 0 | on the ground |
+| 3.6 to 4.4 | Stand | `pitch` 20 → 0, `lift` −0.135 → 0 | on the ground; the walker can start again |
+
+The seat (cradle part space) is (0.284, 0.014, 0). While the parcel rides, its origin in model space is the
+cradle's posed transform applied to `seat − (s, 0, 0)`, and its rotation is `pitch + cradle`. The close, untip
+and stand steps retrace the open, tip and sit paths, so the same checks cover them. The drop is set by script,
+not simulated: on leaving the chute the parcel is placed flat with its front edge 0.03 behind the lip.
+
+`test_walker_release_keeps_the_walker_out_of_the_parcel` steps through the sit, tip, gate and slide. Every joint
+stays in range, no vertex goes below the ground, and no walker vertex enters the small or medium carton (shrunk by
+5 mm). `test_walker_seat_holds_its_parcels_clear_of_the_walls` checks the seated parcels at rest, and checks that
+the large carton would not fit.

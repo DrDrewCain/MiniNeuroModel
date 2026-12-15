@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Mapping
 
 import bmesh
 from mathutils import Matrix, Vector
@@ -636,7 +636,7 @@ class Spec:
     solid: bool = True
     far_budget: int = 600
     notes: tuple[str, ...] = field(default_factory=tuple)
-    source: dict[str, str] | None = None
+    source: Mapping[str, str | tuple[str, ...]] | None = None
 
     def scale_range(self) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
         if self.stretch is not None:

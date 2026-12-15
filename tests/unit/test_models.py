@@ -181,6 +181,13 @@ def test_far_tiers_fall_back_to_the_hull_only_where_listed() -> None:
 PEOPLE_PARTS = ["arm_l", "arm_r", "body", "foot_l", "foot_r", "shin_l", "shin_r", "thigh_l", "thigh_r"]
 PEOPLE_RIGS = {name: field(BY_NAME[name], "source") for name in NAMES
                if BY_NAME[name]["family"] == "people" and BY_NAME[name]["variant"] == "part"}
+WALKER = "walker_courier"
+WALKER_PARTS = ["body", "cradle", "gate", "shin_fl", "shin_fr", "shin_rl", "shin_rr", "thigh_fl", "thigh_fr", "thigh_rl",
+                "thigh_rr"]
+COURIER_RIGS = {name: field(BY_NAME[name], "source") for name in NAMES
+                if BY_NAME[name]["family"] == "couriers" and BY_NAME[name]["variant"] == "part"}
+RIGS = {**PEOPLE_RIGS, **COURIER_RIGS}
+PARTS_OF = {WALKER: WALKER_PARTS}
 
 
 def placed(data: Json, shift: list[float]) -> list[list[float]]:
@@ -188,16 +195,16 @@ def placed(data: Json, shift: list[float]) -> list[list[float]]:
     return [[v + shift[k] for v in p[k::3]] for k in range(3)]
 
 
-@pytest.mark.parametrize("whole", sorted({text(s, "part_of") for s in PEOPLE_RIGS.values()}))
-def test_people_parts_assemble_into_their_whole(whole: str) -> None:
-    mine = sorted(n for n, s in PEOPLE_RIGS.items() if s["part_of"] == whole)
-    assert [n[len(whole) + 1:] for n in mine] == PEOPLE_PARTS
-    assert {text(PEOPLE_RIGS[n], "parent") for n in mine} <= {whole, *mine}
+@pytest.mark.parametrize("whole", sorted({text(s, "part_of") for s in RIGS.values()}))
+def test_parts_assemble_into_their_whole(whole: str) -> None:
+    mine = sorted(n for n, s in RIGS.items() if s["part_of"] == whole)
+    assert [n[len(whole) + 1:] for n in mine] == PARTS_OF.get(whole, PEOPLE_PARTS)
+    assert {text(RIGS[n], "parent") for n in mine} <= {whole, *mine}
     for detail in ("room", "far", "hero"):
         axes: list[list[float]] = [[], [], []]
         for n in mine:
             for k, values in enumerate(placed(tier(BY_NAME[n], detail),
-                                              [float(v) for v in text(PEOPLE_RIGS[n], "pivot").split(",")])):
+                                              [float(v) for v in text(RIGS[n], "pivot").split(",")])):
                 axes[k] += values
         target = placed(tier(BY_NAME[whole], detail), [0., 0., 0.])
         assert [len(a) for a in axes] == [len(t) for t in target], (whole, detail)
@@ -223,12 +230,8 @@ def bump(degrees: float, start: float, width: float) -> float:
     return math.sin(math.pi * u) ** 2 if u <= 1. else 0.
 
 
-def rig_pivot(name: str) -> list[float]:
-    return [float(v) for v in text(PEOPLE_RIGS[name], "pivot").split(",")]
-
-
 def leg_lengths(whole: str) -> tuple[float, float, float]:
-    hip, knee, ankle = (rig_pivot(f"{whole}_{part}_l")[1] for part in ("thigh", "shin", "foot"))
+    hip, knee, ankle = (point_of(f"{whole}_{part}_l", "pivot")[1] for part in ("thigh", "shin", "foot"))
     return hip, hip - knee, knee - ankle
 
 
@@ -267,15 +270,19 @@ def gait_angles(whole: str, degrees: float) -> dict[str, float]:
 
 
 def posed_part(whole: str, name: str, angles: dict[str, float], bob: float) -> tuple[float, float, float]:
-    parent = text(PEOPLE_RIGS[name], "parent")
-    x, y, _ = rig_pivot(name)
+    parent = text(RIGS[name], "parent")
+    x, y, _ = point_of(name, "pivot")
     turn = math.radians(angles.get(name[len(whole) + 1:], 0.))
     if parent == whole:
         return x, y + bob, turn
     px, py, spin = posed_part(whole, parent, angles, bob)
-    qx, qy, _ = rig_pivot(parent)
+    qx, qy, _ = point_of(parent, "pivot")
     c, s = math.cos(spin), math.sin(spin)
     return px + c * (x - qx) - s * (y - qy), py + s * (x - qx) + c * (y - qy), spin + turn
+
+
+def point_of(name: str, key: str) -> list[float]:
+    return [float(v) for v in text(RIGS[name], key).split(",")]
 
 
 def soles_at(whole: str, angles: dict[str, float], bob: float) -> list[tuple[str, float, float]]:
@@ -291,7 +298,7 @@ def soles_at(whole: str, angles: dict[str, float], bob: float) -> list[tuple[str
 
 def lowest_vertex(whole: str, angles: dict[str, float], bob: float) -> float:
     low = math.inf
-    for name in (n for n, s in PEOPLE_RIGS.items() if s["part_of"] == whole):
+    for name in (n for n, s in RIGS.items() if s["part_of"] == whole):
         _, y, spin = posed_part(whole, name, angles, bob)
         p = floats(tier(BY_NAME[name], "room")["position"])
         low = min(low, min(y + math.sin(spin) * px + math.cos(spin) * py for px, py in zip(p[0::3], p[1::3])))
@@ -324,6 +331,246 @@ def test_people_tint_only_the_top_garment(name: str) -> None:
         lows = [min(c[i:i + 3]) for i in range(0, len(c), 3)]
         assert not [v for v in lows if 221 < v < 231], (name, detail)
         assert max(lows) <= 221 if legs else max(lows) >= 231, (name, detail)
+
+
+WALKER_LEGS = ("fl", "fr", "rl", "rr")
+WALKER_PAIR = {"fl": 0., "rr": 0., "fr": 180., "rl": 180.}
+WALKER_STRIDE_M = .72
+WALKER_LIFT_M = .08
+WALKER_SIT = (20., .40)
+WALKER_TIP = 30.
+WALKER_GATE = 90.
+WALKER_SLIDE_M = .45
+KNEE_SIGN = {"back": 1., "forward": -1.}
+PARCELS = {"delivery_carton_small", "delivery_carton_medium", "delivery_carton_large", "delivery_food_bag",
+           "delivery_pizza_stack", "delivery_cooler_tote", "delivery_pharmacy_tote"}
+RELEASES = {"walker_courier": "slide", "delivery_rover": "lid", "delivery_quad": "winch"}
+
+
+def pointing_of(dx: float, dy: float) -> float:
+    return math.degrees(math.atan2(dx, -dy))
+
+
+def walker_leg(leg: str) -> tuple[list[float], list[float], list[float], str]:
+    hip = point_of(f"{WALKER}_thigh_{leg}", "pivot")
+    knee = point_of(f"{WALKER}_shin_{leg}", "pivot")
+    foot = point_of(f"{WALKER}_shin_{leg}", "foot")
+    return hip, knee, foot, text(RIGS[f"{WALKER}_thigh_{leg}"], "knee")
+
+
+def body_frame(point: tuple[float, float], pitch: float, lift: float) -> tuple[float, float]:
+    bx, by, _ = point_of(f"{WALKER}_body", "pivot")
+    dx, dy = point[0] - bx, point[1] - by - lift
+    c, s = math.cos(math.radians(-pitch)), math.sin(math.radians(-pitch))
+    return bx + c * dx - s * dy, by + s * dx + c * dy
+
+
+def leg_angles(leg: str, target: tuple[float, float], pitch: float, lift: float,
+               knee_sign: dict[str, float]) -> tuple[float, float]:
+    hip, knee, foot, bends = walker_leg(leg)
+    sign = knee_sign[bends]
+    upper_length = math.hypot(knee[0] - hip[0], knee[1] - hip[1])
+    lower_length = math.hypot(foot[0] - knee[0], foot[1] - knee[1])
+    tx, ty = body_frame(target, pitch, lift)
+    reach = math.hypot(tx - hip[0], ty - hip[1])
+    bend = math.degrees(math.acos((upper_length ** 2 + reach ** 2 - lower_length ** 2) / (2 * upper_length * reach)))
+    upper = pointing_of(tx - hip[0], ty - hip[1]) - sign * bend
+    kx = hip[0] + upper_length * math.sin(math.radians(upper))
+    ky = hip[1] - upper_length * math.cos(math.radians(upper))
+    thigh = upper - pointing_of(knee[0] - hip[0], knee[1] - hip[1])
+    return thigh, pointing_of(tx - kx, ty - ky) - pointing_of(foot[0] - knee[0], foot[1] - knee[1]) - thigh
+
+
+def walker_pose(feet: dict[str, tuple[float, float]], pitch: float, lift: float,
+                knee_sign: dict[str, float]) -> dict[str, float]:
+    angles = {"body": pitch}
+    for leg, target in feet.items():
+        angles[f"thigh_{leg}"], angles[f"shin_{leg}"] = leg_angles(leg, target, pitch, lift, knee_sign)
+    return angles
+
+
+def rest_feet() -> dict[str, tuple[float, float]]:
+    return {leg: (walker_leg(leg)[2][0], walker_leg(leg)[2][1]) for leg in WALKER_LEGS}
+
+
+def trot_feet(degrees: float) -> dict[str, tuple[float, float]]:
+    sweep = WALKER_STRIDE_M / 2
+    feet = {}
+    for leg, (fx, fy) in rest_feet().items():
+        own = (degrees + WALKER_PAIR[leg]) % 360.
+        if own < 180.:
+            feet[leg] = (fx + sweep / 2 - sweep * own / 180., fy)
+            continue
+        u = (own - 180.) / 180.
+        x = fx - sweep / 2 + sweep * (1 - math.cos(math.pi * u)) / 2
+        feet[leg] = (x, fy + WALKER_LIFT_M * math.sin(math.pi * u) ** 2)
+    return feet
+
+
+def step_feet(travel: float, lifting: tuple[str, ...], start: bool) -> dict[str, tuple[float, float]]:
+    half = WALKER_STRIDE_M / 4
+    u = travel / half
+    feet = {}
+    for leg, (fx, fy) in rest_feet().items():
+        if leg in lifting:
+            x = fx + half * u if start else fx - half * (1 - u)
+            feet[leg] = (x, fy + WALKER_LIFT_M * math.sin(math.pi * u) ** 2)
+            continue
+        feet[leg] = (fx - half * u if start else fx + half * (1 - u), fy)
+    return feet
+
+
+def walker_vertices(angles: dict[str, float], lift: float,
+                    skip: tuple[str, ...] = ()) -> Iterator[tuple[float, float, float]]:
+    for name in (n for n, s in RIGS.items() if s["part_of"] == WALKER and n[len(WALKER) + 1:] not in skip):
+        x, y, spin = posed_part(WALKER, name, angles, lift)
+        c, s = math.cos(spin), math.sin(spin)
+        p = floats(tier(BY_NAME[name], "room")["position"])
+        for px, py, pz in zip(p[0::3], p[1::3], p[2::3]):
+            yield x + c * px - s * py, y + s * px + c * py, pz
+
+
+def inside_ranges(angles: dict[str, float]) -> list[str]:
+    out = []
+    for joint, value in angles.items():
+        name = f"{WALKER}_{joint}"
+        if "range" not in RIGS[name]:
+            continue
+        lo, hi = (float(v) for v in text(RIGS[name], "range").split(","))
+        if not lo - 1e-6 <= value <= hi + 1e-6:
+            out.append(f"{joint} {value:.1f} outside {lo:g}..{hi:g}")
+    return out
+
+
+def walk_samples() -> Iterator[tuple[float, dict[str, tuple[float, float]], tuple[str, ...]]]:
+    half = WALKER_STRIDE_M / 4
+    steps = round(360. / GAIT_SAMPLE_DEGREES)
+    for k in range(round(half / .005) + 1):
+        travel = k * .005
+        yield travel, step_feet(travel, ("fl", "rr"), True), ("fr", "rl")
+    for k in range(steps + 1):
+        degrees = k * GAIT_SAMPLE_DEGREES
+        stance = tuple(leg for leg in WALKER_LEGS if (degrees + WALKER_PAIR[leg]) % 360. < 180.)
+        yield half + degrees / 360. * WALKER_STRIDE_M, trot_feet(degrees), stance
+    for k in range(round(half / .005) + 1):
+        travel = k * .005
+        yield half + WALKER_STRIDE_M + travel, step_feet(travel, ("fr", "rl"), False), ("fl", "rr")
+
+
+def test_walker_rig_names_pivots_ranges_and_loads() -> None:
+    mine = {n[len(WALKER) + 1:]: s for n, s in RIGS.items() if s["part_of"] == WALKER}
+    assert sorted(mine) == WALKER_PARTS
+    for part, source in mine.items():
+        assert len(point_of(f"{WALKER}_{part}", "pivot")) == 3, part
+        if part == "body":
+            assert "range" not in source
+            continue
+        lo, hi = (float(v) for v in text(source, "range").split(","))
+        assert lo < hi, part
+    for leg in WALKER_LEGS:
+        assert text(mine[f"thigh_{leg}"], "knee") == ("back" if leg[0] == "f" else "forward")
+        assert len(point_of(f"{WALKER}_shin_{leg}", "foot")) == 3
+        assert float(text(mine[f"shin_{leg}"], "foot_radius")) > 0
+    assert len(point_of(f"{WALKER}_cradle", "seat")) == 3
+    for name, release in RELEASES.items():
+        load = field(BY_NAME[name], "source")
+        carried = load["carries"]
+        assert isinstance(carried, list) and carried and set(carried) <= PARCELS & set(NAMES), name
+        assert load["release"] == release, name
+
+
+def posed_foot(leg: str, angles: dict[str, float], lift: float) -> tuple[float, float]:
+    shin = f"{WALKER}_shin_{leg}"
+    x, y, spin = posed_part(WALKER, shin, angles, lift)
+    px, py, _ = point_of(shin, "pivot")
+    fx, fy, _ = point_of(shin, "foot")
+    c, s = math.cos(spin), math.sin(spin)
+    return x + c * (fx - px) - s * (fy - py), y + s * (fx - px) + c * (fy - py)
+
+
+def trot_report(knee_sign: dict[str, float]) -> tuple[list[str], float, float, float]:
+    lows, slips, bad = [], [], []
+    planted: dict[str, tuple[float, float]] = {}
+    for travel, feet, stance in walk_samples():
+        angles = walker_pose(feet, 0., 0., knee_sign)
+        bad += inside_ranges(angles)
+        lows.append(min(y for _, y, _ in walker_vertices(angles, 0.)))
+        for leg in WALKER_LEGS:
+            if leg not in stance:
+                planted.pop(leg, None)
+                continue
+            x, y = posed_foot(leg, angles, 0.)
+            first = planted.setdefault(leg, (x + travel, y))
+            slips.append(math.hypot(x + travel - first[0], y - first[1]))
+    return bad, min(lows), max(lows), max(slips)
+
+
+def test_walker_trot_keeps_feet_planted_and_joints_in_range() -> None:
+    bad, low, high, slip = trot_report(KNEE_SIGN)
+    assert not bad, bad[:4]
+    assert low >= -.001 and high <= .002, (low, high)
+    assert slip <= .001, slip
+
+
+def test_walker_trot_fails_with_the_knees_reversed() -> None:
+    bad, _, _, _ = trot_report({knee: -sign for knee, sign in KNEE_SIGN.items()})
+    assert bad
+
+
+def release_frames() -> Iterator[tuple[dict[str, float], float, float]]:
+    pitch, height = WALKER_SIT
+    rest = point_of(f"{WALKER}_body", "pivot")[1]
+    for k in range(11):
+        t = k / 10
+        lift = (height - rest) * t
+        yield walker_pose(rest_feet(), pitch * t, lift, KNEE_SIGN), lift, 0.
+    seated = walker_pose(rest_feet(), pitch, height - rest, KNEE_SIGN)
+    for k in range(11):
+        yield {**seated, "cradle": WALKER_TIP * k / 10}, height - rest, 0.
+    for k in range(11):
+        yield {**seated, "cradle": WALKER_TIP, "gate": WALKER_GATE * k / 10}, height - rest, 0.
+    for k in range(19):
+        yield {**seated, "cradle": WALKER_TIP, "gate": WALKER_GATE}, height - rest, WALKER_SLIDE_M * k / 18
+
+
+def parcel_box(name: str) -> tuple[list[float], list[float]]:
+    lo, hi = (floats(b) for b in dicts_or_lists(ROOMS[name]["bounds"]))
+    return lo, hi
+
+
+def inside_parcel(angles: dict[str, float], lift: float, slide: float, parcel: str, skip: tuple[str, ...]) -> int:
+    cradle = f"{WALKER}_cradle"
+    x, y, spin = posed_part(WALKER, cradle, angles, lift)
+    sx, sy, sz = point_of(cradle, "seat")
+    c, s = math.cos(spin), math.sin(spin)
+    ox, oy = x + c * (sx - slide) - s * sy, y + s * (sx - slide) + c * sy
+    lo, hi = parcel_box(parcel)
+    count = 0
+    for px, py, pz in walker_vertices(angles, lift, skip):
+        local = (c * (px - ox) + s * (py - oy), -s * (px - ox) + c * (py - oy), pz - sz)
+        count += all(lo[k] + .005 < local[k] < hi[k] - .005 for k in range(3))
+    return count
+
+
+def test_walker_release_keeps_the_walker_out_of_the_parcel() -> None:
+    carried = field(BY_NAME[WALKER], "source")["carries"]
+    assert isinstance(carried, list)
+    bad, lows, clashes = [], [], 0
+    for angles, lift, slide in release_frames():
+        bad += inside_ranges(angles)
+        lows.append(min(y for _, y, _ in walker_vertices(angles, lift)))
+        clashes += sum(inside_parcel(angles, lift, slide, str(parcel), ()) for parcel in carried)
+    assert not bad, bad[:4]
+    assert min(lows) >= -.001, min(lows)
+    assert clashes == 0, clashes
+
+
+def test_walker_seat_holds_its_parcels_clear_of_the_walls() -> None:
+    carried = field(BY_NAME[WALKER], "source")["carries"]
+    assert isinstance(carried, list)
+    for parcel in carried:
+        assert inside_parcel({}, 0., 0., str(parcel), ()) == 0, parcel
+    assert inside_parcel({}, 0., 0., "delivery_carton_large", ()) > 0
 
 
 @pytest.mark.parametrize("name", obstacles())

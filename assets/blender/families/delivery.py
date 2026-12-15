@@ -80,6 +80,9 @@ ROVER_HINGE = (-.44, .70)
 ROVER_LID = (.86, .60)
 ROVER_MAST = (-.30, .34)
 ROVER_BAND = (.505, .54)
+ROVER_CARRIES = ("delivery_carton_small", "delivery_carton_medium", "delivery_pizza_stack",
+                 "delivery_pharmacy_tote")
+QUAD_CARRIES = ("delivery_carton_small", "delivery_food_bag", "delivery_pharmacy_tote")
 FLEET = "#2f5fb3"
 QUAD_BAND = (.236, .2445)
 FLEET_NUMBER = "0418"
@@ -3391,10 +3394,11 @@ SPECS = (
     loose("delivery_carton_medium", PARCEL, carton, "parcel"),
     loose("delivery_carton_large", CARTON_LARGE, carton, "parcel"),
     Spec("delivery_rover", "robot", "city", (2 * ROVER_HALF[0] + .04, 2 * ROVER_WHEEL_Y + ROVER_WHEEL_W, 1.62),
-         clipped(rover), family=FAMILY, variant="vehicle", dirt=.04, far_budget=900),
+         clipped(rover), family=FAMILY, variant="vehicle", dirt=.04, far_budget=900,
+         source={"carries": ROVER_CARRIES, "release": "lid"}),
     loose("delivery_rover_lid", (ROVER_LID[0] + .02, ROVER_LID[1], .06), rover_lid, "moving_part"),
     Spec("delivery_quad", "robot", "city", (.82, .82, .30), clipped(delivery_quad), family=FAMILY, variant="drone",
-         dirt=.02, far_budget=900),
+         dirt=.02, far_budget=900, source={"carries": QUAD_CARRIES, "release": "winch"}),
     structure("delivery_rooftop_pad", (2 * PAD_HALF, 2 * PAD_HALF, PAD_DECK + 1.4), rooftop_pad, "drone_drop"),
     loose("delivery_pad_hatch", (HATCH, HATCH, .08), pad_hatch, "moving_part"),
     structure("delivery_pole_mailbox", (2 * MAILBOX_HEAD, 2 * MAILBOX_HEAD, MAILBOX_DECK + .18), pole_mailbox,
