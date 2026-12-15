@@ -602,6 +602,33 @@ def tower(m: Model, w: float, d: float, h: float, style: str) -> None:
     m.box((-.67, -d*.5, .83), (.67, -d*.45, .9), frame, "metal")
 
 
+def hatchback(m: Model, w: float, d: float, h: float) -> None:
+    shell = "#fffffa"
+    glass = "#253a4a"
+    m.box((-2.16, -.87, .26), (2.17, .87, .88), shell, "paint", .12)
+    m.box((-1.82, -.80, .79), (1.12, .80, 1.38), glass, "glass", .13)
+    m.box((-1.56, -.74, 1.34), (.86, .74, 1.46), shell, "paint", .045)
+    for side in (-1., 1.):
+        y = side*.80
+        m.box((-.32, y-.02, .85), (-.21, y+.02, 1.36), shell, "paint")
+        for x in (-1.43, 1.43):
+            m.cylinder((x, y, .32), "Y", .32, .21, "#1d282f", "rubber", m.seg(14, 8))
+            m.cylinder((x, side*.91, .32), "Y", .18, .025, "#c6ced1", "metal", m.seg(10, 6))
+        m.box((2.125, y*.75-.14, .56), (2.183, y*.75+.14, .74), "#fff4bc", "glass")
+        m.box((-2.18, y*.75-.15, .54), (-2.13, y*.75+.15, .77), "#eb432a", "glass")
+
+
+def swift(m: Model, w: float, d: float, h: float) -> None:
+    m.rod((-.31, 0., .12), (.23, 0., .12), .086, "#253446", "fabric", 8)
+    m.sphere((.24, 0., .14), .096, "#f9efda", "fabric", 8)
+    m.rod((.30, 0., .14), (.41, 0., .14), .032, "#ffbb47", "fabric", 6)
+    for s in (-1., 1.):
+        m.prism([(-.38, 0.), (-.54, s*.19), (-.13, 0.)], .11, .135, "#223443", "fabric")
+        m.prism([(.17, 0.), (.11, s*.51), (-.14, s*.53), (-.22, 0.)],
+                .113, .154, "#f3efe3", "fabric")
+        m.prism([(.11, s*.51), (-.26, s*.88), (-.14, s*.53)], .117, .144, "#162739", "fabric")
+
+
 def field(name, size, build, **options):
     return Spec(
         name,
@@ -620,6 +647,8 @@ def field(name, size, build, **options):
 SPECS = (
     *(field("city_" + style, (5.0, 5.0, 12.0), tower, style=style)
       for style in ("copper", "limestone", "night", "terrace", "silver")),
+    field("city_hatchback", (4.4, 1.9, 1.5), hatchback),
+    field("field_swift", (1.1, 1.8, .3), swift),
     field("street_grid", (36.0, 28.0, 0.4), street),
     field("city_glass", (4.6, 4.4, 8.6), city_block, style="glass"),
     field("city_brick", (4.6, 4.4, 5.8), city_block),
