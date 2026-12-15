@@ -21,7 +21,7 @@ test("a straight cruise faces the travel direction with level wings", () => {
   assert.ok(Math.abs(last.bank) < 1e-3, "bank " + last.bank);
 });
 
-test("a turn banks into the turn and stays within the bank limit", () => {
+test("a turn banks gently into the turn and never past 12 degrees", () => {
   const radius = 8, speed = 5, rate = speed / radius;
   const rides = fly(Array.from({length: 900}, (_, i) => {
     const angle = rate * i / 60;
@@ -29,9 +29,12 @@ test("a turn banks into the turn and stays within the bank limit", () => {
   }));
   const settled = rides.slice(300);
   assert.ok(settled.every(r => r.bank > 0.05), "banks one way while turning toward +z");
+  const steps = rides.slice(1).map((r, i) => Math.abs(r.bank - rides[i].bank));
+  assert.ok(Math.max(...steps) < 0.01, "roll eases in, largest step " + Math.max(...steps));
   assert.ok(settled.every(r => Math.abs(r.bank) <= RIDE.maxBank + 1e-9));
-  const expected = Math.atan(speed * rate / RIDE.gravity);
-  assert.ok(Math.abs(settled.at(-1).bank - Math.min(expected, RIDE.maxBank)) < 0.06, "bank " + settled.at(-1).bank + " expected " + expected);
+  assert.ok(RIDE.maxBank <= 12 * Math.PI / 180);
+  const expected = RIDE.maxBank * Math.tanh(Math.atan(speed * rate / RIDE.gravity) / RIDE.maxBank);
+  assert.ok(Math.abs(settled.at(-1).bank - expected) < 0.02, "bank " + settled.at(-1).bank + " expected " + expected);
 });
 
 test("a stepped fleet track does not shake the view", () => {

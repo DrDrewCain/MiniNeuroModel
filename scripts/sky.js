@@ -405,35 +405,39 @@ float skyNoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
 float skyBillow(vec2 p){float s=0.0,a=0.5;for(int k=0;k<5;k++){s+=a*skyNoise(p);p=p*2.03+vec2(17.1,9.3);a*=0.5;}return s;}
 float skyLayer(float y){float m=clamp(y,${FOG.top - FOG.soft / 2}.0,${FOG.top + FOG.soft / 2}.0)-${FOG.top - FOG.soft / 2}.0;return min(y,${FOG.top - FOG.soft / 2}.0)+m-m*m/(2.0*${FOG.soft}.0);}
 vec3 skyWaves(vec2 p, vec3 albedo){
+  float blur = length(fwidth(p));
+  float fine = 1.0 - smoothstep(0.08, 0.3, blur);
+  float broad = 1.0 - smoothstep(2.0, 6.0, blur);
   float wave = sin(p.y * 6.0 + skyClock * 2.3 + 1.8 * sin(p.x * 0.71 + skyClock * 0.85));
   float ripple = sin(p.x * 3.3 + p.y * 10.0 - skyClock * 3.0 + wave * 1.55);
   float swell = sin(dot(p, vec2(0.21, 0.37)) - skyClock * 0.6);
-  float sharp = 1.0 - smoothstep(0.15, 0.6, length(fwidth(p)) * 1.6);
-  vec3 near = albedo * (0.97 + 0.05 * wave + 0.04 * swell) + vec3(0.30, 0.42, 0.44) * smoothstep(1.55, 2.0, wave + ripple) * 0.55;
-  vec3 far = albedo * (0.97 + 0.04 * swell) + vec3(0.30, 0.42, 0.44) * 0.04;
-  return mix(far, near, sharp);
+  float foam = mix(0.0204, 0.55 * smoothstep(1.55, 2.0, wave + ripple), fine);
+  return 0.95 * (albedo * (0.97 + 0.05 * wave * fine + 0.04 * swell * broad) + vec3(0.30, 0.42, 0.44) * foam);
 }
-vec3 skyGroundAt(vec3 d){
+vec4 skyGroundAt(vec3 d){
   float lift = max(cameraPosition.y, 0.5);
   float t = lift / max(-d.y, 1e-5);
   vec3 hit = cameraPosition + d * t;
   vec2 away = hit.xz - skySite.xy;
   vec2 over = abs(away) - skySite.zw;
-  float across = smoothstep(-24.0, 24.0, over.x - over.y);
+  float coast = (0.65 * skyNoise(hit.xz * 0.002) + 0.35 * skyNoise(hit.xz * 0.006) - 0.5) * 1.4 * max(max(over.x, over.y), 0.0);
+  float across = smoothstep(-24.0, 24.0, over.x - over.y + coast);
   int ns = away.y < 0.0 ? 0 : 2, ew = away.x > 0.0 ? 1 : 3;
   vec3 land = mix(skySides[ns], skySides[ew], across);
   float wet = mix(skyWater[ns], skyWater[ew], across);
   vec3 albedo = mix(land, skyWaves(hit.xz, land), wet);
   float tau = t * (skyMood.w * (skyLayer(0.0) - skyLayer(lift)) / (0.0 - lift) + ${FOG.clearAir});
-  return mix(albedo * skyGroundLight, skyHaze, 1.0 - exp(-tau));
+  return vec4(albedo * skyGroundLight, 1.0 - exp(-tau));
 }
 void main(){
   vec3 d = normalize(vSkyDir);
   float h = d.y;
   float cloud = skyMood.x, night = skyMood.y, flash = skyMood.z;
   if (h < 0.0) {
-    gl_FragColor = vec4(skyGroundAt(d), 1.0);
+    vec4 ground = skyGroundAt(d);
+    gl_FragColor = vec4(ground.rgb, 1.0);
     #include <colorspace_fragment>
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(skyHaze, 1.0)).rgb, ground.a);
     return;
   }
   vec3 colour = mix(skyHorizon, skyZenith, pow(h, 0.5));
@@ -449,12 +453,16 @@ void main(){
   vec3 cell = floor(d * 900.0);
   float star = step(0.99935, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
   colour += skyStars * star * clearNight * smoothstep(0.02, 0.3, h);
-  vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
-  float billow = skyBillow(uv);
-  float cover = smoothstep(1.0 - cloud * 0.95, 1.25 - cloud * 0.6, billow + 0.3 * cloud);
-  float lit = clamp(0.55 + 1.1 * (skyBillow(uv + skySunDir.xz * 0.09) - billow) + 0.3 * facing, 0.0, 1.0);
-  vec3 deck = mix(skyCloudShade, skyCloudLight, lit) + skyDusk * 0.6 * pow(sunSide, 2.0) * (1.0 - cloud);
-  colour = mix(colour, deck, cover * smoothstep(0.0, 0.1, h));
+  if (cloud > 0.025) {
+    vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
+    float billow = skyBillow(uv);
+    float cover = smoothstep(1.0 - cloud * 0.95, 1.25 - cloud * 0.6, billow + 0.3 * cloud) * smoothstep(0.0, 0.1, h);
+    if (cover > 0.001) {
+      float lit = clamp(0.55 + 1.1 * (skyBillow(uv + skySunDir.xz * 0.09) - billow) + 0.3 * facing, 0.0, 1.0);
+      vec3 deck = mix(skyCloudShade, skyCloudLight, lit) + skyDusk * 0.6 * pow(sunSide, 2.0) * (1.0 - cloud);
+      colour = mix(colour, deck, cover);
+    }
+  }
   colour = mix(colour, skyHaze, exp(-h * mix(14.0, 3.0, clamp(skyMood.w * 3.0, 0.0, 1.0))));
   colour += flash * vec3(0.55, 0.6, 0.7) * (0.4 + 0.6 * h);
   gl_FragColor = vec4(colour, 1.0);
@@ -533,6 +541,7 @@ uniform vec3 fallBox;
 uniform vec4 fallShape;
 uniform vec2 fallWind;
 uniform vec2 fallMix;
+uniform float fallPixel;
 varying vec2 vCorner;
 varying float vSnow;
 varying float vFade;
@@ -547,12 +556,15 @@ void main(){
   vec3 toCamera = normalize(cameraPosition - point);
   vec3 side = normalize(cross(way, toCamera));
   vec3 up = normalize(mix(way, cross(toCamera, side), snow));
-  float width = fallShape.z * mix(1.0, 2.4, snow);
+  float away = length(cameraPosition - point);
+  float nearness = 1.0 - smoothstep(fallMix.y * 2.0, fallShape.y, away);
+  float flakePixels = mix(2.0, 6.0, nearness * nearness) * (0.6 + 0.8 * fract(drop.w * 13.7));
+  float width = mix(fallShape.z, fallPixel * away * flakePixels, snow);
   float streakLength = mix(fallShape.w, width, snow);
   vec3 world = point + side * position.x * width + up * (position.y - 0.5) * streakLength;
   vec3 edge = min(local, 1.0 - local);
-  float away = length(cameraPosition - point);
-  vFade = smoothstep(0.0, 0.08, min(edge.x, min(edge.y, edge.z))) * smoothstep(fallMix.y, fallMix.y * 3.0, away);
+  float thin = mix(1.0, step(fract(drop.w * 31.1), mix(1.0, 0.3, nearness)), snow);
+  vFade = smoothstep(0.0, 0.08, min(edge.x, min(edge.y, edge.z))) * smoothstep(fallMix.y, fallMix.y * 3.0, away) * thin;
   vCorner = position.xy;
   vSnow = snow;
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
@@ -567,7 +579,7 @@ varying float vSnow;
 varying float vFade;
 void main(){
   float streak = (1.0 - abs(vCorner.x) * 2.0) * smoothstep(0.0, 0.35, vCorner.y) * (1.0 - smoothstep(0.65, 1.0, vCorner.y));
-  float flake = 1.0 - smoothstep(0.25, 0.5, length(vec2(vCorner.x, vCorner.y - 0.5)));
+  float flake = 1.0 - smoothstep(0.22, 0.5, length(vec2(vCorner.x, vCorner.y - 0.5)));
   float alpha = fallAlpha * vFade * mix(streak * 0.7, flake, vSnow);
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(mix(fallRain, fallSnow, vSnow), alpha);
@@ -585,7 +597,7 @@ export function createPrecipitation(T, count = 10000) {
   geometry.setAttribute("drop", new T.InstancedBufferAttribute(Float32Array.from({length: count * 4}, random), 4));
   geometry.instanceCount = 0;
   const uniforms = {fallOrigin: {value: new T.Vector3()}, fallBox: {value: new T.Vector3(1, 1, 1)}, fallShape: {value: new T.Vector4()}, fallWind: {value: new T.Vector2()},
-    fallMix: {value: new T.Vector2()}, fallRain: {value: new T.Color()}, fallSnow: {value: new T.Color()}, fallAlpha: {value: FALL_ALPHA.view}};
+    fallMix: {value: new T.Vector2()}, fallPixel: {value: 0.001}, fallRain: {value: new T.Color()}, fallSnow: {value: new T.Color()}, fallAlpha: {value: FALL_ALPHA.view}};
   const material = new T.ShaderMaterial({uniforms, vertexShader: FALL_VERTEX, fragmentShader: FALL_FRAGMENT, transparent: true, depthWrite: false});
   const mesh = new T.Mesh(geometry, material);
   mesh.name = "Precipitation";
@@ -609,7 +621,8 @@ export function createPrecipitation(T, count = 10000) {
     geometry.instanceCount = Math.round(Math.min(count, area * (alpha < FALL_ALPHA.view ? FALL_DENSITY.camera : FALL_DENSITY.view)) * amount);
     camera.getWorldDirection(forward);
     const reach = Math.min(400, Math.max(1.5, camera.position.y / Math.max(0.15, -forward.y)));
-    const pixel = 2 * reach * Math.tan(camera.fov * Math.PI / 360) / rows;
+    uniforms.fallPixel.value = 2 * Math.tan(camera.fov * Math.PI / 360) / rows;
+    const pixel = reach * uniforms.fallPixel.value;
     uniforms.fallBox.value.set(reach * 1.3, reach * 1.1, reach * 1.3);
     uniforms.fallOrigin.value.copy(camera.position).addScaledVector(forward, reach * 0.55).sub(uniforms.fallBox.value.clone().multiplyScalar(0.5));
     uniforms.fallShape.value.set(clock, reach * 0.55, pixel * 1.6, pixel * 14);

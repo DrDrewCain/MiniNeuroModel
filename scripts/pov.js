@@ -1,4 +1,4 @@
-export const RIDE = Object.freeze({fov: 64, near: 0.04, ahead: 0.3, drop: 0.05, settle: 0.12, turn: 0.35, gravity: 2.5, maxBank: 0.45, maxPitch: 0.22, look: 0.005, lookLimit: 1.25});
+export const RIDE = Object.freeze({fov: 64, near: 0.04, ahead: 0.3, drop: 0.05, settle: 0.12, turn: 0.35, gravity: 2.5, maxBank: 0.2, maxPitch: 0.1, bankEase: 0.6, look: 0.005, lookLimit: 1.25});
 
 const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const ease = (dt, time) => 1 - Math.exp(-dt / time);
@@ -16,7 +16,7 @@ export function rideStep(ride, pose, dt) {
   const turn = wrap(wanted - ride.heading) * ease(dt, RIDE.turn);
   const heading = wrap(ride.heading + turn);
   const accel = (speed - ride.speed) / dt;
-  const bank = ride.bank + (clamp(Math.atan(speed * (turn / dt) / RIDE.gravity), -RIDE.maxBank, RIDE.maxBank) - ride.bank) * ease(dt, RIDE.turn);
+  const bank = ride.bank + (RIDE.maxBank * Math.tanh(Math.atan(speed * (turn / dt) / RIDE.gravity) / RIDE.maxBank) - ride.bank) * ease(dt, RIDE.bankEase);
   const pitch = ride.pitch + (clamp(-0.5 * Math.atan(accel / RIDE.gravity), -RIDE.maxPitch, RIDE.maxPitch) - ride.pitch) * ease(dt, RIDE.turn);
   return {ready: true, x, y, z, vx, vy, vz, heading, bank, pitch, speed};
 }
