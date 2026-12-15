@@ -32,7 +32,7 @@ export function tilesNear(points,{size=TILE,radius=NEAR_RADIUS,extent,top=ground
 }
 
 export function tileManager({build,dispose,extent,top,size=TILE,radius=NEAR_RADIUS,keep=KEEP_MS,budget=BUILD_BUDGET_MS,now=()=>performance.now()}){
-  const live=new Map(),stats={built:0,disposed:0,slowest:0,frameWork:0};
+  const live=new Map(),stats={built:0,disposed:0,slowest:0,frameWork:0,work:0};
   let windowStart=-Infinity,spent=0;
   function sweep(time){
     for(const [key,tile] of live){
@@ -51,6 +51,7 @@ export function tileManager({build,dispose,extent,top,size=TILE,radius=NEAR_RADI
       const content=build(i,j);
       const cost=now()-start;
       spent+=cost;
+      stats.work+=cost;
       stats.slowest=Math.max(stats.slowest,cost);
       stats.frameWork=Math.max(stats.frameWork,spent);
       stats.built++;

@@ -1,6 +1,10 @@
-import {drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,CITY_CREDIT} from "./city_layer.js";
-import {skyUniforms,SKY_COLOURS} from "./sky.js";
+import {WORLD_SCALE,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,facadeStyle,CITY_CREDIT} from "./city_layer.js";
+import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
+import {nearTreeGeometry,leafTexture,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
+import {parapetFor,kerbRuns,treePit} from "./city_near.js";
+import {materialSlots} from "./city_materials.js";
 import {landmarksFor} from "./city_landmarks.js";
+import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 
 export {cityRequest,unmappedNotice};
@@ -15,9 +19,6 @@ const PATH={footway:0xc8c3b7,sidewalk:0xc2beb3,crossing:0xe4e1d8,path:0xb7ac93,s
 const MATERIAL={brick:0x9a5b45,glass:0x627f92,concrete:0xa4a19a,stone:0xc2b292,limestone:0xcbbd9c,sandstone:0xc9a97e,
   steel:0x7c868d,metal:0x80888c,marble:0xd5d1c6,granite:0x877f79,plaster:0xd7cebd,plastered:0xd7cebd,wood:0x8d6b4a,
   cement_block:0xa9a69e};
-const TALL=[0x6d8595,0x8b9ba6,0x4e5d69,0x9db0bb,0x697580,0xa49f94,0x7f8a8f];
-const MID=[0x9f6f59,0xb79e7f,0x8b6550,0xc7b598,0x9a8e83,0x7c695d,0xa8a196];
-const LOW=[0xa6755d,0xb79f82,0x8e6b57,0xc1b7a5,0x998a79,0xb08a6c];
 const ROOF=[0x6f7275,0x7d7c77,0x5f6467,0x8a8780,0x696b6c];
 const WATER=0x2f6f86,LAND=0xb9b5aa,ROAD=0x4b5056,BALLAST=0x6e655c,STEEL=0x3b4844,RAILS=0x2a2c2e,LAMP=0x3d4247,PLANT=[0x9aa0a3,0x8b9094,0xb3b6b2,0x7f8a86];
 
@@ -69,7 +70,7 @@ export function cityCaption(site){
 }
 
 function sink(){
-  return {position:[],normal:[],color:[],uv:[],facade:[]};
+  return {position:[],normal:[],color:[],uv:[],facade:[],top:[],marking:[]};
 }
 
 function vertex(s,x,y,z,nx,ny,nz,c,u=0,v=0){
@@ -86,6 +87,8 @@ function geometryOf(T,s){
   g.setAttribute("color",new T.Float32BufferAttribute(s.color,3));
   g.setAttribute("uv",new T.Float32BufferAttribute(s.uv,2));
   if(s.facade.length)g.setAttribute("facade",new T.Float32BufferAttribute(s.facade,4));
+  if(s.top.length)g.setAttribute("facadeTop",new T.Float32BufferAttribute(s.top,1));
+  if(s.marking.length)g.setAttribute("marking",new T.Float32BufferAttribute(s.marking,2));
   g.computeBoundingBox();
   g.computeBoundingSphere();
   return g;
@@ -133,7 +136,7 @@ function mitre(line,i){
   return [mx/l/cos,mz/l/cos];
 }
 
-function ribbon(s,line,half,y,color,scale){
+function ribbon(s,line,half,y,color,scale,marking=null){
   if(line.length<2)return;
   const offsets=line.map((_,i)=>mitre(line,i));
   let along=0;
@@ -142,6 +145,7 @@ function ribbon(s,line,half,y,color,scale){
     const length=Math.hypot(q[0]-p[0],q[1]-p[1]);
     quad(s,[p[0]+ox*half,p[1]+oz*half],[p[0]-ox*half,p[1]-oz*half],[q[0]-rx*half,q[1]-rz*half],[q[0]+rx*half,q[1]+rz*half],
       y,color,[along/scale,(along+length)/scale]);
+    if(marking)for(let k=0;k<6;k++)s.marking.push(...marking);
     along+=length;
   }
 }
@@ -205,7 +209,7 @@ function buildingColour(T,b,scale){
   const tagged=namedColour(T,b.c);
   if(tagged)return tagged.multiplyScalar(.92+.16*unit(seed));
   if(MATERIAL[b.m])return shade(T,MATERIAL[b.m],seed);
-  const metres=b.h/scale,palette=metres>60?TALL:metres>20?MID:LOW;
+  const palette=STYLE_COLOURS[facadeStyle(b,scale)];
   return shade(T,palette[seed%palette.length],seed+1);
 }
 
@@ -230,7 +234,7 @@ function solidInto(T,s,f,scale,facade){
   for(const ring of rings)walls(s,ring,f.mh,f.h,wall,scale);
   flat(T,s,rings,f.h,roof,scale);
   if(f.mh>.05)flat(T,s,rings,f.mh,wall,scale,-1);
-  for(let v=before*3;v<s.position.length/3;v++)s.facade.push(...facade);
+  for(let v=before*3;v<s.position.length/3;v++){s.facade.push(...facade);s.top.push(f.h/scale);}
   s.owners.push([before,s.position.length/9,f]);
 }
 
@@ -249,7 +253,7 @@ function buildingMeshes(T,group,area,hidden,materials,card){
   const add=(f,kind)=>{
     const key=chunkKey(centreOf(f.rings[0]));
     if(!chunks.has(key))chunks.set(key,{solid:{...sink(),owners:[]},under:{...sink(),owners:[]}});
-    solidInto(T,chunks.get(key)[kind],f,area.scale,facadeOf(f,area.scale,shops.has(f.of??f.id)));
+    solidInto(T,chunks.get(key)[kind],f,area.scale,facadeOf(f,area.scale,shops.has(f.of??f.id),true));
   };
   for(const f of outlines)add(f,f.parts?"under":"solid");
   for(const f of parts)add(f,"solid");
@@ -270,13 +274,128 @@ function buildingMeshes(T,group,area,hidden,materials,card){
   return triangles;
 }
 
-function layerMaterial(T,layer,options={}){
+const MARKED_ROADS=new Set(["motorway","trunk","primary","secondary","tertiary","motorway_link","trunk_link","primary_link","secondary_link","tertiary_link","unclassified"]);
+
+function roadMarking(r,scale){
+  return [MARKED_ROADS.has(r.c)?r.o?1:2:0,Math.max(r.w,.6)/scale];
+}
+
+const GROUND_NOISE=`
+float cityHash2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float cityNoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
+  return mix(mix(cityHash2(i),cityHash2(i+vec2(1.,0.)),u.x),mix(cityHash2(i+vec2(0.,1.)),cityHash2(i+vec2(1.,1.)),u.x),u.y);}
+`;
+
+const GROUND_DETAIL={
+  grass:`
+    float cityBroad=cityNoise(cityM*.07);
+    float cityMid=cityNoise(cityM*.5);
+    float cityFine=cityNoise(cityM*3.3);
+    diffuseColor.rgb*=.84+.26*cityBroad+.18*(cityMid-.5)*(1.-smoothstep(.5,1.6,cityPx))+.16*(cityFine-.5)*(1.-smoothstep(.05,.25,cityPx));
+    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.1,1.04,.8),smoothstep(.6,.92,cityBroad)*.45);
+  `,
+  paving:`
+    vec2 citySlab=cityM/1.5;
+    vec2 cityJ=abs(fract(citySlab)-.5);
+    float cityAa=cityPx/1.5;
+    float cityJoint=smoothstep(.48-cityAa,.48+cityAa*.5,max(cityJ.x,cityJ.y));
+    float cityJointFade=1.-smoothstep(.05,.16,cityPx);
+    float citySlabTone=cityHash2(floor(citySlab));
+    diffuseColor.rgb*=(.93+.12*cityNoise(cityM*.2))*(1.-.2*cityJoint*cityJointFade)*(1.+.07*(citySlabTone-.5)*cityJointFade);
+  `,
+  walk:`
+    vec2 citySlab=cityM/1.5;
+    vec2 cityJ=abs(fract(citySlab)-.5);
+    float cityAa=cityPx/1.5;
+    float cityJoint=smoothstep(.48-cityAa,.48+cityAa*.5,max(cityJ.x,cityJ.y));
+    float cityJointFade=1.-smoothstep(.05,.16,cityPx);
+    diffuseColor.rgb*=(.93+.12*cityNoise(cityM*.2))*(1.-.2*cityJoint*cityJointFade);
+    float cityStripeAa=fwidth(cityGroundUv.x)+.001;
+    float cityStripe=smoothstep(.5-cityStripeAa,.5+cityStripeAa,abs(fract(cityGroundUv.x/1.)-.5)*2.);
+    diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.3,.31,.33),vec3(.9,.9,.87),cityStripe),step(2.5,cityMarking.x)*(1.-smoothstep(.15,.45,cityPx)));
+  `,
+  gravel:`
+    diffuseColor.rgb*=.88+.24*(cityNoise(cityM*6.)-.5)*(1.-smoothstep(.04,.2,cityPx))+.1*cityNoise(cityM*.3);
+  `,
+  asphalt:`
+    float cityGrain=cityNoise(cityM*5.)*(1.-smoothstep(.04,.2,cityPx));
+    diffuseColor.rgb*=.9+.16*cityNoise(cityM*.12)+.1*(cityGrain-.5);
+    float cityW=max(cityMarking.y,.1),cityAcross=(cityGroundUv.y-.5)*cityW,cityAw=fwidth(cityAcross)+.001;
+    float cityLanes=max(1.,floor(cityW/3.3+.5)),cityDash=step(fract(cityGroundUv.x/12.),.25);
+    float cityPaint=0.;
+    vec3 cityPaintColour=vec3(.9,.9,.86);
+    if(cityMarking.x>.5&&cityMarking.x<1.5){
+      float cityLane=cityW/cityLanes;
+      float cityGap=abs(fract((cityAcross+cityW*.5)/cityLane+.5)-.5)*cityLane;
+      cityPaint=(1.-smoothstep(.06,.06+cityAw,cityGap))*cityDash*step(.4,cityW*.5-abs(cityAcross))*step(1.5,cityLanes);
+    }
+    if(cityMarking.x>1.5){
+      float cityHalfW=cityW*.5,cityPerSide=max(1.,floor(cityLanes*.5)),cityLane=cityHalfW/cityPerSide;
+      float cityCentre=(1.-smoothstep(.06,.06+cityAw,abs(abs(cityAcross)-.12)))*step(6.,cityW);
+      float cityGap=abs(fract(abs(cityAcross)/cityLane+.5)-.5)*cityLane;
+      float citySplit=(1.-smoothstep(.06,.06+cityAw,cityGap))*cityDash*step(.5,abs(cityAcross))*step(.4,cityHalfW-abs(cityAcross))*step(1.5,cityPerSide);
+      cityPaintColour=mix(cityPaintColour,vec3(.86,.68,.18),step(.5,cityCentre));
+      cityPaint=max(cityCentre,citySplit);
+    }
+    diffuseColor.rgb=mix(diffuseColor.rgb,cityPaintColour,cityPaint*.85*(1.-smoothstep(.12,.4,cityPx)));
+  `
+};
+
+const MARKED_DETAIL=new Set(["asphalt","walk"]);
+const GROUND_SLOT={asphalt:"asphalt",paving:"paving",walk:"paving",grass:"grass"};
+
+function groundSlot(material,detail){
+  const slot=GROUND_SLOT[detail],uniforms={citySlotScale:{value:1}};
+  material.userData.useSlots=slots=>{
+    const found=slot?slots[slot]:null;
+    if(!found)return;
+    Object.assign(material,{map:found.colour,normalMap:found.normal??null,roughnessMap:found.orm??null,aoMap:found.orm??null,metalnessMap:found.orm??null});
+    uniforms.citySlotScale.value=1/(found.metres*WORLD_SCALE);
+    material.needsUpdate=true;
+  };
+  return uniforms;
+}
+
+const GROUND_WET=`
+  #include <roughnessmap_fragment>
+  float cityPuddle=skyWet*(1.-skySnow)*mix(.55,1.,smoothstep(.45,.7,cityNoise(cityM*.35)));
+  diffuseColor.rgb*=1.-.38*cityPuddle;
+  roughnessFactor=mix(roughnessFactor,WET_ROUGHNESS,cityPuddle);
+`;
+
+const WET_ROUGHNESS=.2;
+
+const SLOT_UVS=["Map","NormalMap","RoughnessMap","MetalnessMap","AoMap"].map(name=>`#ifdef USE_${name.toUpperCase()}\nv${name}Uv=cityGroundPoint.xz*citySlotScale;\n#endif`).join("\n");
+
+function groundDetail(material,detail,scale){
+  const road=MARKED_DETAIL.has(detail),slotUniforms=groundSlot(material,detail);
+  material.customProgramCacheKey=()=>"city-ground-"+detail+(material.map?"-mapped":"");
+  material.onBeforeCompile=program=>{
+    Object.assign(program.uniforms,slotUniforms,{skyWet:skyUniforms.skyWet,skySnow:skyUniforms.skySnow});
+    const varyings="varying vec3 cityGroundPoint;\nvarying vec2 cityGroundUv;\n"+(road?"varying vec2 cityMarking;\n":"");
+    program.vertexShader="uniform float citySlotScale;\n"+(road?"attribute vec2 marking;\n":"")+varyings+program.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\ncityGroundPoint=(modelMatrix*vec4(transformed,1.)).xyz;\ncityGroundUv=uv;\n"+(road?"cityMarking=marking;\n":""))
+      .replace("#include <fog_vertex>","#include <fog_vertex>\n"+SLOT_UVS);
+    program.fragmentShader="#define WET_ROUGHNESS "+WET_ROUGHNESS.toFixed(2)+"\nuniform float skyWet;\nuniform float skySnow;\n"+varyings+GROUND_NOISE+program.fragmentShader.replace("#include <map_fragment>",
+      "#include <map_fragment>\n#ifdef USE_MAP\ndiffuseColor.rgb/=max(textureLod(map,vec2(.5),12.).rgb,vec3(.04));\n#endif")
+      .replace("#include <color_fragment>",`
+      #include <color_fragment>
+      vec2 cityM=cityGroundPoint.xz*${(1/scale).toFixed(4)};
+      vec2 cityDm=fwidth(cityM);
+      float cityPx=max(cityDm.x,cityDm.y);
+      ${GROUND_DETAIL[detail]}
+    `).replace("#include <roughnessmap_fragment>",GROUND_WET);
+  };
+  return material;
+}
+
+function layerMaterial(T,layer,options={},detail=null){
   const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0,...options});
   material.polygonOffset=true;
   material.polygonOffsetFactor=0;
   material.polygonOffsetUnits=-LAYER_UNITS*layer;
   material.userData.layer=layer;
-  return material;
+  return detail?groundDetail(material,detail,WORLD_SCALE):material;
 }
 
 function groundMesh(T,group,name,s,material){
@@ -288,66 +407,6 @@ function groundMesh(T,group,name,s,material){
   mesh.renderOrder=-10+material.userData.layer;
   group.add(mesh);
   return mesh;
-}
-
-const FAR_GLOW=.3;
-const glslColour=rgb=>"vec3("+rgb.map(v=>v.toFixed(3)).join(",")+")";
-
-const FACADE_VERTEX=`
-  #include <begin_vertex>
-  cityFacade=facade;
-  cityFacadeUv=uv;
-  cityFacadeNormal=normal;
-`;
-
-const FACADE_COLOUR=`
-  #include <color_fragment>
-  float cityWall=1.-step(.5,abs(cityFacadeNormal.y));
-  float cityShop=step(1.,cityFacade.w);
-  float citySeed=fract(cityFacade.w);
-  vec2 cityCell=vec2(cityFacadeUv.x/cityFacade.y,cityFacadeUv.y/cityFacade.x);
-  vec2 cityId=floor(cityCell);
-  vec2 citySpan=fwidth(cityCell);
-  float cityGroundFloor=cityShop*(1.-step(1.,cityCell.y));
-  vec2 cityHalf=mix(vec2(.5*cityFacade.z,.2+.2*cityFacade.z),vec2(.46,.4),cityGroundFloor);
-  vec2 cityEdge=abs(fract(cityCell)-vec2(.5,mix(.56,.46,cityGroundFloor)))-cityHalf;
-  vec2 citySoft=citySpan*.75+.002;
-  vec2 cityPane=1.-smoothstep(-citySoft,citySoft,cityEdge);
-  vec2 citySharp=1.-smoothstep(vec2(.22),vec2(.5),citySpan);
-  vec2 cityOpen=mix(2.*cityHalf,cityPane,citySharp);
-  float cityDetail=citySharp.x*citySharp.y;
-  float cityWindow=cityWall*step(.01,cityFacade.z)*cityOpen.x*cityOpen.y;
-  float cityRoll=cityHash(vec3(cityId,citySeed*97.));
-  vec3 cityGlass=mix(vec3(.07,.09,.115),vec3(.2,.25,.3),mix(.45,cityRoll,cityDetail));
-  cityGlass=mix(cityGlass,diffuseColor.rgb*.55,step(.85,cityFacade.z)*.5);
-  diffuseColor.rgb=mix(diffuseColor.rgb,cityGlass,cityWindow);
-`;
-
-const FACADE_LIGHT=`
-  #include <emissivemap_fragment>
-  float cityOn=smoothstep(0.,.35,skyNight);
-  float cityShare=skyNight*(.2+.55*fract(citySeed*7.31));
-  float cityFlick=cityHash(vec3(cityId,floor(cityTime/43.+cityRoll*11.)+citySeed*13.));
-  float cityLit=max(mix(cityShare*FAR_GLOW,step(cityFlick,cityShare),cityDetail),cityGroundFloor*.9)*cityOn;
-  vec3 cityTone=cityRoll<.5?${glslColour(SKY_COLOURS.windowWarm)}:cityRoll<.84?${glslColour(SKY_COLOURS.windowOffice)}:${glslColour(SKY_COLOURS.windowCool)};
-  cityTone=mix(${glslColour(SKY_COLOURS.windowOffice)},cityTone,cityDetail);
-  totalEmissiveRadiance+=cityTone*cityLit*cityWindow*(.8+.4*cityRoll*cityDetail);
-`;
-
-function facadeMaterial(T,clock){
-  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.04});
-  material.customProgramCacheKey=()=>"city-facade";
-  material.onBeforeCompile=program=>{
-    Object.assign(program.uniforms,{skyNight:skyUniforms.skyNight,cityTime:clock});
-    const varyings="varying vec4 cityFacade;\nvarying vec2 cityFacadeUv;\nvarying vec3 cityFacadeNormal;\n";
-    program.vertexShader="attribute vec4 facade;\n"+varyings+program.vertexShader.replace("#include <begin_vertex>",FACADE_VERTEX);
-    program.fragmentShader="#define FAR_GLOW "+FAR_GLOW.toFixed(2)+"\nuniform float skyNight;\nuniform float cityTime;\n"+varyings+
-      "float cityHash(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}\n"+
-      program.fragmentShader.replace("#include <color_fragment>",FACADE_COLOUR)
-        .replace("#include <roughnessmap_fragment>","#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.18,cityWindow);")
-        .replace("#include <emissivemap_fragment>",FACADE_LIGHT);
-  };
-  return material;
 }
 
 function waterMaterial(T,clock){
@@ -400,8 +459,8 @@ function groundLayers(T,group,area,materials){
   for(const g of area.green)flat(T,s.green,g.rings,0,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),scale);
   for(const f of area.water)flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
   for(const f of area.surfaces)flat(T,s.surface,f.rings,0,shade(T,SURFACE[f.k]??SURFACE.plaza,textSeed(f.id),.05),scale);
-  for(const r of area.roads)if(!r.t)ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,ROAD,textSeed(r.id),.05),scale);
-  for(const p of area.paths)if(!p.t)ribbon(s.path,p.line,Math.max(p.w||.5,.35)/2,0,shade(T,PATH[p.c]??PATH.footway,textSeed(p.id),.04),scale);
+  for(const r of area.roads)if(!r.t)ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,ROAD,textSeed(r.id),.05),scale,roadMarking(r,scale));
+  for(const p of area.paths)if(!p.t)ribbon(s.path,p.line,Math.max(p.w||.5,.35)/2,0,shade(T,PATH[p.c]??PATH.footway,textSeed(p.id),.04),scale,[p.c==="crossing"?3:0,Math.max(p.w||.5,.35)/scale]);
   for(const r of area.rail){
     if(r.t||r.e)continue;
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);
@@ -441,23 +500,43 @@ function elevated(T,group,area,material){
   return mesh;
 }
 
-function treeShape(T,detailed){
-  const canopy=detailed?new T.IcosahedronGeometry(1,0):new T.OctahedronGeometry(1,0);
-  canopy.scale(.32,.4,.32);
-  canopy.translate(0,.6,0);
-  const parts=[[canopy,new T.Color(0x4f7d3f)]];
-  if(detailed){
-    const trunk=new T.CylinderGeometry(.04,.055,.4,3,1,true).toNonIndexed();
-    trunk.translate(0,.2,0);
-    parts.push([trunk,new T.Color(0x3a3530)]);
-  }
-  const s=sink();
-  for(const [geometry,color] of parts){
-    const p=geometry.getAttribute("position"),n=geometry.getAttribute("normal");
-    for(let i=0;i<p.count;i++)vertex(s,p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i),color);
+function lumpy(x,y,z){
+  return 1+.11*Math.sin(x*9.1+z*3.7)*Math.cos(y*7.3-x*2.9)+.06*Math.sin(z*13.3+y*5.1);
+}
+
+function mergeIndexed(T,parts){
+  const position=[],color=[],index=[];
+  for(const {geometry,paint} of parts){
+    const p=geometry.getAttribute("position"),base=position.length/3;
+    for(let i=0;i<p.count;i++){
+      const [x,y,z]=[p.getX(i),p.getY(i),p.getZ(i)];
+      position.push(x,y,z);
+      color.push(...paint(x,y,z));
+    }
+    const own=geometry.getIndex();
+    for(let i=0;i<own.count;i++)index.push(base+own.getX(i));
     geometry.dispose();
   }
-  return s;
+  const g=new T.BufferGeometry();
+  g.setAttribute("position",new T.Float32BufferAttribute(position,3));
+  g.setAttribute("color",new T.Float32BufferAttribute(color,3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  g.userData.shared=true;
+  return g;
+}
+
+const shared=geometry=>geometry.userData.shared===true;
+
+function farTreeGeometry(T){
+  const canopy=new T.SphereGeometry(1,7,5),leaf=new T.Color(0x4f7d3f),p=canopy.getAttribute("position");
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),k=lumpy(x*2,y*2,z*2);
+    p.setXYZ(i,x*.32*k,.64+y*.3*k,z*.32*k);
+  }
+  return mergeIndexed(T,[{geometry:canopy,paint:(x,y)=>{const light=.62+.45*Math.min(1,Math.max(0,(y-.34)/.6));return [leaf.r*light,leaf.g*light,leaf.b*light];}}]);
 }
 
 function tileReadiness(T,[x0,x1,z0,z1]){
@@ -474,14 +553,21 @@ function tileReadiness(T,[x0,x1,z0,z1]){
   return {texture,origin:new T.Vector2(i0,j0),mark};
 }
 
-function treeMaterial(T,near,readiness){
-  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.95});
-  const uniforms={cityTreeSwap:{value:TREE_SWAP},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE}};
+function treeMaterial(T,near,readiness,shared){
+  const material=new T.MeshStandardMaterial(near?{vertexColors:true,roughness:.82,map:shared.leaf,alphaTest:.42,side:T.DoubleSide}:{vertexColors:true,roughness:.95});
+  const uniforms={cityTreeSwap:{value:TREE_SWAP},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE},
+    cityBark:{value:shared.blank},cityBarkOn:{value:0}};
   const hide=near?"length(cityTreeAt-cameraPosition)>=cityTreeSwap":
     "length(cityTreeAt-cameraPosition)<cityTreeSwap&&texelFetch(cityTileReady,ivec2(floor(cityTreeAt.xz/cityTileSize)-cityTileOrigin),0).r>.5";
-  material.customProgramCacheKey=()=>near?"city-tree-near":"city-tree-far";
+  material.customProgramCacheKey=()=>near?"city-tree-near-v2":"city-tree-far";
+  material.userData.useSlots=slots=>{uniforms.cityBark.value=slots.bark?.colour??shared.blank;uniforms.cityBarkOn.value=slots.bark?1:0;};
   material.onBeforeCompile=program=>{
     Object.assign(program.uniforms,uniforms);
+    if(near){
+      program.vertexShader="attribute float leaf;\nvarying float cityLeaf;\n"+program.vertexShader.replace("#include <color_vertex>",LEAF_VERTEX);
+      program.fragmentShader="varying float cityLeaf;\nuniform sampler2D cityBark;\nuniform float cityBarkOn;\n"+program.fragmentShader
+        .replace("#include <color_fragment>",LEAF_COLOUR).replace("#include <normal_fragment_begin>",LEAF_NORMAL).replace("#include <emissivemap_fragment>",LEAF_GLOW);
+    }
     program.vertexShader="uniform float cityTreeSwap;\nuniform sampler2D cityTileReady;\nuniform vec2 cityTileOrigin;\nuniform float cityTileSize;\n"+
       program.vertexShader.replace("#include <project_vertex>",`
       #include <project_vertex>
@@ -494,8 +580,10 @@ function treeMaterial(T,near,readiness){
   return material;
 }
 
-function treeMesh(T,list,shape,material,name){
-  const mesh=new T.InstancedMesh(geometryOf(T,shape),material,list.length);
+const TREE_HUE=[.21,.09],TREE_SATURATION=[.3,.22],TREE_LIGHTNESS=[.26,.1];
+
+function treeMesh(T,list,geometry,material,name){
+  const mesh=new T.InstancedMesh(geometry,material,list.length);
   const matrix=new T.Matrix4(),colour=new T.Color(),turn=new T.Quaternion(),up=new T.Vector3(0,1,0),at=new T.Vector3(),size=new T.Vector3();
   list.forEach((t,i)=>{
     const seed=Math.round(t.x*131+t.z*977);
@@ -503,7 +591,7 @@ function treeMesh(T,list,shape,material,name){
     turn.setFromAxisAngle(up,unit(seed+1)*6.28);
     matrix.compose(at.set(t.x,0,t.z),turn,size.set(t.h*spread,t.h,t.h*spread));
     mesh.setMatrixAt(i,matrix);
-    mesh.setColorAt(i,colour.setHSL(.24+.08*unit(seed+2),.35+.2*unit(seed+3),.5+.12*unit(seed+4)));
+    mesh.setColorAt(i,colour.setHSL(TREE_HUE[0]+TREE_HUE[1]*unit(seed+2),TREE_SATURATION[0]+TREE_SATURATION[1]*unit(seed+3),TREE_LIGHTNESS[0]+TREE_LIGHTNESS[1]*unit(seed+4)));
   });
   mesh.computeBoundingSphere();
   mesh.name=name;
@@ -513,8 +601,9 @@ function treeMesh(T,list,shape,material,name){
 }
 
 function farTrees(T,group,area,material){
-  const chunks=Map.groupBy(area.trees,t=>chunkKey([t.x,t.z])),shape=treeShape(T,false);
-  for(const [key,list] of chunks)group.add(treeMesh(T,list,shape,material,"City trees far "+key));
+  const chunks=Map.groupBy(area.trees,t=>chunkKey([t.x,t.z])),geometry=farTreeGeometry(T);
+  for(const [key,list] of chunks)group.add(treeMesh(T,list,geometry,material,"City trees far "+key));
+  return geometry;
 }
 
 function prism(T,s,ring,y0,y1,color){
@@ -524,11 +613,10 @@ function prism(T,s,ring,y0,y1,color){
 }
 
 function lampInto(T,s,{x,z,yaw,h},colour){
-  const square=(cx,cz,half)=>[[cx-half,cz+half],[cx+half,cz+half],[cx+half,cz-half],[cx-half,cz-half]];
-  const reach=.55,dx=-Math.cos(yaw),dz=-Math.sin(yaw);
-  prism(T,s,square(x,z,.035),0,h,colour);
-  beam(s,[x,z],[x+dx*reach,z+dz*reach],.025,h-.05,h,colour);
-  prism(T,s,square(x+dx*reach,z+dz*reach,.07),h-.1,h-.02,colour);
+  const reach=.55,dx=-Math.cos(yaw),dz=-Math.sin(yaw),hx=x+dx*reach,hz=z+dz*reach;
+  box(s,x-.035,x+.035,0,h,z-.035,z+.035,colour);
+  beam(s,[x,z],[hx,hz],.025,h-.05,h,colour);
+  box(s,hx-.07,hx+.07,h-.1,h-.02,hz-.07,hz+.07,colour);
 }
 
 function plantInto(T,s,u){
@@ -538,61 +626,154 @@ function plantInto(T,s,u){
 
 function tileContents(site){
   const area=site.city,{lamps,plant}=area.world,byTile=new Map();
-  const slot=(x,z)=>{
-    const key=tileKey(...tileOf(x,z));
-    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[],top:0});
+  const slot=key=>{
+    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[],parapets:[],roads:[],top:0});
     return byTile.get(key);
   };
-  const put=(list,x,z,item,top)=>{const tile=slot(x,z);tile[list].push(item);tile.top=Math.max(tile.top,top);};
+  const put=(list,x,z,item,top)=>{const tile=slot(tileKey(...tileOf(x,z)));tile[list].push(item);tile.top=Math.max(tile.top,top);};
   for(const t of area.trees)put("trees",t.x,t.z,t,t.h);
   for(const l of lamps)put("lamps",l.x,l.z,l,l.h);
   for(const u of plant)put("plant",u.x,u.z,u,u.base+u.h);
+  const {outlines,parts}=drawnSolids(area,new Set());
+  for(const f of [...outlines.filter(o=>!o.parts),...parts]){
+    const parapet=parapetFor(f,area.scale);
+    if(parapet)put("parapets",...centreOf(f.rings[0]),{f,parapet},parapet.top);
+  }
+  for(const r of area.roads){
+    if(r.t||r.line.length<2)continue;
+    const xs=r.line.map(p=>p[0]),zs=r.line.map(p=>p[1]),pad=r.w;
+    const [i0,j0]=tileOf(Math.min(...xs)-pad,Math.min(...zs)-pad),[i1,j1]=tileOf(Math.max(...xs)+pad,Math.max(...zs)+pad);
+    for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++)slot(tileKey(i,j)).roads.push(r);
+  }
   return byTile;
 }
 
-function nearTile(T,group,contents,materials,shape,readiness,i,j){
-  const items=contents.get(tileKey(i,j));
+const KERB=0x9d9b95,SOIL=0x3a2e24,EDGING=0x8a8882;
+
+function kerbsInto(T,s,roads,[i,j],scale,only){
+  const colour=new T.Color(KERB),half=.08*scale,height=.14*scale,[x0,z0]=[i*TILE,j*TILE];
+  const inTile=(x,z)=>x>=x0&&x<x0+TILE&&z>=z0&&z<z0+TILE;
+  for(const run of kerbRuns(roads,scale,inTile,only))for(let k=1;k<run.length;k++)beam(s,run[k-1],run[k],half,0,height,colour);
+}
+
+const DETAIL_BATCH={roads:6,trees:80,parapets:24};
+
+function batches(list,size){
+  const out=[];
+  for(let k=0;k<list.length;k+=size)out.push(list.slice(k,k+size));
+  return out;
+}
+
+function pitsInto(T,s,trees,paved,scale){
+  const soil=new T.Color(SOIL),edge=new T.Color(EDGING),rim=.08*scale,low=.03*scale,high=.05*scale;
+  for(const t of trees){
+    if(!paved(t.x,t.z))continue;
+    const [[x0,z0],,[x1,z1]]=treePit(t,scale);
+    quad(s,[x0+rim,z0+rim],[x1-rim,z0+rim],[x1-rim,z1-rim],[x0+rim,z1-rim],low,soil);
+    quad(s,[x0,z0],[x1,z0],[x1,z0+rim],[x0,z0+rim],high,edge);
+    quad(s,[x0,z1-rim],[x1,z1-rim],[x1,z1],[x0,z1],high,edge);
+    quad(s,[x0,z0+rim],[x0+rim,z0+rim],[x0+rim,z1-rim],[x0,z1-rim],high,edge);
+    quad(s,[x1-rim,z0+rim],[x1,z0+rim],[x1,z1-rim],[x1-rim,z1-rim],high,edge);
+  }
+}
+
+function parapetInto(T,s,f,{outer,inner,base,top},scale){
+  const out=oriented(outer,-1),flip=out!==outer,inn=flip?[...inner].reverse():inner;
+  const colour=buildingColour(T,f,scale),before=s.position.length/3;
+  walls(s,out,base,top,colour,scale);
+  walls(s,[...inn].reverse(),base,top,colour,scale);
+  out.forEach((a,k)=>{const n=(k+1)%out.length;quad(s,a,out[n],inn[n],inn[k],top,colour);});
+  const [floor,bay,,mark]=facadeOf(f,scale,false,true);
+  for(let v=before;v<s.position.length/3;v++){s.facade.push(floor,bay,0,mark);s.top.push(top/scale);}
+}
+
+function tileMesh(T,tile,s,material,name){
+  if(!s.position.length)return;
+  const mesh=new T.Mesh(geometryOf(T,s),material);
+  mesh.name=name;
+  mesh.receiveShadow=true;
+  mesh.userData.role="wall";
+  tile.add(mesh);
+}
+
+function nearTile(ctx,i,j){
+  const {T,group,contents,materials,shape,readiness,paved,scale,later}=ctx,key=tileKey(i,j),items=contents.get(key);
   const tile=new T.Group();
-  tile.name="City tile "+tileKey(i,j);
+  tile.name="City tile "+key;
   tile.userData.tile=[i,j];
   readiness.mark(i,j,true);
-  if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+tileKey(i,j)));
-  const s=sink(),lamp=new T.Color(LAMP);
-  for(const l of items?.lamps??[])lampInto(T,s,l,lamp);
-  for(const u of items?.plant??[])plantInto(T,s,u);
-  if(s.position.length){
-    const mesh=new T.Mesh(geometryOf(T,s),materials.steel);
-    mesh.name="City street and roof fixtures "+tileKey(i,j);
-    mesh.receiveShadow=true;
-    mesh.userData.role="wall";
-    tile.add(mesh);
-  }
+  if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+key));
+  const fixtures=sink(),lamp=new T.Color(LAMP);
+  for(const l of items?.lamps??[])lampInto(T,fixtures,l,lamp);
+  for(const u of items?.plant??[])plantInto(T,fixtures,u);
+  tileMesh(T,tile,fixtures,materials.steel,"City street and roof fixtures "+key);
+  const edges=sink(),walls=sink(),roads=items?.roads??[];
+  for(const only of batches(roads,DETAIL_BATCH.roads))later(tile,()=>kerbsInto(T,edges,roads,[i,j],scale,only));
+  for(const trees of batches(items?.trees??[],DETAIL_BATCH.trees))later(tile,()=>pitsInto(T,edges,trees,paved,scale));
+  later(tile,()=>tileMesh(T,tile,edges,materials.steel,"City kerbs and tree pits "+key));
+  for(const list of batches(items?.parapets??[],DETAIL_BATCH.parapets))later(tile,()=>{for(const {f,parapet} of list)parapetInto(T,walls,f,parapet,scale);});
+  later(tile,()=>tileMesh(T,tile,walls,materials.solid,"City parapets "+key));
   group.add(tile);
   return tile;
+}
+
+export const DETAIL_BUDGET_MS=2;
+
+function detailQueue(stats){
+  const jobs=[];
+  Object.assign(stats,{detailWork:0,detailSlowest:0,detailJobs:0,detailTotal:0});
+  const later=(tile,run)=>jobs.push({tile,run});
+  const runJob=({tile,run})=>{
+    if(!tile.parent)return;
+    const start=performance.now();
+    run();
+    const cost=performance.now()-start;
+    stats.detailSlowest=Math.max(stats.detailSlowest,cost);
+    stats.detailTotal+=cost;
+    stats.detailJobs++;
+  };
+  const drain=()=>{
+    const start=performance.now();
+    while(jobs.length&&performance.now()-start<DETAIL_BUDGET_MS)runJob(jobs.shift());
+    stats.detailWork=Math.max(stats.detailWork,performance.now()-start);
+    return jobs.length;
+  };
+  return {later,drain};
 }
 
 function disposeTile(tile,readiness){
   readiness.mark(...tile.userData.tile,false);
   tile.traverse(o=>{
     if(!o.isMesh)return;
-    o.geometry.dispose();
+    if(!shared(o.geometry))o.geometry.dispose();
     if(o.isInstancedMesh)o.dispose();
   });
   tile.removeFromParent();
 }
 
-function cityMaterials(T,readiness){
-  const clock={value:0};
-  const solid=()=>facadeMaterial(T,clock);
+const sharedTextures=new WeakMap();
+
+function texturesFor(T){
+  if(!sharedTextures.has(T)){
+    const blank=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1,T.RGBAFormat,T.UnsignedByteType);
+    blank.needsUpdate=true;
+    sharedTextures.set(T,{blank,leaf:leafTexture(T)});
+  }
+  return sharedTextures.get(T);
+}
+
+function cityMaterials(T,readiness,scale){
+  const clock={value:0},textures=texturesFor(T);
+  const solid=()=>facadeMaterial(T,clock,scale,textures.blank);
   const under=solid();
   under.polygonOffset=true;
   under.polygonOffsetFactor=0;
   under.polygonOffsetUnits=LAYER_UNITS;
-  return {land:layerMaterial(T,LAYER.land),green:layerMaterial(T,LAYER.green,{roughness:.96}),
-    water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface),ballast:layerMaterial(T,LAYER.ballast),
-    road:layerMaterial(T,LAYER.road,{roughness:.88}),path:layerMaterial(T,LAYER.path),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
+  return {land:layerMaterial(T,LAYER.land,{},"paving"),green:layerMaterial(T,LAYER.green,{roughness:.96},"grass"),
+    water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface,{},"paving"),ballast:layerMaterial(T,LAYER.ballast,{},"gravel"),
+    road:layerMaterial(T,LAYER.road,{roughness:.88},"asphalt"),path:layerMaterial(T,LAYER.path,{},"walk"),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
     solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),
-    treeFar:treeMaterial(T,false,readiness),treeNear:treeMaterial(T,true,readiness)};
+    treeFar:treeMaterial(T,false,readiness,textures),treeNear:treeMaterial(T,true,readiness,textures)};
 }
 
 function clearanceGrid(site){
@@ -634,30 +815,41 @@ export function buildCity(T,root,site){
   group.name="Mapped city";
   root.add(group);
   const readiness=tileReadiness(T,area.extent);
-  const materials=cityMaterials(T,readiness);
+  const materials=cityMaterials(T,readiness,area.scale);
+  let released=false;
+  materialSlots(T).then(slots=>{
+    if(released)return;
+    for(const m of Object.values(materials))m.userData.useSlots?.(slots);
+  });
   const started=performance.now();
   const tone=groundLayers(T,group,area,materials);
   if(tone)root.userData.groundTone=tone;
   root.userData.waterTone=new T.Color(WATER).toArray();
   const triangles=buildingMeshes(T,group,area,new Set(),materials,(f,x,z)=>lookupOf(site).card(f,x,z));
   elevated(T,group,area,materials.steel);
-  farTrees(T,group,area,materials.treeFar);
-  const near=new T.Group(),contents=tileContents(site),shape=treeShape(T,true);
+  const farTree=farTrees(T,group,area,materials.treeFar);
+  const near=new T.Group(),contents=tileContents(site),shape=nearTreeGeometry(T);
   near.name="Mapped city near tiles";
   group.add(near);
+  const lookup=lookupOf(site),paved=(x,z)=>lookup.groundAt(x,z)==="paved";
+  const ctx={T,group:near,contents,materials,shape,readiness,paved,scale:area.scale,later:null};
   const manager=tileManager({extent:area.extent,top:(i,j)=>contents.get(tileKey(i,j))?.top??0,
-    build:(i,j)=>nearTile(T,near,contents,materials,shape,readiness,i,j),dispose:tile=>disposeTile(tile,readiness)});
-  scenes.set(site.city,manager);
+    build:(i,j)=>nearTile(ctx,i,j),dispose:tile=>disposeTile(tile,readiness)});
+  const details=detailQueue(manager.stats);
+  ctx.later=details.later;
+  scenes.set(site.city,{stats:manager.stats,focus:points=>manager.focus(points)+details.drain()});
   group.userData.summary={buildingTriangles:triangles,meshes:group.children.length,ms:Math.round(performance.now()-started)};
   return ()=>{
+    released=true;
     manager.release();
     scenes.delete(site.city);
     group.traverse(o=>{
       if(!o.isMesh)return;
-      o.geometry.dispose();
+      if(!shared(o.geometry))o.geometry.dispose();
       if(o.isInstancedMesh)o.dispose();
     });
     for(const m of Object.values(materials))m.dispose();
+    for(const geometry of [farTree,shape])geometry.dispose();
     readiness.texture.dispose();
     root.remove(group);
   };

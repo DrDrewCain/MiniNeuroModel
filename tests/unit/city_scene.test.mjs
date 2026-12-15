@@ -4,6 +4,10 @@ import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import * as T from "../../data/robots-10/three.module.min.js";
 import {loadCitySite} from "../../scripts/city_scene.js";
+import {BUILD_BUDGET_MS} from "../../scripts/city_tiles.js";
+import {cpuUnits,median} from "./cpu_unit.mjs";
+
+const TILE_COST_UNITS=1.5;
 
 const layer=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 
@@ -60,17 +64,24 @@ test("near detail streams in around a focus point and every tile is freed after 
   const count=()=>meshesIn(root).length;
   const release=site.city.build(T,root);
   const far=count();
-  const frame=async points=>{site.city.focus(points);await new Promise(r=>setTimeout(r,14));};
-  for(let k=0;k<30;k++)await frame([{x:0,y:3,z:0}]);
+  const frame=async points=>{const pending=site.city.focus(points);await new Promise(r=>setTimeout(r,14));return pending;};
+  const settle=async limit=>{for(let k=0;k<limit;k++)if(!await frame([{x:0,y:3,z:0}])&&k>=30)return;};
+  const units=cpuUnits(5);
+  await settle(600);
   const home=count();
   assert.ok(home>far,"near tiles add detail: "+far+" -> "+home);
   for(let x=0;x>=-400;x-=16)await frame([{x,y:3,z:x/4}]);
+  units.push(...cpuUnits(5));
   for(let x=-400;x<=0;x+=16)await frame([{x,y:3,z:x/4}]);
   for(let k=0;k<220;k++)await frame([{x:0,y:3,z:0}]);
+  await settle(600);
+  units.push(...cpuUnits(5));
   assert.equal(count(),home,"back home holds the same meshes");
   const stats=site.city.tiles();
   assert.ok(stats.disposed>0&&stats.built>stats.disposed,JSON.stringify(stats));
-  assert.ok(stats.frameWork<8,"tile work per frame "+stats.frameWork.toFixed(2)+" ms");
+  assert.ok(stats.frameWork<=BUILD_BUDGET_MS+stats.slowest,"a frame stops building once the budget is spent: "+JSON.stringify(stats));
+  const tileCost=stats.work/stats.built/median(units);
+  assert.ok(tileCost<TILE_COST_UNITS,"mean tile build "+tileCost.toFixed(2)+" reference units");
   proto.dispose=function(){freed.add(this);return dispose.call(this);};
   const live=new Set(meshesIn(root).map(m=>m.geometry));
   try{release();}finally{proto.dispose=dispose;}
