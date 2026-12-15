@@ -95,6 +95,17 @@ function pointOf({p,h,...tags},scale){
   return {...tags,x:p[0]*scale,z:p[1]*scale,h:(h??0)*scale};
 }
 
+function joinArea(area,extra){
+  const joined={...area};
+  for(const [key,items] of Object.entries(extra??{}))joined[key]=[...(joined[key]??[]),...items];
+  return joined;
+}
+
+export function mergePieces(base,pieces){
+  const {pieces:_,...layer}=base;
+  return {...layer,areas:pieces.reduce((areas,piece)=>areas.map((area,i)=>joinArea(area,piece.areas?.[i])),base.areas)};
+}
+
 export function cityArea(layer,index=0,scale=WORLD_SCALE){
   const area=layer.areas?.[index];
   if(!area)throw Error("No area "+index+" in "+layer.slug);
@@ -734,6 +745,51 @@ function joinStrays(lines){
   return lines;
 }
 
+const CROSS_GAP=.01,LIMITED_ACCESS=new Set(["motorway","motorway_link"]);
+
+function atGrade(a,b){
+  if(a.b||a.t||b.b||b.t||LIMITED_ACCESS.has(a.c)||LIMITED_ACCESS.has(b.c))return false;
+  return (a.l??0)===(b.l??0)&&(a.y??0)===(b.y??0);
+}
+
+function crossing(p1,p2,q1,q2){
+  const rx=p2[0]-p1[0],rz=p2[1]-p1[1],sx=q2[0]-q1[0],sz=q2[1]-q1[1],d=rx*sz-rz*sx;
+  if(!d)return null;
+  const ox=q1[0]-p1[0],oz=q1[1]-p1[1],t=(ox*sz-oz*sx)/d,u=(ox*rz-oz*rx)/d;
+  const along=Math.hypot(rx,rz),across=Math.hypot(sx,sz);
+  if(t*along<-CROSS_GAP||(1-t)*along<-CROSS_GAP||u*across<-CROSS_GAP||(1-u)*across<-CROSS_GAP)return null;
+  const endOf=(f,length,a,b)=>f*length<CROSS_GAP?a:(1-f)*length<CROSS_GAP?b:null;
+  return {t,u,point:[p1[0]+t*rx,p1[1]+t*rz],mine:endOf(t,along,p1,p2),theirs:endOf(u,across,q1,q2)};
+}
+
+function crossingPairs(lines,roads){
+  const cells=segmentCells(lines.slice(0,roads)),seen=new Set(),pairs=[];
+  for(const list of cells.values())for(let a=0;a<list.length;a++)for(let b=a+1;b<list.length;b++){
+    const [first,second]=[list[a],list[b]].sort((x,y)=>x[0]-y[0]||x[1]-y[1]),key=first.join(":")+"|"+second.join(":");
+    if(first[0]===second[0]||seen.has(key))continue;
+    seen.add(key);
+    pairs.push([first,second]);
+  }
+  return pairs;
+}
+
+function crossStreets(lines,ways){
+  const roads=ways.filter(([,kind])=>kind==="road").length,inserts=lines.map(()=>new Map());
+  const add=(w,k,t,point)=>inserts[w].set(vertexKey(point),[k,t,point]);
+  for(const [[w,k],[v,n]] of crossingPairs(lines,roads)){
+    if(!atGrade(ways[w][0],ways[v][0]))continue;
+    const hit=crossing(lines[w][k-1],lines[w][k],lines[v][n-1],lines[v][n]);
+    if(!hit||(hit.mine&&hit.theirs))continue;
+    const point=hit.mine??hit.theirs??hit.point;
+    if(!hit.mine)add(w,k,hit.t,point);
+    if(!hit.theirs)add(v,n,hit.u,point);
+  }
+  inserts.forEach((found,w)=>{
+    for(const [k,,point] of [...found.values()].sort((a,b)=>b[0]-a[0]||b[1]-a[1]))lines[w].splice(k,0,point);
+  });
+  return lines;
+}
+
 const NOTICE_LENGTH=60;
 const GENERATED_HINT="Try a city such as Chicago or Tokyo, or a coast, canyon or forest camp.";
 
@@ -747,7 +803,7 @@ export function unmappedNotice(text){
 export function streetGraph(area){
   const nodes=[],index=new Map();
   const ways=[...area.roads.map(w=>[w,"road"]),...area.paths.map(w=>[w,"path"])].filter(([w])=>w.line.length>1);
-  const lines=joinStrays(ways.map(([w])=>[...w.line]));
+  const lines=crossStreets(joinStrays(ways.map(([w])=>[...w.line])),ways);
   const uses=vertexUses(lines);
   const nodeAt=([x,z])=>{
     const key=vertexKey([x,z]);
