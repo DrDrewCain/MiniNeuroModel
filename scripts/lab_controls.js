@@ -14,6 +14,7 @@ export function showView(name){
   }
   $("record").hidden=name!=="record";
   $("diagnostics").hidden=name!=="diagnostics";
+  $("observatory").hidden=name!=="observatory";
   $("inspection").hidden=true;
 }
 
@@ -47,8 +48,12 @@ function describe(row){
     case "resumed":return "Resumed · "+row.command;
     case "redirect":return "Changing course · "+row.command;
     case "route":return "Course set · "+row.command;
-    case "charge":return d+" at "+row.charge+"%, heading to charge"+(row.covering?"; D"+row.covering+" covering":"");
+    case "charge":return d+" at "+row.charge+"%, heading to charge"+(row.queued?", waiting beside full charger "+row.charger:"")+(row.covering?"; D"+row.covering+" covering":"");
+    case "bay":return d+" at "+row.charge+"%, a bay is free at "+row.charger+", landing";
     case "charged":return d+" charged to "+row.charge+"%, back to work";
+    case "dispatch":return d+" sent to "+row.command+(row.passed?.length?" · "+row.passed[0]:"");
+    case "waiting":return row.command+" waits · "+row.message;
+    case "retrying":return "No safe route for that change yet, trying again · "+row.message;
     default:return row.event;
   }
 }

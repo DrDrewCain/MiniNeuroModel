@@ -1,7 +1,8 @@
 import {airspace,packagesFor,parcels,labelCells,readLabel,createFleet,formation} from "./flight.js";
 import {createEnergy} from "./energy.js";
-export {valley,expedition,regions,worldRequest} from "./flight.js";
+export {valley,expedition,regions,worldRequest,vehicleCommand} from "./flight.js";
 export {placeChargers} from "./energy.js";
+export {placeName} from "./dispatch.js";
 
 function aircraft(T,block,cyl,asset,index) {
   const body=new T.Group(),rotors=[];
@@ -58,7 +59,49 @@ function addParcel(T,root,block,{x,z,top,color:[,color,id]}) {
   root.add(label);
 }
 
-export function createDrone({T,block,cyl,scene,site,pose,random,report,record,asset,count=6,order="survey"}) {
+const lampColours={free:0x3dff8f,charging:0xffb74e,full:0x8fe3ff};
+const chargerNames={delivery_charge_deck:"Charge deck",delivery_drone_nest:"Drone nest",delivery_swap_cabinet:"Battery swap cabinet",delivery_mast_charger:"Mast charger"};
+
+function chargerLamps(T,root,site,chargerAsset){
+  return (site.chargers??[]).map(charger=>{
+    const asset=chargerAsset?.(charger.model);
+    if(!asset?.parts)return [];
+    const hidden=new T.MeshBasicMaterial({visible:false});
+    const keys=charger.bays.map((_,b)=>"#eef4f"+b);
+    const lamps=keys.map(key=>asset.parts.findIndex(part=>part.name==="glow"&&String(part.emissive).toLowerCase()===key));
+    const materials=asset.materials.map((material,i)=>{
+      if(!lamps.includes(i))return hidden;
+      const lamp=material.clone();
+      lamp.polygonOffset=true;lamp.polygonOffsetFactor=-2;lamp.polygonOffsetUnits=-2;
+      return lamp;
+    });
+    const mesh=new T.Mesh(asset.geometry,materials);
+    mesh.userData.shared=true;
+    const k=site.models[charger.box]?.k??1;
+    mesh.position.set(charger.x,0,charger.z);mesh.rotation.y=charger.turn*Math.PI/2;mesh.scale.setScalar(k);
+    root.add(mesh);
+    return lamps.map(i=>i>=0?materials[i]:null);
+  });
+}
+
+const droneColours=[0x58ffcf,0xffb74e,0x51ceff,0xff7956,0xf8f09b,0xb39bff];
+
+function errandMarker(T,root,index){
+  const colour=droneColours[index%droneColours.length];
+  const marker=new T.Group();
+  const ring=new T.Mesh(new T.RingGeometry(.55,.68,40),new T.MeshBasicMaterial({color:colour,side:T.DoubleSide,transparent:true,opacity:.9,depthWrite:false}));
+  ring.rotation.x=-Math.PI/2;
+  const beam=new T.Mesh(new T.CylinderGeometry(.035,.035,1,8),new T.MeshBasicMaterial({color:colour,transparent:true,opacity:.55,depthWrite:false}));
+  marker.add(ring,beam);marker.visible=false;root.add(marker);
+  return {marker,ring,beam};
+}
+
+function bayState(holder,drones){
+  if(holder<0)return "free";
+  return drones[holder]==="charged"?"full":"charging";
+}
+
+export function createDrone({T,block,cyl,scene,site,pose,random,report,record,asset,chargerAsset,count=6,order="survey"}) {
   const root=new T.Group(),body=new T.Group(),ring=new T.Group();
   const packages=packagesFor(site,random);
   for(const parcel of packages)addParcel(T,root,block,parcel);
@@ -87,8 +130,44 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   const poses=agents.map(a=>a.pose);
   const energy=createEnergy(space,count);
   const fleet=createFleet(space,poses,record,report,{energy});
+  const lamps=chargerLamps(T,root,site,chargerAsset);
+  const markers=homes.map((_,i)=>errandMarker(T,root,i));
+  function showErrands(){
+    const active=new Map(fleet.errands.map(e=>[e.index,e]));
+    markers.forEach(({marker,ring,beam},i)=>{
+      const errand=active.get(i);
+      marker.visible=Boolean(errand&&!errand.arrived);
+      if(!marker.visible)return;
+      const {x,y,z}=errand.point;
+      marker.position.set(x,0,z);ring.position.y=Math.max(.05,y-.35);
+      beam.scale.y=Math.max(.1,y);beam.position.y=beam.scale.y/2;
+    });
+  }
+  let lampClock=0;
+  function showLamps(dt){
+    lampClock-=dt;
+    if(lampClock>0)return;
+    lampClock=.25;
+    const {chargers,drones}=energy.snapshot(poses);
+    chargers.forEach((charger,c)=>charger.bays.forEach((holder,b)=>{
+      const lamp=lamps[c]?.[b];
+      if(!lamp)return;
+      const colour=lampColours[bayState(holder,drones)];
+      lamp.emissive.setHex(colour);lamp.color.setHex(colour);lamp.emissiveIntensity=1.4;
+    }));
+  }
+  function describeCharger(box){
+    const index=(site.chargers??[]).findIndex(charger=>site.boxes[charger.box]===box);
+    if(index<0)return null;
+    const charger=site.chargers[index],{chargers,drones}=energy.snapshot(poses),bays=chargers[index].bays;
+    const taken=bays.map((holder,b)=>holder<0?null:"D"+(holder+1)+" "+(bayState(holder,drones)==="full"?"charged":"charging")).filter(Boolean);
+    const free=bays.filter(holder=>holder<0).length;
+    return [chargerNames[charger.model]??"Charger",bays.length+(bays.length===1?" bay":" bays"),...taken,free+" free"].join(" · ");
+  }
   function tick(dt){
     fleet.tick(dt);
+    showLamps(dt);
+    showErrands();
     for(const current of currentLines){
       current.phase=(current.phase+dt*current.rate)%streamLength;
       const z=current.phase-streamLength/2,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
@@ -111,9 +190,10 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     fleet.reset(order);tick(0);
   }
   function dispose(){
+    for(const lamp of lamps.flat())lamp?.dispose();
     scene.remove(root);
     root.traverse(o=>{
-      if(!o.isMesh||o.geometry===asset?.geometry)return;
+      if(!o.isMesh||o.geometry===asset?.geometry||o.userData.shared)return;
       if(o.geometry.type!=="BoxGeometry")o.geometry.dispose();
       if(o.material.map||o.material.isMeshBasicMaterial||o.geometry.type==="TorusGeometry"){
         o.material.map?.dispose();o.material.dispose();
@@ -123,10 +203,11 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   tick(0);fleet.send(order);fleet.status();
   return {
     body,ring,inventory,space,tick,reset,dispose,camera,poses,
-    send:fleet.send,go:fleet.go,stop:fleet.stop,status:fleet.status,observe:fleet.observe,follow:fleet.follow,
+    send:fleet.send,go:fleet.errand,sendTo:fleet.sendTo,stop:fleet.stop,status:fleet.status,observe:fleet.observe,follow:fleet.follow,
     get focus(){return fleet.focus;},get targets(){return fleet.targets;},
     get held(){return fleet.held;},get resumable(){return fleet.resumable;},
     get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;},
-    get energy(){return energy.snapshot(poses);}
+    get energy(){return energy.snapshot(poses);},describeCharger,
+    get errands(){return fleet.errands;}
   };
 }

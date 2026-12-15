@@ -30,6 +30,7 @@ button[aria-pressed=true]{color:#68f2ca;background:#11332f;border-color:#377a68}
 #flightLabels button[data-charge]{background-image:linear-gradient(90deg,var(--meter,#78f4d0) var(--charge),#ffffff26 var(--charge));background-size:100% 3px;background-repeat:no-repeat;background-position:0 100%;padding-bottom:4px}
 #flightLabels button.low{--meter:#ffb74e}
 #flightLabels button.charging{--meter:#51ceff}
+#flightLabels button.errand{border-color:#ffd166;box-shadow:0 0 0 2px #ffd16699,0 2px 6px #0b1a2355}
 #flightLabels button.near:not(:hover,:focus-visible){width:12px;height:12px;border-radius:50%;padding:0;color:transparent;overflow:hidden;margin:3px 0 0 8px}
 #flightLabels button:is(:hover,:focus-visible){z-index:1}
 #scene:active{cursor:grabbing}
@@ -132,6 +133,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <button data-view="flight" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M10 2 18 18 10 14 2 18Z"/></svg>Flight</button>
 <button data-view="record" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M3 4v5h5M3 9a7 7 0 1 1 1 5M10 6v5l3 1"/></svg>Flight Record</button>
 <button data-view="diagnostics" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M1 11h4l3-8 4 14 3-9 2 3h2"/></svg>Diagnostics</button>
+<button data-view="observatory" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h9M3 15h5"/></svg>Observatory</button>
 </nav>
 <section id="record" class="sheet" aria-label="Flight Record" hidden>
 <header><h1>Flight Record</h1><button id="raw" aria-pressed="false">JSON</button></header>
@@ -151,6 +153,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <h2>Frame time</h2><div class="mono" id="perf"></div>
 <div id="recipes"></div><div id="status" class="mono"></div>
 </section>
+<section id="observatory" class="sheet" aria-label="Observatory" hidden></section>
 <div id="inspection" class="sheet" hidden>
 <header><h1 id="itemName"></h1><button id="dismiss" aria-label="Close inspection">×</button></header>
 <div id="itemSource" class="muted"></div><div id="itemTags"></div>
@@ -178,7 +181,9 @@ import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.j
 import {placeIndex} from "/places.js";
 import {packagesFor} from "/flight.js";
 import {createPov} from "/pov.js";
-import {placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
+import {createObservatory} from "/observatory.js";
+import {createLedger,browserStore} from "/ledger.js";
+import {SITE_WATER,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
 installHeightFog(T);
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null).then(withMappedCities);
 const cityIndex=fetch("/cities.json").then(r=>r.ok?r.json():{}).then(d=>d.cities??[]).catch(()=>[]);
@@ -537,7 +542,7 @@ function buildObstacles(root) {
       for (const p of placements) {
         const asset = library.geometry.get(p.name);
         const local = new T.Matrix4().makeRotationY(p.turn*Math.PI/2)
-          .scale(new T.Vector3(...p.scale)).setPosition(p.x, 0, p.z);
+          .scale(new T.Vector3(...p.scale)).setPosition(p.x, p.y ?? 0, p.z);
         const role = style?.role ?? "object";
         addPart("near", p.name, "model", role, null, asset.geometry, asset.materials, local, 0xffffff, {model:p.name});
         if(site.shell==="field"){fitted++;continue;}
@@ -641,8 +646,8 @@ function placementsFor(manifest, layout, i) {
   const [,,w,d,h] = layout.boxes[i];
   const tag = layout.tags[i], seed = LW.hash(layout.seed,i,"model");
   if(layout.models?.[i]){
-    const {name,k,turn,stretch}=layout.models[i];
-    return [{name,x:0,z:0,turn,scale:stretch??[k,k,k]}];
+    const {name,k,turn,stretch,y}=layout.models[i];
+    return [{name,x:0,y:y??0,z:0,turn,scale:stretch??[k,k,k]}];
   }
   if(layout.kind==="valley"){
     const name="field_"+tag,entry=manifest.models.find(m=>m.name===name);
@@ -1093,7 +1098,8 @@ function frameFleet(dt){
   // Look along the long axis on phones. Keep the whole team in view while
   // it fans out, with a slower zoom back in when the drones regroup.
   const portrait=camera.aspect<.95;
-  const azimuth=portrait?-1.50:.14, elevation=portrait?1.20:.91;
+  const view=site.city?.view;
+  const azimuth=view?view.azimuth:portrait?-1.50:.14, elevation=view?view.elevation:portrait?1.20:.91;
   const sa=Math.sin(azimuth),ca=Math.cos(azimuth),se=Math.sin(elevation),ce=Math.cos(elevation);
   fleetBounds.makeEmpty();
   for(const p of drone.poses)fleetBounds.expandByPoint(p);
@@ -1104,7 +1110,7 @@ function frameFleet(dt){
   const halfHeight=Math.tan(T.MathUtils.degToRad(camera.fov/2));
   const halfWidth=halfHeight*camera.aspect;
   const vertical=halfHeight*Math.max(.5,1-196/host.clientHeight);
-  let required=site.district?(portrait?126:106):portrait?28:site.biome?37:21;
+  let required=view?view.distance:site.district?(portrait?126:106):portrait?28:site.biome?37:21;
   for(const p of drone.poses){
     const x=p.x-camTarget.x,y=p.y-camTarget.y,z=p.z-camTarget.z;
     const ahead=x*sa+z*ca,depth=ahead*ce+y*se;
@@ -1199,8 +1205,10 @@ function initVehicle(){
     showEvent(flightLog[0],flightLog);
   };
   record({event:"ready",fleet:agentCount,place:site.place??droneModule.regions[site.kind]??site.kind,tagged:inventory.filter(v=>v.materials.length).length});
-  drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("survey_quad"),count:agentCount,
+  const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
+  drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("survey_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
+  drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
   $("instruction").value="";
 
   drone.poses.forEach((_,i)=>{
@@ -1239,7 +1247,10 @@ function showCharge(){
     label.classList.toggle("low",percent<25);
     label.classList.toggle("charging",drones[i]==="charging");
   });
+  const going=new Set(drone.errands.filter(e=>!e.arrived).map(e=>e.index));
+  [...$("flightLabels").children].forEach((label,i)=>label.classList.toggle("errand",going.has(i)));
 }
+let energyShownAt=0;
 function showEnergy(){
   if(!drone)return;
   const {charge,used,drones,chargers}=drone.energy;
@@ -1252,7 +1263,7 @@ function sendCommand(text){
   trackRobot=true;
   const error=drone.send(text);
   drone.status();
-  if(error){put("notice",site.city&&/couldn.t match/i.test(error)?site.city.hint(drone.focus):error);$("notice").hidden=false;}
+  if(error){put("notice",site.city&&/couldn.t match/i.test(error)?site.city.hint(drone.focus)+" Or address a drone: “D3 go recharge”, “D5 come home”.":error);$("notice").hidden=false;}
   return !error;
 }
 let changing=false;
@@ -1298,9 +1309,14 @@ $("command").onsubmit=async e=>{
   const input=$("instruction"),text=input.value.trim();
   if(!drone||state.busy||changing||!text)return;
   $("notice").hidden=true;
+  const addressed=droneModule.vehicleCommand(text);
+  const where=addressed?.place&&addressed.drones!=="all"?site.city?.place(addressed.place,drone.focus,null):null;
+  if(where){const error=drone.sendTo(addressed.drones,where.x,where.z,where.name);drone.status();if(error){put("notice",error);$("notice").hidden=false;input.select();}else{input.value="";input.blur();}return;}
+  if(addressed){if(!sendCommand(text))input.select();else{input.value="";input.blur();}return;}
   const local=site.zones.some(z=>z.name.toLowerCase()===text.toLowerCase())||site.tags.includes(text.toLowerCase());
-  const spot=local?null:site.city?.place(text,drone.focus);
-  const request=local||spot?.exact?null:((await gazetteer)(text)??droneModule.worldRequest(text));
+  const named=local?null:((await gazetteer)(text)??droneModule.worldRequest(text));
+  const spot=local?null:site.city?.place(text,drone.focus,named);
+  const request=spot?null:named;
   if(request){await switchWorld(request);return;}
   if(spot){const error=drone.go(spot.x,spot.z,spot.name);drone.status();if(error){put("notice",error);$("notice").hidden=false;input.select();}else{input.value="";input.blur();}return;}
   if(!sendCommand(text))input.select();
@@ -1365,16 +1381,33 @@ function zoom(factor,x,y){
     if(after){orbit.target.add(anchor.sub(after));boundTarget();}
   }
 }
+function inspectGround(x,z){
+  const [x0,x1,z0,z1]=site.extent;
+  if(x<x0||x>x1||z<z0||z>z1)return;
+  const {name,line}=droneModule.placeName(site,x,z);
+  put("itemName",name);
+  put("itemSource",line);
+  badges($("itemTags"),[]);
+  $("visit").onclick=()=>{
+    $("inspection").hidden=true;
+    const error=drone.go(x,z,name);
+    drone.status();
+    if(error){put("notice",error);$("notice").hidden=false;}
+  };
+  $("inspection").hidden=false;
+}
 function inspect(event){
   if(!drone||!siteRoot||event.button!==0)return;
   const rect=host.getBoundingClientRect();
   ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera);
-  const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&(h.object.userData.boxIds||h.object.userData.pick));
+  const ground=ray.ray.intersectPlane(plane,new T.Vector3());
+  const reach=ground?ray.ray.origin.distanceTo(ground)+.5:Infinity;
+  const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&h.distance<=reach&&(h.object.userData.boxIds||h.object.userData.pick));
   const item=hit&&(hit.object.userData.pick?hit.object.userData.pick(hit):inventory[hit.object.userData.boxIds[hit.instanceId]]);
   $("inspection").hidden=true;
-  if(!item)return;
+  if(!item){if(ground)inspectGround(ground.x,ground.z);return;}
   put("itemName",(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim());
-  put("itemSource",item.source+" · "+item.id);
+  put("itemSource",drone.describeCharger(item.box)??(item.source+" · "+item.id));
   badges($("itemTags"),item.materials);
   $("visit").onclick=()=>{
     $("inspection").hidden=true;
@@ -1682,7 +1715,7 @@ function frame(now) {
   }
 }
 
-const SURROUND = {city: [0.4, 0.385, 0.34], water: [0.028, 0.159, 0.238]}, SIDES = ["north", "east", "south", "west"];
+const SURROUND = {city: SKY_COLOURS.surroundLand, water: SITE_WATER}, SIDES = ["north", "east", "south", "west"];
 function sideKinds(place) {
   const given = place.surround, fallback = place.kind === "coast" ? "water" : "land";
   return SIDES.map((side, k) => (Array.isArray(given) ? given[k] : given?.[side]) ?? fallback);
@@ -1756,7 +1789,8 @@ function updateSky(now, dt) {
   skyDome.update(look, now / 1000, dt * world.motionRate, groundIrradiance(look));
   writeSkyUniforms(sky);
   tallyReads(sky);
-  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); showEnergy(); }
+  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); }
+  if (now - energyShownAt > 250) { energyShownAt = now; showEnergy(); }
   advanceSkyDrift(sky.wind, dt * world.motionRate);
   skyFog.color.setRGB(...look.skyColours.fog);
   skyFog.density = sky.fogDensity;
@@ -1800,7 +1834,15 @@ async function initialWorld(){
   if(!startGround&&droneModule&&params.has("place")){
     const request=(await gazetteer)(params.get("place"));
     if(request?.kind)return loadSite(request.kind,request.seed,request.size,request);
+    await generatedWorld();
+    if(request?.choices)return switchWorld(request);
+    put("notice",(await cityScene)?.unmappedNotice(params.get("place"))??"This is a generated site.");
+    $("notice").hidden=false;
+    return;
   }
+  return generatedWorld();
+}
+async function generatedWorld(){
   const first=!startGround&&droneModule?["coast","canyon","camp"][initialSeed%3]:"racking";
   const kind=params.get("kind")??first;
   if(!startGround&&droneModule&&Object.hasOwn(droneModule.regions,kind)){
@@ -1860,6 +1902,7 @@ async function post(path, body, headers = {}) {
 const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get goal() { return goal; }, refreshTime: () => { const t = performance.now(); world.refresh(); return performance.now() - t; }, world, scene, renderer, camera, front, get site() { return site; }, loadSite, renderFront, capture, post, levelCheck, lod, setCam, snapshot, state, stats, frameTimes, cpuTimes, marker, dyn, W, H, chunks: () => chunks, blocked,
   get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, motion: () => siteRoot?.userData.motion?.summary() ?? null, LW, T};
 window.lab = lab;
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (!drone || !(i >= 0 && i < drone.poses.length)) return false; drone.follow(i); setCam("follow"); return true; }});
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }
 try{droneModule=await import("/drone.js");}
