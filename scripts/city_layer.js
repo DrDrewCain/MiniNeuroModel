@@ -5,6 +5,7 @@ export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
 export const CITY_CREDIT="© OpenStreetMap contributors, ODbL 1.0";
 
+const ROW_SPACING_M=8,ROW_CLEAR_M=4,HEDGE_METRES=1.6,HEDGE_HALF_M=.45;
 const WATER_MARGIN=1,TREE_SETBACK_M=1.2,SUNK_SAMPLES=20,SUNK_STEP=.25,TREE_RADIUS=.8,TREE_METRES=[7,12],RAIL_HALF=1.2,TRAIN_METRES=4.5;
 const PLANT_MIN_M2=350,PLANT_MIN_METRES=10,PLANT_M2_EACH=500,PLANT_MAX=8,PLANT_EDGE_M=1;
 const LAMP_SPACING_M=30,LAMP_METRES=7,LAMP_SETBACK_M=1.6,LAMP_CLEAR_M=.6,LAMP_MIN_WIDTH_M=6;
@@ -94,6 +95,46 @@ function treeOf([x,z,h],scale,i){
   return {x:x*scale,z:z*scale,h:metres*scale};
 }
 
+function rowOf({h,...row},scale){
+  const line=lineOf(row,scale);
+  if(row.k!=="hedge")return {...line,h:h?h*scale:null};
+  return {...line,h:(h??HEDGE_METRES)*scale};
+}
+
+function rowsAndTrees(rows,mapped,scale){
+  const clear=ROW_CLEAR_M*scale,cells=new Map(),trees=[...mapped];
+  const key=(x,z)=>Math.floor(x/clear)+":"+Math.floor(z/clear);
+  const add=t=>{const k=key(t.x,t.z);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(t);};
+  const clashes=(x,z)=>{
+    const i=Math.floor(x/clear),j=Math.floor(z/clear);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(const t of cells.get((i+a)+":"+(j+b))??[])if(Math.hypot(t.x-x,t.z-z)<clear)return true;
+    return false;
+  };
+  mapped.forEach(add);
+  for(const row of rows.filter(r=>r.k==="trees"))stepsAlong(row.line,ROW_SPACING_M*scale).forEach(([x,z],i)=>{
+    if(clashes(x,z))return;
+    const metres=TREE_METRES[0]+(TREE_METRES[1]-TREE_METRES[0])*seeded(textSeed(row.id)+i)();
+    const tree={x,z,h:row.h??metres*scale,row:row.id};
+    add(tree);
+    trees.push(tree);
+  });
+  return {rows,trees};
+}
+
+function stepsAlong(line,spacing){
+  const out=[];
+  let next=spacing/2,walked=0;
+  for(let i=1;i<line.length;i++){
+    const [ax,az]=line[i-1],[bx,bz]=line[i],length=Math.hypot(bx-ax,bz-az);
+    for(;next<=walked+length;next+=spacing){
+      const t=(next-walked)/length;
+      out.push([ax+(bx-ax)*t,az+(bz-az)*t]);
+    }
+    walked+=length;
+  }
+  return out;
+}
+
 function pointOf({p,h,...tags},scale){
   return {...tags,x:p[0]*scale,z:p[1]*scale,h:(h??0)*scale};
 }
@@ -121,8 +162,8 @@ export function cityArea(layer,index=0,scale=WORLD_SCALE){
     roads:list("roads").map(r=>lineOf(r,scale)),paths:list("paths").map(r=>lineOf(r,scale)),
     rail:list("rail").map(r=>lineOf(r,scale)),waterways:list("waterways").map(r=>lineOf(r,scale)),
     water:list("water").map(w=>patchOf(w,scale)),green:list("green").map(g=>patchOf(g,scale)),
-    surfaces:list("surfaces").map(s=>patchOf(s,scale)),
-    trees:list("trees").map((t,i)=>treeOf(t,scale,i)),
+    surfaces:list("surfaces").map(s=>patchOf(s,scale)),land:list("land").map(f=>patchOf(f,scale)),
+    ...rowsAndTrees(list("rows").map(r=>rowOf(r,scale)),list("trees").map((t,i)=>treeOf(t,scale,i)),scale),
     landmarks:list("landmarks").map(l=>pointOf(l,scale)),places:list("places").map(p=>pointOf(p,scale)),
     stations:list("stations").map(s=>pointOf(s,scale))};
 }
@@ -371,6 +412,7 @@ export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,f
   for(const f of parts)fillRings(heights,f.rings,f.h);
   const channels=waterChannels(area),standing=quayTrees(area,channels);
   if(trees)for(const t of standing)fillSquare(heights,t.x,t.z,TREE_RADIUS,t.h);
+  if(trees)for(const r of area.rows??[])if(r.k==="hedge")fillStroke(heights,r.line,HEDGE_HALF_M*area.scale,r.h);
   if(rail)for(const r of elevatedRail(area))fillStroke(heights,r.line,RAIL_HALF,r.y+TRAIN_METRES*area.scale);
   for(const s of extra)fillRings(heights,s.rings,s.h);
   const water=createGrid(area.extent,GRID_CELL,Uint8Array);

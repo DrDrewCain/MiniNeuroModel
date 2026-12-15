@@ -2,6 +2,7 @@ export const TREE_CARDS=44;
 export const CANOPY={centre:[0,.66,0],radii:[.32,.24,.32],card:.09};
 const TRUNK={sides:7,rings:[[0,.032],[.25,.025],[.5,.018],[.62,.012]]};
 export const WOOD_TREE={cards:22,card:.13,limbs:false,trunk:{sides:5,rings:[[0,.019],[.55,.009]]}};
+export const HEDGE={cards:44,card:.24,limbs:false,trunk:null,canopy:{centre:[0,.5,0],radii:[.62,.5,.6]}};
 export const LEAF_TINT=0x4f7d3f;
 const LIMBS={count:4,from:.46,to:.7,reach:.2,sides:5,radius:[.012,.006]};
 const BARK=[.11,.085,.065];
@@ -84,8 +85,8 @@ function limbs(parts){
 const cross=([ax,ay,az],[bx,by,bz])=>[ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx];
 const normalise=v=>{const length=Math.hypot(...v)||1;return v.map(c=>c/length);};
 
-function cards(parts,count,card){
-  const next=random(7919),{centre,radii}=CANOPY;
+function cards(parts,count,card,{centre,radii}=CANOPY){
+  const next=random(7919);
   for(let k=0;k<count;k++){
     const direction=normalise([next()*2-1,next()*1.6-.6,next()*2-1]),depth=.45+.55*Math.sqrt(next());
     const middle=centre.map((c,i)=>c+direction[i]*radii[i]*depth);
@@ -104,11 +105,11 @@ function cards(parts,count,card){
   }
 }
 
-export function treeParts({cards:count=TREE_CARDS,card=CANOPY.card,limbs:branched=true,trunk:stem=TRUNK}={}){
+export function treeParts({cards:count=TREE_CARDS,card=CANOPY.card,limbs:branched=true,trunk:stem=TRUNK,canopy=CANOPY}={}){
   const parts={position:[],normal:[],uv:[],color:[],leaf:[],index:[]};
-  trunk(parts,stem);
+  if(stem)trunk(parts,stem);
   if(branched)limbs(parts);
-  cards(parts,count,card);
+  cards(parts,count,card,canopy);
   return parts;
 }
 
