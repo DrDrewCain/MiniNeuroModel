@@ -237,6 +237,9 @@ test("each closed order is reported once with its own reward and the features it
   assert.equal(closed[3].reward, 0);
   assert.equal(closed[1].features, null);
   assert.equal(closed[0].by, null);
+  assert.deepEqual([closed[0].spent, closed[0].took], [5, 59]);
+  assert.deepEqual([closed[2].spent, closed[2].took], [null, 7]);
+  assert.equal(closed[3].spent, 3);
   const d1 = closed.filter(o => o.vehicle === "D1").reduce((sum, o) => sum + o.reward, 0);
   assert.ok(Math.abs(d1 - (orderReward({status: "delivered", onTime: true, energy: 5}) + orderReward({status: "arrived", energy: 3}))) < 1e-12);
 });

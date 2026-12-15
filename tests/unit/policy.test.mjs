@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createPolicy, featureVector, describeWeights, learnFromLedger, FEATURES, POLICY} from "../../scripts/policy.js";
 import {createLedger} from "../../scripts/ledger.js";
+import {bidWeights} from "../../scripts/dispatch.js";
 
 const memory = () => {
   const values = {};
@@ -25,7 +26,7 @@ test("an untrained policy bids exactly the baseline and predicts the plain rewar
   assert.equal(policy.updates, 0);
 });
 
-test("a policy learns from its own outcomes that windy trips earn less and bids them higher", () => {
+test("a policy learns from its own outcomes that windy trips earn less", () => {
   const policy = make(), random = seeded(11), baseline = 200;
   const truth = features => POLICY.expected - 0.12 * features.wind;
   const held = Array.from({length: 50}, () => trip({wind: 8 * random(), seconds: 60 + 200 * random()}));
@@ -39,7 +40,8 @@ test("a policy learns from its own outcomes that windy trips earn less and bids 
   assert.ok(policy.weights().wind < -0.2, "wind weight " + policy.weights().wind);
   const calm = policy.predict(trip({wind: 0})), gusty = policy.predict(trip({wind: 8}));
   assert.ok(gusty < calm - 0.45, "learned gap " + (calm - gusty).toFixed(2) + " of a true 0.96");
-  assert.ok(policy.score(trip({wind: 8}), baseline) > policy.score(trip({wind: 0}), baseline));
+  assert.equal(policy.score(trip({wind: 8}), baseline), baseline, "the reward model alone never moves a bid");
+  assert.ok(policy.summary().words.includes("avoids strong wind"), policy.summary().words.join("; "));
 });
 
 test("with trips at their real sizes the model predicts unseen outcomes better than a constant, and no worse when there is nothing to learn", () => {
@@ -67,16 +69,83 @@ test("one step moves the weights by a bounded amount and they never pass the cli
   for (const value of Object.values(policy.weights())) assert.ok(Math.abs(value) <= POLICY.clip);
 });
 
-test("a learned bid never moves further from the baseline than the cap, however extreme the model", () => {
-  const policy = make(), random = seeded(41);
-  for (let k = 0; k < 4000; k++) policy.learn({features: trip({wind: 9, climb: 300, seconds: 2000, slack: -5000}), reward: k % 3 ? -1e6 : 1e6});
-  for (let k = 0; k < 500; k++) {
-    const baseline = 10 + 2000 * random(), features = trip({wind: 12 * random(), climb: 400 * random(), seconds: 3000 * random(), slack: 6000 * random() - 3000});
-    assert.ok(Math.abs(policy.score(features, baseline) - baseline) <= POLICY.maxShift + 1e-9);
+test("a learned bid never moves further from the baseline than a fixed share of it, however extreme the machine", () => {
+  for (const factor of [40, 1 / 40]) {
+    const policy = make(), random = seeded(41);
+    for (let k = 0; k < 2000; k++) {
+      const features = trip({wind: 9 * random(), climb: 300 * random()});
+      policy.learn({features, reward: 1, spent: features.energy * factor, took: features.seconds * factor, complete: true});
+    }
+    for (let k = 0; k < 500; k++) {
+      const baseline = 10 + 2000 * random(), features = trip({wind: 12 * random(), climb: 400 * random(), seconds: 3000 * random()});
+      assert.ok(Math.abs(policy.score(features, baseline) - baseline) <= POLICY.maxShare * baseline + 1e-9);
+      assert.ok(policy.score(features, baseline) >= policy.lowest(baseline) - 1e-9);
+    }
+    assert.equal(policy.score(trip(), Infinity), Infinity);
+    assert.equal(policy.lowest(100), 100 * (1 - POLICY.maxShare));
   }
-  assert.equal(policy.score(trip(), Infinity), Infinity);
-  assert.equal(policy.reach, POLICY.maxShift);
-  assert.equal(make("D9").reach, 0);
+  assert.equal(make("D9").lowest(100), 100);
+});
+
+test("each vehicle learns its own machine from its own trips: more charge and more time than rated show in its bid and its words", () => {
+  const worn = make("D2"), sound = make("D1"), random = seeded(5);
+  const truth = f => ({spent: f.energy * 1.3 * (1 + 0.04 * f.wind), took: f.seconds * 1.1});
+  for (let k = 0; k < 1500; k++) {
+    const features = trip({seconds: 30 + 90 * random(), energy: 3 + 12 * random(), wind: 8 * random(), climb: 40 * random()});
+    worn.learn({features, reward: 1, ...truth(features), complete: true});
+    sound.learn({features, reward: 1, spent: features.energy, took: features.seconds, complete: true});
+  }
+  for (let k = 0; k < 100; k++) {
+    const features = trip({seconds: 30 + 90 * random(), energy: 3 + 12 * random(), wind: 8 * random(), climb: 40 * random()}), real = truth(features);
+    assert.ok(Math.abs(Math.log(worn.predictEnergy(features) / real.spent)) < 0.04, "energy " + worn.predictEnergy(features) + " against " + real.spent);
+    assert.ok(Math.abs(Math.log(worn.predictSeconds(features) / real.took)) < 0.03);
+    assert.ok(Math.abs(Math.log(sound.predictEnergy(features) / features.energy)) < 0.03);
+    const baseline = features.seconds + bidWeights.energy * features.energy;
+    const planned = baseline + (worn.predictSeconds(features) - features.seconds) + bidWeights.energy * (worn.predictEnergy(features) - features.energy);
+    assert.ok(Math.abs(worn.plan(features, baseline) - Math.min(planned, baseline * (1 + POLICY.maxShare))) < 1e-9);
+    assert.ok(worn.plan(features, baseline) > sound.plan(features, baseline));
+  }
+  const words = worn.summary().words.join("; ");
+  assert.match(words, /uses (4\d|5\d)% more charge than rated/);
+  assert.match(words, /runs 1\d% slower than rated/);
+  assert.match(words, /drains faster in wind/);
+  assert.equal(sound.summary().words.some(w => /than rated/.test(w)), false);
+});
+
+test("a vehicle's words describe it at its own usual conditions and name an effect only when that input varied across its trips", () => {
+  const rover = make("R2", memory(), 7, "city:Chicago", "rover"), sheltered = make("D2"), random = seeded(29);
+  for (let k = 0; k < 1500; k++) {
+    const flat = trip({seconds: 100 + 400 * random(), energy: 2 + 8 * random(), wind: 7.6, climb: 60 * random()});
+    rover.learn({features: flat, reward: 1.4, spent: flat.energy * 1.26, took: flat.seconds * 0.94, complete: true});
+    const gusty = trip({seconds: 30 + 90 * random(), energy: 3 + 12 * random(), wind: 8.1 + 0.4 * random(), climb: 40 * random()});
+    sheltered.learn({features: gusty, reward: 1.4, spent: gusty.energy * 1.25, took: gusty.seconds * 1.45, complete: true});
+  }
+  const roverWords = rover.summary().words, droneWords = sheltered.summary().words;
+  assert.ok(roverWords.includes("uses 26% more charge than rated"), roverWords.join("; "));
+  assert.ok(roverWords.every(w => !/wind/.test(w)), roverWords.join("; "));
+  assert.ok(droneWords.includes("runs 45% slower than rated"), droneWords.join("; "));
+  assert.ok(droneWords.includes("uses 25% more charge than rated"), droneWords.join("; "));
+  assert.ok(droneWords.every(w => !/wind/.test(w)), droneWords.join("; "));
+});
+
+test("a drain on climbs is named only for the vehicle whose climbs varied and cost it", () => {
+  const climber = make("D3"), random = seeded(31);
+  for (let k = 0; k < 1500; k++) {
+    const features = trip({seconds: 30 + 90 * random(), energy: 3 + 12 * random(), wind: 2, climb: 60 * random()});
+    climber.learn({features, reward: 1.4, spent: features.energy * (1 + features.climb / 60), took: features.seconds, complete: true});
+  }
+  assert.ok(climber.summary().words.includes("drains faster on climbs"), climber.summary().words.join("; "));
+});
+
+test("the machine is learned only from finished trips with real figures, never from failures or missing numbers", () => {
+  const policy = make();
+  policy.learn({features: trip(), reward: -1, spent: 50, took: 900, complete: false});
+  policy.learn({features: trip(), reward: 1, spent: null, took: undefined, complete: true});
+  policy.learn({features: trip({energy: 0, seconds: 0}), reward: 1, spent: 4, took: 30, complete: true});
+  policy.learn({features: trip(), reward: 1, spent: -3, took: 0, complete: true});
+  assert.equal(policy.updates, 4);
+  assert.deepEqual(policy.machine(), {energyTrips: 0, timeTrips: 0, energy: [0, 0, 0], seconds: [0, 0, 0], seen: {trips: 0, sum: [0, 0], squares: [0, 0]}});
+  assert.equal(policy.score(trip(), 140), 140);
 });
 
 test("vehicles never share weights, even in one store, and each persists under its own key per place", () => {
@@ -85,8 +154,8 @@ test("vehicles never share weights, even in one store, and each persists under i
   for (let k = 0; k < 50; k++) d1.learn({features: trip({wind: 6}), reward: -1});
   assert.deepEqual(d2.weights(), quiet);
   assert.equal(d2.score(trip({wind: 6}), 150), 150);
-  assert.ok(Object.keys(store.values).includes("minimac.policy.v1.city:Chicago.D1"));
-  assert.ok(!Object.keys(store.values).includes("minimac.policy.v1.city:Chicago.D2"));
+  assert.ok(Object.keys(store.values).includes("minimac.policy.v" + POLICY.version + ".city:Chicago.D1"));
+  assert.ok(!Object.keys(store.values).includes("minimac.policy.v" + POLICY.version + ".city:Chicago.D2"));
   const again = make("D1", store);
   assert.deepEqual(again.weights(), d1.weights());
   assert.equal(again.updates, 50);
@@ -94,8 +163,13 @@ test("vehicles never share weights, even in one store, and each persists under i
 });
 
 test("a corrupt or older stored policy is ignored and a throwing store never breaks bidding", () => {
-  const key = "minimac.policy.v1.city:Chicago.D1";
-  for (const value of ["{bad", "null", JSON.stringify({version: 0, weights: {}, updates: 3}), JSON.stringify({version: 1, weights: {bias: "x"}, updates: 2}), JSON.stringify({version: 1, weights: {bias: 99}, updates: 2})]) {
+  const key = "minimac.policy.v" + POLICY.version + ".city:Chicago.D1";
+  const zeros = Object.fromEntries(FEATURES.map(name => [name, 0])), machine = {energyTrips: 1, timeTrips: 1, energy: [0, 0, 0], seconds: [0, 0, 0], seen: {trips: 1, sum: [0, 0], squares: [0, 0]}};
+  const good = {version: POLICY.version, weights: zeros, updates: 2, reward: 1, expected: 1, machine, inputs: {orders: 2, sum: FEATURES.map(() => 0), squares: FEATURES.map(() => 0)}};
+  const kept = memory();
+  kept.values[key] = JSON.stringify(good);
+  assert.equal(make("D1", kept).updates, 2);
+  for (const value of ["{bad", "null", JSON.stringify({...good, version: 1}), JSON.stringify({...good, weights: {...zeros, bias: "x"}}), JSON.stringify({...good, weights: {...zeros, bias: 99}}), JSON.stringify({...good, machine: {...machine, energy: [0, "x", 0]}}), JSON.stringify({...good, machine: null}), JSON.stringify({...good, machine: {...machine, seen: {trips: 1, sum: [0], squares: [0, 0]}}}), JSON.stringify({...good, inputs: {orders: -1, sum: [], squares: []}})]) {
     const store = memory();
     store.values[key] = value;
     const policy = make("D1", store);
@@ -109,9 +183,9 @@ test("a corrupt or older stored policy is ignored and a throwing store never bre
 });
 
 test("exploration is seeded, absent before the first lesson and fades as lessons add up", () => {
-  const teach = (policy, count) => { for (let k = 0; k < count; k++) policy.learn({features: trip({wind: k % 9}), reward: POLICY.expected}); };
+  const teach = (policy, count) => { for (let k = 0; k < count; k++) { const features = trip({wind: k % 9}); policy.learn({features, reward: POLICY.expected, spent: features.energy * 1.1, took: features.seconds, complete: true}); } };
   const spread = (policy, n = 400) => {
-    const bids = Array.from({length: n}, () => policy.score(trip(), 120) - (120 - POLICY.secondsPerReward * (policy.predict(trip()) - POLICY.expected)));
+    const bids = Array.from({length: n}, () => policy.score(trip(), 120) - policy.plan(trip(), 120));
     const mean = bids.reduce((a, b) => a + b, 0) / n;
     return Math.sqrt(bids.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
   };

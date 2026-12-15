@@ -1,0 +1,18 @@
+suite lock taken after 165s at 01:07:51
+PRIMARY fleet 9001
+  baseline  reward 1.1498 ± 0.0190 on time 0.830 ± 0.017 failed 0.016 ± 0.007 paired 0.0000 ± 0.0000 SE 0.0000 contested 0.817 changed 0.000
+  untrained reward 1.1498 ± 0.0190 on time 0.830 ± 0.017 failed 0.016 ± 0.007 paired 0.0000 ± 0.0000 SE 0.0000 contested 0.817 changed 0.000
+  fresh     reward 1.1506 ± 0.0183 on time 0.832 ± 0.015 failed 0.016 ± 0.007 paired 0.0008 ± 0.0101 SE 0.0018 contested 0.815 changed 0.022
+  warm      reward 1.1498 ± 0.0186 on time 0.830 ± 0.016 failed 0.016 ± 0.007 paired -0.0001 ± 0.0087 SE 0.0016 contested 0.815 changed 0.023
+  energy error per vehicle (mean |log ratio|): D1 0.041 vs nominal 0.388 (2869) | D2 0.040 vs nominal 0.229 (2758) | D3 0.041 vs nominal 0.314 (2794) | D4 0.041 vs nominal 0.300 (3064) | R1 0.042 vs nominal 0.046 (877) | R2 0.043 vs nominal 0.274 (881) | R3 0.041 vs nominal 0.094 (990)
+  machine spread: {"drone":{"sameVehicle":0.016434154817363014,"otherVehicle":0.16461112845125367},"rover":{"sameVehicle":0.02102422829470894,"otherVehicle":0.14713986519486036}}
+  traits against learned (energy factor at calm and flat, time factor, wind slope on energy):
+    D1 health 0.81 perDistance 0.98 perClimb 0.94 wind 1.45 speed 1.00 | true energy factor 1.21 learned 1.23 wind slope 0.287 | true time factor 1.00 learned 1.02 | words: uses 24% more charge than rated; drains faster in wind; wants slack before the deadline
+    D2 health 0.95 perDistance 0.89 perClimb 1.00 wind 1.34 speed 1.00 | true energy factor 0.94 learned 1.10 wind slope 0.122 | true time factor 1.00 learned 1.19 | words: uses 11% more charge than rated; runs 19% slower than rated; drains faster in wind
+    D3 health 0.81 perDistance 0.86 perClimb 1.07 wind 1.41 speed 1.00 | true energy factor 1.06 learned 1.12 wind slope 0.239 | true time factor 1.00 learned 1.07 | words: uses 13% more charge than rated; runs 10% slower than rated; drains faster in wind
+    D4 health 0.91 perDistance 0.95 perClimb 1.00 wind 1.48 speed 1.00 | true energy factor 1.04 learned 1.09 wind slope 0.257 | true time factor 1.00 learned 1.07 | words: uses 10% more charge than rated; runs 9% slower than rated; drains faster in wind
+    R1 health 0.98 perDistance 0.93 perClimb 1.06 wind 1.00 speed 1.04 | true energy factor 0.95 learned 0.96 wind slope -0.009 | true time factor 0.97 learned 0.97 | words: wants slack before the deadline; does better with charge to spare
+    R2 health 0.76 perDistance 0.96 perClimb 1.13 wind 1.00 speed 1.09 | true energy factor 1.26 learned 1.12 wind slope 0.109 | true time factor 0.92 learned 0.95 | words: uses 13% more charge than rated; drains faster in wind; wants slack before the deadline
+    R3 health 0.99 perDistance 1.08 perClimb 1.05 wind 1.00 speed 1.03 | true energy factor 1.10 learned 1.09 wind slope 0.014 | true time factor 0.97 learned 0.97 | words: uses 9% more charge than rated; wants slack before the deadline; does better with charge to spare
+SECONDARY fleets: 9002 -0.0010 (SE 0.0019) | 9003 -0.0000 (SE 0.0015) | 9004 0.0019 (SE 0.0020) | 9005 -0.0015 (SE 0.0018) | 9006 0.0018 (SE 0.0017) · positive 2 of 5
+suite exit 0 at 01:07:57

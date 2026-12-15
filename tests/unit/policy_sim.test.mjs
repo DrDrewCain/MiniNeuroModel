@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {simulate, policiesFor, compare, FLEET} from "../../scripts/policy_sim.js";
+import {simulate, policiesFor, compare, traitsFor, FLEET, TRAITS, TRAIT_SEED} from "../../scripts/policy_sim.js";
 
 test("the dispatch simulation is seeded: the same seed repeats exactly and another seed differs", () => {
   assert.deepEqual(simulate({seed: 41}), simulate({seed: 41}));
@@ -15,7 +15,7 @@ test("untrained twins dispatch exactly as the fixed baseline on every seed", () 
 
 test("learning runs on its own seeds, is judged on held-out ones and reports the spread for every fleet", () => {
   const train = [1, 2], held = [201, 202, 203];
-  const result = compare({train, test: held});
+  const result = compare({train, second: [3], test: held});
   for (const name of ["baseline", "untrained", "fresh", "warm"]) {
     const row = result.summary[name];
     for (const measure of ["rewardPerOrder", "onTimeRate", "failRate", "paired"]) assert.ok(Number.isFinite(row[measure].mean) && Number.isFinite(row[measure].sd), name + " " + measure);
@@ -27,15 +27,15 @@ test("learning runs on its own seeds, is judged on held-out ones and reports the
   assert.ok(Object.values(result.trainedWeights).every(weights => Object.values(weights).some(value => value !== 0)));
 });
 
-test("a drone that is frail in wind learns, from its own outcomes only, to price wind higher than its twin does", () => {
-  const fleet = policiesFor(0);
-  for (let seed = 1; seed <= 20; seed++) simulate({seed, policies: fleet, learn: true});
-  const windPrice = id => {
-    const w = fleet[id].weights();
-    return w.wind + w.windTrip;
-  };
-  for (const twin of ["D1", "D3", "D4"]) {
-    assert.ok(windPrice("D2") < windPrice(twin), "D2 " + windPrice("D2").toFixed(3) + " against " + twin + " " + windPrice(twin).toFixed(3));
-    assert.ok(fleet.D2.updates < fleet[twin].updates, "the frail drone ends up flying fewer orders than " + twin);
+test("hidden traits are seeded per fleet, stay inside their declared ranges and never reach the bids", () => {
+  assert.deepEqual(traitsFor(TRAIT_SEED), TRAITS);
+  assert.notDeepEqual(traitsFor(TRAIT_SEED + 1), TRAITS);
+  for (const {id, kind} of FLEET) {
+    const t = TRAITS[id];
+    assert.ok(t.health >= 0.75 && t.health <= 1 && t.perDistance >= 0.85 && t.perDistance <= 1.15 && t.perClimb >= 0.85 && t.perClimb <= 1.15, id);
+    assert.ok(kind === "drone" ? t.wind >= 0.8 && t.wind <= 1.5 && t.speed === 1 : t.speed >= 0.9 && t.speed <= 1.1 && t.wind === 1, id);
   }
+  const worn = simulate({seed: 5}), sound = simulate({seed: 5, traits: null});
+  assert.equal(worn.orders, sound.orders);
+  assert.notDeepEqual(worn, sound);
 });

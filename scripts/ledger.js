@@ -133,8 +133,9 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     }
   }
 
-  function closed(order, outcome) {
-    const report = {id: order.id, kind: order.kind, vehicle: order.vehicle, status: order.status, reward: orderReward({status: order.status, ...outcome}), features: order.features, by: order.by};
+  function closed(order, outcome, event) {
+    const spent = Number.isFinite(event.energy) ? event.energy : null, took = Number.isFinite(order.assignedAt) ? event.at - order.assignedAt : null;
+    const report = {id: order.id, kind: order.kind, vehicle: order.vehicle, status: order.status, reward: orderReward({status: order.status, ...outcome}), features: order.features, by: order.by, spent, took};
     for (const closer of closers) {
       try { closer(report); } catch (error) { queueMicrotask(() => { throw error; }); }
     }
@@ -178,14 +179,14 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     tally.last = {order: order.id, to: order.to, at: now()};
     Object.assign(order, {status: "delivered", seconds});
     save();
-    closed(order, {onTime: Number.isFinite(order.due) && event.at <= order.due, energy: event.energy});
+    closed(order, {onTime: Number.isFinite(order.due) && event.at <= order.due, energy: event.energy}, event);
   }
 
   function arrive(order, event) {
     tallies.get(event.vehicle).visited += 1;
     Object.assign(order, {status: "arrived", seconds: event.at - order.at});
     save();
-    closed(order, {energy: event.energy});
+    closed(order, {energy: event.energy}, event);
   }
 
   function countFailure(vehicle) {
@@ -199,17 +200,17 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     order.status = "failed";
     order.reason = event.reason ?? null;
     if (order.vehicle) countFailure(order.vehicle);
-    closed(order, {});
+    closed(order, {}, event);
   }
 
   function apply(event) {
     if (event.type === "order") {
-      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, by: typeof event.by === "string" ? event.by : null});
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, assignedAt: null, by: typeof event.by === "string" ? event.by : null});
       prune();
       return;
     }
     const order = orders.get(event.id);
-    if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned", features: wonWith(event)});
+    if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned", features: wonWith(event), assignedAt: event.at});
     else if (event.type === "pickup") order.status = "carrying";
     else if (event.type === "delivered") deliver(order, event);
     else if (event.type === "arrived") arrive(order, event);
