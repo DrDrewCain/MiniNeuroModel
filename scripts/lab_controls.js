@@ -1,7 +1,5 @@
 const $=id=>document.getElementById(id);
 
-// At the corners of a perspective view the ray travels farther than its
-// camera-space depth. Keep the entire near plane inside the clear space.
 export function viewNear(clearance,verticalFov,aspect){
   const slope=Math.tan(verticalFov*Math.PI/360);
   const corner=Math.hypot(1,slope,aspect*slope);
@@ -32,7 +30,7 @@ export function setupViews(){
   };
 }
 
-function describe(row){
+export function describeEvent(row){
   const d="D"+row.drone;
   switch(row.event){
     case "ready":return row.place+" · "+row.fleet+" drones";
@@ -58,6 +56,9 @@ function describe(row){
     case "failed":return d+" could not finish · "+row.command+" · "+row.reason;
     case "waiting":return row.command+" waits · "+row.message;
     case "retrying":return "No safe route for that change yet, trying again · "+row.message;
+    case "released":return d+" had not reached the pickup after "+Math.round(row.waited)+" s · "+row.command+" offered to another machine";
+    case "finished":return d+" done at "+row.command+", back to work";
+    case "superseded":return "Replaced · "+row.command+" by "+row.by+(row.drone?" · "+d+" freed":"");
     default:return row.event;
   }
 }
@@ -66,7 +67,7 @@ export function showEvent(row,records){
   const li=document.createElement("li"),time=document.createElement("time");
   time.dateTime=row.time;
   time.textContent=new Date(row.time).toTimeString().slice(0,8);
-  li.append(time,document.createTextNode(describe(row)));
+  li.append(time,document.createTextNode(describeEvent(row)));
   const list=$("events");
   list.prepend(li);
   if(list.children.length>120)list.lastElementChild.remove();

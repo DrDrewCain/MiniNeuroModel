@@ -67,7 +67,6 @@ test("ordered commands use metres, altitude, named places and explicit stop",()=
 
 export function redLabel(){
   const pixels=new Uint8ClampedArray(160*96*4);
-  // Independent camera fixture for label 45, low bit first, then its complement.
   const rows=["cccccc","c1011c","c0100c","c0100c","c1011c","cccccc"];
   for(let y=0;y<36;y++)for(let x=0;x<36;x++){
     const color=rows[y/6|0][x/6|0];

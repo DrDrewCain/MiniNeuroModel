@@ -63,8 +63,17 @@ function nearness(vehicle,point){
   return Math.hypot(point.x-at.x,point.z-at.z);
 }
 
+function soonest(order){
+  return order.kind==="click";
+}
+
 function lowestPossible(vehicle,order){
-  return nearness(vehicle,order.from??order.to)/vehicle.speed+bidWeights.load*(vehicle.load??0);
+  const travel=nearness(vehicle,order.from??order.to)/vehicle.speed;
+  return soonest(order)?travel:travel+bidWeights.load*(vehicle.load??0);
+}
+
+function rank(offer,order){
+  return soonest(order)?offer.features.seconds:offer.value;
 }
 
 function slackOf(order,seconds){
@@ -79,13 +88,13 @@ function shortOf(vehicle,legs){
 
 export function bid(vehicle,order){
   const base={vehicle:vehicle.id,kind:vehicle.kind,nearness:nearness(vehicle,order.from??order.to)};
-  if((order.payload??0)>vehicle.payload)return {...base,value:Infinity,reason:vehicle.id+" cannot carry "+order.payload+" kg"};
+  if((order.payload??0)>vehicle.payload)return {...base,value:Infinity,cause:"payload",reason:vehicle.id+" cannot carry "+order.payload+" kg"};
   const legs=legsOf(vehicle,order);
-  if(!legs)return {...base,value:Infinity,reason:vehicle.id+" has no way there"};
+  if(!legs)return {...base,value:Infinity,cause:"route",reason:vehicle.id+" has no way there"};
   const short=shortOf(vehicle,legs);
   const features={seconds:total(legs,"seconds"),length:total(legs,"length"),energy:total(legs,"energy"),climb:total(legs,"climb"),
     wind:Math.max(0,...legs.map(leg=>leg.wind??0)),load:vehicle.load??0,payload:order.payload??0,capacity:vehicle.payload,charge:vehicle.charge??null,slack:slackOf(order,total(legs,"seconds"))};
-  if(short)return {...base,value:Infinity,reason:short,features,legs};
+  if(short)return {...base,value:Infinity,cause:"charge",reason:short,features,legs};
   const w=bidWeights;
   const value=features.seconds+w.energy*features.energy+w.climb*features.climb+w.load*features.load+w.wind*features.wind;
   return {...base,value,features,legs};
@@ -96,10 +105,10 @@ export function chooseVehicle(vehicles,order){
   const bids=[];
   let best=null;
   for(const {vehicle,floor} of free){
-    if(best&&best.value<=floor)break;
+    if(best&&rank(best,order)<=floor)break;
     const offer=bid(vehicle,order);
     bids.push(offer);
-    if(Number.isFinite(offer.value)&&(!best||offer.value<best.value))best=offer;
+    if(Number.isFinite(offer.value)&&(!best||rank(offer,order)<rank(best,order)))best=offer;
   }
   if(best){
     const passed=bids.filter(offer=>!Number.isFinite(offer.value)&&offer.nearness<best.nearness).map(offer=>({vehicle:offer.vehicle,reason:offer.reason}));
