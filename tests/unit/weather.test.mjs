@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {solarPosition,sunVector,skyState,weatherAt,conditionsFor,exposedWeather,windDrift,labelSight,veilLabel,
-  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,SITE_WATER,EXPOSURE,exposureFor,DAY_SECONDS,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
+  readingRange,resolutionLimit,placeFor,fogFor,skyColours,SKY_COLOURS,SITE_WATER,EXPOSURE,exposureFor,SKY_RATE,CONDITIONS,TICK_SECONDS} from "../../scripts/sky.js";
 import {readLabel,labelCells,parcels} from "../../scripts/flight.js";
 import {rng,kelvin,TICK_HZ} from "../../scripts/living_world.js";
 import {specularSky,environmentWork,ENVIRONMENT,NIGHT_LIGHT,nightLight} from "../../scripts/sky.js";
@@ -12,6 +12,7 @@ const deg=r=>r*180/Math.PI;
 const CHICAGO={lat:41.88,lon:-87.63};
 const SYDNEY={lat:-33.87,lon:151.21};
 const MINUTE=60000,HOUR=3600000,DAY=86400000;
+const fixedClock=(now,zone=0)=>({now:()=>now,zone:()=>zone});
 
 function daySamples(place,dayStart){
   return Array.from({length:24*60},(_,m)=>({m,...solarPosition(place.lat,place.lon,dayStart+m*MINUTE)}));
@@ -53,16 +54,20 @@ test("sun vectors use x east, y up, z south",()=>{
   assert.ok(Math.abs(sunVector({elevation:Math.PI/2,azimuth:1})[1]-1)<1e-9);
 });
 
-test("a full simulated day passes in twelve minutes of world clock",()=>{
-  assert.equal(DAY_SECONDS,720);
+test("a simulated day of weather passes in twelve minutes of world clock while the time of day holds to the device's clock",()=>{
   assert.equal(SKY_RATE,120);
   assert.equal(TICK_SECONDS,1/TICK_HZ);
-  const place={seed:5,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,18)};
-  const a=skyState(place,0),b=skyState(place,DAY_SECONDS/TICK_SECONDS);
-  assert.equal(b.ms-a.ms,DAY);
+  const start=Date.UTC(2026,11,14,18),place={seed:5,lat:41.88,lon:-87.63,start,clock:fixedClock(start,360)};
+  const first=skyState(place,0),seen=new Set();
+  for(let tick=0;tick<=720*TICK_HZ;tick+=4){
+    const state=skyState(place,tick);
+    seen.add(state.condition);
+    assert.equal(state.ms,first.ms);
+  }
+  assert.deepEqual([...seen].sort(),[...CONDITIONS].sort());
 });
 
-const sequence=(seed,place,from,hours)=>Array.from({length:hours*4},(_,i)=>weatherAt(seed,place.lat,from+i*HOUR/4));
+const sequence=(seed,place,from,hours)=>Array.from({length:hours*4},(_,i)=>weatherAt(seed,place.lat,from+i*HOUR/4,from));
 
 test("the same seed repeats the weather and another seed differs",()=>{
   const from=Date.UTC(2026,11,14);
@@ -79,7 +84,7 @@ test("every plausible condition appears within any one simulated day",()=>{
       for(const offset of [0,5.5,13,21]){
         const from=Date.UTC(2026,month,10)+offset*HOUR;
         const seen=new Set();
-        for(let t=0;t<=DAY;t+=5*MINUTE)seen.add(weatherAt(seed,place.lat,from+t).condition);
+        for(let t=0;t<=DAY;t+=5*MINUTE)seen.add(weatherAt(seed,place.lat,from+t,from).condition);
         for(const name of plausible)assert.ok(seen.has(name),name+" missing for seed "+seed);
         for(const name of seen)assert.ok(plausible.includes(name),name+" is implausible");
       }
@@ -93,7 +98,7 @@ test("conditions last long enough to see and short enough to see several in a fe
   let current=null,length=0;
   const tick=TICK_SECONDS*SKY_RATE*1000;
   for(let t=0;t<3*DAY;t+=tick){
-    const name=weatherAt(7,CHICAGO.lat,Date.UTC(2026,11,1)+t).condition;
+    const name=weatherAt(7,CHICAGO.lat,Date.UTC(2026,11,1)+t,Date.UTC(2026,11,1)).condition;
     if(name===current){length++;continue;}
     if(current)runs.push(length*TICK_SECONDS);
     current=name;length=1;
@@ -105,13 +110,17 @@ test("conditions last long enough to see and short enough to see several in a fe
   assert.ok(mean<=80,"mean "+mean);
 });
 
-test("every exposed value moves smoothly from one world tick to the next",()=>{
+test("every exposed value moves smoothly as the world ticks and the device's clock runs fifteen seconds a tick",()=>{
   const bounds={intensity:0.02,daylight:0.01,wind:0.05,logVisibility:0.1,wet:0.01,readingRange:0.1};
   const worst={intensity:0,daylight:0,wind:0,logVisibility:0,wet:0,readingRange:0};
-  for(const [seed,lat,lon,month] of [[3,41.88,-87.63,11],[9,-33.87,151.21,0],[21,36.1,-112.1,6]]){
-    const place={seed,lat,lon,start:Date.UTC(2026,month,3,7)};
+  const clockStep=15*1000;
+  for(const [seed,lat,lon,month,zone] of [[3,41.88,-87.63,11,360],[9,-33.87,151.21,0,-660],[21,36.1,-112.1,6,420]]){
+    const start=Date.UTC(2026,month,3,7);
+    let wall=start;
+    const place={seed,lat,lon,start,clock:{now:()=>wall,zone:()=>zone}};
     let before=exposedWeather(skyState(place,0));
-    for(let tick=1;tick<3*DAY_SECONDS/TICK_SECONDS;tick++){
+    for(let tick=1;tick<3*DAY/clockStep;tick++){
+      wall=start+tick*clockStep;
       const now=exposedWeather(skyState(place,tick));
       worst.intensity=Math.max(worst.intensity,Math.abs(now.intensity-before.intensity));
       worst.daylight=Math.max(worst.daylight,Math.abs(now.daylight-before.daylight));
@@ -125,15 +134,15 @@ test("every exposed value moves smoothly from one world tick to the next",()=>{
   for(const key of Object.keys(bounds))assert.ok(worst[key]<=bounds[key],key+" jumped "+worst[key]);
 });
 
-test("nothing advances while the world clock is stopped",()=>{
-  const place={seed:4,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,22)};
+test("nothing advances while the world clock and the device's clock are stopped",()=>{
+  const place={seed:4,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,22),clock:fixedClock(Date.UTC(2026,11,14,22),360)};
   const tick=1234,rate=0;
   const frozen=JSON.stringify(skyState(place,tick));
   for(let frame=0;frame<600;frame++)assert.equal(JSON.stringify(skyState(place,tick+rate*frame)),frozen);
 });
 
 test("the exposed weather object is plain data with the documented fields",()=>{
-  const state=skyState({seed:8,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,15)},100);
+  const state=skyState({seed:8,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,15),clock:fixedClock(Date.UTC(2026,11,14,15),360)},100);
   const w=exposedWeather(state);
   assert.deepEqual(Object.keys(w).sort(),["condition","daylight","intensity","readingRange","visibility","wet","wind"]);
   assert.ok(CONDITIONS.includes(w.condition));
@@ -171,7 +180,7 @@ function frameAt(id,distance){
 }
 
 function weatherState(over){
-  const base=skyState({seed:1,lat:41.88,lon:-87.63,start:Date.UTC(2026,5,21,17)},0);
+  const base=skyState({seed:1,lat:41.88,lon:-87.63,start:Date.UTC(2026,5,21,17),clock:fixedClock(Date.UTC(2026,5,21,17),300)},0);
   return {...base,...over};
 }
 const LABEL_Y=1.26;
@@ -274,8 +283,11 @@ test("sky and fog colours stay clear of the markers through a whole simulated da
     return magenta>=2.5&&cyan>=2.5;
   };
   for(const [lat,lon,month] of [[41.88,-87.63,11],[-33.87,151.21,0],[64.1,-21.9,1]]){
-    const place={seed:13,lat,lon,start:Date.UTC(2026,month,2)};
-    for(let tick=0;tick<DAY_SECONDS/TICK_SECONDS;tick+=7){
+    const start=Date.UTC(2026,month,2),clockStep=15*1000;
+    let wall=start;
+    const place={seed:13,lat,lon,start,clock:{now:()=>wall,zone:()=>0}};
+    for(let tick=0;tick<DAY/clockStep;tick+=7){
+      wall=start+tick*clockStep;
       const colours=skyColours(skyState(place,tick));
       for(const key of ["zenith","horizon","fog","ground"])assert.ok(safe(colours[key]),key+" at tick "+tick+" "+colours[key].map(v=>v.toFixed(3)));
     }
@@ -348,7 +360,7 @@ test("the sky reflection refresh does one small piece of work per frame and rest
 });
 
 test("open country goes properly dark at night while a city keeps its sky glow, and days are unchanged",()=>{
-  const at=(glow,hour)=>look(3,0,"drift",{sky:{hour,condition:"clear",intensity:1}},null,{seed:5,lat:36.1,lon:-112.1,start:Date.UTC(2026,11,15,7),glow});
+  const at=(glow,hour)=>look(3,0,"drift",{sky:{hour,condition:"clear",intensity:1}},null,{seed:5,lat:36.1,lon:-112.1,start:Date.UTC(2026,11,15,7),clock:fixedClock(Date.UTC(2026,11,15,7),420),glow});
   const light=l=>(l.sun.intensity*Math.max(0,l.sun.dir[1])+l.hemi.intensity)/l.exposure;
   const [openNoon,cityNoon,openNight,cityNight]=[at(0,12.5),at(1,12.5),at(0,0),at(1,0)];
   assert.ok(Math.abs(light(openNoon)-light(cityNoon))<1e-9,"days match");
@@ -358,5 +370,5 @@ test("open country goes properly dark at night while a city keeps its sky glow, 
   assert.ok(Math.max(...openNight.haze.color)<Math.max(...cityNight.haze.color)*0.4,"night haze darkens with the land");
   assert.equal(nightLight({glow:1}),NIGHT_LIGHT.city);
   assert.equal(nightLight({glow:0}),NIGHT_LIGHT.open);
-  assert.equal(skyState({seed:1,lat:41.88,lon:-87.63,start:0},0).glow,1);
+  assert.equal(skyState({seed:1,lat:41.88,lon:-87.63,start:0,clock:fixedClock(0)},0).glow,1);
 });

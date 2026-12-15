@@ -1,6 +1,6 @@
 export const TICK_SECONDS = 0.125;
-export const DAY_SECONDS = 720;
-export const SKY_RATE = 86400 / DAY_SECONDS;
+export const SKY_RATE = 120;
+const SKY_HOURS = "device";
 export const FOG = Object.freeze({top: 3, soft: 2, clearAir: 0.0005, peak: 0.32});
 export const CONDITIONS = Object.freeze(["clear", "overcast", "rain", "fog", "wind", "snow"]);
 export const READ_HEIGHT = 1.26;
@@ -107,8 +107,8 @@ export function conditionsFor(lat, ms) {
   return snowPlausible(lat, ms) ? [...CONDITIONS] : CONDITIONS.filter(name => name !== "snow");
 }
 
-function shuffled(seed, lat, index) {
-  const names = conditionsFor(lat, index * HALF_DAY + HALF_DAY / 2);
+function shuffled(seed, lat, index, season) {
+  const names = conditionsFor(lat, season);
   const random = randomFrom(hashOf(seed, index, "weather-deck"));
   for (let i = names.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
@@ -117,9 +117,9 @@ function shuffled(seed, lat, index) {
   return {names, random};
 }
 
-function deck(seed, lat, index) {
-  const {names, random} = shuffled(seed, lat, index);
-  if (names[0] === shuffled(seed, lat, index - 1).names.at(-1)) [names[0], names[1]] = [names[1], names[0]];
+function deck(seed, lat, index, season) {
+  const {names, random} = shuffled(seed, lat, index, season);
+  if (names[0] === shuffled(seed, lat, index - 1, season).names.at(-1)) [names[0], names[1]] = [names[1], names[0]];
   const weights = names.map(() => 0.8 + 0.4 * random());
   const total = weights.reduce((s, w) => s + w, 0);
   let start = index * HALF_DAY;
@@ -142,8 +142,8 @@ const AIR = Object.freeze({
 });
 const RAMP = 0.25;
 
-export function weatherAt(seed, lat, ms) {
-  const segment = deck(seed, lat, Math.floor(ms / HALF_DAY)).find(s => ms < s.end) ?? null;
+export function weatherAt(seed, lat, ms, season) {
+  const segment = deck(seed, lat, Math.floor(ms / HALF_DAY), season).find(s => ms < s.end) ?? null;
   const span = segment ?? {name: "clear", start: ms, end: ms + 1, peak: 0};
   const u = (ms - span.start) / (span.end - span.start);
   const intensity = span.peak * smooth(0, RAMP, u) * smooth(0, RAMP, 1 - u);
@@ -155,11 +155,11 @@ export function weatherAt(seed, lat, ms) {
     wind: [Math.cos(angle) * speed, Math.sin(angle) * speed]};
 }
 
-function ground(seed, lat, ms) {
+function ground(seed, lat, ms, season) {
   const step = 15 * MINUTE;
   let wet = 0, cover = 0;
   for (let i = 0; i < 40; i++) {
-    const w = weatherAt(seed, lat, ms - i * step);
+    const w = weatherAt(seed, lat, ms - i * step, season);
     wet += (w.rain + 0.4 * w.snow) * Math.exp(-i * step / (2.5 * HOUR));
     cover += w.snow * Math.exp(-i * step / (5 * HOUR));
   }
@@ -193,23 +193,28 @@ export function fogDepth(density, y0, y1, length) {
 
 export const visibilityFor = density => 3.912 / (density * profile(1.5) + FOG.clearAir);
 
-export const skyTime = (place, tick) => place.start + tick * TICK_SECONDS * SKY_RATE * 1000;
+const weatherTime = (place, tick) => place.start + tick * TICK_SECONDS * SKY_RATE * 1000;
 
-function localShift(place, ms, hour) {
-  const solar = ((ms / HOUR + place.lon / 15) % 24 + 24) % 24;
-  return ms + ((hour - solar + 36) % 24 - 12) * HOUR;
-}
+const solarHour = (lon, ms) => ((ms / HOUR + lon / 15) % 24 + 24) % 24;
+
+const SHOWN = Object.freeze({
+  device: (place, now) => now - (place.clock.zone(now) + 4 * place.lon) * MINUTE,
+  place: (place, now) => now,
+});
+
+const atHour = (lon, ms, hour) => ms + (hour - solarHour(lon, ms)) * HOUR;
 
 export function skyState(place, tick, pin = null) {
-  const at = skyTime(place, tick);
-  const ms = pin?.hour != null ? localShift(place, at, pin.hour) : at;
+  const now = place.clock.now(), at = weatherTime(place, tick);
+  const shown = SHOWN[place.hours ?? SKY_HOURS](place, now);
+  const ms = pin?.hour != null ? atHour(place.lon, shown, pin.hour) : shown;
   const sun = solarPosition(place.lat, place.lon, ms);
   const s = Math.sin(sun.elevation);
-  const weather = pin?.condition ? pinned(pin) : weatherAt(place.seed, place.lat, ms);
-  const soil = pin?.condition ? {wet: pin.condition === "rain" ? pin.intensity ?? 1 : 0, snowCover: pin.condition === "snow" ? pin.intensity ?? 1 : 0} : ground(place.seed, place.lat, ms);
+  const weather = pin?.condition ? pinned(pin) : weatherAt(place.seed, place.lat, at, now);
+  const soil = pin?.condition ? {wet: pin.condition === "rain" ? pin.intensity ?? 1 : 0, snowCover: pin.condition === "snow" ? pin.intensity ?? 1 : 0} : ground(place.seed, place.lat, at, now);
   const fogDensity = fogFor(weather);
-  return {ms, hour: ((ms / HOUR + place.lon / 15) % 24 + 24) % 24, sun: {...sun, dir: sunVector(sun)}, daylight: smooth(-0.1, 0.17, s), night: 1 - smooth(-0.17, 0.03, s), ...weather, ...soil,
-    flash: strike(place.seed, ms, weather.rain), fogDensity, visibility: visibilityFor(fogDensity), glow: place.glow ?? 1};
+  return {ms, hour: solarHour(place.lon, ms), sun: {...sun, dir: sunVector(sun)}, daylight: smooth(-0.1, 0.17, s), night: 1 - smooth(-0.17, 0.03, s), ...weather, ...soil,
+    flash: strike(place.seed, at, weather.rain), fogDensity, visibility: visibilityFor(fogDensity), glow: place.glow ?? 1};
 }
 
 function pinned({condition, intensity = 1}) {
