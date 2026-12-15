@@ -346,29 +346,42 @@ the same triangle count. `test_people_parts_assemble_into_their_whole` checks th
   - `M_body = M_person · T(p_body + (0, bob, 0)) · Rz(θ_body)`
   - `M_part = M_parent · T(p_part − p_parent) · Rz(θ_part)`
 - **Gait (suggested; the angles are chosen by eye, the rest is measured from the models).** The phase φ
-  advances 2π per stride (two steps). For the left side σ = +1 and for the right σ = −1; angles in degrees.
-  - `thigh = σ·A·sin φ` and `arm = −σ·B·sin φ`.
-  - `shin = −K·max(0, σ·cos φ)`. The knee bends only in swing and is straight from heel strike to toe-off.
-  - `foot = g − thigh − shin`, where `g = −15·max(0, −σ·sin φ)` is the sole's angle to the ground. The sole is
-    level through swing and early stance, then rolls onto the toe by up to 15° before toe-off.
-  - `bob` puts the lowest sole point on the ground. Relative to the hip joint, each ankle sits at
-    `(Lt·sin t + Ls·sin(t + k), −Lt·cos t − Ls·cos(t + k))`, with `t = thigh` and `k = shin`. Each sole point
-    `(px, py)` sits at `ankle + R(t + k + foot)·(px, py)`. Then `bob = −(hip + lowest y of the four sole points)`.
-    That gives a bob of −5 to +1.4 cm for the commuter.
+  advances 360° per stride (two steps). Each leg has its own phase: ψ = φ for the left side and ψ = φ + 180° for
+  the right. `bump(x, start, width)` is `sin²(180°·u)` with `u = ((x − start) mod 360°) / width` when `u ≤ 1`,
+  and 0 otherwise. All angles are in degrees.
+  - `thigh = A·sin ψ` and `arm = −B·sin ψ`.
+  - `shin = −K·bump(ψ, 270°, 160°)`. The knee starts to bend as the other heel lands, peaks early in swing and
+    is straight again by ψ = 70°, before heel strike at ψ = 90°.
+  - `bob = −D·sin²φ + 0.02·bump(φ mod 180°, 10°, 80°)`, where `D = (Lt + Ls)·(1 − cos A)`. The first term is
+    the stance leg vaulting over a level foot: both feet are flat at heel strike. The second term lifts the hip
+    2 cm in late single support so that the swinging foot clears the ground.
+  - `foot = −r − thigh − shin`, which keeps the sole level except for a toe roll `r` on the trailing stance leg.
+    That is the leg with `180° < ψ mod 360° < 270°`. Let `y = hip + bob − Lt·cos(thigh) − Ls·cos(thigh + shin)`
+    be its ankle height. If `y > a`, then `r = asin(y / √(tx² + a²)) − atan2(a, tx)`, so the toe stays on the
+    ground while the hip lifts. Otherwise `r = 0`. The roll is at most 6°.
+  - Drive φ by the distance walked, not by time. The planted foot then stays within 7 mm of fixed. With
+    `L = Lt + Ls` and step `S = 2·L·sin A`, write a distance `d` as `n·S + s` with `0 ≤ s < S`. Then
+    `φ = 180°·n + 180° − asin(asin(sin A − s/L) / A)`. At constant speed instead, the planted foot slips by
+    ±5 to ±7 cm within a stride.
   - The model values per person: `hip` is the thigh pivot height, `Lt` is hip to knee, `Ls` is knee to ankle,
-    and the sole points are given in foot-part space as heel `(hx, −a)` and toe `(tx, −a)`.
+    and the sole points in foot-part space are heel `(hx, −a)` and toe `(tx, −a)`.
 
-  | Person | A, K, B | hip, Lt, Ls, a | heel hx, toe tx | Stride |
-  | --- | --- | --- | --- | --- |
-  | Commuter | 20, 62, 16 | 0.954, 0.441, 0.4374, 0.0756 | −0.072, 0.218 | 1.42 m |
-  | Student | 22, 64, 18 | 0.8904, 0.4116, 0.4082, 0.0706 | −0.067, 0.203 | 1.42 m |
-  | Elder | 15, 55, 8 | 0.9222, 0.4263, 0.4228, 0.0731 | −0.070, 0.211 | 1.11 m |
-  | Shopper | 19, 60, 14 | 0.8586, 0.3969, 0.3937, 0.068 | −0.065, 0.196 | 1.23 m |
+  | Person | A, K, B | hip, Lt, Ls, a | heel hx, toe tx | D | Stride |
+  | --- | --- | --- | --- | --- | --- |
+  | Commuter | 20, 62, 16 | 0.954, 0.441, 0.4374, 0.0756 | −0.072, 0.218 | 0.053 | 1.20 m |
+  | Student | 22, 64, 18 | 0.8904, 0.4116, 0.4082, 0.0706 | −0.067, 0.203 | 0.060 | 1.23 m |
+  | Elder | 15, 55, 12 | 0.9222, 0.4263, 0.4228, 0.0731 | −0.070, 0.211 | 0.029 | 0.88 m |
+  | Shopper | 19, 60, 14 | 0.8586, 0.3969, 0.3937, 0.068 | −0.065, 0.196 | 0.043 | 1.03 m |
 
-  Advance φ by `2π·speed/stride`. The planted foot then slips by at most ±3.3 to ±5 cm within a stride, because
-  the hip moves over the planted foot faster in mid-stance than at the ends. Through the whole cycle the
-  planted foot is the stance foot and it never moves forward. The swing foot touches only at heel strike.
-  The joints stay closed out to hip ±28° and knee −65°.
+  The elder's arm swing of 12° keeps the cane tip above the ground at the lowest bob.
+  `test_people_gait_keeps_feet_planted_and_bobs_smoothly` samples the cycle every 2.5° from the manifest's pivots
+  and foot geometry. It requires:
+  - the bob changes by at most 1 cm per 5° of phase (it measures 0.56 to 0.76 cm);
+  - no posed vertex of any part goes more than 1 mm below the ground, and the lowest sits within 2 mm of it;
+  - the planted heel or toe moves forward by at most 1 mm over the cycle.
+
+  The formula this replaces failed the bob bound, at 1.6 to 2.0 cm per 5°. The joints stay closed out to hip
+  ±28° and knee −65°.
 - **Tint.** One instance colour per person, shared by all of its parts. Only the top garment carries tintable
   vertices (every channel at least sRGB 231): the torso, sleeves and hood. Everything else is at most 221:
   trousers, skin, hair, shoes and bags, and the thighs and shins carry no tintable vertex at all.

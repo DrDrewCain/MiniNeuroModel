@@ -208,6 +208,114 @@ def test_people_parts_assemble_into_their_whole(whole: str) -> None:
                                                                                    "triangles")
 
 
+PEOPLE_GAIT = {"person_commuter": (20., 62., 16.), "person_student": (22., 64., 18.),
+               "person_elder": (15., 55., 12.), "person_shopper": (19., 60., 14.)}
+SWING_DEGREES = 160.
+LIFT_M = .02
+LIFT_START = 10.
+LIFT_WIDTH = 80.
+GAIT_SAMPLE_DEGREES = 2.5
+BOB_LIMIT_PER_5_DEGREES = .01
+
+
+def bump(degrees: float, start: float, width: float) -> float:
+    u = ((degrees - start) % 360.) / width
+    return math.sin(math.pi * u) ** 2 if u <= 1. else 0.
+
+
+def rig_pivot(name: str) -> list[float]:
+    return [float(v) for v in text(PEOPLE_RIGS[name], "pivot").split(",")]
+
+
+def leg_lengths(whole: str) -> tuple[float, float, float]:
+    hip, knee, ankle = (rig_pivot(f"{whole}_{part}_l")[1] for part in ("thigh", "shin", "foot"))
+    return hip, hip - knee, knee - ankle
+
+
+def sole_of(whole: str) -> tuple[float, float, float]:
+    p = floats(tier(BY_NAME[whole + "_foot_l"], "room")["position"])
+    return min(p[0::3]), max(p[0::3]), -min(p[1::3])
+
+
+def gait_bob(whole: str, degrees: float) -> float:
+    _, thigh, shin = leg_lengths(whole)
+    depth = (thigh + shin) * (1 - math.cos(math.radians(PEOPLE_GAIT[whole][0])))
+    return -depth * math.sin(math.radians(degrees)) ** 2 + LIFT_M * bump(degrees % 180., LIFT_START, LIFT_WIDTH)
+
+
+def toe_roll(whole: str, height: float) -> float:
+    _, toe, ankle = sole_of(whole)
+    return math.degrees(math.asin(min(1., height / math.hypot(toe, ankle))) - math.atan2(ankle, toe))
+
+
+def gait_angles(whole: str, degrees: float) -> dict[str, float]:
+    a, k, b = PEOPLE_GAIT[whole]
+    hip, thigh_length, shin_length = leg_lengths(whole)
+    ankle = sole_of(whole)[2]
+    bob = gait_bob(whole, degrees)
+    angles: dict[str, float] = {}
+    for side, own in (("l", degrees), ("r", degrees + 180.)):
+        thigh = a * math.sin(math.radians(own))
+        shin = -k * bump(own, 270., SWING_DEGREES)
+        height = (hip + bob - thigh_length * math.cos(math.radians(thigh))
+                  - shin_length * math.cos(math.radians(thigh + shin)))
+        trailing = 180. < own % 360. < 270. and height > ankle
+        roll = toe_roll(whole, height) if trailing else 0.
+        angles |= {f"thigh_{side}": thigh, f"shin_{side}": shin, f"foot_{side}": -roll - thigh - shin,
+                   f"arm_{side}": -b * math.sin(math.radians(own))}
+    return angles
+
+
+def posed_part(whole: str, name: str, angles: dict[str, float], bob: float) -> tuple[float, float, float]:
+    parent = text(PEOPLE_RIGS[name], "parent")
+    x, y, _ = rig_pivot(name)
+    turn = math.radians(angles.get(name[len(whole) + 1:], 0.))
+    if parent == whole:
+        return x, y + bob, turn
+    px, py, spin = posed_part(whole, parent, angles, bob)
+    qx, qy, _ = rig_pivot(parent)
+    c, s = math.cos(spin), math.sin(spin)
+    return px + c * (x - qx) - s * (y - qy), py + s * (x - qx) + c * (y - qy), spin + turn
+
+
+def soles_at(whole: str, angles: dict[str, float], bob: float) -> list[tuple[str, float, float]]:
+    heel, toe, ankle = sole_of(whole)
+    found = []
+    for side in ("l", "r"):
+        x, y, spin = posed_part(whole, f"{whole}_foot_{side}", angles, bob)
+        c, s = math.cos(spin), math.sin(spin)
+        found += [(f"{side}{label}", x + c * px + s * ankle, y + s * px - c * ankle)
+                  for label, px in (("heel", heel), ("toe", toe))]
+    return found
+
+
+def lowest_vertex(whole: str, angles: dict[str, float], bob: float) -> float:
+    low = math.inf
+    for name in (n for n, s in PEOPLE_RIGS.items() if s["part_of"] == whole):
+        _, y, spin = posed_part(whole, name, angles, bob)
+        p = floats(tier(BY_NAME[name], "room")["position"])
+        low = min(low, min(y + math.sin(spin) * px + math.cos(spin) * py for px, py in zip(p[0::3], p[1::3])))
+    return low
+
+
+@pytest.mark.parametrize("whole", sorted(PEOPLE_GAIT))
+def test_people_gait_keeps_feet_planted_and_bobs_smoothly(whole: str) -> None:
+    steps = round(360. / GAIT_SAMPLE_DEGREES)
+    bobs, lows, slide, planted = [], [], 0., ("", 0.)
+    for step in range(steps):
+        degrees = step * GAIT_SAMPLE_DEGREES
+        angles, bob = gait_angles(whole, degrees), gait_bob(whole, degrees)
+        bobs.append(bob)
+        lows.append(lowest_vertex(whole, angles, bob))
+        label, x, _ = min(soles_at(whole, angles, bob), key=lambda point: point[2])
+        slide += max(0., x - planted[1]) if label == planted[0] else 0.
+        planted = (label, x)
+    apart = round(5. / GAIT_SAMPLE_DEGREES)
+    assert max(abs(bobs[(i + apart) % steps] - bobs[i]) for i in range(steps)) <= BOB_LIMIT_PER_5_DEGREES, whole
+    assert min(lows) >= -.001 and max(lows) <= .002, (whole, min(lows), max(lows))
+    assert slide <= .001, (whole, slide)
+
+
 @pytest.mark.parametrize("name", [n for n in NAMES if BY_NAME[n]["family"] == "people"])
 def test_people_tint_only_the_top_garment(name: str) -> None:
     legs = name.endswith(("_thigh_l", "_thigh_r", "_shin_l", "_shin_r", "_foot_l", "_foot_r"))
