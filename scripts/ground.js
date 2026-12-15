@@ -1,5 +1,6 @@
 import {drawnSolids,streetGraph,railPillars} from "./city_layer.js";
 import {cityLife,signalLight} from "./city_life.js";
+import {cityMotion,motionLayer} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
 
 export const GROUND_KINDS=Object.freeze({
@@ -870,7 +871,7 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
   };
 }
 
-export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow,hidden,watch=()=>null,count=3}){
+export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow,hidden,watch=()=>null,count=3,motion=false}){
   const area=site.city,graph=area.streets?.()??streetGraph(area);
   const {outlines,parts}=drawnSolids(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
@@ -880,7 +881,8 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   let life=null;
   const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed});
   const spot=new T.Vector3();
-  const unseen=(x,z)=>{spot.set(x,STREET.eyeline*area.scale,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
+  const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
+  const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
   life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen});
   const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
   const demo=roverDispatch(fleet,targets);
@@ -888,8 +890,10 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   demo.step();
   const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
   const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
+  const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
+  const movingLayer=moving?motionLayer(T,{parent,fleets:moving.fleets,assets,scale:area.scale}):null;
   const near=[],look={x:0,z:0},facing=new T.Vector3();
-  return {...layer,fleet,net,targets,life,street,
+  return {...layer,fleet,net,targets,life,street,motion:moving,motionLayer:movingLayer,
     join:side=>demo.join(side),
     get focus(){return layer.focus;},
     get poses(){return fleet.poses;},
@@ -906,10 +910,15 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       if(dt>0){life.step(dt);fleet.step(dt);demo.step();}
       layer.draw();
       street.draw(near,dt);
+      if(!moving)return;
+      moving.focusOn(near);
+      if(dt>0)moving.step(dt);
+      movingLayer.draw();
     },
     dispose(){
       layer.dispose();
       street.dispose();
+      movingLayer?.dispose();
     }
   };
 }
