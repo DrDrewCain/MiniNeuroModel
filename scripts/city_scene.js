@@ -3,7 +3,7 @@ import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,WOOD_TREE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
 import {materialSlots} from "./city_materials.js";
-import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,WALK_RISE,DECK_DEPTH_METRES} from "./city_water.js";
+import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,DECK_DEPTH_METRES} from "./city_water.js";
 import {landmarksFor} from "./city_landmarks.js";
 import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
@@ -492,10 +492,6 @@ function riverOf(area){
   return {systems,carved,sunk,boxes,reaches,water:new Set(systems.flatMap(c=>c.water)),index,wet,wetLine,wetRings};
 }
 
-function walkLevel(area,x,z){
-  return Math.min(0,(area.waterAt(x,z)??0)+WALK_RISE*area.scale);
-}
-
 function piecesInto(s,pieces,levelOf,color,scale){
   for(const {corners,which} of pieces){
     const [cx,cz]=centreOf(corners),y=levelOf(cx,cz,which);
@@ -535,11 +531,11 @@ function lowerable(T,s,banks,rings,color,area,river,stone){
   const near=river.sunk.filter((_,k)=>overlaps(river.boxes[k],box)).map(r=>clipToBox(r,box)).filter(r=>r.length);
   const split=near.length?carve([[rings],near],([inside,wet])=>inside?(wet?"walk":"street"):null):null;
   if(!split?.pieces.some(p=>p.which==="walk")){flat(T,s,rings,0,color,area.scale);return;}
-  piecesInto(s,split.pieces,(x,z,which)=>which==="walk"?walkLevel(area,x,z):0,color,area.scale);
+  piecesInto(s,split.pieces,(x,z,which)=>which==="walk"?area.walkAt(x,z):0,color,area.scale);
   for(const w of split.walls){
     if(w.left[0]===w.right[0]||!w.left[1]||!w.right[1])continue;
     const [mx,mz]=[(w.from[0]+w.to[0])/2,(w.from[1]+w.to[1])/2];
-    uprightInto(banks,w.from,w.to,(area.waterAt(mx,mz)??0)-SKIRT,walkLevel(area,mx,mz),stone,area.scale,!w.left[0]);
+    uprightInto(banks,w.from,w.to,(area.waterAt(mx,mz)??0)-SKIRT,area.walkAt(mx,mz),stone,area.scale,!w.left[0]);
   }
 }
 
@@ -551,7 +547,7 @@ function pathInto(s,decks,p,color,area,river,concrete){
     return;
   }
   for(const run of splitLine(p.line,river.index,(x,z)=>river.wet(x,z)?"walk":"street"))
-    ribbon(s,run.line,half,run.kind==="walk"?walkLevel(area,...middleOf(run.line)):0,color,area.scale,marking);
+    ribbon(s,run.line,half,run.kind==="walk"?area.walkAt(...middleOf(run.line)):0,color,area.scale,marking);
 }
 
 function middleOf(line){
@@ -741,7 +737,7 @@ function treeMaterial(T,near,readiness,shared){
   if(near)material.userData.leafTint=uniforms.cityLeafTint.value;
   const hide=near?"length(cityTreeAt-cameraPosition)>=cityTreeSwap":
     "length(cityTreeAt-cameraPosition)<cityTreeSwap&&texelFetch(cityTileReady,ivec2(floor(cityTreeAt.xz/cityTileSize)-cityTileOrigin),0).r>.5";
-  material.customProgramCacheKey=()=>near?"city-tree-near-v3":"city-tree-far";
+  material.customProgramCacheKey=()=>near?"city-tree-near-v4":"city-tree-far";
   material.userData.useSlots=slots=>{uniforms.cityBark.value=slots.bark?.colour??shared.blank;uniforms.cityBarkOn.value=slots.bark?1:0;};
   material.onBeforeCompile=program=>{
     Object.assign(program.uniforms,uniforms);

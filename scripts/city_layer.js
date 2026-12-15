@@ -1,5 +1,5 @@
 import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
-import {waterChannels,waterSurface,quaySpot} from "./city_water.js";
+import {waterChannels,waterSurface,quaySpot,WALK_RISE} from "./city_water.js";
 
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
@@ -900,8 +900,9 @@ export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,man
   const roofAt=(x,z,margin)=>gridMax(world.heights,x-margin,x+margin,z-margin,z+margin);
   const surface=waterSurface(area,world.channels),near=WATER_MARGIN;
   const waterAt=(x,z)=>gridMax(world.water,x-near,x+near,z-near,z+near)>0?surface(x,z):null;
+  const walkAt=(x,z)=>Math.min(0,(waterAt(x,z)??0)+WALK_RISE*area.scale);
   const view=openingView(area,world,home);
-  Object.defineProperty(site,"city",{value:Object.freeze({...area,trees:world.trees,world,roofAt,waterAt,solids:world.solids,view,...attach}),enumerable:false});
+  Object.defineProperty(site,"city",{value:Object.freeze({...area,trees:world.trees,world,roofAt,waterAt,walkAt,solids:world.solids,view,...attach}),enumerable:false});
   return site;
 }
 
