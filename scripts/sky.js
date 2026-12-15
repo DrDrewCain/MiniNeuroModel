@@ -1,7 +1,7 @@
 export const TICK_SECONDS = 0.125;
 export const DAY_SECONDS = 720;
 export const SKY_RATE = 86400 / DAY_SECONDS;
-export const FOG = Object.freeze({top: 3, soft: 2, clearAir: 0.0016, peak: 0.32});
+export const FOG = Object.freeze({top: 3, soft: 2, clearAir: 0.0005, peak: 0.32});
 export const CONDITIONS = Object.freeze(["clear", "overcast", "rain", "fog", "wind", "snow"]);
 export const READ_HEIGHT = 1.26;
 export const CAMERA = Object.freeze({label: 0.34, fov: 60, rows: 96, minWidth: 13});
@@ -220,8 +220,9 @@ const blend3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 export function skyColours(state) {
   const C = SKY_COLOURS, s = Math.sin(state.sun.elevation), day = state.daylight, cloud = state.cloud;
   const twilight = smooth(-0.14, -0.01, s) * (1 - smooth(0.04, 0.28, s)) * (1 - 0.8 * cloud);
-  const zenith = blend3(C.zenithNight, blend3(C.zenithDay, C.zenithOvercast, cloud), day);
-  const horizon = blend3(blend3(C.horizonNight, blend3(C.horizonDay, C.horizonOvercast, cloud), day), C.dusk, twilight * 0.55);
+  const heavy = smooth(0.55, 1, cloud);
+  const zenith = blend3(C.zenithNight, blend3(C.zenithDay, C.zenithOvercast, heavy), day);
+  const horizon = blend3(blend3(C.horizonNight, blend3(C.horizonDay, C.horizonOvercast, heavy), day), C.dusk, twilight * 0.25);
   const level = 0.06 + 0.94 * day;
   const fog = blend3(horizon, C.fogDay.map(v => v * level), clamp01(state.fogDensity * 4));
   return {zenith, horizon, fog, twilight, ground: horizon.map(v => v * 0.55)};
@@ -375,82 +376,230 @@ varying vec3 vSkyDir;
 void main(){
   vSkyDir = position;
   vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-  gl_Position = p.xyww;
+  gl_Position = vec4(p.xy, p.w * 0.999999, p.w);
 }`;
 
-const SKY_FRAGMENT = `
+const SKY_FRAGMENT = () => `
 varying vec3 vSkyDir;
 uniform vec3 skyZenith;
 uniform vec3 skyHorizon;
-uniform vec3 skyGround;
-uniform vec3 skyFogColour;
+uniform vec3 skyHaze;
 uniform vec3 skySunColour;
+uniform vec3 skyDusk;
 uniform vec3 skyCloudLight;
 uniform vec3 skyCloudShade;
 uniform vec3 skyStars;
+uniform vec3 skyMoon;
 uniform vec3 skySunDir;
+uniform vec3 skyMoonDir;
 uniform vec4 skyMood;
 uniform vec3 skyDrift;
+uniform vec3 skyGroundLight;
+uniform vec3 skySides[4];
+uniform vec4 skySite;
 float skyHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float skyNoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
   return mix(mix(skyHash(i),skyHash(i+vec2(1.0,0.0)),u.x),mix(skyHash(i+vec2(0.0,1.0)),skyHash(i+vec2(1.0,1.0)),u.x),u.y);}
 float skyBillow(vec2 p){float s=0.0,a=0.5;for(int k=0;k<5;k++){s+=a*skyNoise(p);p=p*2.03+vec2(17.1,9.3);a*=0.5;}return s;}
+float skyLayer(float y){float m=clamp(y,${FOG.top - FOG.soft / 2}.0,${FOG.top + FOG.soft / 2}.0)-${FOG.top - FOG.soft / 2}.0;return min(y,${FOG.top - FOG.soft / 2}.0)+m-m*m/(2.0*${FOG.soft}.0);}
+vec3 skyGroundAt(vec3 d){
+  float lift = max(cameraPosition.y, 0.5);
+  float t = lift / max(-d.y, 1e-4);
+  vec3 hit = cameraPosition + d * t;
+  vec2 away = hit.xz - skySite.xy;
+  vec2 way = away / max(length(away), 1e-3);
+  vec4 weight = pow(max(vec4(-way.y, way.x, way.y, -way.x), 0.0), vec4(2.0)) + 1e-3;
+  vec3 albedo = (skySides[0]*weight.x + skySides[1]*weight.y + skySides[2]*weight.z + skySides[3]*weight.w) / dot(weight, vec4(1.0));
+  float beyond = length(max(abs(away) - skySite.zw, 0.0));
+  float fade = smoothstep(0.0, 0.45 * min(skySite.z, skySite.w) + 20.0, beyond);
+  float tau = t * (skyMood.w * (skyLayer(0.0) - skyLayer(lift)) / (0.0 - lift) + ${FOG.clearAir});
+  return mix(albedo * skyGroundLight, skyHaze, max(1.0 - exp(-tau), fade));
+}
 void main(){
   vec3 d = normalize(vSkyDir);
   float h = d.y;
-  float cloud = skyMood.x, night = skyMood.y, flash = skyMood.z, fogBand = skyMood.w;
-  vec3 colour = mix(skyHorizon, skyZenith, pow(max(h, 0.0), 0.55));
-  float facing = max(dot(d, skySunDir), 0.0);
-  colour += skySunColour * (0.32 * pow(facing, 7.0) + 0.55 * pow(facing, 90.0)) * (1.0 - 0.85 * cloud);
-  float disc = smoothstep(0.99952, 0.99972, facing) * step(-0.03, skySunDir.y) * (1.0 - smoothstep(0.55, 0.95, cloud));
-  colour = mix(colour, skySunColour * 3.0, disc);
-  if (h > 0.0) {
-    vec3 cell = floor(d * 260.0);
-    float star = step(0.9978, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
-    colour += skyStars * star * night * (1.0 - cloud) * smoothstep(0.02, 0.3, h);
-    vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
-    float billow = skyBillow(uv);
-    float cover = smoothstep(1.02 - cloud, 1.32 - cloud * 0.6, billow + 0.28 * cloud);
-    float lit = clamp(0.5 + 0.9 * (skyBillow(uv + skySunDir.xz * 0.08) - billow) + 0.35 * facing, 0.0, 1.0);
-    vec3 deck = mix(skyCloudShade, skyCloudLight, lit);
-    colour = mix(colour, deck, cover * smoothstep(0.0, 0.08, h));
+  float cloud = skyMood.x, night = skyMood.y, flash = skyMood.z;
+  if (h < 0.0) {
+    gl_FragColor = vec4(skyGroundAt(d), 1.0);
+    #include <colorspace_fragment>
+    return;
   }
-  colour = mix(colour, skyFogColour, fogBand * (1.0 - smoothstep(0.0, 0.3, abs(h))));
-  colour = mix(colour, skyGround, smoothstep(0.0, -0.06, h));
-  colour += flash * vec3(0.55, 0.6, 0.7) * (0.4 + 0.6 * max(h, 0.0));
+  vec3 colour = mix(skyHorizon, skyZenith, pow(h, 0.5));
+  float facing = max(dot(d, skySunDir), 0.0);
+  float sunSide = 0.5 + 0.5 * dot(normalize(d.xz + vec2(1e-5)), normalize(skySunDir.xz + vec2(1e-5)));
+  colour += skyDusk * pow(sunSide, 3.0) * (1.0 - smoothstep(0.0, 0.45, h));
+  colour += skySunColour * (0.22 * pow(facing, 6.0) + 0.5 * pow(facing, 80.0)) * (1.0 - 0.85 * cloud);
+  float disc = smoothstep(0.99955, 0.99972, facing) * (1.0 - smoothstep(0.55, 0.95, cloud));
+  colour = mix(colour, skySunColour * 3.0, disc);
+  float moonFacing = max(dot(d, skyMoonDir), 0.0);
+  float clearNight = night * (1.0 - 0.85 * cloud);
+  colour += skyMoon * clearNight * (0.06 * pow(moonFacing, 24.0) + smoothstep(0.99975, 0.99985, moonFacing));
+  vec3 cell = floor(d * 900.0);
+  float star = step(0.99935, fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453));
+  colour += skyStars * star * clearNight * smoothstep(0.02, 0.3, h);
+  vec2 uv = d.xz / (h + 0.11) * 1.4 + skyDrift.xy;
+  float billow = skyBillow(uv);
+  float cover = smoothstep(1.0 - cloud * 0.95, 1.25 - cloud * 0.6, billow + 0.3 * cloud);
+  float lit = clamp(0.55 + 1.1 * (skyBillow(uv + skySunDir.xz * 0.09) - billow) + 0.3 * facing, 0.0, 1.0);
+  vec3 deck = mix(skyCloudShade, skyCloudLight, lit) + skyDusk * 0.6 * pow(sunSide, 2.0) * (1.0 - cloud);
+  colour = mix(colour, deck, cover * smoothstep(0.0, 0.1, h));
+  colour = mix(colour, skyHaze, exp(-h * mix(14.0, 3.0, clamp(skyMood.w * 3.0, 0.0, 1.0))));
+  colour += flash * vec3(0.55, 0.6, 0.7) * (0.4 + 0.6 * h);
   gl_FragColor = vec4(colour, 1.0);
   #include <colorspace_fragment>
 }`;
 
+export function edgeColours(geometry) {
+  const position = geometry.getAttribute("position"), colour = geometry.getAttribute("color");
+  geometry.computeBoundingBox();
+  const {min, max} = geometry.boundingBox, band = 0.03 * Math.max(max.x - min.x, max.z - min.z);
+  const sides = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    const near = [z < min.z + band, x > max.x - band, z > max.z - band, x < min.x + band];
+    near.forEach((hit, k) => {
+      if (!hit) return;
+      sides[k][0] += colour ? colour.getX(i) : 0.3;
+      sides[k][1] += colour ? colour.getY(i) : 0.3;
+      sides[k][2] += colour ? colour.getZ(i) : 0.3;
+      sides[k][3] += 1;
+    });
+  }
+  return {sides: sides.map(([r, g, b, n]) => n ? [r / n, g / n, b / n] : [0.3, 0.3, 0.3]), centre: [(min.x + max.x) / 2, (min.z + max.z) / 2], half: [(max.x - min.x) / 2, (max.z - min.z) / 2]};
+}
+
 export function createSkyDome(T) {
   const vec = () => ({value: new T.Color()});
-  const uniforms = {skyZenith: vec(), skyHorizon: vec(), skyGround: vec(), skyFogColour: vec(), skySunColour: vec(), skyCloudLight: vec(), skyCloudShade: vec(), skyStars: vec(),
-    skySunDir: {value: new T.Vector3(0, 1, 0)}, skyMood: {value: new T.Vector4()}, skyDrift: {value: new T.Vector3()}};
-  const material = new T.ShaderMaterial({uniforms, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT, side: T.BackSide, depthWrite: false});
+  const uniforms = {skyZenith: vec(), skyHorizon: vec(), skyHaze: vec(), skySunColour: vec(), skyDusk: vec(), skyCloudLight: vec(), skyCloudShade: vec(), skyStars: vec(), skyMoon: vec(),
+    skyGroundLight: vec(), skySides: {value: [0, 1, 2, 3].map(() => new T.Color(0.3, 0.3, 0.3))}, skySite: {value: new T.Vector4(0, 0, 100, 100)},
+    skySunDir: {value: new T.Vector3(0, 1, 0)}, skyMoonDir: {value: new T.Vector3(0, 1, 0)}, skyMood: {value: new T.Vector4()}, skyDrift: {value: new T.Vector3()}};
+  const material = new T.ShaderMaterial({uniforms, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT(), side: T.BackSide, depthWrite: false});
   const mesh = new T.Mesh(new T.SphereGeometry(1, 48, 24), material);
   mesh.name = "Sky";
   mesh.frustumCulled = false;
   mesh.renderOrder = 1e9;
   mesh.userData.skyLayer = true;
   const drift = [0, 0];
-  function update(look, time, dt) {
+  let urban = 0;
+  function setGround({sides, centre, half}, city) {
+    sides.forEach((rgb, k) => uniforms.skySides.value[k].setRGB(...rgb));
+    uniforms.skySite.value.set(centre[0], centre[1], half[0], half[1]);
+    urban = city ? 1 : 0;
+  }
+  function update(look, time, dt, irradiance) {
     const state = look.sky, colours = look.skyColours, C = SKY_COLOURS;
     if (!state) return;
     drift[0] += state.wind[0] * dt * 0.006;
     drift[1] += state.wind[1] * dt * 0.006;
-    const s = Math.sin(state.sun.elevation), sunUp = smooth(-0.04, 0.12, s);
+    const s = Math.sin(state.sun.elevation), sunUp = smooth(-0.04, 0.12, s), cloud = state.cloud;
+    const level = 0.035 + 0.95 * state.daylight, heavy = smooth(0.6, 1, cloud);
+    const sunTint = look.sun.color.map((v, i) => v * mix(C.dusk[i], 1, smooth(0, 0.3, s)) * sunUp);
     uniforms.skyZenith.value.setRGB(...colours.zenith);
     uniforms.skyHorizon.value.setRGB(...colours.horizon);
-    uniforms.skyGround.value.setRGB(...colours.ground);
-    uniforms.skyFogColour.value.setRGB(...colours.fog);
-    uniforms.skySunColour.value.setRGB(...look.sun.color.map((v, i) => v * mix(C.dusk[i], 1, smooth(0, 0.3, s)) * sunUp));
-    const level = 0.035 + 0.95 * state.daylight;
-    uniforms.skyCloudLight.value.setRGB(...colours.horizon.map((v, i) => mix(v * 1.15, C.horizonOvercast[i] * level, state.cloud) + look.sun.color[i] * sunUp * 0.18 * (1 - state.cloud)));
-    uniforms.skyCloudShade.value.setRGB(...colours.horizon.map((v, i) => mix(v * 0.72, C.zenithOvercast[i] * level * 0.82, state.cloud)));
+    uniforms.skyHaze.value.setRGB(...colours.fog);
+    uniforms.skySunColour.value.setRGB(...sunTint);
+    uniforms.skyDusk.value.setRGB(...C.dusk.map(v => v * colours.twilight * 0.6));
+    uniforms.skyCloudLight.value.setRGB(...[0.93, 0.94, 0.96].map((v, i) => mix(v * level + sunTint[i] * 0.25 * (1 - heavy), C.horizonOvercast[i] * level, heavy * 0.6)));
+    uniforms.skyCloudShade.value.setRGB(...[0.52, 0.56, 0.62].map((v, i) => mix(v, v * 0.8, cloud) * level + urban * state.night * cloud * [0.05, 0.03, 0.016][i]));
     uniforms.skyStars.value.setRGB(...C.stars);
+    uniforms.skyMoon.value.setRGB(...C.stars.map(v => v * 0.9));
+    uniforms.skyGroundLight.value.setRGB(...irradiance.map(v => v / Math.PI));
     uniforms.skySunDir.value.fromArray(state.sun.dir);
-    uniforms.skyMood.value.set(state.cloud, state.night, state.flash, clamp01(state.fogDensity * 3));
+    uniforms.skyMoonDir.value.fromArray(sunVector({elevation: 0.75, azimuth: state.sun.azimuth + Math.PI}));
+    uniforms.skyMood.value.set(cloud, state.night, state.flash, state.fogDensity);
     uniforms.skyDrift.value.set(drift[0], drift[1], time);
   }
-  return {mesh, update, dispose: () => { mesh.geometry.dispose(); material.dispose(); }};
+  return {mesh, update, setGround, dispose: () => { mesh.geometry.dispose(); material.dispose(); }};
+}
+
+const FALL_VERTEX = `
+attribute vec4 drop;
+uniform vec3 fallOrigin;
+uniform vec3 fallBox;
+uniform vec4 fallShape;
+uniform vec2 fallWind;
+uniform vec2 fallMix;
+varying vec2 vCorner;
+varying float vSnow;
+varying float vFade;
+void main(){
+  float snow = step(drop.w, fallMix.x);
+  float speed = fallShape.y * mix(1.0, 0.14, snow) * (0.85 + 0.3 * fract(drop.w * 7.13));
+  vec3 travel = vec3(fallWind.x, -speed, fallWind.y) * fallShape.x;
+  travel.xz += snow * vec2(sin(fallShape.x * 1.3 + drop.x * 40.0), cos(fallShape.x * 1.1 + drop.z * 40.0)) * fallShape.z * 6.0;
+  vec3 local = fract(drop.xyz + (travel - fallOrigin) / fallBox);
+  vec3 point = fallOrigin + fallBox * local;
+  vec3 way = normalize(vec3(fallWind.x, -speed, fallWind.y));
+  vec3 toCamera = normalize(cameraPosition - point);
+  vec3 side = normalize(cross(way, toCamera));
+  vec3 up = normalize(mix(way, cross(toCamera, side), snow));
+  float width = fallShape.z * mix(1.0, 2.4, snow);
+  float streakLength = mix(fallShape.w, width, snow);
+  vec3 world = point + side * position.x * width + up * (position.y - 0.5) * streakLength;
+  vec3 edge = min(local, 1.0 - local);
+  float away = length(cameraPosition - point);
+  vFade = smoothstep(0.0, 0.08, min(edge.x, min(edge.y, edge.z))) * smoothstep(fallMix.y, fallMix.y * 3.0, away);
+  vCorner = position.xy;
+  vSnow = snow;
+  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+}`;
+
+const FALL_FRAGMENT = `
+uniform vec3 fallRain;
+uniform vec3 fallSnow;
+uniform float fallAlpha;
+varying vec2 vCorner;
+varying float vSnow;
+varying float vFade;
+void main(){
+  float streak = (1.0 - abs(vCorner.x) * 2.0) * smoothstep(0.0, 0.35, vCorner.y) * (1.0 - smoothstep(0.65, 1.0, vCorner.y));
+  float flake = 1.0 - smoothstep(0.25, 0.5, length(vec2(vCorner.x, vCorner.y - 0.5)));
+  float alpha = fallAlpha * vFade * mix(streak * 0.7, flake, vSnow);
+  if (alpha < 0.004) discard;
+  gl_FragColor = vec4(mix(fallRain, fallSnow, vSnow), alpha);
+  #include <colorspace_fragment>
+}`;
+
+export const FALL_ALPHA = Object.freeze({view: 0.55, camera: 0.22});
+export const FALL_DENSITY = Object.freeze({view: 1 / 110, camera: 1 / 400});
+
+export function createPrecipitation(T, count = 10000) {
+  const geometry = new T.InstancedBufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  const random = randomFrom(0x5eed);
+  geometry.setAttribute("drop", new T.InstancedBufferAttribute(Float32Array.from({length: count * 4}, random), 4));
+  geometry.instanceCount = 0;
+  const uniforms = {fallOrigin: {value: new T.Vector3()}, fallBox: {value: new T.Vector3(1, 1, 1)}, fallShape: {value: new T.Vector4()}, fallWind: {value: new T.Vector2()},
+    fallMix: {value: new T.Vector2()}, fallRain: {value: new T.Color()}, fallSnow: {value: new T.Color()}, fallAlpha: {value: FALL_ALPHA.view}};
+  const material = new T.ShaderMaterial({uniforms, vertexShader: FALL_VERTEX, fragmentShader: FALL_FRAGMENT, transparent: true, depthWrite: false});
+  const mesh = new T.Mesh(geometry, material);
+  mesh.name = "Precipitation";
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  mesh.userData.skyLayer = true;
+  let clock = 0, amount = 0;
+  const forward = new T.Vector3();
+  function weather(state, dt) {
+    clock += dt;
+    amount = Math.min(1, state.rain + state.snow);
+    const level = 0.12 + 0.88 * state.daylight;
+    uniforms.fallMix.value.x = amount > 0 ? state.snow / (state.rain + state.snow) : 0;
+    uniforms.fallWind.value.fromArray(state.wind);
+    uniforms.fallRain.value.setRGB(...SKY_COLOURS.rain.map(v => v * level));
+    uniforms.fallSnow.value.setRGB(...SKY_COLOURS.snow.map(v => v * (0.25 + 0.75 * level)));
+    return amount > 0.01;
+  }
+  function aim(camera, rows, alpha, area) {
+    uniforms.fallAlpha.value = alpha;
+    geometry.instanceCount = Math.round(Math.min(count, area * (alpha < FALL_ALPHA.view ? FALL_DENSITY.camera : FALL_DENSITY.view)) * amount);
+    camera.getWorldDirection(forward);
+    const reach = Math.min(400, Math.max(1.5, camera.position.y / Math.max(0.15, -forward.y)));
+    const pixel = 2 * reach * Math.tan(camera.fov * Math.PI / 360) / rows;
+    uniforms.fallBox.value.set(reach * 1.3, reach * 1.1, reach * 1.3);
+    uniforms.fallOrigin.value.copy(camera.position).addScaledVector(forward, reach * 0.55).sub(uniforms.fallBox.value.clone().multiplyScalar(0.5));
+    uniforms.fallShape.value.set(clock, reach * 0.55, pixel * 1.6, pixel * 14);
+    uniforms.fallMix.value.y = reach * (alpha < FALL_ALPHA.view ? 0.12 : 0.06);
+  }
+  return {mesh, weather, aim, dispose: () => { geometry.dispose(); material.dispose(); }};
 }

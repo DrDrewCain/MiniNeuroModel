@@ -140,6 +140,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <div id="hud"><b id="title">Preparing site</b><span id="pose"></span></div>
 <div id="inset"><canvas id="camera" width="480" height="288"></canvas><span id="cameraStatus"></span></div>
 <canvas id="map" width="520" height="390" aria-label="Site map"></canvas>
+<h2>Weather reading</h2><div class="mono" id="weatherReads"></div>
 <h2>Asset materials</h2>
 <div class="muted" id="modelCount"></div><div id="inventory"></div>
 <h2>Environment</h2><div class="mono" id="state"></div>
@@ -171,10 +172,20 @@ import * as LW from "/living_world.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
-import {placeFor,createSkyDome,writeSkyUniforms,advanceSkyDrift,installHeightFog,TICK_SECONDS,SKY_RATE} from "/sky.js";
+import {packagesFor} from "/flight.js";
+import {placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
 installHeightFog(T);
-const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null);
+const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null).then(withMappedCities);
 const cityIndex=fetch("/cities.json").then(r=>r.ok?r.json():{}).then(d=>d.cities??[]).catch(()=>[]);
+const cityScene=import("/city_scene.js").catch(error=>{console.error(error);return null;});
+async function withMappedCities(places){
+  const [cities,city]=await Promise.all([cityIndex,cityScene]);
+  if(!city)return places;
+  return text=>{
+    const named=places(text),mapped=city.cityRequest(cities,text,named);
+    return mapped?{...mapped,fallback:named?.kind?named:null}:named;
+  };
+}
 setupViews();
 let inventory=[],recipeMeshes=[],inventoryKey="";
 function refreshInventory(){
@@ -250,7 +261,9 @@ scene.add(sun);
 scene.add(sun.target);
 const skyDome = createSkyDome(T);
 scene.add(skyDome.mesh);
-const skyLayers = [skyDome.mesh];
+const precipitation = createPrecipitation(T);
+scene.add(precipitation.mesh);
+const skyLayers = [skyDome.mesh, precipitation.mesh];
 const skyFog = new T.FogExp2(0xb4b8bd, 0);
 let skyPlace = null, skylightBase = 1.54;
 const unit = new T.BoxGeometry(1, 1, 1);
@@ -745,7 +758,8 @@ function build(preserve=false) {
   const terrain=site.shell==="field"&&library.geometry.get(site.terrain??"river_valley");
   skylight.visible=Boolean(terrain);
   $("stage").style.background=terrain?"radial-gradient(ellipse at 48% 20%,#bfdad9,#62919c 74%,#37606e)":"";
-  if(terrain)groundDetail(T,siteRoot,terrain,site,LW.rng);
+  if(terrain&&site.city)siteRoot.userData.releaseField=site.city.build(T,siteRoot);
+  else if(terrain)groundDetail(T,siteRoot,terrain,site,LW.rng);
   else if(room)roomShell(siteRoot,0);else siteShell(siteRoot);
   const lake=site.kind==="synevyr",mapped=site.district?.mapped,credit=$("credit");
   credit.hidden=!lake&&!site.place;
@@ -753,13 +767,16 @@ function build(preserve=false) {
     const source=document.createElement("a");
     source.href=lake||mapped?"https://www.openstreetmap.org/copyright":"https://www.geonames.org/export/";
     source.target="_blank";source.rel="noopener";
-    source.textContent=lake||mapped?"© OpenStreetMap contributors · ODbL":"GeoNames · CC BY 4.0";
-    const caption=lake?"Lake Synevyr · Scaled map":mapped?"Chicago Loop · Scaled streets · Simulated buildings":site.place+" · Generated scene";
+    source.textContent=site.city?site.city.caption().credit:lake||mapped?"© OpenStreetMap contributors · ODbL":"GeoNames · CC BY 4.0";
+    const caption=site.city?site.city.caption().text:lake?"Lake Synevyr · Scaled map":mapped?"Chicago Loop · Scaled streets · Simulated buildings":site.place+" · Generated scene";
     credit.replaceChildren(caption+" · ",source);
   }
   $("inspection").hidden=true;
   skylightBase=site.kind==="spider"?.72:1.54;
   scene.fog=terrain?skyFog:null;
+  if(terrain)skyDome.setGround(surroundFor(site,terrain,siteRoot),Boolean(site.district));
+  readTally.clear();
+  parcelTruth=terrain?packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))):[];
   skylight.intensity=skylightBase;
   skylight.color.setHex(site.kind==="spider"?0xbba1ff:0xf7fbff);
   buildObstacles(siteRoot);
@@ -868,9 +885,28 @@ async function skyFor(kind, seed, request) {
   return {...where, seed: LW.hash(seed, kind), start: Date.now() - world.state().tick * TICK_SECONDS * SKY_RATE * 1000};
 }
 
+async function loadCity(seed, request) {
+  try {
+    const city = await cityScene;
+    if (!city) throw Error("Mapped cities unavailable");
+    const manifest = library.manifest ?? await (await fetch("/models/manifest.json")).json();
+    const layout = await city.loadCitySite({...request, seed}, manifest);
+    skyPlace = await skyFor("city", seed, request);
+    await loadSiteData(layout);
+  } catch (error) {
+    console.error(error);
+    const fallback = request.fallback;
+    if (!fallback?.kind) { put("status", "Map layer unavailable"); return false; }
+    return loadSite(fallback.kind, fallback.seed, fallback.size, fallback);
+  }
+  put("status", "");
+  return true;
+}
+
 async function loadSite(kind, seed, size, request={}) {
   skyPlace = null;
   put("status", "Loading " + kind + " " + size + " …");
+  if(request.city&&droneModule)return loadCity(seed, request);
   if(droneModule&&Object.hasOwn(droneModule.regions,kind)){
     if(!Number.isInteger(seed)||seed<0||seed>=2**31){put("status","Use an integer seed from 0 to 2147483647");return false;}
     const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
@@ -898,6 +934,7 @@ function drawMapBase() {
   mapBase = {cv, s, ox, oz, x0, z0};
   const hues = {room: "#2c4452", racking: "#33405e", staging: "#4a4634", loading: "#5a4630", loading_bay: "#6a4a2a", workshop: "#2f4d3f", office: "#4a3a50", corridor: "#33424a", yard: "#3d4a2c"};
   ctx.fillStyle = "#16222a"; ctx.fillRect(ox, oz, (x1 - x0) * s, (z1 - z0) * s);
+  site.city?.drawMap(ctx, mapBase);
   for (const z of [...site.zones].sort((p, q) => (q.rect[1] - q.rect[0]) * (q.rect[3] - q.rect[2]) - (p.rect[1] - p.rect[0]) * (p.rect[3] - p.rect[2]))) {
     const [a, b, c, d] = z.rect;
     ctx.fillStyle = hues[LW.zoneKind(z.kind)] ?? "#2c4452";
@@ -1105,7 +1142,7 @@ function placeCamera(dt=0) {
     camera.position.set(target.x + distance * Math.cos(elevation) * Math.sin(azimuth), target.y + distance * Math.sin(elevation), target.z + distance * Math.cos(elevation) * Math.cos(azimuth));
     camTarget.copy(target);
   }
-  camera.near = viewNear(viewBounds.distanceToPoint(camera.position),camera.fov,camera.aspect);
+  camera.near = viewNear(site.city?site.city.clearance(camera.position,drone?.poses??[]):viewBounds.distanceToPoint(camera.position),camera.fov,camera.aspect);
   camera.far = Math.max(60, camera.position.distanceTo(camTarget)+Math.hypot(x1 - x0, z1 - z0)+12);
   camera.updateProjectionMatrix();
   camera.up.set(0, 1, 0);
@@ -1418,6 +1455,7 @@ function renderFront(pose, rgb, depth, label = null, async = false) {
   lod(pose, 16);
   try {
     hidden.forEach(o => { o.visible = false; });
+    precipitation.aim(front, H, FALL_ALPHA.camera, W * H);
     renderer.setRenderTarget(rgbTarget);
     renderer.render(scene, front);
     if (rgb) read(rgbTarget, rgb);
@@ -1457,10 +1495,34 @@ const insetCtx = $("camera").getContext("2d"), thumb = document.createElement("c
 thumb.width = W; thumb.height = H;
 const liveRgb = new Uint8Array(W * H * 4), liveDepth = new Uint8Array(W * H * 4);
 let lastReading = null, visionBusy = false, visionAt = 0, insetAt = 0;
+const veilRandom = LW.rng(0x7e11), labelCorner = new T.Vector3(), labelCentre = new T.Vector3();
+function labelRect(x, y, z) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [dx, dz] of [[-0.17, -0.17], [0.17, -0.17], [0.17, 0.17], [-0.17, 0.17]]) {
+    labelCorner.set(x + dx, y, z + dz).project(front);
+    if (labelCorner.z > 1) return null;
+    const px = (labelCorner.x + 1) / 2 * W, py = (1 - labelCorner.y) / 2 * H;
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+  }
+  return x1 < 0 || y1 < 0 || x0 > W || y0 > H ? null : [x0, y0, x1 - x0, y1 - y0];
+}
+
+function veilLabels(pixels) {
+  const sky = world.sky;
+  if (!sky) return;
+  for (const pad of drone.space.pads) {
+    const labelY = pad.y - 1.12 + 0.006, rect = labelRect(pad.x, labelY, pad.z);
+    if (!rect) continue;
+    const distance = front.position.distanceTo(labelCentre.set(pad.x, labelY, pad.z));
+    veilLabel(pixels, W, H, rect, labelSight(sky, front.position.y, labelY, distance, veilRandom), veilRandom);
+  }
+}
+
 function paintInset(raw, reading) {
   const pixels = new Uint8ClampedArray(4 * W * H);
   for (let y = 0; y < H; y++) pixels.set(raw.subarray((H - y - 1) * W * 4, (H - y) * W * 4), y * W * 4);
   for (let k = 3; k < pixels.length; k += 4) pixels[k] = 255;
+  if (drone) veilLabels(pixels);
   thumb.getContext("2d").putImageData(new ImageData(pixels, W, H), 0, 0);
   insetCtx.fillStyle = "#1b2a35"; insetCtx.fillRect(0, 0, 480, 288); insetCtx.drawImage(thumb, 0, 0, 480, 288);
   if(drone){
@@ -1587,12 +1649,79 @@ function frame(now) {
   }
 }
 
+const SURROUND = {city: [0.36, 0.35, 0.31], water: [0.03, 0.2, 0.23]}, SIDES = ["north", "east", "south", "west"];
+function sideKinds(place) {
+  const given = place.surround, fallback = place.kind === "coast" ? "water" : "land";
+  return SIDES.map((side, k) => (Array.isArray(given) ? given[k] : given?.[side]) ?? fallback);
+}
+function surroundFor(place, terrain, root) {
+  const kinds = sideKinds(place), paint = (tone, k) => kinds[k] === "water" ? SURROUND.water : tone;
+  if (place.district) return {sides: SIDES.map((_, k) => paint(root.userData.groundTone ?? SURROUND.city, k)), centre: [0, 0], half: [place.district.width / 2, place.district.depth / 2]};
+  const {sides, centre, half} = edgeColours(terrain.geometry);
+  return {sides: sides.map((rgb, k) => paint(rgb.map(v => v * 0.8), k)), centre, half};
+}
+const skylightDay = new T.Color(0xf7fbff), skyglow = new T.Color().setRGB(...SKY_COLOURS.lampSodium);
+
+function groundIrradiance(look) {
+  const light = (colour, intensity) => [colour.r * intensity, colour.g * intensity, colour.b * intensity];
+  const parts = [light(sun.color, sun.intensity * Math.max(0, look.sun.dir[1])), light(hemi.color, hemi.intensity), skylight.visible ? light(skylight.color, skylight.intensity) : [0, 0, 0]];
+  return [0, 1, 2].map(i => parts.reduce((sum, part) => sum + part[i], 0));
+}
+
+const readTally = new Map();
+let lastLogged = null, weatherShownAt = 0, parcelTruth = [];
+
+function nearestParcel([x, , z]) {
+  return parcelTruth.reduce((best, parcel) => Math.hypot(parcel.x - x, parcel.z - z) < Math.hypot(best.x - x, best.z - z) ? parcel : best, parcelTruth[0] ?? null);
+}
+
+function readDistance(xyz) {
+  return xyz[1] - 0.12 - ((nearestParcel(xyz)?.top ?? 0) + 0.006);
+}
+
+function misread(row) {
+  const parcel = nearestParcel(row.xyz);
+  return Boolean(parcel) && row.observed !== parcel.color[2];
+}
+
+function tallyReads(sky) {
+  const fresh = [];
+  for (const row of flightLog) { if (row === lastLogged) break; fresh.push(row); }
+  lastLogged = flightLog[0] ?? null;
+  const key = sky.condition + (sky.night > 0.5 ? " · night" : "");
+  for (const row of fresh) {
+    if (row.event !== "scan") continue;
+    const tally = readTally.get(key) ?? {read: 0, missed: 0, delayed: 0, wrong: 0, distances: []};
+    if (row.observed == null) tally.missed++;
+    else { tally.read++; if (row.frames > 2) tally.delayed++; if (misread(row)) tally.wrong++; tally.distances.push(readDistance(row.xyz)); }
+    readTally.set(key, tally);
+  }
+}
+
+function median(list) {
+  const sorted = [...list].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+}
+
+function showWeather() {
+  const weather = world.weather, bearing = Math.round((Math.atan2(weather.wind[0], -weather.wind[1]) * 180 / Math.PI + 360) % 360);
+  const now = weather.condition + " " + weather.intensity.toFixed(2) + " · wind " + Math.hypot(...weather.wind).toFixed(1) + " toward " + bearing + "° · daylight " + weather.daylight.toFixed(2) +
+    "\nvisibility " + Math.round(weather.visibility) + " m · reads up to " + weather.readingRange.toFixed(2) + " m · wet " + weather.wet.toFixed(2);
+  const rows = [...readTally].map(([key, t]) => key.padEnd(16) + String(t.read).padStart(5) + (median(t.distances)?.toFixed(2).padStart(8) ?? "       —") + String(t.missed).padStart(8) + String(t.delayed).padStart(9) + String(t.wrong).padStart(7));
+  put("weatherReads", now + "\n\n" + "condition".padEnd(16) + " read  median  missed  delayed  wrong" + (rows.length ? "\n" + rows.join("\n") : "\nno scans yet"));
+}
+
 function updateSky(now, dt) {
   const look = world.look, sky = look?.sky;
   skyDome.mesh.visible = Boolean(sky);
-  if (!sky) return;
-  skyDome.update(look, now / 1000, dt * world.motionRate);
+  precipitation.mesh.visible = Boolean(sky) && precipitation.weather(sky, dt * world.motionRate);
+  if (!sky) { put("weatherReads", "Indoors · no weather"); return; }
+  precipitation.aim(camera, Math.max(1, host.clientHeight), FALL_ALPHA.view, host.clientWidth * host.clientHeight);
+  if (site?.district) skylight.color.copy(skylightDay).lerp(skyglow, sky.night * (0.25 + 0.45 * sky.cloud));
+  skyDome.update(look, now / 1000, dt * world.motionRate, groundIrradiance(look));
   writeSkyUniforms(sky);
+  tallyReads(sky);
+  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); }
   advanceSkyDrift(sky.wind, dt * world.motionRate);
   skyFog.color.setRGB(...look.skyColours.fog);
   skyFog.density = sky.fogDensity;

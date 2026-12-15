@@ -30,6 +30,17 @@ function segmentDistance(x,z,[ax,az],[bx,bz]){
   return Math.hypot(x-ax-t*dx,z-az-t*dz);
 }
 
+function meanTone(canvas){
+  const sample=document.createElement("canvas");
+  sample.width=sample.height=96;
+  const c=sample.getContext("2d");
+  c.imageSmoothingQuality="high";
+  c.drawImage(canvas,0,0,96,96);
+  const data=c.getImageData(0,0,96,96).data,linear=v=>((v/255+.055)/1.055)**2.4,sum=[0,0,0];
+  for(let k=0;k<data.length;k+=4)for(let i=0;i<3;i++)sum[i]+=linear(data[k+i]);
+  return sum.map(v=>v/(data.length/4));
+}
+
 function lampPools(T,site,width,depth){
   const canvas=document.createElement("canvas");
   canvas.width=canvas.height=1024;
@@ -175,6 +186,7 @@ function cityGround(T,root,site,rng){
     shade.addColorStop(0,"#142022b0");shade.addColorStop(.56,"#1420227a");shade.addColorStop(1,"#14202200");
     c.fillStyle=shade;c.fillRect(-1,-1,2,2);c.restore();
   }
+  root.userData.groundTone=meanTone(canvas);
   const map=new T.CanvasTexture(canvas);
   map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
   const pools=lampPools(T,site,width,depth);
