@@ -1,0 +1,365 @@
+const PREFIX = {drone: "D", rover: "R", android: "A", walker: "W"};
+const GROUP = {drone: "drones", rover: "rovers", android: "robots", walker: "robots"};
+const GROUPS = ["drones", "rovers", "robots"];
+const FILTER_NAMES = {all: "All", drones: "Drones", rovers: "Rovers", robots: "Robots"};
+const ACTIVE = new Set(["assigned", "carrying"]);
+const UNTRAINED = "Not trained yet · using the baseline rule";
+
+export function duration(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return "—";
+  if (seconds < 1) return "under 1 s";
+  const whole = Math.round(seconds);
+  if (whole < 60) return whole + " s";
+  if (whole < 3600) return Math.floor(whole / 60) + " min" + (whole % 60 ? " " + whole % 60 + " s" : "");
+  const minutes = Math.round(whole % 3600 / 60);
+  return Math.floor(whole / 3600) + " h" + (minutes ? " " + minutes + " min" : "");
+}
+
+export function placeName(place) {
+  return place?.name?.trim() || "an unnamed spot";
+}
+
+export function vehicleLabel(id, kind) {
+  if (typeof id === "string") return id;
+  return (PREFIX[kind] ?? "#") + id;
+}
+
+function labeller(standings) {
+  const kinds = new Map(standings.map(row => [row.id, row.kind]));
+  return id => vehicleLabel(id, kinds.get(id));
+}
+
+export function filtersFor(standings) {
+  const present = new Set(standings.map(row => GROUP[row.kind]).filter(Boolean));
+  if (present.size < 2) return [];
+  return ["all", ...GROUPS.filter(group => present.has(group))];
+}
+
+function byStanding(a, b) {
+  if (b.delivered !== a.delivered) return b.delivered - a.delivered;
+  const ma = a.medianSeconds ?? Infinity, mb = b.medianSeconds ?? Infinity;
+  if (ma !== mb) return ma - mb;
+  return vehicleLabel(a.id, a.kind).localeCompare(vehicleLabel(b.id, b.kind));
+}
+
+function currentOrder(id, orders) {
+  return orders.find(o => o.vehicle === id && ACTIVE.has(o.status)) ?? null;
+}
+
+function doing(row, orders) {
+  const current = currentOrder(row.id, orders);
+  if (current?.status === "carrying") return "Carrying to " + placeName(current.to);
+  if (current) return current.from ? "Collecting from " + placeName(current.from) : "Heading to " + placeName(current.to);
+  return row.active ? "On an order" : "Waiting for an order";
+}
+
+function stats(row) {
+  if (!row.delivered) return "No deliveries yet";
+  const parts = [duration(row.medianSeconds) + " median"];
+  if (Number.isFinite(row.onTimeRate)) parts.push(Math.round(row.onTimeRate * 100) + "% on time");
+  if (Number.isFinite(row.energyPerDelivery)) parts.push(row.energyPerDelivery.toFixed(1) + "% charge each");
+  return parts.join(" · ");
+}
+
+export function ranking(standings, orders, filter = "all") {
+  const shown = standings.filter(row => filter === "all" || GROUP[row.kind] === filter).sort(byStanding);
+  const most = Math.max(0, ...shown.map(row => row.delivered));
+  return shown.map(row => ({
+    id: row.id, kind: row.kind, label: vehicleLabel(row.id, row.kind), delivered: row.delivered,
+    share: most ? row.delivered / most : 0, doing: doing(row, orders), stats: stats(row)
+  }));
+}
+
+export function totalsLine({delivered, failed, open}) {
+  return delivered + " delivered · " + open + " on the way" + (failed ? " · " + failed + " failed" : "");
+}
+
+function route(order) {
+  return (order.from ? placeName(order.from) + " to " : "to ") + placeName(order.to);
+}
+
+export function deliveryFeed(orders, standings, limit = 6) {
+  const label = labeller(standings);
+  return orders.filter(o => o.status === "delivered").slice(0, limit).map(o => label(o.vehicle) + " · " + route(o) + " · " + duration(o.seconds));
+}
+
+function underway(order, label) {
+  if (order.status === "waiting") return "Waiting for a vehicle · to " + placeName(order.to);
+  if (order.status === "carrying") return label(order.vehicle) + " carrying to " + placeName(order.to);
+  return label(order.vehicle) + (order.from ? " collecting from " + placeName(order.from) : " heading to " + placeName(order.to));
+}
+
+export function onTheWay(orders, standings, limit = 5) {
+  const label = labeller(standings);
+  return orders.filter(o => o.status === "waiting" || ACTIVE.has(o.status)).slice(0, limit).map(o => underway(o, label));
+}
+
+function outcome(order) {
+  if (order.status === "delivered") return duration(order.seconds);
+  if (order.status === "failed") return order.reason ? "failed, " + order.reason : "failed";
+  if (order.status === "carrying") return "carrying now";
+  if (order.status === "assigned") return "on the way to collect";
+  return "waiting";
+}
+
+export function modelSummary(row) {
+  const model = row.model;
+  const reward = Number.isFinite(row.reward) && (row.reward !== 0 || model?.trained) ? ["Reward so far " + row.reward.toFixed(1)] : [];
+  if (!model?.trained) return {state: UNTRAINED, lines: reward};
+  const lines = [...reward];
+  if (Number.isFinite(model.weights)) lines.push(model.weights.toLocaleString("en-US") + " weights");
+  if (Number.isFinite(model.baselineReward) && model.baselineReward !== 0) {
+    const change = Math.round((row.reward - model.baselineReward) / Math.abs(model.baselineReward) * 100);
+    lines.push(change === 0 ? "Level with the baseline rule" : Math.abs(change) + "% " + (change > 0 ? "above" : "below") + " the baseline rule");
+  }
+  return {state: "Own policy in use", lines};
+}
+
+export function vehicleRecord(id, standings, orders, limit = 8) {
+  const row = standings.find(r => r.id === id);
+  if (!row) return null;
+  return {
+    id, kind: row.kind, label: vehicleLabel(id, row.kind), doing: doing(row, orders),
+    headline: row.delivered ? row.delivered + " delivered · " + duration(row.medianSeconds) + " median" : "No deliveries yet",
+    orders: orders.filter(o => o.vehicle === id).slice(0, limit).map(o => route(o) + " · " + outcome(o)),
+    model: modelSummary(row)
+  };
+}
+
+const GLYPHS = {
+  drone: '<path d="M7 7l6 6M13 7l-6 6"/><circle cx="5" cy="5" r="2.4"/><circle cx="15" cy="5" r="2.4"/><circle cx="5" cy="15" r="2.4"/><circle cx="15" cy="15" r="2.4"/>',
+  rover: '<rect x="2.5" y="7" width="15" height="5.5" rx="1.5"/><circle cx="6" cy="15" r="2"/><circle cx="14" cy="15" r="2"/><path d="M12.5 7V4h3"/>',
+  android: '<circle cx="10" cy="4.2" r="2.3"/><path d="M6.5 8.5h7v5.5h-7zM8.3 14v4M11.7 14v4M6.5 9.5l-2 4M13.5 9.5l2 4"/>',
+  walker: '<path d="M3.5 8.5h11l2.5-2.5M5 8.5l-1.5 8M8 8.5l1 8M12 8.5l-1 8M14.5 8.5l2 8"/>'
+};
+
+const STYLE = `
+#observatory .obs-totals{color:var(--quiet);font-size:12px;margin:6px 0 12px}
+#observatory .obs-filter{display:flex;gap:4px;margin:0 0 10px}
+#observatory .obs-filter button{background:none;border:1px solid var(--edge);color:#c3d5d9}
+#observatory .obs-filter button[aria-pressed=true]{background:#8ff4d521;color:var(--accent);border-color:#99ffe536}
+#observatory ol{list-style:none;margin:0;padding:0}
+#observatory .obs-ranks li+li{border-top:1px solid #ffffff14}
+#observatory .obs-row{display:grid;grid-template-columns:20px 1fr auto;column-gap:10px;row-gap:5px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:12px;color:inherit;padding:10px 6px;font:inherit}
+#observatory .obs-row:hover{background:#ffffff0d}
+#observatory .obs-row svg{width:18px;height:18px;fill:none;stroke:#c3d5d9;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#observatory .obs-who{display:flex;align-items:baseline;gap:8px;min-width:0}
+#observatory .obs-who b{font-size:14px;letter-spacing:-.02em}
+#observatory .obs-who span{color:var(--quiet);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#observatory .obs-count{font-size:24px;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:#f2fffb;grid-row:span 2}
+#observatory .obs-bar{grid-column:2;height:4px;border-radius:2px;background:#ffffff12;overflow:hidden}
+#observatory .obs-bar i{display:block;height:100%;background:var(--accent);transform-origin:left;transition:transform .4s}
+#observatory .obs-stats{grid-column:2/4;color:var(--quiet);font-size:11.5px}
+#observatory .obs-first .obs-count{color:var(--accent);font-size:30px}
+#observatory h2{font-size:12px;font-weight:600;color:var(--quiet);margin:18px 0 6px;letter-spacing:0}
+#observatory .obs-feed li,#observatory .obs-orders li{font-size:12px;line-height:1.45;padding:6px 0;border-top:1px solid #ffffff10}
+#observatory .obs-calm{margin:4px 0 8px;font-size:13px}
+#observatory .obs-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
+#observatory .obs-title{display:flex;align-items:center;gap:9px}
+#observatory .obs-title svg{width:20px;height:20px;fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#observatory .obs-title b{font-size:20px;letter-spacing:-.03em}
+#observatory .obs-model{border:1px solid var(--edge);border-radius:12px;padding:10px 12px;margin-top:6px;font-size:12px}
+#observatory .obs-model div+div{color:var(--quiet);margin-top:4px}
+#observatory .obs-board{display:flex;flex-direction:column}
+#observatory .obs-empty .obs-calm{order:1}
+#observatory .obs-empty h2,#observatory .obs-empty .obs-feed{order:2}
+#observatory .obs-empty .obs-ranks{order:3;margin-top:14px}
+#observatory .obs-empty .obs-bar,#observatory .obs-empty .obs-stats,#observatory .obs-empty .obs-count{display:none}
+#observatory .obs-empty .obs-row{padding:7px 6px}
+@media(prefers-reduced-motion:reduce){#observatory .obs-bar i{transition:none}}`;
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function glyph(kind) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = GLYPHS[kind] ?? GLYPHS.drone;
+  return svg;
+}
+
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function rowView(onPick) {
+  const li = make("li"), button = make("button", "obs-row"), who = make("span", "obs-who"), name = make("b"), now = make("span");
+  const count = make("span", "obs-count"), bar = make("span", "obs-bar"), fill = make("i"), detail = make("span", "obs-stats");
+  who.append(name, now);
+  bar.append(fill);
+  button.append(make("span"), who, count, bar, detail);
+  li.append(button);
+  const view = {li, kind: null, share: -1};
+  view.update = (row, first) => {
+    if (view.kind !== row.kind) { view.kind = row.kind; button.firstChild.replaceWith(glyph(row.kind)); }
+    button.onclick = () => onPick(row.id);
+    button.setAttribute("aria-label", row.label + ", " + row.delivered + " delivered, " + row.doing);
+    setText(name, row.label);
+    setText(now, row.doing);
+    setText(count, String(row.delivered));
+    setText(detail, row.stats);
+    li.classList.toggle("obs-first", first);
+    if (view.share !== row.share) { view.share = row.share; fill.style.transform = "scaleX(" + row.share + ")"; }
+  };
+  return view;
+}
+
+function filterBar(onChoose) {
+  const bar = make("div", "obs-filter");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Kind of machine");
+  bar.hidden = true;
+  let shown = "";
+  bar.update = (options, chosen) => {
+    bar.hidden = options.length === 0;
+    if (options.join() !== shown) {
+      shown = options.join();
+      bar.replaceChildren(...options.map(option => {
+        const button = make("button", null, FILTER_NAMES[option]);
+        button.dataset.filter = option;
+        button.onclick = () => onChoose(option);
+        return button;
+      }));
+    }
+    for (const button of bar.children) button.setAttribute("aria-pressed", String(button.dataset.filter === chosen));
+  };
+  return bar;
+}
+
+function fillList(list, lines) {
+  while (list.children.length > lines.length) list.lastElementChild.remove();
+  lines.forEach((line, k) => {
+    const item = list.children[k] ?? list.appendChild(make("li"));
+    setText(item, line);
+  });
+}
+
+function installStyle() {
+  if (document.getElementById("observatoryStyle")) return;
+  const style = make("style", null, STYLE);
+  style.id = "observatoryStyle";
+  document.head.append(style);
+}
+
+export function createObservatory(root, {ledger, follow}) {
+  installStyle();
+  let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0;
+  const views = new Map();
+  const header = make("header"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
+  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
+  const record = make("div"), back = make("button", "obs-back", "All machines"), title = make("div", "obs-title"), recordDoing = make("p", "obs-totals");
+  const recordHeadline = make("p", "obs-calm"), ordersTitle = make("h2", null, "Its recent orders"), recordOrders = make("ol", "obs-orders");
+  const modelTitle = make("h2", null, "Its own model"), model = make("div", "obs-model");
+  const filters = filterBar(choice => { filter = choice; render(); });
+  header.append(make("h1", null, "Observatory"));
+  record.hidden = true;
+  record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
+  const board = make("div", "obs-board");
+  board.append(totals, filters, calm, ranks, feedTitle, feed);
+  root.replaceChildren(header, board, record);
+  back.onclick = () => { open = null; render(); };
+
+  function pick(id) {
+    open = id;
+    follow(id);
+    render();
+  }
+
+  function showBoard(standings, orders, sums) {
+    const options = filtersFor(standings);
+    if (!options.includes(filter)) filter = "all";
+    filters.update(options, filter);
+    const rows = ranking(standings, orders, filter);
+    const nothing = sums.delivered === 0;
+    board.classList.toggle("obs-empty", nothing);
+    totals.hidden = nothing;
+    calm.hidden = !nothing;
+    setText(totals, totalsLine(sums));
+    setText(calm, !rows.length ? "No machines on this site yet." : sums.open ? "No deliveries yet · " + sums.open + " on the way" : "No deliveries yet");
+    const seen = new Set();
+    rows.forEach((row, k) => {
+      const view = views.get(row.id) ?? views.set(row.id, rowView(pick)).get(row.id);
+      seen.add(row.id);
+      view.update(row, k === 0 && row.delivered > 0);
+      if (ranks.children[k] !== view.li) ranks.insertBefore(view.li, ranks.children[k] ?? null);
+    });
+    for (const [id, view] of views) if (!seen.has(id)) { view.li.remove(); views.delete(id); }
+    const lines = nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
+    setText(feedTitle, nothing ? "On the way" : "Latest deliveries");
+    feedTitle.hidden = feed.hidden = lines.length === 0;
+    fillList(feed, lines);
+  }
+
+  function showRecord(standings, orders) {
+    const found = vehicleRecord(open, standings, orders);
+    if (!found) { open = null; return false; }
+    title.replaceChildren(glyph(found.kind), make("b", null, found.label));
+    setText(recordDoing, found.doing);
+    setText(recordHeadline, found.headline);
+    ordersTitle.hidden = recordOrders.hidden = found.orders.length === 0;
+    fillList(recordOrders, found.orders);
+    model.replaceChildren(make("div", null, found.model.state), ...found.model.lines.map(line => make("div", null, line)));
+    return true;
+  }
+
+  function render() {
+    pending = 0;
+    if (root.hidden) return;
+    const data = current;
+    const standings = data ? data.standings() : [];
+    const orders = data ? data.orders(40) : [];
+    const sums = data ? data.totals() : {delivered: 0, failed: 0, open: 0, byKind: {}};
+    const inRecord = open != null && showRecord(standings, orders);
+    record.hidden = !inRecord;
+    board.hidden = inRecord;
+    if (!inRecord) showBoard(standings, orders, sums);
+  }
+
+  function schedule() {
+    if (!pending && !root.hidden) pending = requestAnimationFrame(render);
+  }
+
+  function attach() {
+    const next = source() ?? null;
+    if (next === current) return;
+    unsubscribe?.();
+    current = next;
+    unsubscribe = current ? current.subscribe(schedule) : null;
+    open = null;
+    schedule();
+  }
+
+  function visibility() {
+    if (root.hidden) {
+      unsubscribe?.();
+      unsubscribe = null;
+      current = null;
+      clearInterval(watch);
+      watch = 0;
+      if (pending) cancelAnimationFrame(pending);
+      pending = 0;
+      return;
+    }
+    attach();
+    render();
+    if (!watch) watch = setInterval(attach, 1000);
+  }
+
+  new MutationObserver(visibility).observe(root, {attributes: true, attributeFilter: ["hidden"]});
+  visibility();
+  return {
+    use(next) {
+      source = next ? () => next : ledger;
+      unsubscribe?.();
+      unsubscribe = null;
+      current = null;
+      if (!root.hidden) { attach(); render(); }
+    },
+    render
+  };
+}

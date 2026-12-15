@@ -1,0 +1,221 @@
+export const REWARD = Object.freeze({delivered: 1, onTime: 0.5, failed: -1, energy: -0.02});
+
+const VERSION = 1;
+const KEEP_SECONDS = 200;
+const KEEP_ORDERS = 500;
+const KEEP_REJECTED = 100;
+const ACTIVE = new Set(["assigned", "carrying"]);
+const OPEN = new Set(["waiting", "assigned", "carrying"]);
+const COUNTS = ["delivered", "failed", "distance", "energy", "timed", "onTime", "streak"];
+
+export function rewardFor({delivered, onTime, failed, energy}) {
+  return delivered * REWARD.delivered + onTime * REWARD.onTime + failed * REWARD.failed + energy * REWARD.energy;
+}
+
+export function browserStore(storage) {
+  return {
+    get(key) {
+      try { return storage?.getItem(key) ?? null; } catch { return null; }
+    },
+    set(key, value) {
+      try { storage?.setItem(key, value); } catch { return; }
+    }
+  };
+}
+
+const emptyTally = () => ({delivered: 0, failed: 0, distance: 0, energy: 0, timed: 0, onTime: 0, streak: 0, seconds: [], last: null});
+
+const finiteCount = value => Number.isFinite(value) && value >= 0;
+
+function validTally(tally) {
+  if (!tally || typeof tally !== "object") return false;
+  if (!COUNTS.every(name => finiteCount(tally[name]))) return false;
+  if (!Array.isArray(tally.seconds) || !tally.seconds.every(Number.isFinite)) return false;
+  return tally.last === null || (typeof tally.last === "object" && "order" in tally.last && "to" in tally.last && Number.isFinite(tally.last.at));
+}
+
+function readStored(store, key) {
+  let value;
+  try { value = store.get(key); } catch { return null; }
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  if (!value || typeof value !== "object" || value.version !== VERSION) return null;
+  if (!value.vehicles || typeof value.vehicles !== "object") return null;
+  return Object.values(value.vehicles).every(validTally) ? value.vehicles : null;
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b), middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function byStanding(a, b) {
+  if (b.delivered !== a.delivered) return b.delivered - a.delivered;
+  const ma = a.medianSeconds ?? Infinity, mb = b.medianSeconds ?? Infinity;
+  if (ma !== mb) return ma - mb;
+  return String(a.id).localeCompare(String(b.id));
+}
+
+function checkOrder(order, event) {
+  if (!order) return "Unknown order " + event.id;
+  if (order.status === "delivered" || order.status === "failed") return "Order " + event.id + " is already " + order.status;
+  return null;
+}
+
+function checkAssigned(order, event) {
+  if (order.status === "carrying") return "Order " + event.id + " is already picked up";
+  if (order.vehicle === event.vehicle) return "Order " + event.id + " is already assigned to " + event.vehicle;
+  return null;
+}
+
+function checkHolder(order, event) {
+  if (order.status === "waiting") return "Order " + event.id + " is not assigned";
+  if (order.vehicle !== event.vehicle) return "Order " + event.id + " is assigned to " + order.vehicle;
+  return null;
+}
+
+function checkPickup(order, event) {
+  return checkHolder(order, event) ?? (order.status === "carrying" ? "Order " + event.id + " is already picked up" : null);
+}
+
+function checkDelivered(order, event) {
+  return checkHolder(order, event) ?? (order.status !== "carrying" ? "Order " + event.id + " is not picked up" : null);
+}
+
+function checkFailed(order, event) {
+  if (order.status === "waiting") return event.vehicle == null ? null : "Order " + event.id + " is not assigned";
+  return order.vehicle !== event.vehicle ? "Order " + event.id + " is assigned to " + order.vehicle : null;
+}
+
+const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed};
+
+export function createLedger({vehicles, store, now, place = "default"}) {
+  const key = "minimac.ledger.v" + VERSION + "." + place;
+  const kinds = new Map(vehicles.map(v => [v.id, v.kind]));
+  const stored = readStored(store, key) ?? {};
+  const tallies = new Map(vehicles.map(v => [v.id, validTally(stored[v.id]) ? structuredClone(stored[v.id]) : emptyTally()]));
+  const orders = new Map(), listeners = new Set(), refusals = [];
+
+  function save() {
+    const state = {version: VERSION, vehicles: Object.fromEntries(tallies)};
+    try { store.set(key, JSON.stringify(state)); } catch { return; }
+  }
+
+  function notify() {
+    for (const listener of listeners) {
+      try { listener(); } catch (error) { queueMicrotask(() => { throw error; }); }
+    }
+  }
+
+  function refuse(event, reason) {
+    refusals.push({event, reason, at: now()});
+    if (refusals.length > KEEP_REJECTED) refusals.shift();
+    return {accepted: false, reason};
+  }
+
+  function check(event) {
+    if (event.type === "order") return orders.has(event.id) ? "Order " + event.id + " already exists" : null;
+    if (!CHECKS[event.type]) return "Unknown event " + event.type;
+    const order = orders.get(event.id), problem = checkOrder(order, event);
+    if (problem) return problem;
+    if (event.vehicle != null && !kinds.has(event.vehicle)) return "Unknown vehicle " + event.vehicle;
+    if (event.vehicle == null && event.type !== "failed") return "No vehicle named for order " + event.id;
+    return CHECKS[event.type](order, event);
+  }
+
+  function prune() {
+    if (orders.size <= KEEP_ORDERS) return;
+    for (const [id, order] of orders) {
+      if (OPEN.has(order.status)) continue;
+      orders.delete(id);
+      if (orders.size <= KEEP_ORDERS) return;
+    }
+  }
+
+  function deliver(order, event) {
+    const tally = tallies.get(event.vehicle), seconds = event.at - order.at;
+    tally.delivered += 1;
+    tally.distance += Number.isFinite(event.distance) ? Math.max(0, event.distance) : 0;
+    tally.energy += Number.isFinite(event.energy) ? Math.max(0, event.energy) : 0;
+    tally.seconds.push(seconds);
+    if (tally.seconds.length > KEEP_SECONDS) tally.seconds.shift();
+    if (Number.isFinite(order.due)) { tally.timed += 1; if (event.at <= order.due) tally.onTime += 1; }
+    tally.streak += 1;
+    tally.last = {order: order.id, to: order.to, at: now()};
+    Object.assign(order, {status: "delivered", seconds});
+    save();
+  }
+
+  function fail(order, event) {
+    order.status = "failed";
+    order.reason = event.reason ?? null;
+    if (!order.vehicle) return;
+    const tally = tallies.get(order.vehicle);
+    tally.failed += 1;
+    tally.streak = 0;
+    save();
+  }
+
+  function apply(event) {
+    if (event.type === "order") {
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: event.due ?? null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null});
+      prune();
+      return;
+    }
+    const order = orders.get(event.id);
+    if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned"});
+    else if (event.type === "pickup") order.status = "carrying";
+    else if (event.type === "delivered") deliver(order, event);
+    else fail(order, event);
+  }
+
+  function record(event) {
+    const problem = event && typeof event === "object" ? check(event) : "Unreadable event";
+    if (problem) return refuse(event, problem);
+    apply(event);
+    notify();
+    return {accepted: true};
+  }
+
+  function standings() {
+    const active = new Map();
+    for (const order of orders.values()) if (ACTIVE.has(order.status)) active.set(order.vehicle, (active.get(order.vehicle) ?? 0) + 1);
+    return vehicles.map(({id, kind}) => {
+      const t = tallies.get(id);
+      return {
+        id, kind, delivered: t.delivered, failed: t.failed, active: active.get(id) ?? 0,
+        medianSeconds: median(t.seconds), distance: t.distance,
+        energyPerDelivery: t.delivered ? t.energy / t.delivered : null,
+        onTimeRate: t.timed ? t.onTime / t.timed : null,
+        streak: t.streak, last: t.last ? {...t.last} : null, reward: rewardFor(t)
+      };
+    }).sort(byStanding);
+  }
+
+  function listOrders(limit = 20) {
+    return [...orders.values()].reverse().slice(0, limit).map(({id, kind, from, to, placedAt, vehicle, status, seconds, reason}) => ({id, kind, from, to, placedAt, vehicle, status, seconds, reason}));
+  }
+
+  function totals() {
+    const byKind = {};
+    let delivered = 0, failed = 0, open = 0;
+    for (const {id, kind} of vehicles) {
+      const t = tallies.get(id), sum = byKind[kind] ??= {delivered: 0, failed: 0};
+      sum.delivered += t.delivered;
+      sum.failed += t.failed;
+      delivered += t.delivered;
+      failed += t.failed;
+    }
+    for (const order of orders.values()) if (OPEN.has(order.status)) open += 1;
+    return {delivered, failed, open, byKind};
+  }
+
+  function subscribe(listener) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  return {record, standings, orders: listOrders, totals, subscribe, rejected: () => refusals.map(r => ({...r}))};
+}
