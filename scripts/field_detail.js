@@ -59,9 +59,9 @@ function lampPools(T,site,width,depth){
   return map;
 }
 
-const CAR=[0xf2b631,0xf1efe6,0xd9412e,0x2a3f6e,0xa7adb2,0x2b2f33,0x3d6b3a,0xe07a2c];
-const CLOTHES=[0x2a3f6e,0xd9412e,0xf1efe6,0x3b4a5c,0x8a5a3c,0xc9a227,0x5a6e3a,0x7b2d26];
-const LIGHT={red:0xff3b2a,amber:0xffa830,green:0x56e04a,off:0x2a1c18};
+export const CAR=[0xf2b631,0xf1efe6,0xd9412e,0x2a3f6e,0xa7adb2,0x2b2f33,0x3d6b3a,0xe07a2c];
+export const CLOTHES=[0x2a3f6e,0xd9412e,0xf1efe6,0x3b4a5c,0x8a5a3c,0xc9a227,0x5a6e3a,0x7b2d26];
+export const LIGHT={red:0xff3b2a,amber:0xffa830,green:0x56e04a,off:0x2a1c18};
 const TOTE=[0x2a3f6e,0xa7adb2,0xe0b23a,0xd9412e,0x3d6b3a];
 export const paints=[...new Set([...CAR,...CLOTHES,...Object.values(LIGHT),...TOTE])];
 
@@ -409,7 +409,7 @@ const VEHICLE_LAMPS=`
       totalEmissiveRadiance += (${glslColour(SKY_COLOURS.headlight)}*1.7*smoothstep(.6,.85,skyFacing) + ${glslColour(SKY_COLOURS.taillight)}*1.4*smoothstep(.6,.85,-skyFacing))*skyBand*skyLampsOn;
 `;
 
-function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
+export function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
   const material=basic?new T.MeshBasicMaterial({vertexColors:true})
     :new T.MeshStandardMaterial({vertexColors:true,roughness:.58,metalness:.08});
   if(opacity<1){material.transparent=true;material.opacity=opacity;material.depthWrite=false;}
@@ -442,7 +442,7 @@ function actorMaterial(T,{basic=false,opacity=1,walk=null,lamps=false}={}){
   return material;
 }
 
-function actorKit(T,assets){
+export function actorKit(T,assets){
   const group=new T.Group(),updates=[],release=[],meshes=[],missing=[];
   const transform=new T.Object3D(),color=new T.Color();
   group.name="Moving actors";

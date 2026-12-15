@@ -1,0 +1,905 @@
+import {drawnSolids,streetGraph,railPillars} from "./city_layer.js";
+import {cityLife,signalLight} from "./city_life.js";
+import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
+
+export const GROUND_KINDS=Object.freeze({
+  rover:Object.freeze({kind:"rover",prefix:"R",model:"delivery_rover",lid:"delivery_rover_lid",dock:"delivery_rover_dock",
+    speed:1.8,payload:10,range:6000,eye:.62,half:.4,inset:.6,gait:"wheels",turn:2.6,
+    avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])})
+});
+
+const SAMPLE=.25,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
+const CYCLE=36,WALK=14;
+
+function hashOf(...parts){
+  let h=2166136261;
+  for(const part of parts)for(const ch of String(part)){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
+  return h>>>0;
+}
+
+export function seededRandom(seed){
+  let s=hashOf("ground",seed)||1;
+  return ()=>{
+    s^=s<<13;s>>>=0;s^=s>>>17;s^=s<<5;s>>>=0;
+    return s/4294967296;
+  };
+}
+
+function insideRing(ring,x,z){
+  let inside=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const xi=ring[i][0],zi=ring[i][1],xj=ring[j][0],zj=ring[j][1];
+    if((zi>z)!==(zj>z)&&x<(xj-xi)*(z-zi)/(zj-zi)+xi)inside=!inside;
+  }
+  return inside;
+}
+
+function insideShape(rings,x,z){
+  let inside=false;
+  for(const ring of rings)if(insideRing(ring,x,z))inside=!inside;
+  return inside;
+}
+
+function shapeIndex(shapes){
+  const cells=new Map();
+  const add=(key,item)=>{if(!cells.has(key))cells.set(key,[]);cells.get(key).push(item);};
+  for(const rings of shapes){
+    if(!rings?.length||!rings[0]?.length)continue;
+    let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+    for(const ring of rings)for(const [x,z] of ring){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
+    const edge=new Set(),item={rings,x0,x1,z0,z1,full:false},full={full:true};
+    for(const ring of rings)for(let a=0,b=ring.length-1;a<ring.length;b=a++){
+      const [ax,az]=ring[a],[bx,bz]=ring[b];
+      for(let i=Math.floor(Math.min(ax,bx)/BUCKET);i<=Math.floor(Math.max(ax,bx)/BUCKET);i++)
+        for(let j=Math.floor(Math.min(az,bz)/BUCKET);j<=Math.floor(Math.max(az,bz)/BUCKET);j++)edge.add(i*65536+j);
+    }
+    for(let i=Math.floor(x0/BUCKET);i<=Math.floor(x1/BUCKET);i++)for(let j=Math.floor(z0/BUCKET);j<=Math.floor(z1/BUCKET);j++){
+      const key=i*65536+j;
+      if(edge.has(key))add(key,item);
+      else if(insideShape(rings,(i+.5)*BUCKET,(j+.5)*BUCKET))add(key,full);
+    }
+  }
+  return (x,z)=>{
+    for(const item of cells.get(Math.floor(x/BUCKET)*65536+Math.floor(z/BUCKET))??[]){
+      if(item.full)return true;
+      if(x<item.x0||x>item.x1||z<item.z0||z>item.z1)continue;
+      if(insideShape(item.rings,x,z))return true;
+    }
+    return false;
+  };
+}
+
+export function groundObstacles({buildings=[],water=[],posts=[]}={}){
+  return {solid:shapeIndex(buildings),wet:shapeIndex(water),post:postIndex(posts)};
+}
+
+function postIndex(posts){
+  const cells=new Map();
+  let widest=0;
+  for(const p of posts){
+    widest=Math.max(widest,p.hx,p.hz);
+    const key=Math.floor(p.x/BUCKET)*65536+Math.floor(p.z/BUCKET);
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(p);
+  }
+  return (x,z,pad)=>{
+    const reach=widest+pad;
+    for(let i=Math.floor((x-reach)/BUCKET);i<=Math.floor((x+reach)/BUCKET);i++)for(let j=Math.floor((z-reach)/BUCKET);j<=Math.floor((z+reach)/BUCKET);j++){
+      for(const p of cells.get(i*65536+j)??[])if(Math.abs(p.x-x)<p.hx+pad&&Math.abs(p.z-z)<p.hz+pad)return true;
+    }
+    return false;
+  };
+}
+
+function lineLength(points){
+  let total=0;
+  for(let i=1;i<points.length;i++)total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
+  return total;
+}
+
+export function offsetLine(points,distance){
+  if(!distance)return points.map(p=>[p[0],p[1]]);
+  const normals=[];
+  for(let i=1;i<points.length;i++){
+    const dx=points[i][0]-points[i-1][0],dz=points[i][1]-points[i-1][1],l=Math.hypot(dx,dz)||1;
+    normals.push([-dz/l,dx/l]);
+  }
+  return points.map((p,i)=>{
+    const a=normals[Math.max(0,i-1)],b=normals[Math.min(normals.length-1,i)];
+    let nx=a[0]+b[0],nz=a[1]+b[1];
+    const l=Math.hypot(nx,nz);
+    if(l<1e-9){nx=b[0];nz=b[1];}else{nx/=l;nz/=l;}
+    const cos=nx*b[0]+nz*b[1],k=Math.min(MITRE,1/Math.max(1e-6,cos));
+    return [p[0]+nx*distance*k,p[1]+nz*distance*k];
+  });
+}
+
+function laneClear(points,obstacles,clear,allowWet){
+  for(let i=1;i<points.length;i++){
+    const [px,pz]=points[i-1],[qx,qz]=points[i],l=Math.hypot(qx-px,qz-pz);
+    const steps=Math.max(1,Math.ceil(l/SAMPLE)),nx=l?-(qz-pz)/l*clear:0,nz=l?(qx-px)/l*clear:0;
+    for(let k=i===1?0:1;k<=steps;k++){
+      const t=k/steps,x=px+(qx-px)*t,z=pz+(qz-pz)*t;
+      if(obstacles.solid(x,z)||obstacles.solid(x+nx,z+nz)||obstacles.solid(x-nx,z-nz))return false;
+      if(obstacles.post?.(x,z,clear+SAMPLE/2))return false;
+      if(!allowWet&&obstacles.wet(x,z))return false;
+    }
+  }
+  return true;
+}
+
+function edgeBucket(edges){
+  const cells=new Map();
+  edges.forEach((e,k)=>{
+    let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+    for(const [x,z] of e.points){x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);}
+    for(let i=Math.floor(x0/BUCKET);i<=Math.floor(x1/BUCKET);i++)for(let j=Math.floor(z0/BUCKET);j<=Math.floor(z1/BUCKET);j++){
+      const key=i*65536+j;
+      if(!cells.has(key))cells.set(key,[]);
+      cells.get(key).push(k);
+    }
+  });
+  return (x,z,reach)=>{
+    const found=new Set();
+    for(let i=Math.floor((x-reach)/BUCKET);i<=Math.floor((x+reach)/BUCKET);i++)for(let j=Math.floor((z-reach)/BUCKET);j<=Math.floor((z+reach)/BUCKET);j++){
+      for(const k of cells.get(i*65536+j)??[])found.add(k);
+    }
+    return found;
+  };
+}
+
+function project(points,x,z){
+  let best={d:Infinity,seg:0,t:0,x:points[0][0],z:points[0][1],s:0},along=0;
+  for(let i=1;i<points.length;i++){
+    const [px,pz]=points[i-1],[qx,qz]=points[i],dx=qx-px,dz=qz-pz,l2=dx*dx+dz*dz,l=Math.sqrt(l2);
+    const t=l2?Math.max(0,Math.min(1,((x-px)*dx+(z-pz)*dz)/l2)):0,cx=px+dx*t,cz=pz+dz*t,d=Math.hypot(x-cx,z-cz);
+    if(d<best.d)best={d,seg:i-1,t,x:cx,z:cz,s:along+l*t};
+    along+=l;
+  }
+  return best;
+}
+
+function cumulative(points){
+  const cum=[0];
+  for(let i=1;i<points.length;i++)cum.push(cum[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  return cum;
+}
+
+const RAMPS=Object.freeze([[false,false],[true,false],[false,true],[true,true]]);
+
+function rampLine(points,off,atStart,atEnd){
+  const total=lineLength(points),ramp=Math.min(RAMP*off,total/2);
+  const cuts=[...new Set([...(atStart?[ramp]:[]),...(atEnd?[total-ramp]:[])])].sort((a,b)=>a-b);
+  const dense=[];
+  let along=0;
+  points.forEach((p,i)=>{
+    if(i>0){
+      const [px,pz]=points[i-1],l=Math.hypot(p[0]-px,p[1]-pz);
+      for(const cut of cuts)if(cut>along+1e-9&&cut<along+l-1e-9){const t=(cut-along)/l;dense.push([px+(p[0]-px)*t,pz+(p[1]-pz)*t,cut]);}
+      along+=l;
+    }
+    dense.push([p[0],p[1],along]);
+  });
+  const shifted=offsetLine(dense.map(p=>[p[0],p[1]]),off);
+  const line=dense.map((p,i)=>{
+    const f=ramp>0?Math.max(0,Math.min(1,atStart?p[2]/ramp:1,atEnd?(total-p[2])/ramp:1)):0;
+    return [p[0]+(shifted[i][0]-p[0])*f,p[1]+(shifted[i][1]-p[1])*f];
+  });
+  const head=atStart?dense.findIndex(p=>p[2]>=ramp-1e-9):0;
+  const tail=atEnd?dense.findLastIndex(p=>p[2]<=total-ramp+1e-9):dense.length-1;
+  return {line,head:Math.max(0,head),tail:Math.max(0,tail)};
+}
+
+function makeEdge(source,points,from,to,kind,obstacles,spec,scale,valid=null){
+  const road=kind==="road"&&source.class!=="pedestrian"&&source.class!=="living_street";
+  const off=road?Math.max(0,(source.width??0)/2-spec.inset*scale):0;
+  const allowWet=Boolean(source.bridge)||source.class==="pier",clear=spec.half*scale;
+  const ramps=[points,points.slice().reverse()].map(line=>off?RAMPS.map(([atStart,atEnd])=>rampLine(line,off,atStart,atEnd)):null);
+  const lanes=[points,points.slice().reverse()].map((line,dir)=>ramps[dir]?ramps[dir].map(r=>r.line):RAMPS.map(()=>line));
+  const clearWay=dir=>ramps[dir]
+    ?laneClear(ramps[dir][0].line,obstacles,clear,allowWet)
+      &&laneClear(ramps[dir][1].line.slice(0,ramps[dir][1].head+1),obstacles,clear,allowWet)
+      &&laneClear(ramps[dir][2].line.slice(ramps[dir][2].tail),obstacles,clear,allowWet)
+    :laneClear(lanes[dir][0],obstacles,clear,allowWet);
+  const ok=valid??[clearWay(0),clearWay(1)&&!(road&&source.oneway)];
+  return {from,to,points,lanes,laneCum:lanes.map(set=>set.map(cumulative)),length:lineLength(points),valid:ok,kind,road,class:source.class,width:source.width??0,
+    bridge:Boolean(source.bridge),layer:source.layer??0,deck:source.deck??0,name:source.name??null,source:source.edge??-1,
+    cost:road?ROAD_COST:1};
+}
+
+function slicePoints(points,s0,s1){
+  const out=[];
+  let along=0;
+  for(let i=1;i<points.length;i++){
+    const [px,pz]=points[i-1],[qx,qz]=points[i],l=Math.hypot(qx-px,qz-pz);
+    const at=t=>[px+(qx-px)*t,pz+(qz-pz)*t];
+    if(!out.length&&along+l>=s0)out.push(at(l?(s0-along)/l:0));
+    if(out.length&&along+l>=s1){out.push(at(l?(s1-along)/l:0));break;}
+    if(out.length)out.push([qx,qz]);
+    along+=l;
+  }
+  return out.filter((p,i)=>i===0||Math.hypot(p[0]-out[i-1][0],p[1]-out[i-1][1])>1e-9);
+}
+
+export function groundNetwork(graph,{obstacles,scale=1,kind="rover"}={}){
+  const spec=GROUND_KINDS[kind];
+  if(!spec)throw Error("Unknown ground kind "+kind);
+  const avoid=new Set(spec.avoid),clear=spec.half*scale;
+  const nodes=graph.nodes.map(n=>({x:n.x,z:n.z,source:n.id}));
+  const edges=[];
+  for(const e of graph.edges){
+    if(e.tunnel||avoid.has(e.class)||e.points.length<2)continue;
+    const edge=makeEdge(e,e.points,e.from,e.to,e.kind,obstacles,spec,scale);
+    if(edge.valid[0]||edge.valid[1])edges.push(edge);
+  }
+  const degree=new Uint16Array(nodes.length),incident=new Int32Array(nodes.length).fill(-1);
+  edges.forEach((e,k)=>{degree[e.from]++;degree[e.to]++;incident[e.from]=k;incident[e.to]=k;});
+  const near=edgeBucket(edges),reach=SNAP_M*scale,cuts=new Map(),links=[];
+  for(let n=0;n<nodes.length;n++){
+    if(degree[n]!==1)continue;
+    const {x,z}=nodes[n],own=edges[incident[n]];
+    let best=null;
+    for(const k of near(x,z,reach)){
+      const e=edges[k];
+      if(e.from===n||e.to===n||e.layer!==own.layer||e.deck!==own.deck)continue;
+      const p=project(e.points,x,z);
+      if(p.d<=reach&&(!best||p.d<best.d))best={...p,edge:k};
+    }
+    if(!best||best.d<1e-6)continue;
+    if(!laneClear([[x,z],[best.x,best.z]],obstacles,clear,false))continue;
+    const cut={s:best.s,x:best.x,z:best.z,from:n,node:-1};
+    if(!cuts.has(best.edge))cuts.set(best.edge,[]);
+    cuts.get(best.edge).push(cut);
+    links.push(cut);
+  }
+  const split=[],ends=1e-6;
+  edges.forEach((e,k)=>{
+    const list=cuts.get(k);
+    if(!list){split.push(e);return;}
+    list.sort((a,b)=>a.s-b.s);
+    const stops=[];
+    for(const c of list){
+      if(c.s<=ends){c.node=e.from;continue;}
+      if(c.s>=e.length-ends){c.node=e.to;continue;}
+      const last=stops[stops.length-1];
+      if(last&&c.s-last.s<=ends){c.node=last.node;continue;}
+      c.node=nodes.length;
+      nodes.push({x:c.x,z:c.z,source:-1});
+      stops.push(c);
+    }
+    let from=e.from,at=0;
+    const source={class:e.class,width:e.width,bridge:e.bridge,layer:e.layer,deck:e.deck,name:e.name,edge:e.source};
+    for(const stop of [...stops,{s:e.length,node:e.to}]){
+      const piece=slicePoints(e.points,at,stop.s);
+      if(piece.length>1)split.push(makeEdge(source,piece,from,stop.node,e.kind,obstacles,spec,scale,e.valid.slice()));
+      from=stop.node;at=stop.s;
+    }
+  });
+  for(const c of links){
+    const a=nodes[c.from],b=nodes[c.node];
+    split.push(makeEdge({class:"link",width:0,layer:0,deck:0,edge:-1},[[a.x,a.z],[b.x,b.z]],c.from,c.node,"path",obstacles,spec,scale,[true,true]));
+  }
+  return finishNetwork(nodes,split,spec,scale,obstacles);
+}
+
+function finishNetwork(nodes,edges,spec,scale,obstacles){
+  const count=nodes.length,start=new Int32Array(count+1),out=[];
+  edges.forEach((e,k)=>{
+    if(e.valid[0])out.push([e.from,k,0,e.to]);
+    if(e.valid[1])out.push([e.to,k,1,e.from]);
+  });
+  out.sort((a,b)=>a[0]-b[0]);
+  const edgeOf=new Int32Array(out.length),dirOf=new Uint8Array(out.length),next=new Int32Array(out.length);
+  out.forEach(([n,k,d,m],i)=>{start[n+1]++;edgeOf[i]=k;dirOf[i]=d;next[i]=m;});
+  for(let n=0;n<count;n++)start[n+1]+=start[n];
+  const parent=new Int32Array(count).map((_,i)=>i);
+  const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+  for(const e of edges)parent[find(e.from)]=find(e.to);
+  const component=new Int32Array(count).map((_,i)=>find(i)),sizes=new Map();
+  for(const e of edges)for(const n of [e.from,e.to])sizes.set(component[n],(sizes.get(component[n])??0)+1);
+  let main=-1,most=0;
+  for(const [c,size] of sizes)if(size>most){main=c;most=size;}
+  return {nodes,edges,spec,scale,obstacles,start,edgeOf,dirOf,next,component,main,near:edgeBucket(edges)};
+}
+
+export function nearestSpot(net,x,z,{reach=40*net.scale,component=null,paths=false}={}){
+  let best=null;
+  for(const k of net.near(x,z,reach)){
+    const e=net.edges[k];
+    if(!e.valid[0]&&!e.valid[1])continue;
+    if(paths&&e.road)continue;
+    if(component!==null&&net.component[e.from]!==component)continue;
+    const p=project(e.points,x,z);
+    if(p.d<=reach&&(!best||p.d<best.d))best={edge:k,s:p.s,x:p.x,z:p.z,d:p.d};
+  }
+  return best;
+}
+
+class Heap{
+  constructor(){this.keys=[];this.items=[];}
+  get size(){return this.keys.length;}
+  push(key,item){
+    const keys=this.keys,items=this.items;
+    let i=keys.length;keys.push(key);items.push(item);
+    while(i>0){const p=(i-1)>>1;if(keys[p]<=key)break;keys[i]=keys[p];items[i]=items[p];i=p;}
+    keys[i]=key;items[i]=item;
+  }
+  pop(){
+    const keys=this.keys,items=this.items,top=items[0],key=keys.pop(),item=items.pop(),n=keys.length;
+    if(n){
+      let i=0;
+      for(;;){
+        let c=2*i+1;
+        if(c>=n)break;
+        if(c+1<n&&keys[c+1]<keys[c])c++;
+        if(keys[c]>=key)break;
+        keys[i]=keys[c];items[i]=items[c];i=c;
+      }
+      keys[i]=key;items[i]=item;
+    }
+    return top;
+  }
+}
+
+function entries(net,spot){
+  const e=net.edges[spot.edge],list=[];
+  if(e.valid[0])list.push({node:e.to,cost:(e.length-spot.s)*e.cost,step:{edge:spot.edge,dir:0,a:spot.s,b:e.length}});
+  if(e.valid[1])list.push({node:e.from,cost:spot.s*e.cost,step:{edge:spot.edge,dir:1,a:spot.s,b:0}});
+  return list;
+}
+
+function exits(net,spot){
+  const e=net.edges[spot.edge],list=[];
+  if(e.valid[0])list.push({node:e.from,cost:spot.s*e.cost,step:{edge:spot.edge,dir:0,a:0,b:spot.s}});
+  if(e.valid[1])list.push({node:e.to,cost:(e.length-spot.s)*e.cost,step:{edge:spot.edge,dir:1,a:e.length,b:spot.s}});
+  return list;
+}
+
+export function groundRoute(net,from,to){
+  if(!from||!to)return null;
+  const a=net.edges[from.edge];
+  let best=null;
+  if(from.edge===to.edge){
+    const forward=to.s>=from.s;
+    if(a.valid[forward?0:1])best={cost:Math.abs(to.s-from.s)*a.cost,steps:[{edge:from.edge,dir:forward?0:1,a:from.s,b:to.s}]};
+  }
+  const goal=new Map();
+  for(const x of exits(net,to))if(!goal.has(x.node)||goal.get(x.node).cost>x.cost)goal.set(x.node,x);
+  if(!goal.size)return best?finishRoute(net,best):null;
+  const tx=to.x,tz=to.z,g=new Map(),back=new Map(),heap=new Heap();
+  for(const s of entries(net,from)){
+    if(!g.has(s.node)||g.get(s.node)>s.cost){g.set(s.node,s.cost);back.set(s.node,{prev:-1,step:s.step});heap.push(s.cost+Math.hypot(net.nodes[s.node].x-tx,net.nodes[s.node].z-tz),s.node);}
+  }
+  const done=new Set();
+  while(heap.size){
+    const n=heap.pop();
+    if(done.has(n))continue;
+    done.add(n);
+    const gn=g.get(n);
+    if(best&&gn+Math.hypot(net.nodes[n].x-tx,net.nodes[n].z-tz)>=best.cost)break;
+    const finish=goal.get(n);
+    if(finish&&(!best||gn+finish.cost<best.cost))best={cost:gn+finish.cost,end:n,finish};
+    for(let i=net.start[n];i<net.start[n+1];i++){
+      const e=net.edges[net.edgeOf[i]],m=net.next[i],cost=gn+e.length*e.cost;
+      if(done.has(m)||(g.has(m)&&g.get(m)<=cost))continue;
+      g.set(m,cost);back.set(m,{prev:n,step:{edge:net.edgeOf[i],dir:net.dirOf[i],a:net.dirOf[i]?e.length:0,b:net.dirOf[i]?0:e.length}});
+      heap.push(cost+Math.hypot(net.nodes[m].x-tx,net.nodes[m].z-tz),m);
+    }
+  }
+  if(!best)return null;
+  if(best.steps)return finishRoute(net,best);
+  const steps=[best.finish.step];
+  for(let n=best.end;n>=0;){
+    const b=back.get(n);
+    steps.push(b.step);
+    n=b.prev;
+  }
+  steps.reverse();
+  return finishRoute(net,{cost:best.cost,steps});
+}
+
+function laneSlice(net,{edge,dir,a,b},variant){
+  const e=net.edges[edge],lane=e.lanes[dir][variant],cum=e.laneCum[dir][variant],k=cum[cum.length-1]/(e.length||1);
+  const at=s=>{
+    let i=1;
+    while(i<cum.length-1&&cum[i]<s)i++;
+    const s0=cum[i-1],s1=cum[i],t=s1>s0?Math.max(0,Math.min(1,(s-s0)/(s1-s0))):0;
+    return {i,p:[lane[i-1][0]+(lane[i][0]-lane[i-1][0])*t,lane[i-1][1]+(lane[i][1]-lane[i-1][1])*t]};
+  };
+  const first=at((dir?e.length-a:a)*k),last=at((dir?e.length-b:b)*k),out=[first.p];
+  for(let i=first.i;i<last.i;i++)out.push(lane[i]);
+  out.push(last.p);
+  return out;
+}
+
+function finishRoute(net,{cost,steps}){
+  const points=[],holds=[];
+  let length=0;
+  let before=null;
+  const roadAt=i=>i>=0&&i<steps.length&&net.edges[steps[i].edge].road;
+  for(const [i,step] of steps.entries()){
+    const e=net.edges[step.edge],variant=(i>0&&!roadAt(i-1)?1:0)|(i<steps.length-1&&!roadAt(i+1)?2:0);
+    const part=laneSlice(net,step,variant);
+    if(before&&(e.class==="crossing"&&before.class!=="crossing"||e.road&&!before.road))holds.push({s:length,node:step.dir?e.to:e.from});
+    before=e;
+    for(const p of part){
+      const last=points[points.length-1];
+      if(last){const d=Math.hypot(p[0]-last[0],p[1]-last[1]);if(d<1e-9)continue;length+=d;}
+      points.push(p);
+    }
+  }
+  return {cost,steps,points,holds,length};
+}
+
+export function crossingOpen(net,node,time){
+  const t=((time+hashOf("crossing",node)%CYCLE)%CYCLE+CYCLE)%CYCLE;
+  return t<WALK;
+}
+
+export function routeSummary(net,route){
+  if(!route)return null;
+  const spec=net.spec,metres=route.length/net.scale;
+  return {length:route.length,seconds:metres/spec.speed+route.holds.length*(CYCLE-WALK)/2,climb:0,energy:100*metres/spec.range};
+}
+
+const TARGET_M=48,NEAR_M=120,FAR_M=600,DROP_S=6,LID_S=1.2,CHARGE_PER_S=.12,STAGGER_S=2.5;
+
+function tangentAt(points,s){
+  let along=0;
+  for(let i=1;i<points.length;i++){
+    const dx=points[i][0]-points[i-1][0],dz=points[i][1]-points[i-1][1],l=Math.hypot(dx,dz);
+    if(along+l>=s||i===points.length-1)return Math.atan2(dz,dx);
+    along+=l;
+  }
+  return 0;
+}
+
+function dockSpots(net,home,count){
+  const spacing=DOCK_SPACING_M*net.scale,need=spacing*(count+1);
+  const found=[];
+  for(const reach of [40,160,640])if(!found.length)for(const k of net.near(home[0],home[1],reach*net.scale)){
+    const e=net.edges[k];
+    if(e.road||e.class==="crossing"||e.class==="link"||!e.valid[0]||!e.valid[1]||e.length<need||net.component[e.from]!==net.main)continue;
+    const p=project(e.points,home[0],home[1]);
+    found.push({edge:k,d:p.d,s:p.s});
+  }
+  found.sort((a,b)=>a.d-b.d||a.edge-b.edge);
+  for(const best of found){
+    const e=net.edges[best.edge],first=Math.max(spacing/2,Math.min(e.length-need+spacing/2,best.s-spacing*(count-1)/2));
+    const spots=Array.from({length:count},(_,i)=>{
+      const s=first+i*spacing,p=project(e.points,...pointAt(e.points,s));
+      return {edge:best.edge,s,x:p.x,z:p.z,d:0,yaw:tangentAt(e.points,s)};
+    });
+    for(const side of [1,-1]){
+      const docks=spots.map(d=>({...d,bay:bayFor(net,d,side)}));
+      if(docks.every(d=>d.bay))return docks;
+    }
+  }
+  return [];
+}
+
+function bayFor(net,dock,side){
+  const scale=net.scale,clear=net.spec.half*scale,c=Math.cos(dock.yaw),s=Math.sin(dock.yaw);
+  const x=dock.x-s*side*DOCK_SIDE_M*scale,z=dock.z+c*side*DOCK_SIDE_M*scale,reach=BAY_LENGTH_M*scale;
+  const hop=[[dock.x,dock.z],[x,z]],body=[[x-c*reach,z-s*reach],[x+c*reach,z+s*reach]];
+  return laneClear(hop,net.obstacles,clear,false)&&laneClear(body,net.obstacles,clear,false)?{x,z}:null;
+}
+
+function withBay(route,bay,leaving){
+  const [first,last]=[route.points[0],route.points[route.points.length-1]];
+  const hop=Math.hypot(bay.x-(leaving?first:last)[0],bay.z-(leaving?first:last)[1]);
+  if(hop<1e-9)return route;
+  return leaving
+    ?{...route,points:[[bay.x,bay.z],...route.points],holds:route.holds.map(h=>({...h,s:h.s+hop})),length:route.length+hop}
+    :{...route,points:[...route.points,[bay.x,bay.z]],length:route.length+hop};
+}
+
+function pointAt(points,s){
+  let along=0;
+  for(let i=1;i<points.length;i++){
+    const [px,pz]=points[i-1],[qx,qz]=points[i],l=Math.hypot(qx-px,qz-pz);
+    if(along+l>=s)return [px+(qx-px)*(l?(s-along)/l:0),pz+(qz-pz)*(l?(s-along)/l:0)];
+    along+=l;
+  }
+  return points[points.length-1].slice();
+}
+
+function spotFor(net,point,component){
+  if(point?.stop)return point.stop;
+  const reach=TARGET_M*net.scale;
+  return nearestSpot(net,point.x,point.z,{reach,component,paths:true})??nearestSpot(net,point.x,point.z,{reach,component});
+}
+
+function turnToward(yaw,target,limit){
+  const d=Math.atan2(Math.sin(target-yaw),Math.cos(target-yaw));
+  return yaw+Math.max(-limit,Math.min(limit,d));
+}
+
+function groundVehicle(net,{id,dock,charge,delay,crossing}){
+  const spec=net.spec,scale=net.scale,component=net.component[net.edges[dock.edge].from];
+  const live={x:dock.bay.x,y:0,z:dock.bay.z,yaw:dock.yaw};
+  let mode="docked",route=null,cum=null,along=0,index=1,wait=0,hold=0,order=null,lid=0,battery=charge,clock=0,since=0;
+  const plan=(from,point)=>{
+    const to=spotFor(net,point,component);
+    return to?{to,route:groundRoute(net,from,to)}:null;
+  };
+  const here=()=>mode==="docked"?dock:nearestSpot(net,live.x,live.z,{component});
+  const start=next=>{
+    route=next;along=0;index=1;hold=0;since=0;
+    cum=[0];
+    for(let i=1;i<route.points.length;i++)cum.push(cum[i-1]+Math.hypot(route.points[i][0]-route.points[i-1][0],route.points[i][1]-route.points[i-1][1]));
+  };
+  const place=()=>{
+    const pts=route.points;
+    while(index<pts.length-1&&cum[index]<along)index++;
+    const s0=cum[index-1],s1=cum[index],t=s1>s0?Math.min(1,Math.max(0,(along-s0)/(s1-s0))):1;
+    live.x=pts[index-1][0]+(pts[index][0]-pts[index-1][0])*t;
+    live.z=pts[index-1][1]+(pts[index][1]-pts[index-1][1])*t;
+    return Math.atan2(pts[index][1]-pts[index-1][1],pts[index][0]-pts[index-1][0]);
+  };
+  const drive=dt=>{
+    if(since<delay){since+=dt;return false;}
+    let move=spec.speed*scale*dt;
+    while(hold<route.holds.length&&route.holds[hold].s<along-1e-9)hold++;
+    const next=route.holds[hold];
+    if(next&&along+move>=next.s-1e-9&&!crossing(next.node,clock)){move=Math.max(0,next.s-along);if(move<1e-9)return false;}
+    along=Math.min(cum[cum.length-1],along+move);
+    battery=Math.max(0,battery-100*move/(spec.range*scale));
+    const heading=place();
+    live.yaw=turnToward(live.yaw,heading,spec.turn*dt);
+    return along>=cum[cum.length-1]-1e-9;
+  };
+  const vehicle={
+    id,kind:spec.kind,air:false,speed:spec.speed,payload:spec.payload,range:spec.range,model:spec.model,gait:spec.gait,dock,
+    record:()=>({id,kind:spec.kind,air:false,speed:spec.speed,payload:spec.payload,range:spec.range}),
+    pose:()=>({x:live.x,y:live.y,z:live.z,yaw:live.yaw}),
+    live,
+    routeTo(point,start=null){
+      const from=start?spotFor(net,start,component):here();
+      const found=from&&plan(from,point);
+      if(!found?.route)return null;
+      return routeSummary(net,!start&&mode==="docked"?withBay(found.route,dock.bay,true):found.route);
+    },
+    assign(next){
+      const from=here();
+      const found=from&&next?.to&&plan(from,next.to);
+      if(!found?.route)return false;
+      order={...next,stop:found.to};
+      start(mode==="docked"?withBay(found.route,dock.bay,true):found.route);
+      if(mode!=="docked")since=delay;
+      mode="out";
+      return true;
+    },
+    get busy(){return mode!=="docked";},
+    get state(){return mode;},
+    get along(){return along;},
+    get route(){return route;},
+    get order(){return order;},
+    get charge(){return battery;},
+    get lid(){return lid;},
+    step(dt,time){
+      clock=time;
+      if(mode==="docked"){battery=Math.min(100,battery+CHARGE_PER_S*dt);lid=Math.max(0,lid-dt/LID_S);return;}
+      if(mode==="drop"){
+        wait-=dt;
+        lid=wait>LID_S?Math.min(1,lid+dt/LID_S):Math.max(0,lid-dt/LID_S);
+        if(wait>0)return;
+        const back=groundRoute(net,order.stop,dock);
+        if(!back){mode="stuck";return;}
+        start(withBay(back,dock.bay,false));since=delay;mode="back";
+        return;
+      }
+      if(mode!=="out"&&mode!=="back")return;
+      lid=Math.max(0,lid-dt/LID_S);
+      if(!drive(dt))return;
+      if(mode==="out"){mode="drop";wait=DROP_S;return;}
+      mode="docked";order=null;live.x=dock.bay.x;live.z=dock.bay.z;
+    }
+  };
+  return vehicle;
+}
+
+export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time)}={}){
+  const docks=dockSpots(net,home,count),random=seededRandom("fleet:"+seed);
+  let clock=0;
+  const vehicles=docks.map((dock,i)=>groundVehicle(net,{id:net.spec.prefix+(i+1),dock,charge:70+Math.floor(random()*30),delay:i*STAGGER_S,crossing}));
+  return {
+    net,home,docks,vehicles,scale:net.scale,
+    poses:vehicles.map(v=>v.live),
+    get clock(){return clock;},
+    step(dt){
+      clock+=dt;
+      for(const v of vehicles)v.step(dt,clock);
+    }
+  };
+}
+
+export function deliveryTargets(net,places,fleet,{seed=1,count=fleet.vehicles.length}={}){
+  const random=seededRandom("targets:"+seed),[hx,hz]=fleet.home,scale=net.scale;
+  const pool=places.filter(p=>p.a).map(p=>({name:p.a,x:p.x,z:p.z})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:a.x-b.x||a.z-b.z);
+  for(let i=pool.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
+  const dock=fleet.docks[0],chosen=[],names=new Set();
+  if(!dock)return chosen;
+  const component=net.component[net.edges[dock.edge].from];
+  for(const p of pool){
+    if(chosen.length>=count)break;
+    const d=Math.hypot(p.x-hx,p.z-hz);
+    if(names.has(p.name)||d<NEAR_M*scale||d>FAR_M*scale)continue;
+    const stop=nearestSpot(net,p.x,p.z,{reach:TARGET_M*scale,component,paths:true});
+    if(!stop||!groundRoute(net,dock,stop)||!groundRoute(net,stop,dock))continue;
+    names.add(p.name);
+    chosen.push({...p,stop});
+  }
+  return chosen;
+}
+
+export const CHASE=Object.freeze({flat:1.3,height:.7,lift:.18,margin:.1,step:.05,turn:2.5,swing:3,pull:2,
+  tries:Object.freeze([0,.35,-.35,.7,-.7,1.05,-1.05,1.4,-1.4,1.75,-1.75,2.1,-2.1,2.6,-2.6,Math.PI])});
+const CHASE_RADIUS=Math.hypot(CHASE.flat,CHASE.height);
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+
+function openReach(pose,bearing,blocked){
+  const c=Math.cos(bearing),s=Math.sin(bearing);
+  let d=0;
+  while(d<CHASE.flat&&!blocked(pose.x-c*(d+CHASE.margin),pose.z-s*(d+CHASE.margin)))d+=CHASE.step;
+  return Math.min(d,CHASE.flat);
+}
+
+export function chaseView(view,pose,blocked,dt=0){
+  const ease=rate=>view?1-Math.exp(-rate*dt):1;
+  const heading=view?view.heading+wrap(pose.yaw-view.heading)*ease(CHASE.turn):pose.yaw;
+  let bearing=heading,open=-1;
+  for(const turn of CHASE.tries){
+    const reach=openReach(pose,heading+turn,blocked);
+    if(reach>open+1e-9){open=reach;bearing=heading+turn;}
+    if(reach>=CHASE.flat)break;
+  }
+  const aim=view?view.aim+wrap(bearing-view.aim)*ease(CHASE.swing):bearing;
+  const flat=Math.min(view?view.flat+(CHASE.flat-view.flat)*ease(CHASE.pull):CHASE.flat,openReach(pose,aim,blocked));
+  const rise=Math.sqrt(CHASE_RADIUS*CHASE_RADIUS-flat*flat);
+  return {heading,aim,flat,
+    position:{x:pose.x-Math.cos(aim)*flat,y:pose.y+rise,z:pose.z-Math.sin(aim)*flat},
+    target:{x:pose.x,y:pose.y+CHASE.lift,z:pose.z}};
+}
+
+const LID_HINGE=[-.44,.70,0],LID_OPEN=100*Math.PI/180,DOCK_SEAT=.201,LABEL_LIFT_M=2.2;
+
+const LABEL_STYLE="position:absolute;left:0;top:0;pointer-events:auto;background:#0a2026e6;color:#edfff9;padding:2px 6px 4px;"+
+  "border:1px solid #ffd166;box-shadow:0 2px 6px #0b1a2355;font:600 11px ui-monospace,monospace;"+
+  "background-image:linear-gradient(90deg,#ffd166 var(--charge),#ffffff26 var(--charge));background-size:100% 3px;background-repeat:no-repeat;background-position:0 100%";
+
+export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,onFollow=()=>{},hidden=()=>false}){
+  const spec=fleet.net.spec,scale=fleet.scale,count=fleet.vehicles.length,release=[];
+  const group=new T.Group(),transform=new T.Object3D(),offset=new T.Vector3(),up=new T.Vector3(0,1,0),projected=new T.Vector3();
+  group.name="Ground vehicles";
+  parent.add(group);
+  const batch=(label,model,n)=>{
+    const asset=assets.get(model);
+    if(!asset||!n)return null;
+    const source=asset.geometry,geometry=new T.BufferGeometry();
+    for(const [name,attribute] of Object.entries(source.attributes))geometry.setAttribute(name,attribute);
+    geometry.setIndex(source.index);
+    geometry.boundingBox=source.boundingBox;geometry.boundingSphere=source.boundingSphere;
+    const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.12});
+    const mesh=new T.InstancedMesh(geometry,material,n);
+    mesh.name=label;mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
+    mesh.userData.model=model;
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    group.add(mesh);
+    release.push(()=>{
+      for(const name of Object.keys(source.attributes))geometry.deleteAttribute(name);
+      geometry.setIndex(null);
+      geometry.dispose();mesh.dispose();material.dispose();
+    });
+    return mesh;
+  };
+  const put=(mesh,i,x,y,z,yaw,roll=0,shown=true)=>{
+    transform.position.set(x,y,z);
+    transform.rotation.set(0,-yaw,roll,"YXZ");
+    transform.scale.setScalar(shown?scale:0);
+    transform.updateMatrix();
+    mesh.setMatrixAt(i,transform.matrix);
+  };
+  const bodies=batch("Delivery rovers",spec.model,count),lids=batch("Delivery rover lids",spec.lid,count);
+  const proxies=fleet.vehicles.map(v=>{const proxy=new T.Object3D();proxy.name=v.id;return proxy;});
+  const docks=batch("Delivery rover docks",spec.dock,fleet.docks.length);
+  fleet.docks.forEach((d,i)=>docks&&put(docks,i,d.bay.x-Math.cos(d.yaw)*DOCK_SEAT*scale,0,d.bay.z-Math.sin(d.yaw)*DOCK_SEAT*scale,d.yaw));
+  if(docks)docks.instanceMatrix.needsUpdate=true;
+  const box=globalThis.document?.createElement("div")??null,buttons=[];
+  let focus=null;
+  if(box){
+    box.style.cssText="position:absolute;inset:0;pointer-events:none;overflow:hidden";
+    box.dataset.ground="labels";
+    fleet.vehicles.forEach((v,i)=>{
+      const button=document.createElement("button");
+      button.style.cssText=LABEL_STYLE;
+      button.title="Follow "+v.kind+" "+v.id;
+      button.onclick=()=>{follow(i);onFollow(i);};
+      box.append(button);buttons.push(button);
+    });
+    if(labelHost)labelHost.after(box);else host.append(box);
+  }
+  function follow(i){
+    focus=i>=0&&i<count?fleet.vehicles[i].live:null;
+  }
+  function draw(){
+    const width=host.clientWidth,height=host.clientHeight,hide=hidden();
+    fleet.vehicles.forEach((v,i)=>{
+      const p=v.live;
+      const shown=proxies[i].visible;
+      if(bodies)put(bodies,i,p.x,p.y,p.z,p.yaw,0,shown);
+      if(lids){
+        offset.set(LID_HINGE[0],LID_HINGE[1],LID_HINGE[2]).multiplyScalar(scale).applyAxisAngle(up,-p.yaw);
+        put(lids,i,p.x+offset.x,p.y+offset.y,p.z+offset.z,p.yaw,v.lid*LID_OPEN,shown);
+      }
+      const button=buttons[i];
+      if(!button)return;
+      projected.set(p.x,p.y+LABEL_LIFT_M*scale,p.z).project(camera);
+      const visible=!hide&&Math.abs(projected.z)<=1;
+      button.hidden=!visible;
+      if(!visible)return;
+      const x=Math.round((1+projected.x)*width/2),y=Math.round((1-projected.y)*height/2),percent=Math.round(v.charge);
+      button.style.transform="translate("+(x-14)+"px,"+(y-24)+"px)";
+      if(button.dataset.charge!==String(percent)){
+        button.dataset.charge=String(percent);
+        button.textContent=v.id+" "+percent+"%";
+        button.style.setProperty("--charge",percent+"%");
+      }
+      button.setAttribute("aria-pressed",String(focus===p));
+      button.style.background=focus===p?"#ffe3a3":"";
+      button.style.color=focus===p?"#2b1d00":"";
+    });
+    if(bodies)bodies.instanceMatrix.needsUpdate=true;
+    if(lids)lids.instanceMatrix.needsUpdate=true;
+  }
+  function eye(cam){
+    const p=focus;
+    if(!p)return false;
+    const c=Math.cos(p.yaw),s=Math.sin(p.yaw),ahead=.5*scale,height=spec.eye*scale;
+    cam.position.set(p.x+c*ahead,p.y+height,p.z+s*ahead);
+    cam.up.set(0,1,0);
+    cam.lookAt(p.x+c*(ahead+4*scale),p.y+height*.8,p.z+s*(ahead+4*scale));
+    return true;
+  }
+  let view=null,viewed=null;
+  const blocked=(x,z)=>fleet.net.obstacles.solid(x,z)||fleet.net.obstacles.post(x,z,0);
+  function chase(cam,target,dt=0){
+    const p=focus;
+    if(!p)return false;
+    if(viewed!==p){view=null;viewed=p;}
+    view=chaseView(view,p,blocked,dt);
+    cam.position.set(view.position.x,view.position.y,view.position.z);
+    target.set(view.target.x,view.target.y,view.target.z);
+    return true;
+  }
+  draw();
+  return {
+    group,draw,follow,camera:eye,chase,
+    followed(){
+      const i=fleet.poses.indexOf(focus);
+      if(i<0)return null;
+      const v=fleet.vehicles[i];
+      return {id:v.id,kind:v.kind,pose:v.live,eye:spec.eye,body:proxies[i]};
+    },
+    get focus(){return focus;},
+    get poses(){return fleet.poses;},
+    dispose(){
+      parent.remove(group);
+      for(const r of release)r();
+      box?.remove();
+    }
+  };
+}
+
+export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow,hidden,watch=()=>null,count=3}){
+  const area=site.city,graph=area.streets?.()??streetGraph(area);
+  const {outlines,parts}=drawnSolids(area);
+  const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
+  const obstacles=groundObstacles({buildings:[...outlines,...parts].map(b=>b.rings).concat(boxes),water:area.water.map(w=>w.rings),
+    posts:railPillars(area)});
+  const net=groundNetwork(graph,{obstacles,scale:area.scale});
+  const life=cityLife(graph,{scale:area.scale,seed:site.seed});
+  const fleet=createGroundFleet(net,{home:site.start,count,seed:site.seed,crossing:(node,time)=>life.mayCross(node,time)});
+  const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
+  let next=0,watched=watch();
+  const dispatch=()=>{
+    for(const v of fleet.vehicles){
+      if(v.busy||v.charge<30||!targets.length)continue;
+      for(let tries=0;tries<targets.length;tries++){
+        const t=targets[next++%targets.length];
+        if(v.assign({to:t,name:t.name}))break;
+      }
+    }
+  };
+  dispatch();
+  const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
+  const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
+  const near=[];
+  return {...layer,fleet,net,targets,life,street,
+    get focus(){return layer.focus;},
+    get poses(){return fleet.poses;},
+    tick(dt){
+      const other=watch();
+      if(other!==watched){watched=other;layer.follow(-1);}
+      near.length=0;
+      near.push(camera.position);
+      if(layer.focus)near.push(layer.focus);
+      life.focusOn(near);
+      if(dt>0){life.step(dt);fleet.step(dt);dispatch();}
+      layer.draw();
+      street.draw(near,dt);
+    },
+    dispose(){
+      layer.dispose();
+      street.dispose();
+    }
+  };
+}
+
+const STREET=Object.freeze({poles:64,refresh:.5,reachM:1.2,headUp:2.9,headOut:.4,head:1.25,stride:1.4,
+  cars:Object.freeze({hatchback:"city_hatchback",taxi:"city_taxi",van:"city_van",truck:"city_truck",bus:"city_bus"})});
+
+export function streetLayer(T,{parent,life,assets,solid,scale}){
+  const kit=actorKit(T,assets),size=scale;
+  parent.add(kit.group);
+  kit.group.name="Street life";
+  const kinds=[...new Set(life.cars.map(c=>c.kind))];
+  const fleets=kinds.map(kind=>{
+    const cars=life.cars.filter(c=>c.kind===kind);
+    const mesh=kit.batch("Mapped street "+kind,STREET.cars[kind],cars.length,actorMaterial(T,{lamps:true}));
+    kit.paint(mesh,cars.map(c=>CAR[c.paint%CAR.length]));
+    return {mesh,cars};
+  }).filter(f=>f.mesh);
+  const people=kit.batch("Mapped pedestrians","city_pedestrian",life.walkers.length,actorMaterial(T,{walk:[.9,1.43,.19]}),{stride:true});
+  kit.paint(people,life.walkers.map(w=>CLOTHES[w.paint%CLOTHES.length]));
+  const poles=kit.batch("Mapped traffic signals","city_signal",STREET.poles,actorMaterial(T));
+  const heads=kit.batch("Mapped signal lights","city_lamp",STREET.poles,actorMaterial(T,{basic:true}));
+  let shown=[],since=Infinity;
+  const polesNear=points=>{
+    const list=[];
+    for(const signal of life.signalsNear(points)){
+      const reach=(signal.width/2+STREET.reachM*scale)*Math.SQRT2;
+      for(const group of [0,1]){
+        const axis=signal.axis+(group?Math.PI/2:0),a=axis+Math.PI/4;
+        const x=signal.x+Math.cos(a)*reach,z=signal.z+Math.sin(a)*reach;
+        if(solid(x,z))continue;
+        list.push({signal,group,x,z,yaw:Math.PI-axis});
+        if(list.length>=STREET.poles)return list;
+      }
+    }
+    return list;
+  };
+  function draw(points,dt){
+    since+=dt;
+    if(since>=STREET.refresh){
+      since=0;shown=polesNear(points);
+      if(poles){poles.count=shown.length;shown.forEach((p,i)=>kit.place(poles,i,p.x,0,p.z,p.yaw,size));poles.instanceMatrix.needsUpdate=true;}
+      if(heads){
+        heads.count=shown.length;
+        shown.forEach((p,i)=>{
+          const c=Math.cos(p.yaw),s=Math.sin(p.yaw),out=STREET.headOut*size;
+          kit.place(heads,i,p.x+c*out,STREET.headUp*size,p.z-s*out,p.yaw,size*STREET.head);
+        });
+        heads.instanceMatrix.needsUpdate=true;
+      }
+    }
+    if(heads&&shown.length){
+      shown.forEach((p,i)=>heads.setColorAt(i,kit.color.setHex(LIGHT[signalLight(p.signal,p.group,life.time)])));
+      heads.instanceColor.needsUpdate=true;
+    }
+    for(const {mesh,cars} of fleets){
+      cars.forEach((c,i)=>kit.pose(mesh,i,c.pose.x,0,c.pose.z,Math.cos(c.pose.yaw),-Math.sin(c.pose.yaw),c.way?size:0));
+      mesh.instanceMatrix.needsUpdate=true;
+    }
+    if(people){
+      const stride=people.geometry.getAttribute("stride");
+      life.walkers.forEach((w,i)=>{
+        kit.pose(people,i,w.pose.x,0,w.pose.z,Math.cos(w.pose.yaw),-Math.sin(w.pose.yaw),w.way?size:0);
+        stride.array[i]=w.stride/(STREET.stride*scale)*Math.PI;
+      });
+      stride.needsUpdate=true;
+      people.instanceMatrix.needsUpdate=true;
+    }
+  }
+  return {group:kit.group,draw,dispose:()=>kit.dispose(),summary:()=>kit.summary()};
+}
