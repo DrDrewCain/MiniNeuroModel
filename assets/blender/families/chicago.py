@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Callable, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 
 import bmesh
 from mathutils import Matrix
@@ -10,6 +10,7 @@ from mathutils import Vector as Vector3
 from minimac_kit import Model, Spec, shade
 
 Flat = Tuple[float, float]
+Source = Dict[str, Union[str, Tuple[str, ...]]]
 Look = Tuple[str, str]
 Cell = Callable[[int, int], Optional[Look]]
 
@@ -359,9 +360,9 @@ def fitted_to_mesh(build: Callable[..., None]) -> Callable[..., None]:
 
 
 def landmark(name: str, size: Tuple[float, float, float], build: Callable[..., None], variant: str,
-             category: str = "structure", **options: str | int | float | bool) -> Spec:
+             category: str = "structure", source: Optional[Source] = None, **options: str | int | float | bool) -> Spec:
     return Spec(name, category, "chicago", size, fitted_to_mesh(build), family="chicago", variant=variant, dirt=0.,
-                options=tuple(options.items()), far_budget=900)
+                options=tuple(options.items()), far_budget=900, source=source)
 
 
 BEAN_A, BEAN_B, BEAN_MID, BEAN_UP, BEAN_DOWN = 6.4, 10.05, 4.6, 5.5, 5.9
@@ -2343,6 +2344,564 @@ def l_station(m: Model, w: float, d: float, h: float) -> None:
                cell=lambda e, i, k: (L_HOUSE, "wood") if k == 1 and i % 2 == 1 else looks[k])
 
 
+STAIR_PLATFORM = 11.24
+STAIR_FLIGHTS = 4
+STAIR_PER_FLIGHT = 16
+STAIR_RISERS = STAIR_FLIGHTS * STAIR_PER_FLIGHT
+STAIR_RISER = STAIR_PLATFORM / STAIR_RISERS
+STAIR_GOING = .28
+STAIR_RUN = (STAIR_PER_FLIGHT - 1) * STAIR_GOING
+STAIR_FLIGHT_RISE = STAIR_PER_FLIGHT * STAIR_RISER
+STAIR_CLEAR = 1.4
+STAIR_MID = .12
+STAIR_LANE = STAIR_CLEAR + STAIR_MID
+STAIR_LANDING = 1.5
+STAIR_POST = .14
+STAIR_BASE_PLATE = .24
+STAIR_X0 = -STAIR_LANDING
+STAIR_X1 = STAIR_RUN + STAIR_LANDING
+STAIR_LANE_B = -STAIR_LANE
+STAIR_CENTRE = -STAIR_LANE / 2
+STAIR_OUT_A = STAIR_CLEAR / 2 + STAIR_POST
+STAIR_OUT_B = STAIR_LANE_B - STAIR_CLEAR / 2 - STAIR_POST
+STAIR_GIRDER = .45
+STAIR_RAIL_H = 1.07
+STAIR_FENCE_H = 2.4
+STAIR_HOUSE_X = .25
+STAIR_HOUSE_H = 2.8
+STAIR_EAVE = STAIR_PLATFORM + STAIR_HOUSE_H + .1
+STAIR_RIDGE = STAIR_EAVE + .7
+STAIR_OVERHANG = .35
+STAIR_SIGN_X = STAIR_X0 - .1
+STAIR_SIGN_Z = (2.75, 3.45)
+STAIR_PANEL_X = (STAIR_X0 + .03, -.03)
+STAIR_HIDE = (STAIR_HOUSE_X + .4, 0., STAIR_PLATFORM)
+STAIR_HOUSE_LOW = (STAIR_HOUSE_X, STAIR_OUT_A - .02, STAIR_PLATFORM)
+STAIR_HOUSE_HIGH = (STAIR_X1 - .02, STAIR_CENTRE + .06, STAIR_PLATFORM + STAIR_HOUSE_H)
+STAIR_SIGN_FACE = "#1f2326"
+STAIR_LETTER = "#f4f2ea"
+STAIR_LAMP = "#e9e4d2"
+STAIR_INTERIOR = "#6e5a3e"
+STAIR_WINDOW = "#ffd499"
+STAIR_NOSING_GLOW = "#a8923a"
+STAIR_HOUSING = "#2b302d"
+STAIR_MESH = "#4b5651"
+STAIR_LINES = ("#62361b", "#009b3a", "#f9461c", "#d59fc0", "#3f2d9f")
+STAIR_NAME_LETTERS = (3, 4, 5)
+
+
+def stair_lane_of(k: int) -> float:
+    return 0. if k % 2 == 0 else STAIR_LANE_B
+
+
+def stair_heading(k: int) -> float:
+    return 1. if k % 2 == 0 else -1.
+
+
+def stair_foot_x(k: int) -> float:
+    return 0. if k % 2 == 0 else STAIR_RUN
+
+
+def stair_level(k: int) -> float:
+    return k * STAIR_FLIGHT_RISE
+
+
+def stair_nosing(k: int, t: float, y: float) -> Vec:
+    climb = STAIR_RISER + t * (STAIR_FLIGHT_RISE - STAIR_RISER)
+    return stair_foot_x(k) + stair_heading(k) * t * STAIR_RUN, y, stair_level(k) + climb
+
+
+def stair_landing_x(k: int) -> Flat:
+    return (STAIR_RUN, STAIR_X1) if k % 2 == 0 else (STAIR_X0, 0.)
+
+
+def stair_slope_normal(k: int) -> Vec:
+    dx, dz = stair_heading(k) * STAIR_RUN, STAIR_FLIGHT_RISE - STAIR_RISER
+    length = math.hypot(dx, dz)
+    return dz / length * stair_heading(k), 0., -abs(dx) / length
+
+
+def stair_lifted(point: Vec, dz: float) -> Vec:
+    return point[0], point[1], point[2] + dz
+
+
+def stair_shifted(point: Vec, direction: Vec, distance: float) -> Vec:
+    return point[0] + direction[0] * distance, point[1], point[2] + direction[2] * distance
+
+
+def stair_span(a: float, b: float) -> Flat:
+    lo, hi = sorted((a, b))
+    return lo, hi
+
+
+def stair_lane_edges(k: int) -> Flat:
+    y = stair_lane_of(k)
+    return y - STAIR_CLEAR / 2, y + STAIR_CLEAR / 2
+
+
+def stair_tread(m: Model, k: int, j: int) -> None:
+    d = stair_heading(k)
+    x, top = stair_foot_x(k) + d * j * STAIR_GOING, stair_level(k) + (j + 1) * STAIR_RISER
+    y0, y1 = stair_lane_edges(k)
+    rx0, rx1 = stair_span(x + d * .012, x + d * .024)
+    m.box((rx0, y0, stair_level(k) + j * STAIR_RISER), (rx1, y1, top - .05), L_STEEL_DARK, "paint")
+    if not m.hero:
+        tx0, tx1 = stair_span(x - d * .03, x + d * STAIR_GOING)
+        m.box((tx0, y0, top - .05), (tx1, y1, top), L_DECK, "wood")
+        stair_nosing_strip(m, k, x, top, j)
+        return
+    for p in range(2):
+        a = x - d * .03 + d * p * (STAIR_GOING + .03) / 2
+        px0, px1 = stair_span(a + d * .004, a + d * ((STAIR_GOING + .03) / 2 - .004))
+        m.box((px0, y0, top - .05), (px1, y1, top), shade(L_DECK, 1. - .06 * p), "wood")
+    nx0, nx1 = stair_span(x - d * .035, x - d * .025)
+    m.box((nx0, y0, top - .055), (nx1, y1, top + .003), L_RAIL, "metal")
+    stair_nosing_strip(m, k, x, top, j)
+
+
+def stair_nosing_strip(m: Model, k: int, x: float, top: float, j: int) -> None:
+    if j != 0:
+        return
+    y0, y1 = stair_lane_edges(k)
+    sx0, sx1 = stair_span(x - stair_heading(k) * .03, x + stair_heading(k) * .03)
+    m.box((sx0, y0, top), (sx1, y1, top + .004), STAIR_NOSING_GLOW, "glow")
+
+
+def stair_flight_steps(m: Model, k: int) -> None:
+    if m.far:
+        y = stair_lane_of(k)
+        depth = .18 if k == 0 else .4
+        bar(m, stair_nosing(k, 0., y), stair_nosing(k, 1., y), stair_slope_normal(k), STAIR_CLEAR + .2, depth, L_DECK,
+            "wood")
+        return
+    for j in range(STAIR_PER_FLIGHT - 1):
+        stair_tread(m, k, j)
+
+
+def stair_stringer_sides(k: int) -> list[Tuple[float, float]]:
+    y0, y1 = stair_lane_edges(k)
+    return [(y0, -1.), (y1, 1.)]
+
+
+def stair_stringers(m: Model, k: int) -> None:
+    if m.far:
+        return
+    out = stair_slope_normal(k)
+    for edge, side in stair_stringer_sides(k):
+        foot = stair_lifted(stair_nosing(k, .04 if k == 0 else -.03, edge), -.06)
+        head = stair_lifted(stair_nosing(k, 1.03, edge), -.06)
+        bar(m, foot, head, (0., side, 0.), STAIR_GIRDER, .02, L_STEEL, "paint")
+        for offset in (-STAIR_GIRDER / 2 + .015, STAIR_GIRDER / 2 - .015):
+            a, b = stair_shifted(foot, out, offset), stair_shifted(head, out, offset)
+            bar(m, (a[0], edge, a[2]), (b[0], edge, b[2]), (0., side, 0.), .03, .05, L_STEEL_DARK, "paint")
+        if m.hero:
+            stair_stringer_rivets(m, foot, head, edge + side * .02, out)
+
+
+def stair_stringer_rivets(m: Model, foot: Vec, head: Vec, y: float, out: Vec) -> None:
+    count = int(math.dist(foot, head) / .16)
+    for k in range(count):
+        t = (k + .5) / count
+        for depth in (-.17, .17):
+            cx = foot[0] + (head[0] - foot[0]) * t + out[0] * depth
+            cz = foot[2] + (head[2] - foot[2]) * t + out[2] * depth
+            m.cylinder((cx, y, cz), "Y", .013, .012, L_STEEL_DARK, "paint", 6)
+
+
+def stair_flight_guards(m: Model, k: int) -> None:
+    for edge, side in stair_stringer_sides(k):
+        y = edge + side * .04
+        outer = side * (1. if stair_lane_of(k) == 0. else -1.) > 0
+        bar(m, stair_lifted(stair_nosing(k, 0., y), STAIR_RAIL_H), stair_lifted(stair_nosing(k, 1., y), STAIR_RAIL_H),
+            (0., 0., 1.), .05, .05, L_POST, "paint")
+        if m.far:
+            continue
+        for p in range(4):
+            base = stair_nosing(k, (p + .5) / 4, y)
+            m.box((base[0] - .03, y - .03, base[2] - .12), (base[0] + .03, y + .03, base[2] + STAIR_RAIL_H), L_POST,
+                  "paint")
+        stair_sloped_infill(m, k, y, .12 if m.hero and outer else .35)
+
+
+def stair_sloped_infill(m: Model, k: int, y: float, pitch: float) -> None:
+    count = int(STAIR_RUN / pitch)
+    for b in range(count):
+        base = stair_nosing(k, (b + .5) / count, y)
+        m.box((base[0] - .007, y - .007, base[2] - .05), (base[0] + .007, y + .007, base[2] + STAIR_RAIL_H), STAIR_MESH,
+              "metal")
+    if not m.hero:
+        return
+    for h in (.25, .5, .75):
+        lift = STAIR_RAIL_H * h
+        start, end = stair_lifted(stair_nosing(k, 0., y), lift), stair_lifted(stair_nosing(k, 1., y), lift)
+        bar(m, start, end, (0., 0., 1.), .012, .012, STAIR_MESH, "metal")
+
+
+def stair_landing(m: Model, k: int) -> None:
+    xa, xb = stair_landing_x(k)
+    z = stair_level(k) + STAIR_FLIGHT_RISE
+    m.box((xa, STAIR_OUT_B + .02, z - .12), (xb, STAIR_OUT_A - .02, z), L_DECK, "wood")
+    if m.far:
+        return
+    y0, y1 = stair_lane_edges(k)
+    riser = stair_foot_x(k) + stair_heading(k) * STAIR_RUN
+    rx0, rx1 = stair_span(riser + stair_heading(k) * .012, riser + stair_heading(k) * .024)
+    m.box((rx0, y0, z - STAIR_RISER), (rx1, y1, z - .12), L_STEEL_DARK, "paint")
+    sx0, sx1 = stair_span(riser - stair_heading(k) * .03, riser + stair_heading(k) * .03)
+    m.box((sx0, y0, z), (sx1, y1, z + .004), STAIR_NOSING_GLOW, "glow")
+
+
+def stair_landing_guard_runs(k: int) -> list[Tuple[Vec, Vec]]:
+    xa, xb = stair_landing_x(k)
+    z = stair_level(k) + STAIR_FLIGHT_RISE
+    end = xb if k % 2 == 0 else xa
+    ya, yb = STAIR_OUT_A - STAIR_POST / 2, STAIR_OUT_B + STAIR_POST / 2
+    reach = STAIR_HOUSE_X if k == STAIR_FLIGHTS - 1 else xb
+    return [((xa, ya, z), (reach, ya, z)), ((xa, yb, z), (xb, yb, z)), ((end, ya, z), (end, yb, z))]
+
+
+def stair_flat_guard(m: Model, a: Vec, b: Vec) -> None:
+    lo = (min(a[0], b[0]) - .025, min(a[1], b[1]) - .025, a[2] + STAIR_RAIL_H - .05)
+    hi = (max(a[0], b[0]) + .025, max(a[1], b[1]) + .025, a[2] + STAIR_RAIL_H)
+    m.box(lo, hi, L_POST, "paint")
+    if m.far:
+        return
+    length = math.dist(a, b)
+    pitch = .12 if m.hero else .35
+    count = max(1, int(length / pitch))
+    for i in range(count + 1):
+        t = i / count
+        x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        post = i in (0, count)
+        thick = .03 if post else .007
+        color, part = (L_POST, "paint") if post else (STAIR_MESH, "metal")
+        m.box((x - thick, y - thick, a[2]), (x + thick, y + thick, a[2] + STAIR_RAIL_H - .05), color, part)
+    if not m.hero:
+        return
+    for h in (.25, .5, .75):
+        z = a[2] + STAIR_RAIL_H * h
+        m.box((lo[0] + .013, lo[1] + .013, z - .006), (hi[0] - .013, hi[1] - .013, z + .006), STAIR_MESH, "metal")
+
+
+def stair_landing_guards(m: Model, k: int) -> None:
+    for a, b in stair_landing_guard_runs(k):
+        stair_flat_guard(m, a, b)
+
+
+def stair_columns_at() -> list[Flat]:
+    found = [(x, y) for x in (STAIR_X0, 0., STAIR_RUN, STAIR_X1) for y in (STAIR_OUT_A + .02, STAIR_OUT_B - .02)]
+    return found + [(STAIR_X0, STAIR_CENTRE), (STAIR_X1, STAIR_CENTRE)]
+
+
+def stair_column(m: Model, x: float, y: float) -> None:
+    top = STAIR_EAVE - .2
+    if m.far:
+        m.box((x - .1, y - .1, 0.), (x + .1, y + .1, top), L_STEEL, "paint")
+        return
+    plate = STAIR_BASE_PLATE
+    m.box((x - plate, y - plate, 0.), (x + plate, y + plate, .22), L_STEEL_DARK, "paint")
+    m.box((x - .1, y - .1, .22), (x + .1, y + .1, top), L_STEEL, "paint")
+    if m.hero:
+        stair_column_lattice(m, x, y, top)
+
+
+def stair_column_lattice(m: Model, x: float, y: float, top: float) -> None:
+    count = int((top - .8) / .45)
+    for k in range(count):
+        z = .5 + k * .45
+        for sx in (-1., 1.):
+            bar(m, (x + sx * .105, y - .08, z), (x + sx * .105, y + .08, z + .4), (sx, 0., 0.), .03, .015,
+                L_STEEL_DARK, "paint")
+            m.cylinder((x + sx * .105, y, z + .02), "X", .012, .01, L_STEEL_DARK, "paint", 6)
+
+
+def stair_girts(m: Model) -> None:
+    for k in range(STAIR_FLIGHTS):
+        z = stair_level(k) + STAIR_FLIGHT_RISE - .12
+        for y in (STAIR_OUT_A, STAIR_OUT_B - STAIR_POST):
+            m.box((STAIR_X0, y, z - .3), (STAIR_X1, y + STAIR_POST, z), L_STEEL, "paint")
+        for x in (STAIR_X0, STAIR_X1):
+            m.box((x - .07, STAIR_OUT_B - STAIR_POST, z - .3), (x + .07, STAIR_OUT_A + STAIR_POST, z), L_STEEL, "paint")
+        if m.hero:
+            stair_girt_rivets(m, z)
+
+
+def stair_girt_rivets(m: Model, z: float) -> None:
+    count = int((STAIR_X1 - STAIR_X0) / .2)
+    for i in range(count):
+        x = STAIR_X0 + (i + .5) * (STAIR_X1 - STAIR_X0) / count
+        for y in (STAIR_OUT_A + STAIR_POST + .006, STAIR_OUT_B - STAIR_POST - .006):
+            for dz in (-.24, -.06):
+                m.cylinder((x, y, z + dz), "Y", .013, .012, L_STEEL_DARK, "paint", 6)
+
+
+def stair_brace_bays() -> list[Flat]:
+    return [(STAIR_X0 + .1, -.1), (STAIR_RUN + .1, STAIR_X1 - .1)]
+
+
+def stair_bracing(m: Model) -> None:
+    if m.far:
+        return
+    for storey in range(1, STAIR_FLIGHTS):
+        z0, z1 = stair_level(storey) - .12, stair_level(storey + 1) - .42
+        for y, out in ((STAIR_OUT_A + STAIR_POST / 2, 1.), (STAIR_OUT_B - STAIR_POST / 2, -1.)):
+            for xa, xb in stair_brace_bays():
+                stair_cross_brace(m, (xa, y, z0), (xb, y, z1), (0., out, 0.))
+        for x, out in ((STAIR_X0, -1.), (STAIR_X1, 1.)):
+            a, b = (x, STAIR_OUT_B, z0), (x, STAIR_OUT_A, z1)
+            stair_cross_brace(m, a, b, (out, 0., 0.))
+
+
+def stair_cross_brace(m: Model, low: Vec, high: Vec, out: Vec) -> None:
+    across = (high[0], high[1], low[2]), (low[0], low[1], high[2])
+    bar(m, low, high, out, .08, .02, L_STEEL_DARK, "paint")
+    bar(m, across[0], across[1], out, .08, .02, L_STEEL_DARK, "paint")
+
+
+def stair_fence_runs() -> list[Tuple[Flat, Flat]]:
+    sides = [((STAIR_X0, STAIR_OUT_A), (STAIR_X1, STAIR_OUT_A)), ((STAIR_X0, STAIR_OUT_B), (STAIR_X1, STAIR_OUT_B))]
+    ends = [((STAIR_X1, STAIR_OUT_B), (STAIR_X1, STAIR_OUT_A)), ((STAIR_X0, STAIR_OUT_B), (STAIR_X0, STAIR_CENTRE))]
+    return sides + ends + [((STAIR_X0, STAIR_CENTRE), (0., STAIR_CENTRE))]
+
+
+def stair_ground_fence(m: Model) -> None:
+    for a, b in stair_fence_runs():
+        lo = (min(a[0], b[0]) - .02, min(a[1], b[1]) - .02, STAIR_FENCE_H - .05)
+        hi = (max(a[0], b[0]) + .02, max(a[1], b[1]) + .02, STAIR_FENCE_H)
+        if m.far:
+            continue
+        m.box(lo, hi, L_POST, "paint")
+        m.box((lo[0], lo[1], .05), (hi[0], hi[1], .1), L_POST, "paint")
+        stair_fence_wires(m, a, b)
+
+
+def stair_fence_wires(m: Model, a: Flat, b: Flat) -> None:
+    length = math.dist(a, b)
+    count = max(1, int(length / (.1 if m.hero else .3)))
+    for i in range(1, count):
+        t = i / count
+        x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        m.box((x - .006, y - .006, .1), (x + .006, y + .006, STAIR_FENCE_H - .05), STAIR_MESH, "metal")
+    if not m.hero:
+        return
+    for i in range(1, int(STAIR_FENCE_H / .1)):
+        z = i * .1 + .05
+        lo = (min(a[0], b[0]), min(a[1], b[1]))
+        hi = (max(a[0], b[0]), max(a[1], b[1]))
+        m.box((lo[0] - .005, lo[1] - .005, z - .005), (hi[0] + .005, hi[1] + .005, z + .005), STAIR_MESH, "metal")
+
+
+def stair_house(m: Model) -> None:
+    x0, y1, _ = STAIR_HOUSE_LOW
+    x1, y0, top = STAIR_HOUSE_HIGH
+    m.box((0., y0, STAIR_PLATFORM - .12), (x1, y1, STAIR_PLATFORM), L_DECK, "wood")
+    if m.far:
+        m.box((x0, y0, STAIR_PLATFORM), (x1, y1, top), L_HOUSE, "wood")
+        for y, face in ((y0, -.02), (y1, .02)):
+            lo, hi = sorted((y, y + face))
+            m.box((x0 + .3, lo, STAIR_PLATFORM + 1.), (x1 - .3, hi, STAIR_PLATFORM + 2.2), STAIR_WINDOW, "glow")
+        return
+    door = STAIR_CLEAR / 2 - .1
+    for a, b in ((y0, -door), (door, y1)):
+        m.box((x0, a, STAIR_PLATFORM), (x0 + .22, b, top), L_HOUSE, "wood")
+    m.box((x0, -door, STAIR_PLATFORM + 2.3), (x0 + .22, door, top), L_HOUSE, "wood")
+    m.box((x0 - .03, -door - .06, STAIR_PLATFORM + 2.3), (x0 + .01, door + .06, STAIR_PLATFORM + 2.4), L_POST, "paint")
+    m.box((x1 - .2, y0, STAIR_PLATFORM), (x1, y1, top), L_HOUSE, "wood")
+    for a, b in ((y0, y0 + .2), (y1 - .2, y1)):
+        stair_house_side(m, x0 + .22, x1 - .2, a, b)
+    m.box((x0 + .6, y0 + .2, STAIR_PLATFORM), (x1 - .2, y1 - .2, top - .05), STAIR_INTERIOR, "glow")
+
+
+def stair_house_side(m: Model, x0: float, x1: float, y0: float, y1: float) -> None:
+    sill, head = STAIR_PLATFORM + 1.0, STAIR_PLATFORM + 2.2
+    top = STAIR_PLATFORM + STAIR_HOUSE_H
+    m.box((x0, y0, STAIR_PLATFORM), (x1, y1, sill), L_HOUSE, "wood")
+    m.box((x0, y0, head), (x1, y1, top), L_HOUSE, "wood")
+    panes = 6 if m.hero else 2
+    width = (x1 - x0) / panes
+    for p in range(panes):
+        a = x0 + p * width
+        m.box((a, y0, sill), (a + .08, y1, head), L_HOUSE, "wood")
+        m.box((a + .08, y0 + .05, sill), (a + width, y1 - .05, head), STAIR_WINDOW, "glow")
+
+
+def stair_canopy(m: Model) -> None:
+    xa, xb = STAIR_X0 - STAIR_OVERHANG, STAIR_X1 + STAIR_OVERHANG
+    ya, yb = STAIR_OUT_B - STAIR_OVERHANG, STAIR_OUT_A + STAIR_OVERHANG
+    mid = (ya + yb) / 2
+    piece = bmesh.new()
+    eave = [piece.verts.new((x, y, STAIR_EAVE)) for x, y in ((xa, ya), (xb, ya), (xb, yb), (xa, yb))]
+    ridge = [piece.verts.new((xa + 1., mid, STAIR_RIDGE)), piece.verts.new((xb - 1., mid, STAIR_RIDGE))]
+    piece.faces.new((eave[0], eave[1], ridge[1], ridge[0]))
+    piece.faces.new((eave[2], eave[3], ridge[0], ridge[1]))
+    piece.faces.new((eave[3], eave[0], ridge[0]))
+    piece.faces.new((eave[1], eave[2], ridge[1]))
+    m.merge(piece, L_CANOPY, "metal", recalc=False)
+    m.box((xa, ya, STAIR_EAVE - .22), (xb, yb, STAIR_EAVE), shade(L_CANOPY, .85), "metal")
+    stair_lamps(m)
+    if m.hero:
+        stair_rafters(m, xa, xb, ya, yb)
+
+
+def stair_lamp_spots() -> list[Vec]:
+    under = .12
+    far_end, entry_end = stair_turn_x(0), STAIR_X0 / 2
+    landings = [(far_end, STAIR_CENTRE, stair_level(1) - under), (entry_end, 0., stair_level(2) - under),
+                (far_end, STAIR_CENTRE, stair_level(3) - under), (entry_end, STAIR_CENTRE, STAIR_PLATFORM - under),
+                (far_end, 0., STAIR_PLATFORM - under)]
+    return landings + [(entry_end, STAIR_CENTRE, STAIR_EAVE - .22), (STAIR_RUN / 2, STAIR_LANE_B, STAIR_EAVE - .22)]
+
+
+def stair_lamp(m: Model, spot: Vec) -> None:
+    x, y, z = spot
+    m.box((x - .27, y - .13, z - .13), (x + .27, y + .13, z - .1), STAIR_LAMP, "glow")
+    if m.far:
+        return
+    m.box((x - .32, y - .18, z - .1), (x + .32, y + .18, z), STAIR_HOUSING, "paint")
+
+
+def stair_lamps(m: Model) -> None:
+    for spot in stair_lamp_spots():
+        stair_lamp(m, spot)
+
+
+def stair_rafters(m: Model, xa: float, xb: float, ya: float, yb: float) -> None:
+    count = int((xb - xa) / .45)
+    for k in range(count):
+        x = xa + .225 + k * .45
+        m.box((x - .03, ya + .05, STAIR_EAVE - .34), (x + .03, yb - .05, STAIR_EAVE - .22), L_POST, "paint")
+
+
+def stair_sign(m: Model) -> None:
+    y0, y1 = STAIR_CENTRE + .1, STAIR_OUT_A - .05
+    lo_z, hi_z = STAIR_SIGN_Z
+    m.box((STAIR_SIGN_X - .06, y0, lo_z), (STAIR_SIGN_X + .06, y1, hi_z), STAIR_SIGN_FACE, "paint")
+    for y in (y0 + .1, y1 - .1):
+        m.box((STAIR_SIGN_X + .06, y - .03, hi_z - .2), (STAIR_X0 - .1 + .2, y + .03, hi_z - .1), L_POST, "paint")
+    stair_sign_face(m, "x", (STAIR_SIGN_X - .072, STAIR_SIGN_X - .06), (y0 + y1) / 2)
+    for inner, outward in ((STAIR_OUT_A + .15, 1.), (STAIR_OUT_B - .15, -1.)):
+        stair_side_panel(m, inner, outward)
+
+
+def stair_side_panel(m: Model, inner: float, outward: float) -> None:
+    x0, x1 = STAIR_PANEL_X
+    lo_z, hi_z = STAIR_SIGN_Z
+    back = inner + outward * .06
+    m.box((x0, min(inner, back), lo_z), (x1, max(inner, back), hi_z), STAIR_SIGN_FACE, "paint")
+    face = back + outward * .012
+    stair_sign_face(m, "y", (min(back, face), max(back, face)), (x0 + x1) / 2)
+    if m.far:
+        return
+    column_face = inner - outward * .04
+    for x in (STAIR_X0, 0.):
+        m.box((x - .04, min(inner, column_face), lo_z + .15), (x + .04, max(inner, column_face), hi_z - .15), L_POST,
+              "paint")
+
+
+def stair_face_box(m: Model, axis: str, depth: Flat, u: Flat, v: Flat, color: str) -> None:
+    if axis == "x":
+        m.box((depth[0], u[0], v[0]), (depth[1], u[1], v[1]), color, "glow")
+        return
+    m.box((u[0], depth[0], v[0]), (u[1], depth[1], v[1]), color, "glow")
+
+
+def stair_sign_face(m: Model, axis: str, depth: Flat, centre: float) -> None:
+    stair_lettering(m, axis, depth, centre)
+    stair_line_band(m, axis, depth, centre)
+
+
+def stair_lettering(m: Model, axis: str, depth: Flat, centre: float) -> None:
+    rows = (STAIR_SIGN_Z[1] - .32, STAIR_SIGN_Z[1] - .1)
+    if m.far:
+        stair_face_box(m, axis, depth, (centre - .6, centre + .6), rows, STAIR_LETTER)
+        return
+    pitch = .1
+    u = centre - (sum(STAIR_NAME_LETTERS) + len(STAIR_NAME_LETTERS) - 1) * pitch / 2
+    for count in STAIR_NAME_LETTERS:
+        for _ in range(count):
+            stair_face_box(m, axis, depth, (u + .012, u + pitch - .012), rows, STAIR_LETTER)
+            u += pitch
+        u += pitch
+
+
+def stair_line_band(m: Model, axis: str, depth: Flat, centre: float) -> None:
+    if m.far:
+        return
+    chip = .24
+    start = centre - chip * len(STAIR_LINES) / 2
+    band = (STAIR_SIGN_Z[0] + .1, STAIR_SIGN_Z[0] + .22)
+    for k, color in enumerate(STAIR_LINES):
+        u = start + k * chip
+        stair_face_box(m, axis, depth, (u + .015, u + chip - .015), band, color)
+
+
+def stair_head(m: Model, w: float, d: float, h: float) -> None:
+    for k in range(STAIR_FLIGHTS):
+        stair_flight_steps(m, k)
+        stair_stringers(m, k)
+        stair_flight_guards(m, k)
+        stair_landing(m, k)
+        stair_landing_guards(m, k)
+    for x, y in stair_columns_at():
+        stair_column(m, x, y)
+    stair_girts(m)
+    stair_bracing(m)
+    stair_ground_fence(m)
+    stair_house(m)
+    stair_canopy(m)
+    stair_sign(m)
+    m.solid((STAIR_X0 - .3, STAIR_OUT_B - .3, 0.), (STAIR_X1 + .3, STAIR_OUT_A + .3, STAIR_RIDGE))
+
+
+def stair_three(point: Vec) -> str:
+    return f"{point[0]:.3f},{point[2]:.3f},{-point[1] + 0.:.3f}"
+
+
+def stair_turn_x(k: int) -> float:
+    xa, xb = stair_landing_x(k)
+    return (xa + xb) / 2
+
+
+def stair_walk_points() -> list[Vec]:
+    points: list[Vec] = [(STAIR_X0, 0., 0.)]
+    for k in range(STAIR_FLIGHTS):
+        y, z = stair_lane_of(k), stair_level(k)
+        top = stair_foot_x(k) + stair_heading(k) * STAIR_RUN
+        nxt = stair_lane_of(k + 1) if k < STAIR_FLIGHTS - 1 else 0.
+        landing = z + STAIR_FLIGHT_RISE
+        points += [(stair_foot_x(k), y, z), (top, y, landing), (stair_turn_x(k), y, landing),
+                   (stair_turn_x(k), nxt, landing)]
+    return points + [(STAIR_HOUSE_X, 0., STAIR_PLATFORM), STAIR_HIDE]
+
+
+def stair_footprint() -> str:
+    plate = STAIR_BASE_PLATE
+    x0, x1 = STAIR_X0 - plate, STAIR_X1 + plate
+    z0, z1 = -(STAIR_OUT_A + .02 + plate), -(STAIR_OUT_B - .02 - plate)
+    return f"{x0:.2f},{z0:.2f},{x1:.2f},{z1:.2f}"
+
+
+def stair_source() -> Source:
+    return {"origin": "stair foot: centre of the first riser's front edge, on the sidewalk",
+            "climb": "+x",
+            "entry": stair_three((STAIR_X0, 0., 0.)),
+            "walk_line": tuple(stair_three(p) for p in stair_walk_points()),
+            "rise": f"{STAIR_RISER:.4f}",
+            "going": f"{STAIR_GOING:.3f}",
+            "risers": str(STAIR_RISERS),
+            "flights": str(STAIR_FLIGHTS),
+            "platform": f"{STAIR_PLATFORM:.3f}",
+            "clear_width": f"{STAIR_CLEAR:.2f}",
+            "hide": stair_three(STAIR_HIDE),
+            "house": f"{stair_three(STAIR_HOUSE_LOW)},{stair_three(STAIR_HOUSE_HIGH)}",
+            "footprint": stair_footprint(),
+            "open_side": "-x",
+            "opening": f"{-(STAIR_OUT_A + .02 - STAIR_BASE_PLATE):.3f},{-(STAIR_CENTRE + STAIR_BASE_PLATE):.3f}"}
+
+
+STAIR_SIZE = (STAIR_X1 - STAIR_X0 + 2 * STAIR_OVERHANG, STAIR_OUT_A - STAIR_OUT_B + 2 * STAIR_OVERHANG, STAIR_RIDGE)
+
+
 CAR_HALF_L, CAR_HALF_W, CAR_ROOF, CAR_FLOOR, CAR_END, CAR_TOP = 7.2, 1.32, 3.42, 1.0, 7.315, 3.66
 CAR_STEEL, CAR_DOOR, CAR_ROOF_TONE, CAR_UNDER, CAR_WINDOW = "#b9bdc0", "#8f9599", "#8f9498", "#2a2e32", "#1c242b"
 CAR_DOORS = (-3.65, 3.65)
@@ -3788,6 +4347,7 @@ SPECS = (
     landmark("chicago_l_track", (2 * L_HALF_W + .24, 2 * L_BAY, L_GIRDER_Z[1] + 1.05), l_track, "l_track"),
     landmark("chicago_l_station", (2 * (L_HALF_W + .15 + L_PLATFORM_W + L_STAIR_W), L_STATION_LEN, L_CANOPY_Z + .25),
              l_station, "l_station"),
+    landmark("chicago_l_stair_head", STAIR_SIZE, stair_head, "l_stair_head", source=stair_source()),
     landmark("chicago_l_car", (2 * CAR_HALF_W, 2 * CAR_END, CAR_TOP), l_car, "l_car"),
     landmark("chicago_centennial_wheel_stand", (2 * CW_LEG_BASE_X + 2.2, 2 * CW_LEG_BASE_Y + 2.2, CW_HUB + 1.0),
              wheel_stand, "wheel_stand"),

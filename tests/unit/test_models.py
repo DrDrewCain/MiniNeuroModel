@@ -7,9 +7,11 @@ import math
 import shutil
 import subprocess
 from collections.abc import Iterator
+from functools import lru_cache
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
+from typing import Tuple
 
 import pytest
 
@@ -867,3 +869,281 @@ def test_gallery_whitelists_manifest_files_and_refuses_foreign_hosts() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+STAIR = "chicago_l_stair_head"
+RISER_MAX = .178
+RISER_MIN = .102
+GOING_MIN = .279
+STEP_SPREAD = .0095
+HEADROOM_M = 2.03
+CELL_M = .5
+UP = (0., 1., 0.)
+DOWN = (0., -1., 0.)
+BODY_HEIGHTS = (.3, 1., 1.8)
+Point = Tuple[float, float, float]
+Cell = Tuple[int, int, int]
+Triangle = Tuple[Point, ...]
+
+
+def stair_source(key: str) -> str:
+    return text(field(BY_NAME[STAIR], "source"), key)
+
+
+def numbers(value: str) -> list[float]:
+    return [float(v) for v in value.split(",")]
+
+
+def as_point(value: str) -> Point:
+    x, y, z = numbers(value)
+    return x, y, z
+
+
+def walk_line() -> list[Point]:
+    value = field(BY_NAME[STAIR], "source")["walk_line"]
+    assert isinstance(value, list)
+    return [as_point(str(v)) for v in value]
+
+
+def flights() -> list[tuple[Point, Point]]:
+    line = walk_line()
+    return [(a, b) for a, b in zip(line, line[1:]) if b[1] > a[1]]
+
+
+def stair_tier(detail: str) -> Json:
+    return ROOMS[STAIR] if detail == "room" else tier(BY_NAME[STAIR], detail)
+
+
+def span_of(points: tuple[Point, ...]) -> tuple[Point, Point]:
+    lo = (min(p[0] for p in points), min(p[1] for p in points), min(p[2] for p in points))
+    hi = (max(p[0] for p in points), max(p[1] for p in points), max(p[2] for p in points))
+    return lo, hi
+
+
+def cells_between(lo: Point, hi: Point) -> Iterator[Cell]:
+    xs, ys, zs = (range(math.floor(a / CELL_M), math.floor(b / CELL_M) + 1) for a, b in zip(lo, hi))
+    for i in xs:
+        for j in ys:
+            for k in zs:
+                yield i, j, k
+
+
+@lru_cache(maxsize=None)
+def stair_grid(detail: str) -> dict[Cell, list[Triangle]]:
+    grid: dict[Cell, list[Triangle]] = {}
+    for tri in triangles(stair_tier(detail)):
+        for cell in cells_between(*span_of(tri)):
+            grid.setdefault(cell, []).append(tri)
+    return grid
+
+
+def minus(a: Point, b: Point) -> Point:
+    return a[0] - b[0], a[1] - b[1], a[2] - b[2]
+
+
+def cross(a: Point, b: Point) -> Point:
+    return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+
+
+def dot(a: Point, b: Point) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def ray_hit(origin: Point, direction: Point, tri: Triangle) -> float:
+    a, b, c = tri
+    e1, e2 = minus(b, a), minus(c, a)
+    p = cross(direction, e2)
+    det = dot(e1, p)
+    if abs(det) < 1e-12:
+        return math.inf
+    s = minus(origin, a)
+    q = cross(s, e1)
+    u, v = dot(s, p) / det, dot(direction, q) / det
+    if u < -1e-9 or v < -1e-9 or u + v > 1 + 1e-9:
+        return math.inf
+    t = dot(e2, q) / det
+    return t if t > 1e-9 else math.inf
+
+
+def cast(detail: str, origin: Point, direction: Point, reach: float) -> float:
+    end = (origin[0] + direction[0] * reach, origin[1] + direction[1] * reach, origin[2] + direction[2] * reach)
+    grid = stair_grid(detail)
+    found = {id(tri): tri for cell in cells_between(*span_of((origin, end))) for tri in grid.get(cell, [])}
+    return min((t for t in (ray_hit(origin, direction, tri) for tri in found.values()) if t <= reach), default=math.inf)
+
+
+def floor_under(detail: str, x: float, z: float, top: float) -> float:
+    drop = cast(detail, (x, top, z), DOWN, top)
+    return top - drop if drop < math.inf else 0.
+
+
+def headroom(detail: str, x: float, z: float, floor: float) -> float:
+    return cast(detail, (x, floor + .01, z), UP, HEADROOM_M + 1.) + .01
+
+
+def along(a: Point, b: Point, s: float) -> Point:
+    f = s / math.hypot(b[0] - a[0], b[2] - a[2])
+    return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
+
+
+def samples(a: Point, b: Point, step: float) -> list[Point]:
+    run = math.hypot(b[0] - a[0], b[2] - a[2])
+    count = max(1, int(run / step))
+    return [along(a, b, run * k / count) for k in range(count + 1)]
+
+
+def tread_floor(detail: str, a: Point, b: Point, s: float) -> float:
+    x, y, z = along(a, b, s)
+    return floor_under(detail, x, z, y + .5)
+
+
+def middle(values: list[float]) -> float:
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def edge_between(detail: str, a: Point, b: Point, lo: float, hi: float, level: float) -> float:
+    for _ in range(16):
+        mid = (lo + hi) / 2
+        if abs(tread_floor(detail, a, b, mid) - level) < .006:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def tread_levels(detail: str, a: Point, b: Point) -> tuple[list[float], list[float]]:
+    step = .02
+    marks = [k * step for k in range(int((math.hypot(b[0] - a[0], b[2] - a[2]) + .2) / step) + 1)]
+    groups: list[list[float]] = []
+    edges: list[float] = []
+    last = 0.
+    for s in marks:
+        floor = tread_floor(detail, a, b, s)
+        if floor < along(a, b, s)[1] - .3:
+            continue
+        if groups and abs(floor - middle(groups[-1])) < .006:
+            groups[-1].append(floor)
+            last = s
+            continue
+        if groups:
+            edges.append(edge_between(detail, a, b, last, s, middle(groups[-1])))
+        groups.append([floor])
+        last = s
+    return [middle(g) for g in groups], edges
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_stair_treads_keep_to_riser_and_going_limits(detail: str) -> None:
+    risers: list[float] = []
+    for a, b in flights():
+        levels, edges = tread_levels(detail, a, b)
+        rises = [levels[0] - a[1]] + [q - p for p, q in zip(levels, levels[1:])]
+        goings = [q - p for p, q in zip(edges, edges[1:])]
+        assert levels[-1] == pytest.approx(b[1], abs=.006), (a, b)
+        assert all(RISER_MIN <= r <= RISER_MAX for r in rises), (a, b, rises)
+        assert max(rises) - min(rises) <= STEP_SPREAD, (a, b, rises)
+        assert all(g >= GOING_MIN for g in goings) and max(goings) - min(goings) <= STEP_SPREAD, (a, b, goings)
+        assert float(stair_source("going")) == pytest.approx(sum(goings) / len(goings), abs=.001)
+        risers += rises
+    assert len(risers) == int(stair_source("risers"))
+    assert float(stair_source("rise")) == pytest.approx(sum(risers) / len(risers), abs=.001)
+    assert sum(risers) == pytest.approx(float(stair_source("platform")), abs=.01)
+
+
+def side_clearance(detail: str, point: Point, floor: float) -> float:
+    x, _, z = point
+    return min(cast(detail, (x, floor + h, z), (0., 0., side), 1.) for h in BODY_HEIGHTS for side in (-1., 1.))
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_stair_walk_line_climbs_flight_by_flight_in_clear_lanes(detail: str) -> None:
+    line = walk_line()
+    assert all(b[1] >= a[1] for a, b in zip(line, line[1:]))
+    assert line[-1][1] == pytest.approx(float(stair_source("platform")))
+    climbs = flights()
+    assert len(climbs) == int(stair_source("flights"))
+    assert all(a[2] == b[2] and a[0] != b[0] for a, b in climbs)
+    headings = [math.copysign(1., b[0] - a[0]) for a, b in climbs]
+    assert all(p == -q for p, q in zip(headings, headings[1:]))
+    half = float(stair_source("clear_width")) / 2
+    for a, b in climbs:
+        for point in samples(a, b, .25):
+            floor = floor_under(detail, point[0], point[2], point[1] + .5)
+            assert side_clearance(detail, point, floor) >= half - .005, (point, floor)
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_stair_headroom_over_the_walk_line(detail: str) -> None:
+    line = walk_line()
+    low = []
+    for a, b in zip(line, line[1:]):
+        for x, y, z in samples(a, b, .1):
+            floor = floor_under(detail, x, z, y + .5)
+            assert abs(floor - y) <= RISER_MAX + .01, (x, y, z, floor)
+            room = headroom(detail, x, z, floor)
+            if room < HEADROOM_M:
+                low.append((x, y, z, round(room, 3)))
+    assert not low, low[:6]
+
+
+def house_box() -> tuple[Point, Point]:
+    v = numbers(stair_source("house"))
+    return span_of(((v[0], v[1], v[2]), (v[3], v[4], v[5])))
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_stair_hide_point_is_inside_the_station_house(detail: str) -> None:
+    x, y, z = hide = as_point(stair_source("hide"))
+    lo, hi = house_box()
+    assert lo[0] < x < hi[0] and lo[2] < z < hi[2] and y == pytest.approx(lo[1])
+    assert floor_under(detail, x, z, y + .5) == pytest.approx(y, abs=.006)
+    eye = (x, y + 1., z)
+    assert cast(detail, eye, UP, 3.) < 3., hide
+    for direction, wall in (((0., 0., 1.), hi[2] - z), ((0., 0., -1.), z - lo[2]), ((1., 0., 0.), hi[0] - x)):
+        assert cast(detail, eye, direction, wall + .01) <= wall + .01, (hide, direction)
+    assert cast(detail, eye, (-1., 0., 0.), x - lo[0] + .3) == math.inf, hide
+
+
+@pytest.mark.parametrize("detail", ["room", "far", "hero"])
+def test_stair_footprint_holds_every_vertex_at_ground_level(detail: str) -> None:
+    x0, z0, x1, z1 = numbers(stair_source("footprint"))
+    p = floats(stair_tier(detail)["position"])
+    ground = [(p[i], p[i + 2]) for i in range(0, len(p), 3) if p[i + 1] <= 1e-3]
+    assert ground
+    assert all(x0 - 1e-3 <= x <= x1 + 1e-3 and z0 - 1e-3 <= z <= z1 + 1e-3 for x, z in ground)
+    if detail == "far":
+        return
+    xs, zs = [x for x, _ in ground], [z for _, z in ground]
+    assert (min(xs), min(zs), max(xs), max(zs)) == pytest.approx((x0, z0, x1, z1), abs=.02)
+
+
+def marks_between(lo: float, hi: float, step: float) -> list[float]:
+    count = max(1, int((hi - lo) / step))
+    return [lo + (hi - lo) * k / count for k in range(count + 1)]
+
+
+def closed_side_rays(x0: float, z0: float, x1: float, z1: float, o0: float, o1: float) -> Iterator[tuple[Point, Point]]:
+    rail = .075
+    for x in marks_between(x0 + .02, x1 - .02, .25):
+        yield (x, rail, z0 - .5), (0., 0., 1.)
+        yield (x, rail, z1 + .5), (0., 0., -1.)
+    for z in marks_between(z0 + .02, z1 - .02, .25):
+        yield (x1 + .5, rail, z), (-1., 0., 0.)
+        if not o0 <= z <= o1:
+            yield (x0 - .5, rail, z), (1., 0., 0.)
+
+
+@pytest.mark.parametrize("detail", ["room", "hero"])
+def test_stair_entry_lies_in_the_open_end_and_the_other_sides_are_closed(detail: str) -> None:
+    assert stair_source("open_side") == "-x"
+    x0, z0, x1, z1 = numbers(stair_source("footprint"))
+    o0, o1 = sorted(numbers(stair_source("opening")))
+    ex, ey, ez = as_point(stair_source("entry"))
+    foot = walk_line()[1]
+    assert ey == 0. and abs(ex - x0) <= .3 and z0 < o0 + .25 <= ez <= o1 - .25 < z1
+    for z in marks_between(o0 + .02, o1 - .02, .1):
+        for h in (.02, .075, .5, 1., 1.5, HEADROOM_M - .03):
+            assert cast(detail, (x0 - 1., h, z), (1., 0., 0.), foot[0] - .1 - (x0 - 1.)) == math.inf, (z, h)
+    for origin, direction in closed_side_rays(x0, z0, x1, z1, o0, o1):
+        assert cast(detail, origin, direction, .85) <= .85, (origin, direction)

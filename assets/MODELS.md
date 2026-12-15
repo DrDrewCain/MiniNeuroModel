@@ -361,10 +361,14 @@ the same triangle count. `test_parts_assemble_into_their_whole` checks this.
     That is the leg with `180° < ψ mod 360° < 270°`. Let `y = hip + bob − Lt·cos(thigh) − Ls·cos(thigh + shin)`
     be its ankle height. If `y > a`, then `r = asin(y / √(tx² + a²)) − atan2(a, tx)`, so the toe stays on the
     ground while the hip lifts. Otherwise `r = 0`. The roll is at most 6°.
-  - Drive φ by the distance walked, not by time. The planted foot then stays within 7 mm of fixed. With
-    `L = Lt + Ls` and step `S = 2·L·sin A`, write a distance `d` as `n·S + s` with `0 ≤ s < S`. Then
-    `φ = 180°·n + 180° − asin(asin(sin A − s/L) / A)`. At constant speed instead, the planted foot slips by
-    ±5 to ±7 cm within a stride.
+  - Drive φ by the distance walked, not by time. With `L = Lt + Ls` and step `S = 2·L·sin A`, write a distance
+    `d` as `n·S + s` with `0 ≤ s < S`. Then `φ = 180°·n + 180° − asin(asin(sin A − s/L) / A)`. At constant
+    speed instead, the planted foot slips by ±5 to ±7 cm within a stride. Two figures hold for the planted
+    foot, and they are not the same:
+    - **Slide in the body's own frame: 0.** `test_models.py` checks this: the planted heel or toe moves forward
+      by at most 1 mm over the cycle.
+    - **Planted point as drawn on the ground: within 1 cm.** The page side tests this. The ground engineer
+      measured up to 8.1 mm of drift during toe roll.
   - The model values per person: `hip` is the thigh pivot height, `Lt` is hip to knee, `Ls` is knee to ankle,
     and the sole points in foot-part space are heel `(hx, −a)` and toe `(tx, −a)`.
 
@@ -528,3 +532,97 @@ not simulated: on leaving the chute the parcel is placed flat with its front edg
 stays in range, no vertex goes below the ground, and no walker vertex enters the small or medium carton (shrunk by
 5 mm). `test_walker_seat_holds_its_parcels_clear_of_the_walls` checks the seated parcels at rest, and checks that
 the large carton would not fit.
+
+## Chicago 'L' stair head (`chicago_l_stair_head`, `families/chicago.py`)
+
+A street-to-platform stair for an elevated 'L' station. Four flights of 16 risers switch back inside a riveted
+steel tower with lattice columns, girts at every landing and X-braced end bays. The treads are wood with a steel
+nosing. A station-house end and a hipped roof sit over the top landing, a 2.4 m mesh fence closes the base except
+the entry, and the station sign hangs over the entry. The category is `structure`, the theme `chicago`, and one
+collision box covers the whole tower (x −1.80 to 6.00, z −1.14 to 2.66, y 0 to 14.84), so robots route round it
+and only riders on the walk line enter.
+
+All points are in model space (x, y, z) with y up. The origin is the stair foot: the centre of the first riser's
+front edge, on the sidewalk. The stair climbs +x.
+- **Lane A** is at z 0. Flights 1 and 3 climb +x on it.
+- **Lane B** is at z 1.52. Flights 2 and 4 climb −x on it.
+
+Measured bounds are x −1.85 to 6.05, y 0 to 14.84 and z −1.19 to 2.71 (7.90 × 14.84 × 3.90 m, roof overhang
+included). The columns stand on x −1.5, 0, 4.2 and 5.7.
+
+| Point | Model space |
+| --- | --- |
+| Platform | `STAIR_PLATFORM` = 11.24. This is the page's rail deck (10 m), plus the train's rail lift (0.24), plus the `chicago_l_car` floor (1.0). The rise follows from it: 11.24 / 64 = 0.1756. Changing this constant alone does not give a working stair (see the note below the table). |
+| Entry | (−1.5, 0, 0), on the −x end into lane A. The opening between the column base plates is z −0.62 to 0.52, clear to 2.03 m. |
+| Flights | Each runs 4.2 m and rises 2.81: 16 risers of 0.1756 on a 0.28 going (2R + G = 0.631). The clear width between stringers is 1.40 per lane. |
+| Landings | 1.5 m deep across both lanes: x 4.2 to 5.7 at y 2.81 and 8.43, and x −1.5 to 0 at y 5.62 and 11.24 (the top). |
+| Station house | Over lane A on the top level: x 0.25 to 5.68, y 11.24 to 14.04, z −0.82 to 0.70. It has a 1.2 m door in its −x wall, onto the top landing. |
+| Hide point | (0.65, 11.24, 0), just inside the door. Riders leaving the street are removed here, and arrivals start here. |
+| Sign | On the −x face over the entry, y 2.75 to 3.45. A side panel of the same size is on each long face, over x −1.47 to −0.03, so the name reads from both sides of the street. |
+
+**Changing the platform height.** Four parts were fitted at 11.24 and must be refitted for any other height:
+the stringer foot of flight 1, the far tier's first slab, the 2.4 m fence and the sign heights. A scratch build at
+9.2 m with only the constant changed fails the kit's floor check, so rerun the stair tests after refitting.
+
+With four flights of 16, the platform can only lie between 9.12 m and 11.39 m (computed, not built):
+- **Lower limit, 9.12 m.** The station house sits over the third landing, and the lamp under it must clear that
+  landing by 2.03 m.
+- **Upper limit, 11.39 m.** This is the 0.178 riser cap.
+
+The real structure (about 7 m) and the kit station (7.9 m) are below that range, so they need a different number
+of flights:
+- **7.0 m:** two flights of 20 risers of 0.175. The tower is about 8.3 m long.
+- **7.9 m:** three flights of 15 risers of 0.1756. The top then lands at the far end, so the sign, station house
+  and entry no longer stack at one end.
+
+### Source fields
+
+| Field | Value |
+| --- | --- |
+| `origin` | a description of the origin |
+| `climb` | `+x` |
+| `entry` | `"-1.500,0.000,0.000"` |
+| `walk_line` | 19 points: entry, then for each flight its foot and top and the two corners of its turn, then the door (0.25, 11.24, 0) and the hide point. Between a flight's foot and top, the feet follow the treads, which lie within one riser of the line. |
+| `rise`, `going`, `risers`, `flights` | `0.1756`, `0.280`, `64`, `4` |
+| `platform` | `11.240` |
+| `clear_width` | `1.40`, per lane between the stringers. That is above the 1.12 m code minimum; two people passing take about 0.6 m each (inferred). |
+| `hide` | `"0.650,11.240,0.000"` |
+| `house` | `"x0,y0,z0,x1,y1,z1"`, the station-house box |
+| `footprint` | `"-1.74,-1.10,5.94,2.62"`: x0, z0, x1, z1 over the column base plates on the sidewalk |
+| `open_side`, `opening` | `-x`, and the z span `"-0.620,0.520"` of the entry between the base plates |
+
+### Night
+
+The page lights static models with emissive parts only. These parts glow:
+- the station-house windows, in the page's office-window tone `#ffd499`, and its interior;
+- a lamp lens under each of the four landing levels, plus two under the roof;
+- the name blocks and line chips on all three sign faces;
+- faint photoluminescent nosings on the first tread of each flight and on each landing edge.
+
+The far tier keeps the lit windows, the lamps and the sign faces. It drops the fence and the line chips.
+
+There is no day/night switch for static models, so these parts glow by day too.
+
+The pink and purple chips are `#d59fc0` and `#3f2d9f`, not the CTA's `#e27ea6` and `#522398`. The CTA colours
+fall in the marker colour range.
+
+| Tier | Triangles |
+| --- | --- |
+| Room | 7358 |
+| Far | 870 |
+| Hero | 54530 |
+
+### Tests
+
+The stair tests in `test_models.py` measure the mesh itself, by casting rays into the room and hero tiers. They
+do not read the source back.
+
+- **Treads.** Every flight has 16 risers between 0.102 and 0.178, and its goings are at least 0.279. Risers and
+  goings each vary by no more than 9.5 mm.
+- **Walk line.** It never descends, and the flights alternate direction. Every flight sample has 0.70 m of side
+  clearance at 0.3, 1.0 and 1.8 m above the tread.
+- **Headroom.** There is at least 2.03 m of headroom, and a supporting floor, under every 0.1 m of the walk line.
+- **Hide point.** It is roofed and walled on three sides, and open through the door.
+- **Footprint.** Every ground vertex in all three tiers lies inside the footprint.
+- **Entry and sides.** The entry opening is clear from the street to the first riser, and the other sides are
+  closed at ground level.
