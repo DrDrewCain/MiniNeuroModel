@@ -99,6 +99,23 @@ test("the feed lists the latest deliveries in plain words with place names", () 
   assert.equal(deliveryFeed(orders, standings, 1).length, 1);
 });
 
+test("places reached on a visit read plainly in the feed and the totals without counting as deliveries", () => {
+  const orders = [
+    order(6, "D3", "arrived", {kind: "visit", from: null, seconds: 45}),
+    order(5, "D1", "delivered", {seconds: 72}),
+    order(4, "D2", "arrived", {kind: "survey", from: null, to: place("Grant Park"), seconds: 130})
+  ];
+  assert.deepEqual(deliveryFeed(orders, standings), [
+    "D3 reached 333 South Wabash Avenue · 45 s",
+    "D1 · Lou Malnati's to 333 South Wabash Avenue · 1 min 12 s",
+    "D2 reached Grant Park · 2 min 10 s"
+  ]);
+  assert.equal(totalsLine({delivered: 12, failed: 0, visited: 1, open: 3, byKind: {}}), "12 delivered · 1 place reached · 3 on the way");
+  assert.equal(totalsLine({delivered: 0, failed: 1, visited: 4, open: 0, byKind: {}}), "0 delivered · 4 places reached · 0 on the way · 1 failed");
+  const record = vehicleRecord("D3", standings, orders);
+  assert.ok(record.orders.some(line => /333 South Wabash Avenue · reached in 45 s/.test(line)), record.orders.join(" | "));
+});
+
 test("with nothing delivered the orders on their way are listed instead", () => {
   const orders = [order(3, "D1", "carrying", {to: place("Union Station")}), order(2, null, "waiting", {to: place("Art Institute of Chicago")}), order(1, "D2", "assigned"), order(0, "D3", "failed")];
   assert.deepEqual(onTheWay(orders, standings), [

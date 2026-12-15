@@ -70,8 +70,9 @@ export function ranking(standings, orders, filter = "all") {
   }));
 }
 
-export function totalsLine({delivered, failed, open}) {
-  return delivered + " delivered · " + open + " on the way" + (failed ? " · " + failed + " failed" : "");
+export function totalsLine({delivered, failed, visited = 0, open}) {
+  const reached = visited ? " · " + visited + (visited === 1 ? " place reached" : " places reached") : "";
+  return delivered + " delivered" + reached + " · " + open + " on the way" + (failed ? " · " + failed + " failed" : "");
 }
 
 function route(order) {
@@ -80,7 +81,9 @@ function route(order) {
 
 export function deliveryFeed(orders, standings, limit = 6) {
   const label = labeller(standings);
-  return orders.filter(o => o.status === "delivered").slice(0, limit).map(o => label(o.vehicle) + " · " + route(o) + " · " + duration(o.seconds));
+  return orders.filter(o => o.status === "delivered" || o.status === "arrived").slice(0, limit).map(o => o.status === "arrived"
+    ? label(o.vehicle) + " reached " + placeName(o.to) + " · " + duration(o.seconds)
+    : label(o.vehicle) + " · " + route(o) + " · " + duration(o.seconds));
 }
 
 function underway(order, label) {
@@ -96,6 +99,7 @@ export function onTheWay(orders, standings, limit = 5) {
 
 function outcome(order) {
   if (order.status === "delivered") return duration(order.seconds);
+  if (order.status === "arrived") return "reached in " + duration(order.seconds);
   if (order.status === "failed") return order.reason ? "failed, " + order.reason : "failed";
   if (order.status === "carrying") return "carrying now";
   if (order.status === "assigned") return "on the way to collect";
@@ -278,7 +282,7 @@ export function createObservatory(root, {ledger, follow}) {
     if (!options.includes(filter)) filter = "all";
     filters.update(options, filter);
     const rows = ranking(standings, orders, filter);
-    const nothing = sums.delivered === 0;
+    const nothing = sums.delivered === 0 && !sums.visited;
     board.classList.toggle("obs-empty", nothing);
     totals.hidden = nothing;
     calm.hidden = !nothing;
@@ -293,7 +297,7 @@ export function createObservatory(root, {ledger, follow}) {
     });
     for (const [id, view] of views) if (!seen.has(id)) { view.li.remove(); views.delete(id); }
     const lines = nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
-    setText(feedTitle, nothing ? "On the way" : "Latest deliveries");
+    setText(feedTitle, nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
     feedTitle.hidden = feed.hidden = lines.length === 0;
     fillList(feed, lines);
   }

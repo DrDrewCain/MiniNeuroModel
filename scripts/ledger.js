@@ -7,6 +7,8 @@ const KEEP_REJECTED = 100;
 const ACTIVE = new Set(["assigned", "carrying"]);
 const OPEN = new Set(["waiting", "assigned", "carrying"]);
 const COUNTS = ["delivered", "failed", "distance", "energy", "timed", "onTime", "streak"];
+const CLOSED = new Set(["delivered", "failed", "arrived"]);
+const VISITS = new Set(["visit", "survey"]);
 
 export function rewardFor({delivered, onTime, failed, energy}) {
   return delivered * REWARD.delivered + onTime * REWARD.onTime + failed * REWARD.failed + energy * REWARD.energy;
@@ -23,13 +25,14 @@ export function browserStore(storage) {
   };
 }
 
-const emptyTally = () => ({delivered: 0, failed: 0, distance: 0, energy: 0, timed: 0, onTime: 0, streak: 0, seconds: [], last: null});
+const emptyTally = () => ({delivered: 0, failed: 0, visited: 0, distance: 0, energy: 0, timed: 0, onTime: 0, streak: 0, seconds: [], last: null});
 
 const finiteCount = value => Number.isFinite(value) && value >= 0;
 
 function validTally(tally) {
   if (!tally || typeof tally !== "object") return false;
   if (!COUNTS.every(name => finiteCount(tally[name]))) return false;
+  if (tally.visited !== undefined && !finiteCount(tally.visited)) return false;
   if (!Array.isArray(tally.seconds) || !tally.seconds.every(Number.isFinite)) return false;
   return tally.last === null || (typeof tally.last === "object" && "order" in tally.last && "to" in tally.last && Number.isFinite(tally.last.at));
 }
@@ -60,7 +63,7 @@ function byStanding(a, b) {
 
 function checkOrder(order, event) {
   if (!order) return "Unknown order " + event.id;
-  if (order.status === "delivered" || order.status === "failed") return "Order " + event.id + " is already " + order.status;
+  if (CLOSED.has(order.status)) return "Order " + event.id + " is already " + order.status;
   return null;
 }
 
@@ -77,7 +80,13 @@ function checkHolder(order, event) {
 }
 
 function checkPickup(order, event) {
+  if (VISITS.has(order.kind)) return "Order " + event.id + " is a " + order.kind + " with nothing to pick up";
   return checkHolder(order, event) ?? (order.status === "carrying" ? "Order " + event.id + " is already picked up" : null);
+}
+
+function checkArrived(order, event) {
+  if (!VISITS.has(order.kind)) return "Order " + event.id + " is not a visit or survey";
+  return checkHolder(order, event);
 }
 
 function checkDelivered(order, event) {
@@ -89,13 +98,13 @@ function checkFailed(order, event) {
   return order.vehicle !== event.vehicle ? "Order " + event.id + " is assigned to " + order.vehicle : null;
 }
 
-const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed};
+const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived};
 
 export function createLedger({vehicles, store, now, place = "default"}) {
   const key = "minimac.ledger.v" + VERSION + "." + place;
   const kinds = new Map(vehicles.map(v => [v.id, v.kind]));
   const stored = readStored(store, key) ?? {};
-  const tallies = new Map(vehicles.map(v => [v.id, validTally(stored[v.id]) ? structuredClone(stored[v.id]) : emptyTally()]));
+  const tallies = new Map(vehicles.map(v => [v.id, validTally(stored[v.id]) ? {...emptyTally(), ...structuredClone(stored[v.id])} : emptyTally()]));
   const orders = new Map(), listeners = new Set(), refusals = [];
 
   function save() {
@@ -149,6 +158,12 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     save();
   }
 
+  function arrive(order, event) {
+    tallies.get(event.vehicle).visited += 1;
+    Object.assign(order, {status: "arrived", seconds: event.at - order.at});
+    save();
+  }
+
   function fail(order, event) {
     order.status = "failed";
     order.reason = event.reason ?? null;
@@ -169,6 +184,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned"});
     else if (event.type === "pickup") order.status = "carrying";
     else if (event.type === "delivered") deliver(order, event);
+    else if (event.type === "arrived") arrive(order, event);
     else fail(order, event);
   }
 
@@ -186,7 +202,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     return vehicles.map(({id, kind}) => {
       const t = tallies.get(id);
       return {
-        id, kind, delivered: t.delivered, failed: t.failed, active: active.get(id) ?? 0,
+        id, kind, delivered: t.delivered, failed: t.failed, visited: t.visited, active: active.get(id) ?? 0,
         medianSeconds: median(t.seconds), distance: t.distance,
         energyPerDelivery: t.delivered ? t.energy / t.delivered : null,
         onTimeRate: t.timed ? t.onTime / t.timed : null,
@@ -201,16 +217,18 @@ export function createLedger({vehicles, store, now, place = "default"}) {
 
   function totals() {
     const byKind = {};
-    let delivered = 0, failed = 0, open = 0;
+    let delivered = 0, failed = 0, visited = 0, open = 0;
     for (const {id, kind} of vehicles) {
-      const t = tallies.get(id), sum = byKind[kind] ??= {delivered: 0, failed: 0};
+      const t = tallies.get(id), sum = byKind[kind] ??= {delivered: 0, failed: 0, visited: 0};
       sum.delivered += t.delivered;
       sum.failed += t.failed;
+      sum.visited += t.visited;
       delivered += t.delivered;
       failed += t.failed;
+      visited += t.visited;
     }
     for (const order of orders.values()) if (OPEN.has(order.status)) open += 1;
-    return {delivered, failed, open, byKind};
+    return {delivered, failed, visited, open, byKind};
   }
 
   function subscribe(listener) {

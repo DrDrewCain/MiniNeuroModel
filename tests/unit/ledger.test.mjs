@@ -123,7 +123,7 @@ test("standings rank by deliveries then by the faster median and keep the read s
   deliver(ledger, "c", "D2", {took: 120, due: 100});
   const rows = ledger.standings();
   assert.deepEqual(rows.map(r => r.id), ["D2", "R1", "D1"]);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ["active", "delivered", "distance", "energyPerDelivery", "failed", "id", "kind", "last", "medianSeconds", "onTimeRate", "reward", "streak"]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["active", "delivered", "distance", "energyPerDelivery", "failed", "id", "kind", "last", "medianSeconds", "onTimeRate", "reward", "streak", "visited"]);
   assert.equal(rows[0].medianSeconds, 100);
   assert.equal(rows[0].onTimeRate, 0.5);
   assert.equal(rows[2].medianSeconds, null);
@@ -154,26 +154,81 @@ test("orders come newest first and the limit holds", () => {
   assert.equal(ledger.totals().open, 3);
 });
 
+function visit(ledger, id, vehicle, {kind = "visit", at = 0, took = 45} = {}) {
+  ledger.record({type: "order", id, kind, from: null, to: where("333 South Wabash Avenue"), at, due: null});
+  ledger.record({type: "assigned", id, vehicle, at: at + 1});
+  return ledger.record({type: "arrived", id, vehicle, at: at + took, distance: 80, energy: 3});
+}
+
+test("a visit or survey closes as arrived after its assignment and never counts as a delivery", () => {
+  const ledger = make();
+  assert.equal(visit(ledger, "v1", "D1").accepted, true);
+  assert.equal(visit(ledger, "s1", "D2", {kind: "survey"}).accepted, true);
+  const [survey, place] = ledger.orders();
+  assert.deepEqual([place.status, place.vehicle, place.seconds], ["arrived", "D1", 45]);
+  assert.equal(survey.status, "arrived");
+  const totals = ledger.totals();
+  assert.deepEqual([totals.delivered, totals.visited, totals.failed, totals.open], [0, 2, 0, 0]);
+  assert.equal(totals.byKind.drone.visited, 2);
+  const d1 = ledger.standings().find(r => r.id === "D1");
+  assert.deepEqual([d1.delivered, d1.visited, d1.reward, d1.energyPerDelivery, d1.active], [0, 1, 0, null, 0]);
+});
+
+test("arrival is refused for deliveries, before assignment, from another vehicle or twice", () => {
+  const ledger = make(), before = () => JSON.stringify([ledger.orders(), ledger.totals(), ledger.standings()]);
+  ledger.record({type: "order", id: "p", kind: "deliver", from: where("Lou Malnati's"), to: where("Union Station"), at: 0, due: 90});
+  ledger.record({type: "assigned", id: "p", vehicle: "D1", at: 1});
+  let snapshot = before();
+  assert.match(ledger.record({type: "arrived", id: "p", vehicle: "D1", at: 5}).reason, /not a visit/);
+  ledger.record({type: "order", id: "v", kind: "visit", from: null, to: where("Willis Tower"), at: 0, due: null});
+  snapshot = before();
+  assert.match(ledger.record({type: "arrived", id: "v", vehicle: "D1", at: 5}).reason, /not assigned/);
+  assert.equal(before(), snapshot);
+  ledger.record({type: "assigned", id: "v", vehicle: "D1", at: 6});
+  snapshot = before();
+  assert.match(ledger.record({type: "arrived", id: "v", vehicle: "D2", at: 7}).reason, /assigned to D1/);
+  assert.match(ledger.record({type: "pickup", id: "v", vehicle: "D1", at: 7}).reason, /nothing to pick up/);
+  assert.equal(before(), snapshot);
+  assert.equal(ledger.record({type: "arrived", id: "v", vehicle: "D1", at: 9}).accepted, true);
+  snapshot = before();
+  assert.match(ledger.record({type: "arrived", id: "v", vehicle: "D1", at: 10}).reason, /already arrived/);
+  assert.match(ledger.record({type: "failed", id: "v", vehicle: "D1", at: 10}).reason, /already arrived/);
+  assert.equal(before(), snapshot);
+});
+
+test("visits survive a reload and older stored tallies without a visit count still load", () => {
+  const store = memory();
+  visit(make(store), "v1", "R1");
+  deliver(make(store), "a", "D1");
+  assert.equal(make(store).totals().visited, 1);
+  const key = Object.keys(store.values)[0], saved = JSON.parse(store.values[key]);
+  for (const tally of Object.values(saved.vehicles)) delete tally.visited;
+  store.values[key] = JSON.stringify(saved);
+  const older = make(store).totals();
+  assert.deepEqual([older.delivered, older.visited], [1, 0]);
+});
+
 function seeded(seed) {
   let t = seed >>> 0;
   return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ t >>> 15, 1 | t); r ^= r + Math.imul(r ^ r >>> 7, 61 | r); return ((r ^ r >>> 14) >>> 0) / 4294967296; };
 }
 
 test("totals always equal the sum of the rows, whatever arrives", () => {
-  const random = seeded(7), ledger = make(), types = ["order", "assigned", "pickup", "delivered", "failed"], ids = ["D1", "D2", "R1", "Z9"];
+  const random = seeded(7), ledger = make(), types = ["order", "assigned", "pickup", "delivered", "failed", "arrived"], ids = ["D1", "D2", "R1", "Z9"], kinds = ["deliver", "visit", "survey"];
   for (let k = 0; k < 3000; k++) {
     const type = types[Math.floor(random() * types.length)], id = "o" + Math.floor(random() * 60), vehicle = ids[Math.floor(random() * ids.length)];
-    ledger.record({type, id, kind: "deliver", vehicle, from: null, to: where(id), at: k, due: k + 50 * random(), distance: 10, energy: 1, reason: "test"});
+    ledger.record({type, id, kind: kinds[Math.floor(random() * kinds.length)], vehicle, from: null, to: where(id), at: k, due: k + 50 * random(), distance: 10, energy: 1, reason: "test"});
     if (k % 250) continue;
     const rows = ledger.standings(), totals = ledger.totals();
     assert.equal(totals.delivered, rows.reduce((s, r) => s + r.delivered, 0));
     assert.equal(totals.failed, rows.reduce((s, r) => s + r.failed, 0));
+    assert.equal(totals.visited, rows.reduce((s, r) => s + r.visited, 0));
     for (const [kind, sum] of Object.entries(totals.byKind)) {
       assert.equal(sum.delivered, rows.filter(r => r.kind === kind).reduce((s, r) => s + r.delivered, 0));
       assert.equal(sum.failed, rows.filter(r => r.kind === kind).reduce((s, r) => s + r.failed, 0));
     }
   }
-  assert.ok(ledger.totals().delivered > 0);
+  assert.ok(ledger.totals().delivered > 0 && ledger.totals().visited > 0);
 });
 
 test("tallies survive a reload for the same place and stay apart from other places", () => {
