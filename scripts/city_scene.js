@@ -1,8 +1,9 @@
-import {WORLD_SCALE,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
+import {WORLD_SCALE,gridMax,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,WOOD_TREE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
 import {materialSlots} from "./city_materials.js";
+import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,WALK_RISE,DECK_DEPTH_METRES} from "./city_water.js";
 import {landmarksFor} from "./city_landmarks.js";
 import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
@@ -39,7 +40,7 @@ export async function loadCitySite(request,manifest){
 const lookups=new WeakMap(),scenes=new WeakMap(),graphs=new WeakMap();
 
 function streetsOf(site){
-  if(!graphs.has(site.city))graphs.set(site.city,streetGraph(site.city));
+  if(!graphs.has(site.city))graphs.set(site.city,carriedStreets(streetGraph(site.city),site.city));
   return graphs.get(site.city);
 }
 
@@ -183,7 +184,7 @@ function box(s,x0,x1,y0,y1,z0,z1,color){
   }
 }
 
-function beam(s,[px,pz],[qx,qz],half,y0,y1,color){
+function beam(s,[px,pz],[qx,qz],half,y0,y1,color,lid=true){
   const length=Math.hypot(qx-px,qz-pz);
   if(length<1e-6)return;
   const ux=(qx-px)/length,uz=(qz-pz)/length,nx=-uz*half,nz=ux*half;
@@ -195,7 +196,7 @@ function beam(s,[px,pz],[qx,qz],half,y0,y1,color){
   side(b,a,[nx/half,nz/half]);
   side(c,b,[ux,uz]);
   side(a,d,[-ux,-uz]);
-  for(const p of [a,b,c,a,c,d])vertex(s,p[0],y1,p[1],0,1,0,color);
+  if(lid)for(const p of [a,b,c,a,c,d])vertex(s,p[0],y1,p[1],0,1,0,color);
   for(const p of [a,c,b,a,d,c])vertex(s,p[0],y0,p[1],0,-1,0,color);
 }
 
@@ -421,7 +422,7 @@ function groundMesh(T,group,name,s,material){
 function waterMaterial(T,clock){
   const material=layerMaterial(T,LAYER.water,{roughness:.32,metalness:.05});
   material.userData.clock=clock;
-  material.customProgramCacheKey=()=>"city-water";
+  material.customProgramCacheKey=()=>"city-water-v2";
   material.onBeforeCompile=program=>{
     program.uniforms.cityTime=clock;
     const shared="uniform float cityTime;\nvarying vec3 cityPoint;\n";
@@ -434,7 +435,7 @@ function waterMaterial(T,clock){
       float ripple=sin(p.x*3.3+p.y*10.-cityTime*3.+wave*1.55);
       float swell=sin(dot(p,vec2(.21,.37))-cityTime*.6);
       diffuseColor.rgb*=.97+.05*wave+.04*swell;
-      diffuseColor.rgb+=vec3(.30,.42,.44)*smoothstep(1.55,2.,wave+ripple)*.55;
+      diffuseColor.rgb+=vec3(.30,.42,.44)*smoothstep(1.55,2.,wave+ripple)*.55*smoothstep(1.,12.,distance(cityPoint,cameraPosition));
     `);
   };
   return material;
@@ -461,20 +462,191 @@ export function meanTone(sinks){
   return total?sum.map(v=>v/total):null;
 }
 
+const QUAY=0x8f8a80,SKIRT=.05,REACH_CELLS=8,WET_FOOT=.55;
+const QUAY_STONE=`
+  #include <color_fragment>
+  vec2 cityBlock=vec2(cityQuayUv.x/1.2+.5*floor(cityQuayUv.y/.6),cityQuayUv.y/.6);
+  vec2 cityJoint=abs(fract(cityBlock)-.5),cityAa=fwidth(cityBlock);
+  float cityLine=max(smoothstep(.5-cityAa.x*1.5,.5,cityJoint.x),smoothstep(.5-cityAa.y*1.5,.5,cityJoint.y));
+  float cityFade=1.-smoothstep(.15,.6,max(cityAa.x,cityAa.y));
+  diffuseColor.rgb*=(.9+.16*cityHash2(floor(cityBlock)))*(1.-.35*cityLine*cityFade);
+  diffuseColor.rgb*=1.+.14*step(-.3,cityQuayUv.y);
+`;
+
+function coarseOf({x0,z0,cell,cols,rows,data},factor){
+  const wide=Math.ceil(cols/factor),tall=Math.ceil(rows/factor),out=new Uint8Array(wide*tall);
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)if(data[r*cols+c])out[Math.floor(r/factor)*wide+Math.floor(c/factor)]=1;
+  return {x0,z0,cell:cell*factor,cols:wide,rows:tall,data:out};
+}
+
+function riverOf(area){
+  const systems=area.world.channels,sunk=systems.flatMap(c=>c.water.map(i=>area.water[i].rings));
+  const boxes=sunk.map(rings=>boxOf(rings)),grid=coarseOf(area.world.sunk,REACH_CELLS);
+  const carved=systems.map(system=>carve([system.water.map(i=>area.water[i].rings)],([wet])=>wet?"water":null));
+  const walls=carved.flatMap(c=>c.walls);
+  const reaches=([x0,x1,z0,z1])=>gridMax(grid,x0-1,x1+1,z0-1,z1+1)>0;
+  const wet=(x,z)=>reaches([x,x,z,z])&&(area.waterAt(x,z)??0)<0;
+  const index=edgeIndex(walls),crosses=line=>splitLine(line,index,(x,z)=>wet(x,z)?"wet":"dry").some(run=>run.kind==="wet");
+  const wetLine=line=>reaches(boxOf([line]))&&(line.some(([x,z])=>wet(x,z))||crosses(line));
+  const wetRings=rings=>rings[0].some(([x,z])=>wet(x,z))||wet(...centreOf(rings[0]));
+  return {systems,carved,sunk,boxes,reaches,water:new Set(systems.flatMap(c=>c.water)),index,wet,wetLine,wetRings};
+}
+
+function walkLevel(area,x,z){
+  return Math.min(0,(area.waterAt(x,z)??0)+WALK_RISE*area.scale);
+}
+
+function piecesInto(s,pieces,levelOf,color,scale){
+  for(const {corners,which} of pieces){
+    const [cx,cz]=centreOf(corners),y=levelOf(cx,cz,which);
+    for(const [a,b,c] of triangles(corners)){
+      const up=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1])<=0;
+      for(const [x,z] of up?[a,b,c]:[a,c,b])vertex(s,x,y,z,0,1,0,color,x/scale,z/scale);
+    }
+  }
+}
+
+function uprightInto(s,from,to,y0,y1,color,scale,toLeft){
+  const [a,b]=toLeft?[from,to]:[to,from],length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  if(length<1e-6||y1-y0<1e-6)return;
+  const nx=-(b[1]-a[1])/length,nz=(b[0]-a[0])/length,wet=color.clone().multiplyScalar(WET_FOOT);
+  for(const [[x,z],y,u] of [[a,y0,0],[b,y0,length],[b,y1,length],[a,y0,0],[b,y1,length],[a,y1,0]])
+    vertex(s,x,y,z,nx,0,nz,y===y0?wet:color,u/scale,y/scale);
+}
+
+function quayMaterial(T){
+  const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.9});
+  material.customProgramCacheKey=()=>"city-quay";
+  material.onBeforeCompile=program=>{
+    program.vertexShader="varying vec2 cityQuayUv;\n"+program.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\ncityQuayUv=uv;");
+    program.fragmentShader="varying vec2 cityQuayUv;\n"+GROUND_NOISE+program.fragmentShader.replace("#include <color_fragment>",QUAY_STONE);
+  };
+  return material;
+}
+
+function channelInto(T,water,banks,system,{pieces,walls},area,stone){
+  piecesInto(water,pieces,()=>system.level,shade(T,WATER,textSeed(system.water.join()),.04),area.scale);
+  for(const w of walls)uprightInto(banks,w.from,w.to,system.level-SKIRT,0,stone,area.scale,w.left[0]);
+}
+
+function lowerable(T,s,banks,rings,color,area,river,stone){
+  const box=boxOf(rings,1);
+  if(!river.reaches(box)){flat(T,s,rings,0,color,area.scale);return;}
+  const near=river.sunk.filter((_,k)=>overlaps(river.boxes[k],box)).map(r=>clipToBox(r,box)).filter(r=>r.length);
+  const split=near.length?carve([[rings],near],([inside,wet])=>inside?(wet?"walk":"street"):null):null;
+  if(!split?.pieces.some(p=>p.which==="walk")){flat(T,s,rings,0,color,area.scale);return;}
+  piecesInto(s,split.pieces,(x,z,which)=>which==="walk"?walkLevel(area,x,z):0,color,area.scale);
+  for(const w of split.walls){
+    if(w.left[0]===w.right[0]||!w.left[1]||!w.right[1])continue;
+    const [mx,mz]=[(w.from[0]+w.to[0])/2,(w.from[1]+w.to[1])/2];
+    uprightInto(banks,w.from,w.to,(area.waterAt(mx,mz)??0)-SKIRT,walkLevel(area,mx,mz),stone,area.scale,!w.left[0]);
+  }
+}
+
+function pathInto(s,decks,p,color,area,river,concrete){
+  const half=Math.max(p.w||.5,.35)/2,marking=[p.c==="crossing"?3:0,half*2/area.scale];
+  if(p.b||!river.wetLine(p.line)){
+    ribbon(s,p.line,half,0,color,area.scale,marking);
+    if(p.b&&river.wetLine(p.line))deckInto(decks,p.line,half,concrete,area.scale);
+    return;
+  }
+  for(const run of splitLine(p.line,river.index,(x,z)=>river.wet(x,z)?"walk":"street"))
+    ribbon(s,run.line,half,run.kind==="walk"?walkLevel(area,...middleOf(run.line)):0,color,area.scale,marking);
+}
+
+function middleOf(line){
+  const k=Math.max(1,line.length>>1),[p,q]=[line[k-1],line[k]];
+  return [(p[0]+q[0])/2,(p[1]+q[1])/2];
+}
+
+function deckInto(s,line,half,color,scale){
+  const depth=-DECK_DEPTH_METRES*scale;
+  for(let i=1;i<line.length;i++){
+    beam(s,line[i-1],line[i],half,depth,0,color,false);
+    soffitInto(s,line[i-1],line[i],half,depth,color);
+  }
+  for(let i=1;i+1<line.length;i++)soffitInto(s,line[i],line[i],half,depth,color);
+}
+
+function soffitInto(s,[px,pz],[qx,qz],half,y,color){
+  const length=Math.hypot(qx-px,qz-pz);
+  if(length<1e-6)return discInto(s,px,pz,half,y,color);
+  const nx=-(qz-pz)/length*half,nz=(qx-px)/length*half;
+  const a=[px+nx,pz+nz],b=[qx+nx,qz+nz],c=[qx-nx,qz-nz],d=[px-nx,pz-nz];
+  for(const p of [a,c,b,a,d,c])vertex(s,p[0],y,p[1],0,-1,0,color);
+}
+
+function discInto(s,x,z,radius,y,color){
+  const sides=8;
+  for(let k=0;k<sides;k++){
+    const u=k/sides*Math.PI*2,v=(k+1)/sides*Math.PI*2;
+    for(const [px,pz] of [[x,z],[x+Math.cos(u)*radius,z+Math.sin(u)*radius],[x+Math.cos(v)*radius,z+Math.sin(v)*radius]])vertex(s,px,y,pz,0,-1,0,color);
+  }
+}
+
+function wetDecks(decks,way,half,color,scale,river){
+  if(!river.wetLine(way.line))return;
+  if(way.b)return deckInto(decks,way.line,half,color,scale);
+  for(const run of splitLine(way.line,river.index,(x,z)=>river.wet(x,z)?"wet":"dry"))if(run.kind==="wet")deckInto(decks,run.line,half,color,scale);
+}
+
+function slabInto(T,s,rings,color,scale){
+  const depth=-DECK_DEPTH_METRES*scale,outer=[oriented(rings[0],-1),...rings.slice(1).map(r=>oriented(r,1))];
+  for(const ring of outer)walls(s,ring,depth,0,color,scale);
+  flat(T,s,outer,depth,color,scale,-1);
+}
+
+function footingInto(s,f,area,river,stone){
+  if((f.mh??0)>.05||!river.reaches(boxOf(f.rings)))return;
+  const levels=f.rings[0].map(([x,z])=>area.waterAt(x,z)??0),low=Math.min(...levels);
+  if(low>=0)return;
+  walls(s,oriented(f.rings[0],-1),low-SKIRT,0,stone,area.scale);
+}
+
+function overlaps([a0,a1,a2,a3],[b0,b1,b2,b3]){
+  return a0<=b1&&b0<=a1&&a2<=b3&&b2<=a3;
+}
+
+function plainMesh(T,group,name,s,material){
+  if(!s.position.length)return null;
+  const mesh=new T.Mesh(geometryOf(T,s),material);
+  mesh.name=name;
+  mesh.receiveShadow=true;
+  mesh.userData.role="wall";
+  group.add(mesh);
+  return mesh;
+}
+
 function groundLayers(T,group,area,materials){
-  const scale=area.scale;
+  const scale=area.scale,river=riverOf(area);
   const s=Object.fromEntries(Object.keys(LAYER).map(k=>[k,sink()]));
-  flat(T,s.land,[area.outline],0,new T.Color(LAND),scale);
-  for(const g of area.green)flat(T,s.green,g.rings,0,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),scale);
-  for(const f of area.water)flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
-  for(const f of area.surfaces)flat(T,s.surface,f.rings,0,shade(T,SURFACE[f.k]??SURFACE.plaza,textSeed(f.id),.05),scale);
-  for(const r of area.roads)if(!r.t)ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,ROAD,textSeed(r.id),.05),scale,roadMarking(r,scale));
-  for(const p of area.paths)if(!p.t)ribbon(s.path,p.line,Math.max(p.w||.5,.35)/2,0,shade(T,PATH[p.c]??PATH.footway,textSeed(p.id),.04),scale,[p.c==="crossing"?3:0,Math.max(p.w||.5,.35)/scale]);
+  const banks=sink(),decks=sink(),stone=new T.Color(QUAY),concrete=new T.Color(SURFACE.bridge);
+  const land=new T.Color(LAND);
+  if(river.sunk.length)piecesInto(s.land,carve([[[area.outline]],river.sunk],([inside,wet])=>inside&&!wet?"land":null).pieces,()=>0,land,scale);
+  else flat(T,s.land,[area.outline],0,land,scale);
+  for(const g of area.green)lowerable(T,s.green,banks,g.rings,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),area,river,stone);
+  for(const [i,f] of area.water.entries())if(!river.water.has(i))flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
+  river.systems.forEach((system,k)=>channelInto(T,s.water,banks,system,river.carved[k],area,stone));
+  for(const f of area.surfaces){
+    const colour=shade(T,SURFACE[f.k]??SURFACE.plaza,textSeed(f.id),.05);
+    if(f.k==="bridge"){flat(T,s.surface,f.rings,0,colour,scale);if(river.wetRings(f.rings))slabInto(T,decks,f.rings,concrete,scale);}
+    else lowerable(T,s.surface,banks,f.rings,colour,area,river,stone);
+  }
+  for(const r of area.roads){
+    if(r.t)continue;
+    ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,ROAD,textSeed(r.id),.05),scale,roadMarking(r,scale));
+    wetDecks(decks,r,Math.max(r.w,.6)/2,concrete,scale,river);
+  }
+  for(const p of area.paths)if(!p.t)pathInto(s.path,decks,p,shade(T,PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete);
   for(const r of area.rail){
     if(r.t||r.e)continue;
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);
     for(const side of [-.36,.36])ribbon(s.rail,offsetLine(r.line,side),.05,0,new T.Color(RAILS),scale);
+    wetDecks(decks,r,.62,concrete,scale,river);
   }
+  for(const f of area.buildings)footingInto(banks,f,area,river,stone);
+  plainMesh(T,group,"City quays",banks,materials.quay);
+  plainMesh(T,group,"City bridge decks",decks,materials.quay);
   const names={land:"City ground",green:"City parks",water:"City water",surface:"City plazas and piers",
     ballast:"City rail beds",road:"City streets",path:"City paths",rail:"City rails"};
   const meshes=Object.keys(LAYER).map(k=>groundMesh(T,group,names[k],s[k],materials[k])).filter(Boolean);
@@ -783,7 +955,7 @@ function cityMaterials(T,readiness,scale){
   return {land:layerMaterial(T,LAYER.land,{},"paving"),green:layerMaterial(T,LAYER.green,{roughness:.96},"grass"),
     water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface,{},"paving"),ballast:layerMaterial(T,LAYER.ballast,{},"gravel"),
     road:layerMaterial(T,LAYER.road,{roughness:.88},"asphalt"),path:layerMaterial(T,LAYER.path,{},"walk"),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
-    solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),
+    solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),quay:quayMaterial(T),
     treeFar:treeMaterial(T,false,readiness,textures),treeNear:treeMaterial(T,true,readiness,textures)};
 }
 

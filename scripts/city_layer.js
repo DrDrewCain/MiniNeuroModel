@@ -1,10 +1,11 @@
 import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
+import {waterChannels,waterSurface,quaySpot} from "./city_water.js";
 
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
 export const CITY_CREDIT="© OpenStreetMap contributors, ODbL 1.0";
 
-const TREE_RADIUS=.8,TREE_METRES=[7,12],RAIL_HALF=1.2,TRAIN_METRES=4.5;
+const WATER_MARGIN=1,TREE_SETBACK_M=1.2,SUNK_SAMPLES=20,SUNK_STEP=.25,TREE_RADIUS=.8,TREE_METRES=[7,12],RAIL_HALF=1.2,TRAIN_METRES=4.5;
 const PLANT_MIN_M2=350,PLANT_MIN_METRES=10,PLANT_M2_EACH=500,PLANT_MAX=8,PLANT_EDGE_M=1;
 const LAMP_SPACING_M=30,LAMP_METRES=7,LAMP_SETBACK_M=1.6,LAMP_CLEAR_M=.6,LAMP_MIN_WIDTH_M=6;
 const LANE_GAP=1.05,LANES=6,CORRIDOR=.85,HEADROOM=1;
@@ -150,7 +151,13 @@ export function railPillars(area){
       }
     }
   });
-  return pillars;
+  return dryBents(pillars,area);
+}
+
+function dryBents(pillars,area){
+  if(!area.waterAt)return pillars;
+  const wet=new Set(pillars.filter(p=>(area.waterAt(p.x,p.z)??0)<0).map(p=>p.bent));
+  return pillars.filter(p=>!wet.has(p.bent));
 }
 
 export function createGrid([x0,x1,z0,z1],cell=GRID_CELL,Type=Float32Array){
@@ -362,19 +369,33 @@ export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,f
   const {outlines,parts}=drawnSolids(area,hidden);
   for(const f of outlines)fillRings(heights,f.rings,f.h);
   for(const f of parts)fillRings(heights,f.rings,f.h);
-  if(trees)for(const t of area.trees)fillSquare(heights,t.x,t.z,TREE_RADIUS,t.h);
+  const channels=waterChannels(area),standing=quayTrees(area,channels);
+  if(trees)for(const t of standing)fillSquare(heights,t.x,t.z,TREE_RADIUS,t.h);
   if(rail)for(const r of elevatedRail(area))fillStroke(heights,r.line,RAIL_HALF,r.y+TRAIN_METRES*area.scale);
   for(const s of extra)fillRings(heights,s.rings,s.h);
   const water=createGrid(area.extent,GRID_CELL,Uint8Array);
   for(const w of area.water)fillRings(water,w.rings,1);
   const roads=createGrid(area.extent,GRID_CELL,Uint8Array);
   for(const r of area.roads)if(!r.t)fillStroke(roads,r.line,Math.max(r.w/2,.5),1);
-  const planted=trees&&woods?woodsIn(area,{heights,water,roads}):[];
+  const planted=trees&&woods?woodsIn({...area,trees:standing},{heights,water,roads}):[];
   const plant=furniture?roofPlant(area,hidden):[];
   const lamps=furniture?streetLamps(area,{heights,water,roads}):[];
   for(const u of plant)fillRings(heights,[unitRing(u)],u.base+u.h);
   for(const l of lamps)fillSquare(heights,l.x,l.z,LAMP_CLEAR_M*area.scale,l.h);
-  return {heights,water,roads,plant,lamps,woods:planted,solids:gridBoxes(heights),tallest:tallestIn(heights)};
+  const sunk=createGrid(area.extent,GRID_CELL,Uint8Array);
+  for(const system of channels)for(const i of system.water)fillRings(sunk,area.water[i].rings,1);
+  return {heights,water,roads,plant,lamps,woods:planted,trees:standing,channels,sunk,solids:gridBoxes(heights),tallest:tallestIn(heights)};
+}
+
+function quayTrees(area,channels){
+  if(!channels.length)return area.trees;
+  const surface=waterSurface(area,channels),rings=channels.flatMap(s=>s.water.flatMap(i=>area.water[i].rings));
+  const land=(x,z)=>surface(x,z)===null;
+  return area.trees.map(t=>{
+    if(!((surface(t.x,t.z)??0)<0))return t;
+    const at=quaySpot(rings,land,[t.x,t.z],TREE_SETBACK_M*area.scale);
+    return at?{...t,x:at[0],z:at[1],from:[t.x,t.z]}:t;
+  });
 }
 
 export const ceilingFor=tallest=>Math.ceil(tallest+CORRIDOR+(LANES-1)*LANE_GAP+HEADROOM);
@@ -832,6 +853,35 @@ export function streetGraph(area){
   return {nodes,edges,join:JOIN};
 }
 
+export function carriedStreets(graph,city){
+  if(!city.world?.channels?.length||!city.waterAt)return graph;
+  const floats=e=>(e.tunnel||(e.kind!=="road"&&!e.bridge))&&overSunk(e.points,city);
+  return keepEdges(graph,e=>!floats(e));
+}
+
+function overSunk(points,city){
+  const xs=points.map(p=>p[0]),zs=points.map(p=>p[1]);
+  if(!(gridMax(city.world.sunk,Math.min(...xs)-1,Math.max(...xs)+1,Math.min(...zs)-1,Math.max(...zs)+1)>0))return false;
+  return points.slice(1).some((q,i)=>sunkAlong(points[i],q,city));
+}
+
+function sunkAlong([ax,az],[bx,bz],city){
+  const n=SUNK_SAMPLES*Math.max(1,Math.ceil(Math.hypot(bx-ax,bz-az)/(SUNK_STEP*SUNK_SAMPLES)));
+  for(let k=0;k<=n;k++)if((city.waterAt(ax+(bx-ax)*k/n,az+(bz-az)*k/n)??0)<0)return true;
+  return false;
+}
+
+function keepEdges(graph,keep){
+  const nodes=[],renumber=new Map();
+  const nodeOf=i=>{
+    if(!renumber.has(i)){renumber.set(i,nodes.length);nodes.push({...graph.nodes[i],id:nodes.length,degree:0});}
+    return renumber.get(i);
+  };
+  const edges=graph.edges.filter(keep).map((e,i)=>({...e,from:nodeOf(e.from),to:nodeOf(e.to),edge:i}));
+  for(const e of edges){nodes[e.from].degree++;nodes[e.to].degree++;}
+  return {...graph,nodes,edges};
+}
+
 export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,manifest,attach={}}={}){
   const area=cityArea(layer,index);
   const world=cityWorld(area);
@@ -848,8 +898,10 @@ export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,man
     place:label??area.name,ceiling:ceilingFor(world.tallest),surround:surround.kind,surroundWater:surround.share,
     district:{mapped:true,roads:[],parks:[],water:[],width:x1-x0,depth:z1-z0}};
   const roofAt=(x,z,margin)=>gridMax(world.heights,x-margin,x+margin,z-margin,z+margin);
+  const surface=waterSurface(area,world.channels),near=WATER_MARGIN;
+  const waterAt=(x,z)=>gridMax(world.water,x-near,x+near,z-near,z+near)>0?surface(x,z):null;
   const view=openingView(area,world,home);
-  Object.defineProperty(site,"city",{value:Object.freeze({...area,world,roofAt,solids:world.solids,view,...attach}),enumerable:false});
+  Object.defineProperty(site,"city",{value:Object.freeze({...area,trees:world.trees,world,roofAt,waterAt,solids:world.solids,view,...attach}),enumerable:false});
   return site;
 }
 
