@@ -396,24 +396,36 @@ uniform vec4 skyMood;
 uniform vec3 skyDrift;
 uniform vec3 skyGroundLight;
 uniform vec3 skySides[4];
+uniform float skyWater[4];
+uniform float skyClock;
 uniform vec4 skySite;
 float skyHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float skyNoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
   return mix(mix(skyHash(i),skyHash(i+vec2(1.0,0.0)),u.x),mix(skyHash(i+vec2(0.0,1.0)),skyHash(i+vec2(1.0,1.0)),u.x),u.y);}
 float skyBillow(vec2 p){float s=0.0,a=0.5;for(int k=0;k<5;k++){s+=a*skyNoise(p);p=p*2.03+vec2(17.1,9.3);a*=0.5;}return s;}
 float skyLayer(float y){float m=clamp(y,${FOG.top - FOG.soft / 2}.0,${FOG.top + FOG.soft / 2}.0)-${FOG.top - FOG.soft / 2}.0;return min(y,${FOG.top - FOG.soft / 2}.0)+m-m*m/(2.0*${FOG.soft}.0);}
+vec3 skyWaves(vec2 p, vec3 albedo){
+  float wave = sin(p.y * 6.0 + skyClock * 2.3 + 1.8 * sin(p.x * 0.71 + skyClock * 0.85));
+  float ripple = sin(p.x * 3.3 + p.y * 10.0 - skyClock * 3.0 + wave * 1.55);
+  float swell = sin(dot(p, vec2(0.21, 0.37)) - skyClock * 0.6);
+  float sharp = 1.0 - smoothstep(0.15, 0.6, length(fwidth(p)) * 1.6);
+  vec3 near = albedo * (0.97 + 0.05 * wave + 0.04 * swell) + vec3(0.30, 0.42, 0.44) * smoothstep(1.55, 2.0, wave + ripple) * 0.55;
+  vec3 far = albedo * (0.97 + 0.04 * swell) + vec3(0.30, 0.42, 0.44) * 0.04;
+  return mix(far, near, sharp);
+}
 vec3 skyGroundAt(vec3 d){
   float lift = max(cameraPosition.y, 0.5);
-  float t = lift / max(-d.y, 1e-4);
+  float t = lift / max(-d.y, 1e-5);
   vec3 hit = cameraPosition + d * t;
   vec2 away = hit.xz - skySite.xy;
-  vec2 way = away / max(length(away), 1e-3);
-  vec4 weight = pow(max(vec4(-way.y, way.x, way.y, -way.x), 0.0), vec4(2.0)) + 1e-3;
-  vec3 albedo = (skySides[0]*weight.x + skySides[1]*weight.y + skySides[2]*weight.z + skySides[3]*weight.w) / dot(weight, vec4(1.0));
-  float beyond = length(max(abs(away) - skySite.zw, 0.0));
-  float fade = smoothstep(0.0, 0.45 * min(skySite.z, skySite.w) + 20.0, beyond);
+  vec2 over = abs(away) - skySite.zw;
+  float across = smoothstep(-24.0, 24.0, over.x - over.y);
+  int ns = away.y < 0.0 ? 0 : 2, ew = away.x > 0.0 ? 1 : 3;
+  vec3 land = mix(skySides[ns], skySides[ew], across);
+  float wet = mix(skyWater[ns], skyWater[ew], across);
+  vec3 albedo = mix(land, skyWaves(hit.xz, land), wet);
   float tau = t * (skyMood.w * (skyLayer(0.0) - skyLayer(lift)) / (0.0 - lift) + ${FOG.clearAir});
-  return mix(albedo * skyGroundLight, skyHaze, max(1.0 - exp(-tau), fade));
+  return mix(albedo * skyGroundLight, skyHaze, 1.0 - exp(-tau));
 }
 void main(){
   vec3 d = normalize(vSkyDir);
@@ -471,7 +483,7 @@ export function edgeColours(geometry) {
 export function createSkyDome(T) {
   const vec = () => ({value: new T.Color()});
   const uniforms = {skyZenith: vec(), skyHorizon: vec(), skyHaze: vec(), skySunColour: vec(), skyDusk: vec(), skyCloudLight: vec(), skyCloudShade: vec(), skyStars: vec(), skyMoon: vec(),
-    skyGroundLight: vec(), skySides: {value: [0, 1, 2, 3].map(() => new T.Color(0.3, 0.3, 0.3))}, skySite: {value: new T.Vector4(0, 0, 100, 100)},
+    skyGroundLight: vec(), skySides: {value: [0, 1, 2, 3].map(() => new T.Color(0.3, 0.3, 0.3))}, skyWater: {value: [0, 0, 0, 0]}, skyClock: {value: 0}, skySite: {value: new T.Vector4(0, 0, 100, 100)},
     skySunDir: {value: new T.Vector3(0, 1, 0)}, skyMoonDir: {value: new T.Vector3(0, 1, 0)}, skyMood: {value: new T.Vector4()}, skyDrift: {value: new T.Vector3()}};
   const material = new T.ShaderMaterial({uniforms, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT(), side: T.BackSide, depthWrite: false});
   const mesh = new T.Mesh(new T.SphereGeometry(1, 48, 24), material);
@@ -481,8 +493,9 @@ export function createSkyDome(T) {
   mesh.userData.skyLayer = true;
   const drift = [0, 0];
   let urban = 0;
-  function setGround({sides, centre, half}, city) {
+  function setGround({sides, water, centre, half}, city) {
     sides.forEach((rgb, k) => uniforms.skySides.value[k].setRGB(...rgb));
+    uniforms.skyWater.value = water.map(Number);
     uniforms.skySite.value.set(centre[0], centre[1], half[0], half[1]);
     urban = city ? 1 : 0;
   }
@@ -508,6 +521,7 @@ export function createSkyDome(T) {
     uniforms.skyMoonDir.value.fromArray(sunVector({elevation: 0.75, azimuth: state.sun.azimuth + Math.PI}));
     uniforms.skyMood.value.set(cloud, state.night, state.flash, state.fogDensity);
     uniforms.skyDrift.value.set(drift[0], drift[1], time);
+    uniforms.skyClock.value = performance.now() / 1000 % 3600;
   }
   return {mesh, update, setGround, dispose: () => { mesh.geometry.dispose(); material.dispose(); }};
 }
