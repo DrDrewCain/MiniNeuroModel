@@ -25,10 +25,10 @@ def add_library(base):
         obj=bpy.data.objects.new(title,font)
         obj.location=(x,y,z)
         coll.objects.link(obj)
-    existing={o.get("asset_name") for o in root.all_objects}
+    existing={o["asset_name"] for o in root.all_objects if o.get("asset_name")}
     specs=sorted(manifest,key=lambda r: (r["theme"]!="field",r["theme"],r["family"],r["name"]))
     added=0
-    for i,entry in enumerate(specs):
+    for entry in specs:
         name=entry["name"]
         if name in existing:continue
         coll=group("Library · "+entry["theme"].title())
@@ -36,6 +36,7 @@ def add_library(base):
             dst.objects=["MM_"+name+"_room"]
         obj=dst.objects[0]
         assert obj, name
+        i=len(existing)+added
         x=31+(i%14)*4.15
         y=26-(i//14)*3.85
         obj.name="Sample · "+name
@@ -47,8 +48,12 @@ def add_library(base):
         coll.objects.link(obj)
         label(name.replace("_"," "),x,y-1.55,.02,.215,coll)
         added+=1
-    if added:
-        label("MINIMAC    /    "+str(len(specs))+"    MODELS",58,30,.02,1.25,root)
+    title="MINIMAC    /    "+str(len(existing)+added)+"    MODELS"
+    header=next((o for o in root.objects if o.type=="FONT" and o.data.body.startswith("MINIMAC    /")),None)
+    if header:
+        header.data.body=title
+    else:
+        label(title,58,30,.02,1.25,root)
     area=next(a for a in bpy.context.screen.areas if a.type=="VIEW_3D")
     v=area.spaces.active
     v.shading.type="SOLID"
@@ -57,10 +62,10 @@ def add_library(base):
     v.shading.show_cavity=True
     v.shading.cavity_type="WORLD"
     reg=v.region_3d
-    reg.view_location=Vector((58,10,.35))
+    reg.view_location=Vector((58,8,.35))
     reg.view_rotation=Euler((math.radians(32),0.,0.)).to_quaternion()
     reg.view_perspective="ORTHO"
-    reg.view_distance=50.
+    reg.view_distance=54.
     area.tag_redraw()
     return {"scene":scene.name,"added":added,"models":sum(1 for o in root.all_objects if o.get("asset_name")),"total_objects":len(scene.objects)}
 

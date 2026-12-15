@@ -70,6 +70,48 @@ def synevyr(root: ET.Element) -> dict:
                 island=local(inner[:-1]), paths=paths)
 
 
+def chicago(root: ET.Element) -> dict:
+    """Convert the Loop extract to local metres at quarter scale, north at -Z."""
+    xy = coordinates(root, -87.6312, 41.883)
+    width, depth = 232, 222
+    roads, buildings, parks, shore = [], [], [], []
+    widths = {"secondary": 3.6, "tertiary": 3, "trunk": 4, "secondary_link": 2.4,
+              "residential": 2.4, "unclassified": 2, "pedestrian": 1.4, "service": 1.15}
+    river = root.find("relation[@id='13730103']")
+    bank = {m.attrib["ref"] for m in river.findall("member[@role='outer']")} if river is not None else set()
+    for way in root.findall("way"):
+        t = tags(way)
+        ids = [n.attrib["ref"] for n in way.findall("nd")]
+        if len(ids) < 2:
+            continue
+        points = [[round(xy[n][0] / 4, 3), round(xy[n][1] / 4, 3)] for n in ids]
+        if way.attrib["id"] in bank:
+            # Only the south bank intersects the extract. Close it beyond the
+            # north edge so the short river segment is clipped by the canvas.
+            shore = points + [[points[-1][0], -200], [points[0][0], -200]]
+        if ids[0] == ids[-1] and t.get("leisure") in ("park", "garden"):
+            parks.append(points)
+        if t.get("building") not in (None, "no", "roof", "entrance") and ids[0] == ids[-1]:
+            xs, zs = zip(*points)
+            w, d = max(xs) - min(xs), max(zs) - min(zs)
+            x, z = sum((min(xs), max(xs))) / 2, sum((min(zs), max(zs))) / 2
+            if min(w, d) < 1.25 or abs(x) >= width/2 or abs(z) >= depth/2:
+                continue
+            try:
+                height = float(t["height"].removesuffix("m")) if "height" in t else float(t.get("building:levels", "0")) * 3.3
+            except ValueError:
+                height = 0.
+            buildings.append([round(v, 3) for v in (x, z, w, d, height if 0 < height < 600 else 0)])
+        highway = t.get("highway", "")
+        if highway not in widths or t.get("tunnel") == "yes" or t.get("layer", "").startswith("-"):
+            continue
+        roads.append([widths[highway], points])
+    if len(buildings) < 100 or len(roads) < 100:
+        raise ValueError("Incomplete Chicago Loop extract")
+    return dict(CREDIT, source="https://api.openstreetmap.org/api/0.6/map?bbox=-87.6368,41.8790,-87.6256,41.8870",
+                width=width, depth=depth, roads=roads, buildings=buildings, parks=parks, water=shore, localScale=.25)
+
+
 if __name__ == "__main__":
     output = ASSETS / "blender/synevyr.json"
     data = synevyr(ET.parse(sys.argv[1]).getroot())

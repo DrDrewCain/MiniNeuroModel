@@ -109,6 +109,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #notice button{border-radius:18px}
 #notice:has(button){padding:16px}
 #credit{max-width:96vw}
+@media (min-width:941px) and (max-width:1450px){#stage:has(#credit:not([hidden])) #command{bottom:32px}}
+#flightLabels.district button:not(.near)::after{content:"";position:absolute;left:50%;top:31px;width:6px;height:6px;margin-left:-4px;border:1px solid #0d282b;background:#7affdf;border-radius:50%;box-shadow:0 0 0 2px #071c2780,0 0 9px #34ffe7}
+#flightLabels.district button:not(.near)::before{content:"";position:absolute;left:50%;top:100%;height:13px;border-left:1px solid #b6ffec;box-shadow:1px 0 #071c2799}
 #credit a{color:var(--accent)}
 @media(max-width:500px){#credit{font-size:9px}#stage:has(#credit:not([hidden])) #command{bottom:36px}}
 </style></head><body>
@@ -489,8 +492,8 @@ function buildObstacles(root) {
   const groupFor = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
   site.boxes.forEach(([x, z, w, d, h], i) => {
     const tag = site.tags?.[i] ?? "crate";
-    const zone = world.zoneAt(x, z);
-    const chunk = Math.floor(x / CHUNK) + ":" + Math.floor(z / CHUNK);
+    const zone = site.district?0:world.zoneAt(x, z);
+    const chunk = site.district?"district":Math.floor(x / CHUNK) + ":" + Math.floor(z / CHUNK);
     const style = TAG_STYLE[tag];
     const base = new T.Matrix4().makeTranslation(x, 0, z);
     const addPart = (tier, variant, partKey, role, familyRole, geometry, plain, local, colorHex, extra = {}) => {
@@ -510,10 +513,12 @@ function buildObstacles(root) {
           .scale(new T.Vector3(...p.scale)).setPosition(p.x, 0, p.z);
         const role = style?.role ?? "object";
         addPart("near", p.name, "model", role, null, asset.geometry, asset.materials, local, 0xffffff, {model:p.name});
+        if(site.shell==="field"){fitted++;continue;}
         if (asset.far) addPart("mid", p.name+":far", "model", role, null, asset.far.geometry, asset.far.materials, local, 0xffffff, {model:p.name});
         else addPart("mid", p.name, "model", role, null, asset.geometry, asset.materials, local, 0xffffff, {model:p.name});
         fitted++;
       }
+      if(site.shell==="field")return;
       addPart("far", "box:"+tag, "body", style?.role ?? "object", style?.family ?? "body", unit, instancePlain, boxLocal(0,h/2,0,w,h,d), style?.color ?? SHADES[i%7]);
       return;
     }
@@ -608,8 +613,8 @@ function placementsFor(manifest, layout, i) {
   const [,,w,d,h] = layout.boxes[i];
   const tag = layout.tags[i], seed = LW.hash(layout.seed,i,"model");
   if(layout.models?.[i]){
-    const {name,k,turn}=layout.models[i];
-    return [{name,x:0,z:0,turn,scale:[k,k,k]}];
+    const {name,k,turn,stretch}=layout.models[i];
+    return [{name,x:0,z:0,turn,scale:stretch??[k,k,k]}];
   }
   if(layout.kind==="valley"){
     const name="field_"+tag,entry=manifest.models.find(m=>m.name===name);
@@ -717,14 +722,15 @@ function build(preserve=false) {
   $("stage").style.background=terrain?"radial-gradient(ellipse at 48% 20%,#bfdad9,#62919c 74%,#37606e)":"";
   if(terrain)groundDetail(T,siteRoot,terrain,site,LW.rng);
   else if(room)roomShell(siteRoot,0);else siteShell(siteRoot);
-  const lake=site.kind==="synevyr",credit=$("credit");
+  const lake=site.kind==="synevyr",mapped=site.district?.mapped,credit=$("credit");
   credit.hidden=!lake&&!site.place;
   if(!credit.hidden){
     const source=document.createElement("a");
-    source.href=lake?"/synevyr.json":"/places.json";
+    source.href=lake||mapped?"https://www.openstreetmap.org/copyright":"https://www.geonames.org/export/";
     source.target="_blank";source.rel="noopener";
-    source.textContent=lake?"© OpenStreetMap contributors · ODbL":"GeoNames · CC BY 4.0";
-    credit.replaceChildren(lake?"Lake Synevyr · Scaled map · ":site.place+" · Generated scene · ",source);
+    source.textContent=lake||mapped?"© OpenStreetMap contributors · ODbL":"GeoNames · CC BY 4.0";
+    const caption=lake?"Lake Synevyr · Scaled map":mapped?"Chicago Loop · Scaled streets · Simulated buildings":site.place+" · Generated scene";
+    credit.replaceChildren(caption+" · ",source);
   }
   $("inspection").hidden=true;
   skylight.intensity=site.kind==="spider"?.72:1.54;
@@ -1015,7 +1021,7 @@ function frameFleet(dt){
   const halfHeight=Math.tan(T.MathUtils.degToRad(camera.fov/2));
   const halfWidth=halfHeight*camera.aspect;
   const vertical=halfHeight*Math.max(.5,1-196/host.clientHeight);
-  let required=portrait?22:site.kind==="synevyr"?28:21;
+  let required=site.district?(portrait?126:106):portrait?22:site.kind==="synevyr"?28:21;
   for(const p of drone.poses){
     const x=p.x-camTarget.x,y=p.y-camTarget.y,z=p.z-camTarget.z;
     const ahead=x*sa+z*ca,depth=ahead*ce+y*se;
@@ -1086,6 +1092,7 @@ function initVehicle(){
   drone?.dispose();drone=null;
   fleetDistance=0;
   $("flightLabels").replaceChildren();
+  $("flightLabels").classList.toggle("district",Boolean(site.district));
   const fly=!startGround&&Boolean(droneModule);
   $("groundControls").hidden=fly;
   $("stage").classList.toggle("air",fly);
@@ -1132,7 +1139,8 @@ function updateLabels(){
     const label=$("flightLabels").children[i];
     label.hidden=camMode==="robot"||!visible;
     label.classList.toggle("near",positions.some((p,j)=>i!==j&&p.visible&&Math.abs(p.x-x)<30&&Math.abs(p.y-y)<21));
-    label.style.transform="translate("+(x-14)+"px,"+(y-35)+"px)";
+    const lift=site.district&&label.classList.contains("near")?9:35;
+    label.style.transform="translate("+(x-14)+"px,"+(y-lift)+"px)";
     label.setAttribute("aria-pressed",String(drone.poses[i]===drone.focus));
   });
 }
@@ -1561,6 +1569,10 @@ function resize() {
 new ResizeObserver(resize).observe(host);
 
 async function initialWorld(){
+  if(!startGround&&droneModule&&params.has("place")){
+    const request=(await gazetteer)(params.get("place"));
+    if(request?.kind)return loadSite(request.kind,request.seed,request.size,request);
+  }
   const first=!startGround&&droneModule?["coast","canyon","camp"][initialSeed%3]:"racking";
   const kind=params.get("kind")??first;
   if(!startGround&&droneModule&&Object.hasOwn(droneModule.regions,kind)){

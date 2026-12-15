@@ -10,25 +10,92 @@ import bpy
 from mathutils import Vector
 
 
+def district_ground(scene: bpy.types.Scene, district: dict) -> None:
+    """Layer editable pavement, river, gardens, and street markings on the map."""
+    width, depth = district["width"] / 2, district["depth"] / 2
+    surfaces = {}
+
+    def polygon(name, rgb, height, points):
+        # Clip to the visible rectangle. Map ways can run kilometres past it.
+        for axis, limit in ((0, width), (1, depth)):
+            for sign in (-1, 1):
+                clipped = []
+                for a, b in zip(points, points[1:] + points[:1]):
+                    da, db = sign*a[axis] - limit, sign*b[axis] - limit
+                    if da <= 0:
+                        clipped.append(a)
+                    if (da < 0 < db) or (db < 0 < da):
+                        clipped.append([a[k]+(b[k]-a[k])*da/(da-db) for k in (0, 1)])
+                points = clipped
+        if len(points) < 3:
+            return
+        vertices, faces = surfaces.setdefault((name, rgb), ([], []))
+        start = len(vertices)
+        vertices.extend((x, -z, height) for x, z in points)
+        face = list(range(start, len(vertices)))
+        if sum(a[0]*b[1]-a[1]*b[0] for a,b in zip(points, points[1:] + points[:1])) > 0:
+            face.reverse()
+        faces.append(face)
+
+    polygon("Paving", "c4c1b2", -.055, [(-width,-depth), (width,-depth), (width,depth), (-width,depth)])
+    for park in district["parks"]:
+        polygon("Gardens", "749959", -.047, park)
+    polygon("River", "30898c", -.04, district["water"])
+    for w, line in district["roads"]:
+        for (x, z), (u, v) in zip(line, line[1:]):
+            length = math.hypot(u-x, v-z)
+            if length < .001:
+                continue
+            dx, dz = (u-x)/length, (v-z)/length
+
+            def strip(a, b, r):
+                return [(x+dx*t-dz*s, z+dz*t+dx*s) for t,s in [(a,r),(a,-r),(b,-r),(b,r)]]
+
+            polygon("Curbs", "dfd9cd", -.033, strip(-.12, length+.12, w/2+.56))
+            polygon("Roads", "424b54", -.02, strip(-.06, length+.06, w/2))
+            if w >= 2.3:
+                for i in range(math.ceil(length/1.72)):
+                    polygon("Lane markings", "f3ce76", -.01, strip(i*1.72, min(length, i*1.72+1), .05))
+    for (name, rgb), (vertices, faces) in surfaces.items():
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(vertices, [], faces)
+        mesh.validate()
+        mesh.update()
+        material = bpy.data.materials.new(name)
+        material.diffuse_color = (*[(v/255)**2.2 for v in bytes.fromhex(rgb)], 1.)
+        mesh.materials.append(material)
+        col = mesh.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+        for item in col.data:
+            item.color = material.diffuse_color
+        scene.collection.objects.link(bpy.data.objects.new(name, mesh))
+    if district["mapped"]:
+        scene["map_credit"] = "© OpenStreetMap contributors · ODbL 1.0 · https://www.openstreetmap.org/copyright"
+        scene["scale_note"] = "Chicago Loop, quarter-scale streets with approximate building envelopes and heights."
+
+
 def assemble(layout: dict, output: Path) -> None:
     scene = bpy.data.scenes.new("MiniMac " + layout.get("title","River Valley"))
     templates = {}
     root = Path(__file__).resolve().parent / "models"
 
-    def place(name: str, x: float, z: float, altitude: float, scale: float, turn: float = 0.) -> bpy.types.Object:
+    def place(name: str, x: float, z: float, altitude: float, scale: float | list[float], turn: float = 0.) -> bpy.types.Object:
         if name not in templates:
             with bpy.data.libraries.load(str(root / (name + ".blend")), link=False) as (_, assets):
                 assets.objects = ["MM_" + name + "_room"]
             templates[name] = assets.objects[0]
         obj = templates[name].copy()
         obj.location = x, -z, altitude
-        obj.scale = (scale,) * 3
+        obj.scale = scale if isinstance(scale, list) else (scale,) * 3
         obj.rotation_euler.z = turn
         scene.collection.objects.link(obj)
         return obj
 
     terrain=layout.get("terrain","river_valley")
-    place(terrain, 0., 0., 0., 1.)
+    district = layout.get("district")
+    if district:
+        district_ground(scene, district)
+    else:
+        place(terrain, 0., 0., 0., 1.)
     if terrain=="lake_synevyr":
         scene["map_credit"]="© OpenStreetMap contributors · ODbL 1.0 · https://www.openstreetmap.org/copyright"
         scene["source"]="https://www.openstreetmap.org/relation/5951607"
@@ -86,7 +153,13 @@ def assemble(layout: dict, output: Path) -> None:
     light.rotation_euler = (.62, -.32, .22)
     scene.collection.objects.link(light)
     camera = bpy.data.objects.new("Valley overview", bpy.data.cameras.new("Valley overview"))
-    camera.location = 4., -32., 38.
+    if district:
+        camera.name = "District overview"
+        span = max(district["width"], district["depth"])
+        camera.location = (.28*span, -1.38*span, 1.88*span)
+        camera.data.clip_end = 6*span
+    else:
+        camera.location = 4., -32., 38.
     camera.rotation_euler = (Vector((0.,-1.,1.))-camera.location).to_track_quat("-Z","Y").to_euler()
     camera.data.lens = 37.
     scene.collection.objects.link(camera)

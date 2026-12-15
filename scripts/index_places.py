@@ -8,7 +8,7 @@ import sys
 from zipfile import ZipFile
 
 
-def build(cities: Path, countries: Path, subdivisions: Path) -> bytes:
+def build(cities: Path, countries: Path, subdivisions: Path, loop: Path | None = None) -> bytes:
     nation = {
         a[0]: [a[4], a[5], a[8]]
         for line in countries.read_text().splitlines()
@@ -37,9 +37,13 @@ def build(cities: Path, countries: Path, subdivisions: Path) -> bytes:
         regions=region,
         cities=records,
     )
+    if loop:
+        from xml.etree import ElementTree as ET
+        from scripts.index_scenery import chicago
+        data["maps"] = {"4887398": chicago(ET.parse(loop).getroot())}
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 if __name__ == "__main__":
     dest = Path(__file__).resolve().parents[1] / "assets" / "places.json"
-    dest.write_bytes(build(*(Path(p) for p in sys.argv[1:4])))
+    dest.write_bytes(build(*(Path(p) for p in sys.argv[1:5])))

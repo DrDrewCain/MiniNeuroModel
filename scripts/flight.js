@@ -4,7 +4,7 @@ export const parcels = [
   ["yellow",0xf9bf20,198], ["purple",0x9041de,135], ["orange",0xff7325,90]
 ];
 const clearance = .45;
-const ceiling = 16;
+const maxAltitude = site => site.kind==="city"?36:16;
 const floorHeight = .85;
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 const norm = text => text.toLowerCase().replace(/[_-]+/g," ").replace(/\s+/g," ").trim();
@@ -94,7 +94,7 @@ export function airspace(site,packages) {
   const boxes=[...site.boxes,...packages.map(({x,z,top})=>[x,z,.54,.5,top])];
   const height=(x,z)=>boxes.reduce((y,[bx,bz,w,d,h])=>
     Math.abs(bx-x)<=w/2+clearance && Math.abs(bz-z)<=d/2+clearance ? Math.max(y,h+.5) : y,floorHeight);
-  const safe=(x,y,z)=>[x,y,z].every(Number.isFinite)&&isInside(site,x,z)&&y<=ceiling&&y>=height(x,z);
+  const safe=(x,y,z)=>[x,y,z].every(Number.isFinite)&&isInside(site,x,z)&&y<=maxAltitude(site)&&y>=height(x,z);
   const home={x:site.start[0],z:site.start[1]};
   home.y=Math.max(2.3,height(home.x,home.z));
   // Some old maps start a rover closer to a boundary than a quadrotor can fly.
@@ -119,7 +119,7 @@ export function flightPlan(space,pose,to) {
     }
     if(first<=last && h+.5>cruise)cruise=h+.85;
   }
-  if(cruise>ceiling)throw Error("No overhead clearance");
+  if(cruise>maxAltitude(space.site))throw Error("No overhead clearance");
   const stages=[];
   let from={x:pose.x,y:pose.y,z:pose.z};
   const leg=(end,phase,speed)=>{
@@ -232,15 +232,127 @@ export function worldRequest(raw){
   return {kind,size};
 }
 
+// The Loop uses a local scaled map. Other places get a seeded street plan.
+// A single layout supplies positions, extents and collision bounds to both renderers.
+function district(seed,size,random,manifest,profile){
+  const map=profile?.map;
+  const cols=({small:8,medium:10,large:12})[size]??8,rows=cols;
+  const w=map?map.width/2:cols*12,d=map?map.depth/2:rows*10;
+  const roads=map?.roads??[],parks=map?.parks??[];
+  const site={kind:"city",seed,size,scale:1,shell:"field",terrain:"street_grid",
+    extent:[-w,w,-d,d],start:[0,0,0],boxes:[],tags:[],models:[],stations:[],zones:[],goals:[[0,0]],
+    district:{mapped:Boolean(map),roads,parks,water:map?.water??[],width:w*2,depth:d*2}};
+  const assets=new Map(manifest.models.map(a=>[a.name,a.box]));
+  const choose=values=>values[Math.floor(random()*values.length)];
+  const population=profile?.population??1200000,lat=Math.abs(profile?.latitude??45);
+  const tree=lat>55?"field_pine":lat>30?"field_aspen":"fan_palm";
+  const free=(x,z,a,b,gap=.12)=>Math.abs(x)+a/2<w && Math.abs(z)+b/2<d &&
+    !site.boxes.some(([cx,cz,cw,cd])=>Math.abs(x-cx)<(a+cw)/2+gap && Math.abs(z-cz)<(b+cd)/2+gap);
+  function place(name,x,z,turn=0,k=1,fit=null,tag=name.replace(/^field_/,"")){
+    const box=assets.get(name);
+    if(!box)throw Error("Missing Blender model "+name);
+    const [a,b,h]=fit??[box[turn%2]*k,box[1-turn%2]*k,box[2]*k];
+    if(!free(x,z,a,b))return false;
+    const stretch=fit?[a/box[0],h/box[2],b/box[1]]:null;
+    site.boxes.push([x,z,a,b,h]);
+    site.models.push({name,k,turn,stretch});
+    site.tags.push(tag);
+    return true;
+  }
+  function building(x,z,a,b,height){
+    const h=Math.min(26,Math.max(2.2,height));
+    const style=h>12?choose(["city_silver","city_copper","city_night","city_limestone","city_terrace"]):
+      h<4?"city_shop":choose(["city_brick","city_stone","city_glass","city_terrace","city_limestone"]);
+    // Fit the authored facade inside its map envelope. Shared walls and
+    // concave footprints can give overlapping axis-aligned envelopes.
+    if(Math.min(a,b)<1.1)return;
+    for(const factor of [.965,.87,.72,.54]){
+      if(place(style,x,z,random()<.5?0:2,1,[a*factor,b*factor,h]))return;
+    }
+  }
+  if(map){
+    const sites=map.buildings.slice().sort((a,b)=>b[2]*b[3]-a[2]*a[3]);
+    for(const [x,z,a,b,h] of sites){
+      building(x,z,Math.min(a,2*(w-Math.abs(x))),Math.min(b,2*(d-Math.abs(z))),
+        h?2+Math.pow(h,.66)*.68:3+random()*Math.min(11,a+b));
+    }
+  }else{
+    for(let i=0;i<=cols;i++){
+      const x=-w+i*24,z=-d+i*20;
+      const width=i%4?3.3:5.4;
+      roads.push([width,[[x,-d],[x,d]]],[width,[[-w,z],[w,z]]]);
+    }
+    for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+      const x=-w+12+col*24,z=-d+10+row*20;
+      const centre=1-Math.min(1,Math.hypot(x/w,z/d));
+      if(random()<(population>800000?.09:.19)){
+        parks.push([[x-8,z-6],[x+8,z-6],[x+8,z+6],[x-8,z+6]]);
+        for(let n=0;n<13;n++)place(tree,x+random()*14-7,z+random()*10-5,n%4,.5+random()*.56);
+        continue;
+      }
+      for(const dx of [-5.6,0,5.6])for(const dz of [-3,3]){
+        if(random()<.12)place(tree,x+dx,z+dz,0,1.3);
+        else building(x+dx,z+dz,4.1+random()*1.42,4.3+random()*1.46,
+          2.4+random()*(population>800000?7+centre*16:population>120000?4+centre*7:3));
+      }
+    }
+  }
+  site.district.buildings=site.models.filter(m=>m.stretch).length;
+  const streets=[];
+  for(const [width,line] of roads){
+    if(width<2)continue;
+    for(let i=1;i<line.length;i++){
+      const [x,z]=line[i-1],dx=line[i][0]-x,dz=line[i][1]-z;
+      const length=Math.hypot(dx,dz);
+      for(let t=1;t<length;t+=3){
+        const px=x+dx*t/length,pz=z+dz*t/length;
+        if(Math.abs(px)<w-3&&Math.abs(pz)<d-3)streets.push([px,pz,dx/length,dz/length,width]);
+      }
+    }
+  }
+  function closest(tx,tz,r){
+    const best=streets.slice().sort(([x,z],[a,b])=>Math.hypot(tx-x,tz-z)-Math.hypot(tx-a,tz-b))
+      .find(([x,z])=>free(x,z,r,r));
+    if(!best)throw Error("No clear street in this district");
+    return best;
+  }
+  const [hx,hz]=closest(0,0,4);
+  site.start=[hx,hz,-Math.PI/2];
+  for(const sx of [-.42,0,.42])for(const sz of [-.34,.34]){
+    const [x,z]=closest(sx*w,sz*d,2.6);
+    if(!place(choose(["crate_slatted","crate_low","crate_painted"]),x,z,0,1,null,"supply crate"))
+      throw Error("Cannot fit inspection point");
+    site.stations.push(site.boxes.length-1);
+  }
+  for(const [x,z,dx,dz,width] of streets){
+    if(Math.hypot(x-hx,z-hz)<4)continue;
+    const side=random()<.5?1:-1;
+    const turn=Math.abs(dx)>Math.abs(dz)?0:1;
+    if(random()<.065)place("vehicle_van",x-dz*side*.72,z+dx*side*.72,turn,.57);
+    if(random()<.19){
+      const offset=side*(width/2+1.05);
+      place(random()<.85?tree:"planter_trough",x-dz*offset,z+dx*offset,turn,.45+random()*.23);
+    }
+  }
+  // Interleave sectors so a six-drone survey spans the whole district on each pass.
+  for(let i=0;i<cols*rows;i++){
+    const col=(i*(cols===12?5:3))%cols,row=(Math.floor(i/cols)+3*col)%rows;
+    const x=-w+col*2*w/cols,z=-d+row*2*d/rows;
+    site.zones.push({name:"sector "+String.fromCharCode(65+row)+(col+1),kind:"yard",rect:[x,x+2*w/cols,z,z+2*d/rows]});
+  }
+  return site;
+}
+
 // Each site shares Blender's metre scale and pads. The survey sees the support
 // locations, while parcel identities stay private to the camera renderer.
 export function expedition(kind,seed,size,random,manifest,profile){
   if(kind==="valley")return valley(seed,size,random);
+  if(kind==="city")return district(seed,size,random,manifest,profile);
   const coast=kind==="coast",camp=kind==="camp",spider=kind==="spider",fields=kind==="fields";
   const scale=({small:1,medium:1.35,large:1.8})[size]??1;
   const w=18*scale,d=14*scale;
-  const lake=kind==="synevyr",city=kind==="city";
-  const terrain=city?"street_grid":lake?"lake_synevyr":spider?"silk_forest":fields?"golden_fields":coast?"island_sound":camp?"river_valley":"sandstone_basin";
+  const lake=kind==="synevyr";
+  const terrain=lake?"lake_synevyr":spider?"silk_forest":fields?"golden_fields":coast?"island_sound":camp?"river_valley":"sandstone_basin";
   const site={kind,seed,size,scale,terrain,shell:"field",extent:[-w,w,-d,d],
     start:[0,(camp?3.5:4.6)*scale,-Math.PI/2],boxes:[],tags:[],models:[],stations:[],zones:[],goals:[[0,0]]};
   const assets=new Map(manifest.models.map(a=>[a.name,a.box]));
@@ -263,35 +375,7 @@ export function expedition(kind,seed,size,random,manifest,profile){
   function landmark(name,x,z,angle=0,k=1){
     if(!place(name,x,z,angle,k))throw Error("Cannot fit "+name);
   }
-  if(city){
-    const population=profile?.population??1200000;
-    const tall=population>=800000,temperate=Math.abs(profile?.latitude??45)>=30;
-    const tree=temperate?(Math.abs(profile?.latitude??45)>55?"field_pine":"field_aspen"):"fan_palm";
-    const styles=tall?["city_glass","city_stone","city_glass","city_brick"]:
-      population>=120000?["city_stone","city_shop","city_brick"]:["city_shop","city_stone","ranger_cabin"];
-    if(profile?.continent==="EU")styles.push("city_stone","city_brick");
-    for(const sx of [-1,1])for(const sz of [-1,1]){
-      for(const x of [5.6,10.7,15.5])for(const z of [5.35,10.55]){
-        const k=between(.78,1);
-        if(x!==5.6&&random()>(tall?.8:.55))place(tree,sx*x,sz*z,turn(),k);
-        else place(choose(styles),sx*x,sz*z,sz<0?0:2,k);
-      }
-      place(tree,sx*3,sz*2.8,turn(),.49);
-      place("vehicle_van",sx*1.22,sz*8.5,sx<0?1:3,.83);
-      place("planter_trough",sx*7.2,sz*2.59);
-      place("barrier_bollard",sx*4.2,sz*2.63);
-    }
-    const streets=["northwest","southwest","northeast","southeast"];
-    for(let i=0;i<4;i++){
-      const x=i<2?-w:w,z=i%2?d:-d;
-      site.zones.push({name:streets[i]+" block",kind:"yard",rect:[Math.min(x,0),Math.max(x,0),Math.min(z,0),Math.max(z,0)]});
-    }
-    for(const x of [-13,-9,-5,5,9,13]){
-      if(!place(choose(["crate_slatted","crate_low","crate_painted"]),x,x%3?.9:-.9,turn(),1,"supply crate"))throw Error("Street obstructed");
-      site.stations.push(site.boxes.length-1);
-    }
-    return site;
-  }else if(lake){
+  if(lake){
     landmark("field_pine",2.62,-1.46,0,.42);
     landmark("ranger_cabin",11,5);
     place("field_aspen",-11,5);
@@ -481,7 +565,7 @@ export function fleetPlan(space,poses,targets) {
   }
   const legs=poses.map((p,i)=>flightPlan(space,p,targets[i]));
   const base=Math.max(...poses.map(p=>p.y),...targets.map(p=>p.y),...legs.flatMap(l=>l.map(s=>s.end.y)));
-  if(base+(poses.length-1)*1.05>ceiling)throw Error("Not enough airspace for this formation");
+  if(base+(poses.length-1)*1.05>maxAltitude(space.site))throw Error("Not enough airspace for this formation");
   const fixed=poses.map((p,i)=>distance(p,targets[i])<1e-8 && p.y===targets[i].y);
   // Reserve the lowest lanes for hovering aircraft. Even when directly
   // overhead, moving craft clear all fixed stations by at least one lane.
@@ -540,7 +624,8 @@ export function createFleet(space,poses,record,report){
       for(let i=0;i<pads.length;i++)candidates.push(pads[(cursor+i)%pads.length]);
       cursor=(cursor+Math.min(count,Math.max(1,pads.length-1)))%pads.length;
     }else if(coverage.length){
-      for(let i=0;i<coverage.length;i++)candidates.push(coverage[(i+Math.floor(pass/2))%coverage.length]);
+      const start=space.site.district?(pass/2-1)*count:Math.floor(pass/2);
+      for(let i=0;i<coverage.length;i++)candidates.push(coverage[(i+start)%coverage.length]);
     }
     const place=p=>{
       if(points.some(q=>q&&distance(p,q)<1.3))return;

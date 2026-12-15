@@ -575,6 +575,56 @@ def city_block(m: Model, w: float, d: float, h: float, style: str = "brick") -> 
     m.box((-0.34, -y - 0.05, 0.0), (0.34, -y + 0.03, 1.09), DARK, "metal")
 
 
+def tower(m: Model, w: float, d: float, h: float, style: str) -> None:
+    """Different silhouettes and roof profiles visible from the fleet view."""
+    skin, frame, roof, profile = {
+        "copper": ("#385468", "#c88c60", "#4c6965", [(4, 1.), (6, .84), (4, .66)]),
+        "limestone": ("#456370", "#e0cba4", "#b1aca1", [(3, 1.), (6, .92), (2, .73)]),
+        "night": ("#253747", "#506273", "#43515e", [(3, 1.), (9, .78), (5, .56)]),
+        "terrace": ("#416678", "#e2ded4", "#759a68", [(4, 1.), (3, .8), (2, .58)]),
+        "silver": ("#53899d", "#aac7d0", "#a3b4ba", [(2, 1.), (13, .89)]),
+    }[style]
+    floor = (h - .85) / sum(n for n, _ in profile)
+    z = 0.
+    for n, fraction in profile:
+        x, y = w * .476 * fraction, d * .476 * fraction
+        top = z + floor * n
+        m.box((-x, -y, z), (x, y, top), skin, "glass")
+        for i in range(n):
+            lo = z + floor * i
+            m.box((-x-.04, -y-.04, lo), (x+.04, y+.04, lo+floor*.18), frame, "metal")
+            if not m.far:
+                for side in (-1, 1):
+                    u = ((i * 3 + side * 2) % 8 - 3.5) * x / 4
+                    hue = "#ffda93" if (i + side) % 5 == 0 else shade(skin, 1.27)
+                    m.box((u-.088*x, side*y-.016, lo+floor*.24),
+                          (u+.088*x, side*y+.016, lo+floor*.92), hue, "glass")
+        for j in range(9):
+            u = (j-4)*.245
+            for side in (-1, 1):
+                m.box((x*u-.024, y*side-.036, z), (x*u+.024, y*side+.036, top), frame, "metal")
+                m.box((x*side-.036, y*u-.024, z), (x*side+.036, y*u+.024, top), frame, "metal")
+        m.box((-x-.055, -y-.055, top-.104), (x+.055, y+.055, top), frame, "concrete")
+        m.box((-x+.04, -y+.04, top), (x-.04, y-.04, top+.024), roof, "paint")
+        z = top
+    if style == "night":
+        m.box((-.84, -.83, z), (.84, .83, z+.28), DARK, "metal")
+        for sign in (-1, 1):
+            m.cylinder((sign*.46, 0., z+.55), "Z", .04, .57, CREAM, "metal", 8)
+    elif style in ("terrace", "copper"):
+        m.box((-.61, -.6, z), (.6, .6, z+.6), frame, "concrete")
+        m.box((-.66, -.65, z+.6), (.65, .65, z+.67), roof, "metal")
+        for j in range(5):
+            m.box((-.56, -.51+j*.22, z+.67), (.56, -.33+j*.22, z+.71), "#1c455f", "glass")
+    else:
+        m.box((-.84, -.77, z), (.33, .77, z+.52), roof, "metal")
+        for j in range(4):
+            m.box((.44, -.95+j*.5, z), (1.1, -.55+j*.5, z+.23), frame, "metal")
+            m.cylinder((.78, -.75+j*.5, z+.24), "Z", .16, .028, DARK, "metal", 10)
+    m.box((-.43, -d*.5, 0.), (.43, -d*.47, .83), DARK, "metal")
+    m.box((-.67, -d*.5, .83), (.67, -d*.45, .9), frame, "metal")
+
+
 def field(name, size, build, **options):
     return Spec(
         name,
@@ -591,6 +641,8 @@ def field(name, size, build, **options):
 
 
 SPECS = (
+    *(field("city_" + style, (5.0, 5.0, 12.0), tower, style=style)
+      for style in ("copper", "limestone", "night", "terrace", "silver")),
     field("street_grid", (36.0, 28.0, 0.4), street),
     field("city_glass", (4.6, 4.4, 8.6), city_block, style="glass"),
     field("city_brick", (4.6, 4.4, 5.8), city_block),

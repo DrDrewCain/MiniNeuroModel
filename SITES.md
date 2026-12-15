@@ -110,3 +110,28 @@ Rebuild the editable scene after generating the Blender library with the followi
 node scripts/valley_layout.mjs 11 > river-valley.json
 blender -b --factory-startup --python-exit-code 1 --python assets/blender/assemble_valley.py -- river-valley.json River-Valley.blend
 ```
+
+## City districts
+
+Type a place in the task field or open [Chicago](http://127.0.0.1:7464/?place=Chicago).
+The fleet starts automatically. Press Home to see the whole site, scroll to zoom,
+drag to pan, and click a drone label to follow that drone. The initial pass
+inspects the six supply cases. Later passes alternate between those cases
+and new sectors across the district.
+
+With the optional [Loop extract](assets/MODELS.md), Chicago covers approximately
+928 by 888 metres in a 232 by 222 metre simulation. Street paths and approximate
+building envelopes come from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+ODbL 1.0. Buildings are fitted Blender models with compressed or estimated
+heights. Trees, vehicles, materials and parcel placements are simulated.
+Other named cities use deterministic 8 by 8 layouts based on
+[GeoNames](https://www.geonames.org/export/) place data, CC BY 4.0.
+
+Build the assets and place index as described in [the library guide](assets/MODELS.md).
+To export Chicago as an editable scene, run the following commands from the project root.
+
+```sh
+node scripts/valley_layout.mjs 4887398 city Chicago > Chicago-Loop.json
+blender -b --factory-startup --python-exit-code 1 --python assets/blender/assemble_valley.py -- Chicago-Loop.json Chicago-Loop.blend
+node --test tests/unit/flight.test.mjs tests/unit/places.test.mjs
+```

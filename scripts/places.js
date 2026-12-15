@@ -2,7 +2,7 @@
 const normalize=s=>s.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"")
   .replace(/[^\p{L}\p{N}]+/gu," ").trim();
 const alias=new Map(Object.entries({
-  nyc:"new york city", "new york":"new york city", "la":"los angeles", "sf":"san francisco",
+  "chicago loop":"chicago","downtown chicago":"chicago",nyc:"new york city", "new york":"new york city", "la":"los angeles", "sf":"san francisco",
   "saint louis":"st louis", kiev:"kyiv", "uk":"united kingdom", usa:"united states"
 }));
 const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
@@ -57,7 +57,7 @@ export function placeIndex(data){
     const city=matches[0], [name,,area,population,latitude,id]=city;
     const cc=area.split(".")[0], countryName=data.countries[cc][0];
     return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),
-      profile:{id,population,latitude,continent:data.countries[cc][2],country:cc}};
+      profile:{id,population,latitude,map:data.maps?.[id],continent:data.countries[cc][2],country:cc}};
   }
   return resolve;
 }

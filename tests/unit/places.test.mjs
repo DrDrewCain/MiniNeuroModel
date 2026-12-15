@@ -76,3 +76,38 @@ test("tagging uses asset parts and preserves distinctions between film, glass an
   assert.ok(!tags("field_pine").includes("fabric"));
   assert.deepEqual(materialTags("unlisted",[]),[]);
 });
+
+test("named cities generate a whole district with distributed survey positions",()=>{
+  for(const name of ["Tokyo","Paris, Texas","Chicago","Chicago Loop","Downtown Chicago"]){
+    const {seed,profile}=locate(name);
+    const city=expedition("city",seed,"small",rng(seed),assets,profile);
+    assert.ok(city.district.width>=180&&city.district.depth>=160);
+    assert.equal(new Set(city.zones.map(zone=>zone.name)).size,64);
+    assert.equal(city.district.mapped,Boolean(profile.map));
+    assert.ok(city.district.buildings>100);
+    if(profile.map){
+      assert.equal(seed,4887398);
+      assert.ok(city.district.roads.length>=100);
+      assert.ok(city.district.water.length>2);
+    }
+    const cases=packagesFor(city,rng(hash(seed,"parcels")));
+    assert.equal(cases.length,6);
+    for(const axis of ["x","z"]){
+      const coords=cases.map(p=>p[axis]);
+      assert.ok(Math.max(...coords)-Math.min(...coords)>45);
+    }
+    const space=airspace(city,cases);
+    const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
+    const events=[];
+    const fleet=createFleet(space,poses,e=>events.push(e),()=>{});
+    fleet.send("survey");
+    const blank=new Uint8ClampedArray(160*96*4);
+    for(let i=0;i<900;i++){
+      fleet.tick(.25);
+      for(const p of poses)assert.ok(space.safe(p.x,p.y,p.z));
+      if(fleet.scanning)fleet.observe(blank,160,96);
+    }
+    assert.equal(fleet.held,false,name);
+    assert.ok(events.filter(e=>e.event==="assignment").length>=3);
+  }
+});

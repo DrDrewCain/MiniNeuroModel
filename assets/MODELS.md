@@ -11,8 +11,10 @@ as `lake.osm` and run `python3 scripts/index_scenery.py lake.osm`. The adapted m
 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0.
 Download cities15000.zip, countryInfo.txt and admin1CodesASCII.txt from
 [GeoNames](https://download.geonames.org/export/dump/) (CC BY 4.0) and run
-`python3 scripts/index_places.py cities15000.zip countryInfo.txt admin1CodesASCII.txt`.
-The simulator uses only local files at runtime. To display the labelled samples
+`python3 -m scripts.index_places cities15000.zip countryInfo.txt admin1CodesASCII.txt loop.osm`.
+The optional last argument is the [Chicago Loop extract](https://api.openstreetmap.org/api/0.6/map?bbox=-87.6368,41.8790,-87.6256,41.8870).
+This adapted layer is also © OpenStreetMap contributors, ODbL 1.0.
+Omit the extract to use generated districts everywhere. The simulator uses only local files at runtime. To display the labelled samples
 in an existing Blender workspace, run `assets/blender/show_library.py` in the Scripting tab after building.
 
 ```
