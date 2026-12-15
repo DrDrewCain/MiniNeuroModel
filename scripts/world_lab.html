@@ -94,7 +94,17 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #inventory span,#itemTags span{font-size:12px;border-radius:8px;padding:4px 8px;color:#c8f7ee;border:1px solid #94ffec2e;background:#80fdeb10}
 #inspection{top:auto;bottom:calc(69px + var(--margin));left:50%;transform:translateX(-50%);width:min(306px,calc(100% - 2 * var(--margin)))}
 #dismiss{font-size:20px;padding:0;width:28px;height:28px;line-height:22px}
-#visit{margin-top:16px;min-height:32px}
+#sending{display:grid;gap:2px;margin-top:14px;padding-top:11px;border-top:1px solid #ffffff17}
+#sendTitle{font-size:14px;font-weight:620;color:var(--accent)}
+#sending:is([data-state=waiting],[data-state=held],[data-state=still]) #sendTitle{color:#ffd36e}
+#sending[data-state=refused] #sendTitle{color:#ff9e8e}
+#sendDetail{font-size:12px;color:var(--quiet)}
+#sendNearer,#sendNote,#sendReplaced{font-size:12px;color:#d9e7ea}
+#sending>:empty,#sending:has(#sendTitle:empty){display:none}
+#clickPin{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #ffd166;border-radius:50%;box-shadow:0 0 0 2px #0b1a23b0,inset 0 0 0 2px #0b1a23b0;pointer-events:none;will-change:transform}
+#clickPin::after{content:"";position:absolute;inset:4px;border-radius:50%;background:#ffd166;box-shadow:0 0 0 2px #0b1a23b0}
+#clickPin[data-state=waiting]{opacity:.7}
+#clickPin[hidden]{display:none}
 #groundControls{bottom:var(--margin);left:var(--margin);border-radius:16px;padding:12px}
 #hint{margin-top:8px}
 @media(max-width:940px){
@@ -157,8 +167,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <div id="inspection" class="sheet" hidden>
 <header><h1 id="itemName"></h1><button id="dismiss" aria-label="Close inspection">×</button></header>
 <div id="itemSource" class="muted"></div><div id="itemTags"></div>
-<button id="visit" class="primary">Fly here</button>
+<div id="sending" role="status"><b id="sendTitle"></b><span id="sendDetail"></span><span id="sendNearer"></span><span id="sendNote"></span><span id="sendReplaced"></span></div>
 </div>
+<div id="clickPin" aria-hidden="true" hidden></div>
 <div id="groundControls" role="group" aria-label="Ground rover" hidden>
 <button class="primary" id="drive" disabled>Model drive</button><button id="mapMode" aria-pressed="false">Place dock</button><button id="patrol" aria-pressed="false">Patrol</button>
 <div class="muted" id="hint">Arrow keys steer · Click the map in Diagnostics to reposition</div>
@@ -1384,67 +1395,82 @@ function zoom(factor,x,y){
     if(after){orbit.target.add(anchor.sub(after));boundTarget();}
   }
 }
-function inspectGround(x,z){
-  const [x0,x1,z0,z1]=site.extent;
-  if(x<x0||x>x1||z<z0||z>z1)return;
-  const {name,line}=droneModule.placeName(site,x,z);
-  put("itemName",name);
-  put("itemSource",line);
-  badges($("itemTags"),[]);
-  $("visit").onclick=()=>{
-    $("inspection").hidden=true;
-    const error=drone.go(x,z,name);
-    drone.status();
-    if(error){put("notice",error);$("notice").hidden=false;}
-  };
-  $("inspection").hidden=false;
+let pointing=null,gestures=null,pointer=null;
+const clickPin=$("clickPin"),pinAt=new T.Vector3();
+function placePin(view){
+  const shown=Boolean(view?.pin)&&camMode!=="robot";
+  if(shown)pinAt.set(view.pin.x,view.pin.y,view.pin.z).project(camera);
+  const inView=shown&&pinAt.z<1&&Math.abs(pinAt.x)<=1.05&&Math.abs(pinAt.y)<=1.05;
+  if(clickPin.hidden!==!inView)clickPin.hidden=!inView;
+  if(!inView)return;
+  clickPin.dataset.state=view.state;
+  clickPin.style.transform="translate("+((pinAt.x+1)/2*host.clientWidth).toFixed(1)+"px,"+((1-pinAt.y)/2*host.clientHeight).toFixed(1)+"px)";
 }
-function inspect(event){
-  if(!drone||!siteRoot||event.button!==0)return;
+function showSending(view){
+  $("sending").dataset.state=view?.state??"";
+  put("sendTitle",view?.title??"");
+  put("sendDetail",view?.detail??"");
+  put("sendNearer",view?.nearer??"");
+  put("sendNote",view?.note??"");
+  put("sendReplaced",view?.replaced??"");
+}
+function followClick(){
+  requestAnimationFrame(followClick);
+  const view=pointer.refresh();
+  placePin(view);
+  if(view)showSending(view);
+}
+import("/pointing.js").then(module=>{
+  pointing=module;
+  gestures=module.createGestures();
+  pointer=module.createPointer({fleet:()=>drone,log:flightLog,scale:()=>site?.city?.scale??1});
+  requestAnimationFrame(followClick);
+}).catch(error=>console.error(error));
+function aimAt(event){
   const rect=host.getBoundingClientRect();
   ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera);
   const ground=ray.ray.intersectPlane(plane,new T.Vector3());
   const reach=ground?ray.ray.origin.distanceTo(ground)+.5:Infinity;
   const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&h.distance<=reach&&(h.object.userData.boxIds||h.object.userData.pick));
   const item=hit&&(hit.object.userData.pick?hit.object.userData.pick(hit):inventory[hit.object.userData.boxIds[hit.instanceId]]);
-  $("inspection").hidden=true;
-  if(!item){if(ground)inspectGround(ground.x,ground.z);return;}
-  put("itemName",(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim());
-  put("itemSource",drone.describeCharger(item.box)??(item.source+" · "+item.id));
-  badges($("itemTags"),item.materials);
-  $("visit").onclick=()=>{
-    $("inspection").hidden=true;
-    drone.go(item.box[0],item.box[1],item.label);
-    drone.status();
-  };
+  return {item:item??null,hit:item?hit.point:null,ground};
+}
+function sendClick(event){
+  if(!drone||!siteRoot||!pointer)return;
+  const {item,hit,ground}=aimAt(event);
+  const aim=pointing.aimOf({item,hit,ground,extent:site.extent});
+  if(!aim){$("inspection").hidden=true;return;}
+  const place=item?null:droneModule.placeName(site,aim.x,aim.z);
+  put("itemName",item?(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim():place.name);
+  put("itemSource",item?drone.describeCharger(item.box)??(item.source+" · "+item.id):place.line);
+  badges($("itemTags"),item?item.materials:[]);
+  const view=pointer.send({...aim,name:item?item.label:place.name});
+  drone.status();
+  showSending(view);
+  placePin(view);
   $("inspection").hidden=false;
 }
 host.addEventListener("pointerdown",e=>{
-  for(const p of pointers.values())p.moved=true;
+  if(!gestures)return;
   host.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,moved:pointers.size>0,rotate:e.shiftKey||e.button===2||e.ctrlKey});
+  gestures.down(e);
 });
 host.addEventListener("pointermove",e=>{
-  const p=pointers.get(e.pointerId);
-  if(!p || !site || !robotState)return;
-  const dx=e.clientX-p.x,dy=e.clientY-p.y;
-  if(Math.hypot(dx,dy)>2)p.moved=true;
-  const other=[...pointers.values()].find(q=>q!==p);
+  const step=gestures?.move(e);
+  if(!step || !site || !robotState)return;
+  const {dx,dy,from,other}=step;
   if(other){
-    const a=Math.hypot(p.x-other.x,p.y-other.y),b=Math.hypot(e.clientX-other.x,e.clientY-other.y);
-    if(a>1&&b>1)zoom(a/b,(p.x+other.x)/2,(p.y+other.y)/2);
+    const a=Math.hypot(from.x-other.x,from.y-other.y),b=Math.hypot(e.clientX-other.x,e.clientY-other.y);
+    if(a>1&&b>1)zoom(a/b,(from.x+other.x)/2,(from.y+other.y)/2);
     pan(dx/2,dy/2);
-  }else if(p.rotate){
+  }else if(step.rotate){
     enterOrbit();orbit.azimuth-=dx*.007;
     orbit.elevation=T.MathUtils.clamp(orbit.elevation+dy*.006,.14,1.56);
   }else if(dx||dy)pan(dx,dy);
-  p.x=e.clientX;p.y=e.clientY;
 });
-host.addEventListener("pointerup",e=>{
-  const p=pointers.get(e.pointerId);
-  if(p&&!p.moved&&!p.rotate)inspect(e);
-});
-for(const name of ["pointerup","pointercancel","lostpointercapture"])host.addEventListener(name,e=>pointers.delete(e.pointerId));
+host.addEventListener("pointerup",e=>{if(gestures?.up(e))sendClick(e);});
+for(const name of ["pointercancel","lostpointercapture"])host.addEventListener(name,e=>gestures?.cancel(e));
+window.addEventListener("blur",()=>gestures?.clear());
 host.addEventListener("contextmenu",e=>e.preventDefault());
 host.addEventListener("wheel",e=>{
   e.preventDefault();
