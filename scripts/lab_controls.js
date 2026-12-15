@@ -30,6 +30,14 @@ export function setupViews(){
   };
 }
 
+const afterVisit={
+  survey:()=>", back to survey",
+  search:row=>", back to the search for the "+row.place,
+  home:()=>", heading home with the fleet",
+  place:row=>", rejoining the fleet at "+row.place,
+  hold:()=>", holding with the fleet"
+};
+
 export function describeEvent(row){
   const d="D"+row.drone;
   switch(row.event){
@@ -55,9 +63,10 @@ export function describeEvent(row){
     case "delivered":return d+" delivered · "+row.command+" in "+Math.round(row.seconds)+" s, "+Math.round(row.distance)+" m, "+row.energy.toFixed(1)+"% charge";
     case "failed":return d+" could not finish · "+row.command+" · "+row.reason;
     case "waiting":return row.command+" waits · "+row.message;
-    case "retrying":return "No safe route for that change yet, trying again · "+row.message;
+    case "retrying":return (row.drone?d+" has no safe route there yet":"No safe route for that change yet")+", trying again · "+row.message;
     case "released":return (row.reason?d+" "+row.reason:d+" had not reached the pickup after "+Math.round(row.waited)+" s")+" · "+row.command+" offered to another machine";
-    case "finished":return d+" done at "+row.command+", back to work";
+    case "finished":return d+" done at "+row.command+(afterVisit[row.then]?.(row)??"");
+    case "cancelled":return "Called off · "+row.command+" · "+row.reason;
     case "superseded":return "Replaced · "+row.command+" by "+row.by+(row.drone?" · "+d+" freed":"");
     default:return row.event;
   }

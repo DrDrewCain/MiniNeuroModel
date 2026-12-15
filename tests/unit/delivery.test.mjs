@@ -354,27 +354,34 @@ test("a click never takes a drone that is on a delivery, and later clicks do not
   assert.deepEqual(flight.refused,[]);
 });
 
-test("a click the fleet cannot plan a route for says why instead of naming a drone that stays put",()=>{
-  const {space,poses}=world("camp",11);
-  let hazard=null;
-  const guarded=new Proxy(space,{get:(target,key)=>key==="safe"?(x,y,z)=>!(hazard&&Math.hypot(x-hazard.x,y-hazard.y,z-hazard.z)<.05)&&target.safe(x,y,z):target[key]});
-  const events=[];
-  let said="";
-  const fleet=createFleet(guarded,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy:createEnergy(guarded,6)});
-  const tick=seconds=>{for(let n=0;n<seconds*60;n++)fleet.tick(1/60);};
-  tick(1);
-  hazard={x:poses[3].x,y:poses[3].y,z:poses[3].z};
-  const answer=fleet.errand(20.23,19.39,"the south east field");
-  const taker=events.find(event=>event.event==="dispatch")?.vehicle;
-  assert.ok(taker,"nobody was named");
-  const start={...poses[droneOf(taker)]};
-  tick(5);
-  fleet.status();
-  const moved=flat(poses[droneOf(taker)],start)>1;
-  assert.ok(moved||(typeof answer==="string"&&answer.includes(taker)&&!/ sent/.test(said)),"named "+taker+", which moved "+flat(poses[droneOf(taker)],start).toFixed(2)+"; answer "+answer+"; status "+said);
-  hazard=null;
-  tick(40);
-  assert.ok(events.some(event=>event.event==="arrived"&&event.command==="the south east field"),"the drone never went once the way was clear");
+test("a click or a typed visit the fleet cannot route yet is still sent: the call answers nothing, a row names the order and the drone, the status says so, and the drone goes once the way is clear",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  for(const how of ["click","typed"]){
+    const {space,poses}=world("camp",11);
+    let hazard=null;
+    const guarded=new Proxy(space,{get:(target,key)=>key==="safe"?(x,y,z)=>!(hazard&&Math.hypot(x-hazard.x,y-hazard.y,z-hazard.z)<.05)&&target.safe(x,y,z):target[key]});
+    const events=[];
+    let said="";
+    const fleet=createFleet(guarded,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy:createEnergy(guarded,6)});
+    const tick=seconds=>{for(let n=0;n<seconds*60;n++)fleet.tick(1/60);};
+    tick(1);
+    hazard={x:poses[3].x,y:poses[3].y,z:poses[3].z};
+    const answer=how==="click"?fleet.errand(20.23,19.39,"the south east field"):fleet.sendTo([3],20.23,19.39,"the south east field");
+    assert.equal(answer,null,how);
+    const sent=events.find(event=>event.event==="dispatch");
+    assert.match(sent?.id??"",/^O\d+$/,how+": the visit carries no order id");
+    const start={...poses[droneOf(sent.vehicle)]};
+    tick(5);
+    assert.ok(flat(poses[droneOf(sent.vehicle)],start)<=1,how+": the set-up no longer blocks the route");
+    const stuck=events.find(event=>event.event==="retrying"&&event.id===sent.id);
+    assert.equal(stuck?.drone,droneOf(sent.vehicle)+1,how+": no row names the order and its drone");
+    assert.match(describeEvent(stuck),new RegExp("^"+sent.vehicle+" has no safe route there yet, trying again · "));
+    fleet.status();
+    assert.match(said,/^No route yet · the south east field \| /,how);
+    hazard=null;
+    tick(40);
+    assert.ok(events.some(event=>event.event==="arrived"&&event.command==="the south east field"),how+": the drone never went once the way was clear");
+  }
 });
 
 test("the dispatch of a click names its order and every nearer machine that was passed over, and why",()=>{
@@ -396,7 +403,7 @@ test("the dispatch of a click names its order and every nearer machine that was 
   const why=Object.fromEntries(sent.nearer.map(entry=>[entry.vehicle,entry.why]));
   const courierDrone=events.find(event=>event.event==="dispatch"&&event.command.includes(to.name)).vehicle;
   assert.equal(why[courierDrone],"on a delivery");
-  for(const low of ["D5","D6"])if(low in why)assert.equal(why[low],"short of charge");
+  for(const low of ["D5","D6"])if(low in why)assert.match(why[low],/^charging, \d+%$/);
 });
 
 test("a click beside another drone's place is booked where the drone actually flies",()=>{
@@ -606,4 +613,406 @@ test("a recharge typed while the line is down at the pickup hands the parcel to 
     assert.equal(collected[0].vehicle===first,carried,moment+": collected by "+collected[0].vehicle);
     assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,carried?first:collected[0].vehicle);
   }
+});
+
+const openVisits=flight=>flight.ledger.orders(Infinity).filter(order=>order.kind==="visit"&&["waiting","assigned"].includes(order.status));
+const firstOrderId=flight=>flight.books.find(book=>book.type==="order")?.id??null;
+
+test("a drone sent by name to a pickup holds there six seconds and goes back to the survey, and the order from that pickup is delivered",()=>{
+  const flight=courier("camp",11);
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  assert.equal(flight.fleet.sendTo([1],from.x,from.z,from.name),null);
+  const id=firstOrderId(flight);
+  assert.ok(id,"the typed visit booked no order");
+  assert.deepEqual(flight.books.filter(book=>book.id===id).map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","D2"]]);
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:600});
+  assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="arrived"&&book.id===id)),"D2 never arrived");
+  const arrivedAt=flight.fleet.clock;
+  assert.ok(runUntil(flight,10,()=>!flight.fleet.errands.some(errand=>errand.index===1&&errand.id===id)),"D2 stayed on the visit");
+  assert.ok(Math.abs(flight.fleet.clock-arrivedAt-6)<.05,"held "+(flight.fleet.clock-arrivedAt).toFixed(2)+" s");
+  assert.equal(flight.events.find(event=>event.event==="finished"&&event.id===id)?.then,"survey");
+  assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),"the order from the pickup D2 was sent to was never delivered");
+  assert.deepEqual(flight.refused,[]);
+  assert.deepEqual(flight.problems,[]);
+});
+
+test("the errands list says what each job is, a delivery, a click, a typed visit, home or hold, and books only the visits",()=>{
+  const flight=courier("camp",11);
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:600});
+  const courierDrone=droneOf(clickedBy(flight,"A1"));
+  const [typed,home,hold]=[0,1,2,3,4,5].filter(i=>i!==courierDrone);
+  assert.equal(flight.fleet.sendTo([typed],flight.space.home.x+14,flight.space.home.z+9,"the depot"),null);
+  assert.equal(flight.fleet.send("d"+(home+1)+" home"),null);
+  assert.equal(flight.fleet.send("d"+(hold+1)+" hold"),null);
+  assert.equal(flight.fleet.errand(flight.space.home.x-20,flight.space.home.z+15,"the far field"),null);
+  const jobs=Object.fromEntries(flight.fleet.errands.map(errand=>[errand.index,[errand.kind,errand.id]]));
+  const visits=flight.books.filter(book=>book.type==="order"&&book.kind==="visit").map(book=>book.id);
+  assert.deepEqual(jobs[courierDrone],["deliver","A1"]);
+  assert.deepEqual(jobs[typed],["typed",visits[0]]);
+  assert.deepEqual(jobs[home],["home",null]);
+  assert.deepEqual(jobs[hold],["hold",null]);
+  assert.deepEqual(flight.fleet.errands.filter(errand=>errand.label==="the far field").map(errand=>[errand.kind,errand.id]),[["click",visits[1]]]);
+  assert.equal(visits.length,2);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a click leaves a drone's typed visit alone and goes to another machine, and a second typed visit for that drone replaces the first, booked cancelled",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const flight=courier("camp",11);
+  assert.equal(flight.fleet.sendTo([1],40,4.7,"the far east field"),null);
+  const first=firstOrderId(flight);
+  assert.ok(first,"the typed visit booked no order");
+  flight.run(2);
+  const near=flight.poses[1];
+  assert.equal(flight.fleet.errand(near.x+2,near.z,"beside D2"),null);
+  const click=lastOrderId(flight);
+  assert.ok(clickedBy(flight,click)&&clickedBy(flight,click)!=="D2","the click went to "+clickedBy(flight,click));
+  assert.equal(flight.fleet.errands.find(errand=>errand.index===1)?.id,first);
+  assert.equal(flight.ledger.orders(10).find(order=>order.id===first).status,"assigned");
+  assert.equal(flight.fleet.sendTo([1],-40,4.7,"the far west field"),null);
+  const second=lastOrderId(flight),closed=flight.ledger.orders(10).find(order=>order.id===first);
+  assert.deepEqual([closed.status,closed.reason],["cancelled","by the command: D2 to the far west field"]);
+  const row=flight.events.find(event=>event.event==="cancelled"&&event.id===first);
+  assert.equal(describeEvent(row),"Called off · the far east field · by the command: D2 to the far west field");
+  assert.equal(flight.fleet.errands.find(errand=>errand.index===1)?.id,second);
+  assert.ok(runUntil(flight,60,()=>flight.books.some(book=>book.type==="arrived"&&book.id===second)),"the second place was never reached");
+  assert.deepEqual(flight.refused,[]);
+  assert.deepEqual(flight.problems,[]);
+});
+
+test("a drone sent home or told to hold keeps that job until it must charge, and the job is never handed to another drone",()=>{
+  for(const words of ["home","hold"]){
+    const flight=courier("camp",11,{levels:[100,100,25,100,100,100]});
+    flight.fleet.send("survey");
+    flight.run(2);
+    assert.equal(flight.fleet.send("d3 "+words),null,words);
+    const label=words==="home"?"Home":"Holding",marked=flight.events.length;
+    assert.ok(runUntil(flight,900,()=>flight.events.slice(marked).some(event=>event.event==="charge"&&event.drone===3)),words+": D3 never went to charge");
+    assert.deepEqual(flight.events.filter(event=>event.event==="dispatch"&&event.command===label).map(event=>event.drone),[3],words);
+    assert.deepEqual(flight.fleet.errands.filter(errand=>errand.label===label),[],words+" was passed to another drone");
+    assert.deepEqual(flight.books.filter(book=>book.type==="order"),[],words);
+  }
+});
+
+test("survey, home or go for the whole fleet closes every visit that is waiting or flying in the same tick, with the command as the reason, and ends one being held",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const words={survey:"Survey",home:"Home",go:"the station"},after={survey:"survey",home:"home",go:"place"};
+  for(const command of ["survey","home","go"]){
+    const flight=courier("camp",11);
+    const {home}=flight.space;
+    flight.fleet.send("survey");
+    flight.run(2);
+    const here=flight.poses[0];
+    assert.equal(flight.fleet.sendTo([0],here.x+.5,here.z,"right here"),null);
+    const held=firstOrderId(flight);
+    assert.ok(held,command+": the typed visit booked no order");
+    [[-20,-15],[-20,15],[20,-15],[5,25],[-5,-22]].forEach(([dx,dz],k)=>assert.equal(flight.fleet.sendTo([k+1],home.x+dx,home.z+dz,"post "+(k+2)),null));
+    assert.ok(runUntil(flight,20,()=>flight.books.some(book=>book.type==="arrived"&&book.id===held)),"D1 never reached its spot");
+    assert.equal(flight.fleet.errand(home.x+14,home.z+9,"the depot"),null);
+    const waiting=lastOrderId(flight);
+    assert.ok(flight.events.some(event=>event.event==="waiting"&&event.id===waiting),"the click did not wait");
+    const marked=flight.events.length;
+    assert.equal(command==="go"?flight.fleet.go(home.x-10,home.z+6,"the station"):flight.fleet.send(command),null);
+    assert.deepEqual(openVisits(flight),[],command);
+    assert.deepEqual(flight.refused,[],command);
+    const cancelled=flight.ledger.orders(20).filter(order=>order.kind==="visit"&&order.status==="cancelled");
+    assert.equal(cancelled.length,6,command);
+    for(const order of cancelled)assert.equal(order.reason,"by the command: "+words[command]);
+    const rows=flight.events.slice(marked);
+    assert.deepEqual(rows.filter(row=>row.event==="cancelled").map(row=>row.id).sort(),cancelled.map(order=>order.id).sort());
+    assert.equal(describeEvent(rows.find(row=>row.event==="cancelled"&&row.id===waiting)),"Called off · the depot · by the command: "+words[command]);
+    const done=rows.find(row=>row.event==="finished"&&row.id===held);
+    assert.equal(done?.then,after[command],command);
+    assert.deepEqual(flight.fleet.errands.filter(errand=>["click","typed"].includes(errand.kind)),[]);
+    flight.run(30);
+    assert.equal(flight.ledger.totals().open,0,command);
+  }
+});
+
+test("survey, go or home for the whole fleet while a drone carries a parcel says it sets the parcel down first, it is delivered, and after a home order it comes home",()=>{
+  for(const command of ["survey","go","home"]){
+    const flight=courier("camp",11),homes=flight.poses.map(({x,y,z})=>({x,y,z}));
+    const {to,first}=oneOrder(flight),i=droneOf(first),{home}=flight.space;
+    assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="pickup")),"never collected");
+    flight.run(1);
+    const answer=command==="go"?flight.fleet.go(home.x-10,home.z+6,"the station"):flight.fleet.send(command);
+    assert.match(answer??"",new RegExp("^"+first+" is carrying the food bag to "+to.name+" and will set it down first, in about \\d+ s\\.$"),command);
+    assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),command+": never delivered");
+    assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first,command);
+    if(command==="home")assert.ok(runUntil(flight,120,()=>obeyed.home(flight,i,homes)),"the carrier stayed at the drop after the fleet went home");
+    assert.deepEqual(flight.refused,[],command);
+  }
+});
+
+test("when a visit ends the drone is given the fleet's standing work at once, and the Flight Record says which",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const words={survey:", back to survey",place:", rejoining the fleet at the station",home:", heading home with the fleet",held:", holding with the fleet",none:", holding with the fleet"};
+  for(const state of Object.keys(words)){
+    const flight=courier("camp",11),{home}=flight.space,homes=flight.poses.map(({x,y,z})=>({x,y,z}));
+    if(state==="survey"){flight.fleet.send("survey");flight.run(20);}
+    if(state==="place"){flight.fleet.go(home.x-10,home.z+6,"the station");flight.run(40);}
+    if(state==="home"){flight.fleet.send("survey");flight.run(10);flight.fleet.send("home");flight.run(40);}
+    if(state==="held"){flight.fleet.send("survey");flight.run(10);flight.fleet.send("stop");flight.run(2);}
+    assert.equal(flight.fleet.errand(home.x+14,home.z+9,"the depot"),null,state);
+    const id=lastOrderId(flight),i=droneOf(clickedBy(flight,id));
+    const ended=()=>flight.events.find(event=>event.event==="finished"&&event.command==="the depot");
+    assert.ok(runUntil(flight,120,()=>ended()),state+": the visit never ended");
+    assert.equal(describeEvent(ended()),"D"+(i+1)+" done at the depot"+words[state]);
+    const at={...flight.poses[i]};
+    flight.run(.25);
+    if(state==="held"||state==="none"){
+      flight.run(30);
+      assert.ok(flat(flight.poses[i],at)<.01,state+": a drone with nothing to do moved");
+      continue;
+    }
+    assert.ok(flat(flight.fleet.targets[i]??at,at)>1,state+": the drone was given nothing to do");
+    assert.ok(runUntil(flight,20,()=>flat(flight.poses[i],at)>1),state+": the drone did not set off");
+    if(state==="home")assert.ok(runUntil(flight,60,()=>flat(flight.poses[i],homes[i])<.3),"the drone did not go home");
+    assert.deepEqual(flight.refused,[],state);
+  }
+});
+
+test("a waiting click taken later beside another drone's place says where it was asked for",()=>{
+  const flight=courier("camp",11);
+  const {home}=flight.space;
+  [[-20,-15],[-20,15],[20,-15],[5,25],[-5,-22],[24,3]].forEach(([dx,dz],i)=>assert.equal(flight.fleet.sendTo([i],home.x+dx,home.z+dz,"post "+(i+1)),null));
+  const target={x:home.x+15,z:home.z+10};
+  assert.equal(flight.fleet.errand(target.x,target.z,"the target"),null);
+  const id=lastOrderId(flight);
+  assert.ok(flight.events.some(event=>event.event==="waiting"&&event.id===id),"the click did not wait");
+  assert.equal(flight.fleet.sendTo([0],target.x+.5,target.z,"beside the target"),null);
+  assert.equal(flight.fleet.send("d2 back to survey"),null);
+  assert.ok(runUntil(flight,5,()=>clickedBy(flight,id)),"the waiting click was never taken");
+  const sent=flight.events.find(event=>event.event==="dispatch"&&event.id===id);
+  assert.ok(flat({x:sent.to[0],z:sent.to[2]},target)>=1,"the click was not moved off the other drone's place");
+  assert.ok(sent.requested&&flat({x:sent.requested[0],z:sent.requested[2]},target)<.01,"the dispatch row does not say where the click was");
+});
+
+test("a drone on its way to a charger or charging is offered a click only once it has charged enough to leave by itself, and says why when passed over",()=>{
+  const flight=courier("camp",11,{levels:[100,100,100,100,100,30]});
+  flight.fleet.send("survey");
+  const six=()=>flight.energy.snapshot(flight.poses).drones[5];
+  for(const stage of ["to charger","charging"]){
+    assert.ok(runUntil(flight,120,()=>six()===stage),"D6 never reached "+stage);
+    const p=flight.poses[5];
+    assert.equal(flight.fleet.errand(p.x+2,p.z+1.5,"beside D6 "+stage),null);
+    const sent=flight.events.find(event=>event.event==="dispatch"&&event.id===lastOrderId(flight));
+    assert.ok(sent&&sent.vehicle!=="D6",stage+": the click took "+sent?.vehicle);
+    const passed=sent.nearer.find(entry=>entry.vehicle==="D6");
+    assert.ok(!passed||/^charging, \d+%$/.test(passed.why),stage+": "+passed?.why);
+    assert.equal(six(),stage);
+  }
+  assert.ok(runUntil(flight,120,()=>six()==="charged"),"D6 never finished charging");
+  const q=flight.poses[5];
+  assert.equal(flight.fleet.errand(q.x-2,q.z-1.5,"beside D6 charged"),null);
+  assert.equal(clickedBy(flight,lastOrderId(flight)),"D6");
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("the six-second hold is counted in seconds of world time at any tick length",()=>{
+  for(const dt of [.25,1/60]){
+    const flight=courier("camp",11);
+    assert.equal(flight.fleet.errand(20.23,19.39,"the south east field"),null);
+    const id=lastOrderId(flight);
+    let arrivedAt=null,endedAt=null;
+    for(let n=0;n<240/dt&&endedAt===null;n++){
+      flight.fleet.tick(dt);
+      if(arrivedAt===null&&flight.books.some(book=>book.type==="arrived"&&book.id===id))arrivedAt=flight.fleet.clock;
+      if(arrivedAt!==null&&flight.events.some(event=>event.event==="finished"&&event.command==="the south east field"))endedAt=flight.fleet.clock;
+    }
+    assert.ok(arrivedAt!==null&&endedAt!==null,"no arrival or end at ticks of "+dt);
+    assert.ok(endedAt-arrivedAt>=6-1e-9&&endedAt-arrivedAt<=6+dt+1e-9,"held "+(endedAt-arrivedAt).toFixed(2)+" s at ticks of "+dt);
+  }
+});
+
+function forceCharge(flight,i){
+  const due=flight.energy.due;
+  let forced=false;
+  flight.energy.due=(poses,dt,keep)=>{
+    const result=due(poses,dt,keep);
+    if(forced||!result.checked)return result;
+    forced=true;
+    return {...result,leave:[...result.leave,flight.energy.request(i,poses[i])]};
+  };
+  return ()=>forced;
+}
+
+test("a drone that must charge after reaching a clicked place finishes the visit there and nobody is sent in its place",()=>{
+  const flight=courier("camp",11);
+  assert.equal(flight.fleet.errand(20.23,19.39,"the south east field"),null);
+  const id=lastOrderId(flight),i=droneOf(clickedBy(flight,id));
+  assert.ok(runUntil(flight,60,()=>flight.books.some(book=>book.type==="arrived"&&book.id===id)),"never arrived");
+  const forced=forceCharge(flight,i);
+  flight.run(1);
+  assert.ok(forced()&&flight.events.some(event=>event.event==="charge"&&event.drone===i+1),"the drone was not sent to charge");
+  assert.equal(flight.events.filter(event=>event.event==="dispatch"&&event.id===id).length,1,"the visit was handed on");
+  assert.equal(flight.ledger.orders(5).find(order=>order.id===id).status,"arrived");
+  assert.ok(flight.events.some(event=>event.event==="finished"&&event.command==="the south east field"));
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a drone that must charge on its way to a place it was sent by name calls the visit off, booked cancelled, and nobody is sent in its place",()=>{
+  const flight=courier("camp",11);
+  assert.equal(flight.fleet.sendTo([2],40,4.7,"the far east field"),null);
+  const id=firstOrderId(flight);
+  assert.ok(id,"the typed visit booked no order");
+  flight.run(1);
+  const forced=forceCharge(flight,2);
+  flight.run(1);
+  assert.ok(forced()&&flight.events.some(event=>event.event==="charge"&&event.drone===3),"D3 was not sent to charge");
+  assert.equal(flight.events.filter(event=>event.event==="dispatch"&&event.command==="the far east field").length,1,"the visit was handed on");
+  const order=flight.ledger.orders(5).find(order=>order.id===id);
+  assert.deepEqual([order.status,order.reason],["cancelled","D3 had to charge"]);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a click that waits for a machine is replaced by the next click and booked cancelled",()=>{
+  const flight=courier("camp",11,{levels:[12.5,12.5,12.5,12.5,12.5,12.5]});
+  const {home}=flight.space;
+  assert.equal(flight.fleet.errand(home.x+20,home.z,"the far field"),null);
+  const first=lastOrderId(flight);
+  assert.ok(flight.events.some(event=>event.event==="waiting"&&event.id===first),"the click did not wait");
+  assert.equal(flight.fleet.errand(home.x-20,home.z,"the other field"),null);
+  const order=flight.ledger.orders(5).find(order=>order.id===first);
+  assert.deepEqual([order.status,order.reason],["cancelled","Replaced by a later click"]);
+  assert.ok(flight.events.some(event=>event.event==="superseded"&&event.command==="the far field"&&event.drone===null),"no row says the waiting click was replaced");
+  assert.equal(openVisits(flight).length,1);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a click that arrives and is replaced during its hold is finished there, not cancelled",()=>{
+  const flight=courier("camp",11);
+  assert.equal(flight.fleet.errand(20.23,19.39,"the south east field"),null);
+  const first=lastOrderId(flight);
+  assert.ok(runUntil(flight,60,()=>flight.books.some(book=>book.type==="arrived"&&book.id===first)),"never arrived");
+  flight.run(2);
+  assert.equal(flight.fleet.errand(-20.23,19.39,"the south west field"),null);
+  assert.ok(flight.events.some(event=>event.event==="finished"&&event.command==="the south east field"));
+  assert.ok(!flight.events.some(event=>event.event==="superseded"&&event.command==="the south east field"));
+  assert.equal(flight.ledger.orders(5).find(order=>order.id===first).status,"arrived");
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a click no machine can take still stops the drone that was flying the click it replaced",()=>{
+  const flight=courier("camp",11,{levels:[14.5,12.5,12.5,12.5,12.5,12.5]});
+  const old={x:8,z:4.7};
+  assert.equal(flight.fleet.errand(old.x,old.z,"the near field"),null);
+  const first=lastOrderId(flight);
+  assert.equal(clickedBy(flight,first),"D1");
+  flight.run(1);
+  assert.equal(flight.fleet.errand(45,4.7,"the far field"),null);
+  assert.ok(flight.events.some(event=>event.event==="waiting"&&event.id===lastOrderId(flight)),"the far click was taken");
+  let closest=Infinity;
+  for(let n=0;n<20*60;n++){flight.run(1/60);closest=Math.min(closest,flat(flight.poses[0],old));}
+  assert.ok(closest>1,"D1 still flew to the replaced click, "+closest.toFixed(2)+" away");
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("for a click, a machine nearer in a straight line but slower by its route is priced and beaten by a farther one that arrives sooner",()=>{
+  const near=machine("D1",{x:10,seconds:30,energy:1}),far=machine("D2",{x:20,seconds:5,energy:1});
+  assert.equal(chooseVehicle([near,far],{id:"O1",kind:"click",to:{x:0,y:2,z:0},payload:0}).vehicle.id,"D2");
+});
+
+function unaccountedVisits(flight){
+  const held=new Set(flight.fleet.errands.map(errand=>errand.id).filter(Boolean));
+  const latest=new Map(flight.events.filter(event=>event.id&&["waiting","dispatch","cancelled","superseded"].includes(event.event)).map(event=>[event.id,event.event]));
+  return openVisits(flight).filter(order=>order.status==="assigned"?!held.has(order.id):latest.get(order.id)!=="waiting");
+}
+
+test("after any command every visit is flown, waiting for a machine, finished or called off with the command named, in the same tick",()=>{
+  const depot=flight=>[flight.space.home.x+14,flight.space.home.z+9];
+  const commands=[
+    ["survey",flight=>flight.fleet.send("survey"),"Survey",true],
+    ["home",flight=>flight.fleet.send("home"),"Home",true],
+    ["go",flight=>flight.fleet.go(flight.space.home.x-10,flight.space.home.z+6,"the station"),"the station",true],
+    ["stop",flight=>flight.fleet.send("stop"),null,false],
+    ["resume",flight=>{flight.fleet.send("stop");return flight.fleet.send("resume");},null,false],
+    ["d1 back to survey",flight=>flight.fleet.send("d1 back to survey"),"D1 back to survey",false],
+    ["d1 go recharge",flight=>flight.fleet.send("d1 go recharge"),"D1 to charge",false],
+    ["d1 home",flight=>flight.fleet.send("d1 home"),"D1 to Home",false],
+    ["d1 hold",flight=>flight.fleet.send("d1 hold"),"D1 to Holding",false],
+    ["d1 and d2 to the depot",flight=>flight.fleet.sendTo([0,1],...depot(flight),"the depot"),"D1 to the depot",false],
+    ["d2 go recharge",flight=>flight.fleet.send("d2 go recharge"),null,false]
+  ];
+  for(const [name,command,flyingReason,clickCalledOff] of commands){
+    const flight=courier("camp",11),{home}=flight.space;
+    flight.fleet.send("survey");
+    flight.run(2);
+    const here=flight.poses[1];
+    assert.equal(flight.fleet.sendTo([0],40,4.7,"the far east field"),null);
+    assert.equal(flight.fleet.sendTo([1],here.x+.5,here.z,"beside D2"),null);
+    const [flying,reached]=flight.books.filter(book=>book.type==="order").map(book=>book.id);
+    assert.ok(flying&&reached,name+": the typed visits booked no orders");
+    assert.ok(runUntil(flight,20,()=>flight.books.some(book=>book.type==="arrived"&&book.id===reached)),name+": D2 never reached its spot");
+    assert.equal(flight.fleet.errand(home.x-20,home.z+15,"the far field"),null);
+    const clicked=lastOrderId(flight),marked=flight.events.length;
+    assert.equal(command(flight),null,name);
+    assert.deepEqual(unaccountedVisits(flight),[],name);
+    assert.deepEqual(flight.refused,[],name);
+    const status=id=>flight.ledger.orders(10).find(order=>order.id===id);
+    assert.deepEqual([status(flying).status,status(flying).reason??null],flyingReason?["cancelled","by the command: "+flyingReason]:["assigned",null],name);
+    assert.equal(status(clicked).status==="cancelled",clickCalledOff,name);
+    assert.equal(status(reached).status,"arrived",name);
+    const reachedEnded=flight.events.slice(marked).some(event=>event.event==="finished"&&event.id===reached);
+    assert.equal(reachedEnded,!flight.fleet.errands.some(errand=>errand.id===reached),name+": D2's visit ended without a row, or a row without ending");
+    flight.run(30);
+    assert.deepEqual(unaccountedVisits(flight),[],name+" after 30 s");
+    assert.deepEqual(flight.refused,[],name+" after 30 s");
+  }
+});
+
+test("a send to several drones where one cannot go changes nothing, books nothing and says which drone",()=>{
+  const flight=courier("camp",11,{levels:[100,100,100,100,100,13]});
+  flight.fleet.send("survey");
+  flight.run(2);
+  const marked=flight.events.length;
+  assert.match(flight.fleet.sendTo([0,5],45,-40,"the far corner")??"",/^D6 is at \d+% and could not reach the far corner/);
+  assert.deepEqual(flight.books.filter(book=>book.type==="order"),[]);
+  assert.deepEqual(flight.events.slice(marked).filter(event=>event.event==="dispatch"),[]);
+  assert.deepEqual(flight.fleet.errands,[]);
+});
+
+test("two drones sent by name to one place stand apart, and the second one's dispatch and order say where it was asked to go and where it flies",()=>{
+  const flight=courier("camp",11),{home}=flight.space;
+  const asked={x:home.x+14,z:home.z+9};
+  assert.equal(flight.fleet.sendTo([0,1],asked.x,asked.z,"the depot"),null);
+  const rows=flight.events.filter(event=>event.event==="dispatch"&&event.command==="the depot");
+  assert.deepEqual(rows.map(row=>row.drone),[1,2]);
+  assert.equal(rows[0].requested,undefined);
+  const flown={x:rows[1].to[0],z:rows[1].to[2]};
+  assert.ok(flat(flown,asked)>=1,"the second drone was sent onto the first one's spot");
+  assert.ok(rows[1].requested&&flat({x:rows[1].requested[0],z:rows[1].requested[2]},asked)<.01,"the dispatch row does not say where the drone was asked to go");
+  const order=flight.books.find(book=>book.type==="order"&&book.id===rows[1].id);
+  assert.ok(flat(order.to,flown)<.01,"the order is booked where nobody flies");
+});
+
+test("stop and resume while a drone carries a parcel answer nothing, and the same drone still delivers it",()=>{
+  const flight=courier("camp",11);
+  const {first}=oneOrder(flight);
+  assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="pickup")),"never collected");
+  assert.equal(flight.fleet.send("stop"),null);
+  flight.run(3);
+  assert.equal(flight.fleet.send("resume"),null);
+  assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),"never delivered");
+  assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a drone sent home that must charge before it gets there goes to charge and nobody is sent home in its place",()=>{
+  const flight=courier("camp",11);
+  flight.fleet.send("survey");
+  flight.run(20);
+  assert.equal(flight.fleet.send("d3 home"),null);
+  flight.run(.5);
+  assert.equal(flight.fleet.errands.find(errand=>errand.index===2)?.arrived,false,"D3 was already home");
+  const forced=forceCharge(flight,2);
+  flight.run(1);
+  assert.ok(forced()&&flight.events.some(event=>event.event==="charge"&&event.drone===3),"D3 was not sent to charge");
+  assert.deepEqual(flight.events.filter(event=>event.event==="dispatch"&&event.command==="Home").map(event=>event.drone),[3]);
+  assert.deepEqual(flight.fleet.errands.filter(errand=>errand.label==="Home"),[]);
 });

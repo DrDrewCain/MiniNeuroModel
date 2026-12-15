@@ -311,5 +311,6 @@ export function createEnergy(space,count,{levels=startingLevels(count),tuning={}
       chargers:chargers.map((c,k)=>({id:c.id,bays:bays.filter(b=>b.charger===k).map(b=>b.holder)}))
     };
   }
-  return {step,due,margin,request,release,snapshot,legCost,pathCost,range:100/(rate.distance+rate.hover/4),charge:i=>charge[i],get used(){return [...used];},get chargers(){return chargers;}};
+  const recharging=i=>holding.has(i)&&!holding.get(i).done;
+  return {step,due,margin,request,release,recharging,snapshot,legCost,pathCost,range:100/(rate.distance+rate.hover/4),charge:i=>charge[i],get used(){return [...used];},get chargers(){return chargers;}};
 }

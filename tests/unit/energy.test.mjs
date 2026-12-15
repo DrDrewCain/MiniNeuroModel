@@ -6,6 +6,7 @@ import {expedition,regions,airspace,packagesFor,formation,createFleet,vehicleCom
 import {placeChargers,createEnergy,dry} from "../../scripts/energy.js";
 import {bid,placeName} from "../../scripts/dispatch.js";
 import {citySite,cityLookup} from "../../scripts/city_layer.js";
+import {parcelKinds} from "../../scripts/delivery.js";
 import * as LW from "../../scripts/living_world.js";
 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
@@ -192,15 +193,22 @@ function safeNear(space,{x,z},offsets){
   return null;
 }
 
-test("the nearest drone goes when it can make the trip, even below the rotation level and on its way to charge",()=>{
+test("a drone on its way to charge is passed over for a click with its charge named, and a delivery next door still recalls it",()=>{
   const flight=pilot("city",3,[90,90,90,90,90,27]);
   flight.fleet.send("survey");
   flight.run(1);
   assert.ok(flight.events.some(e=>e.event==="charge"&&e.drone===6),"D6 should be heading to charge");
   const spot=safeNear(flight.space,flight.poses[5],[[0,0],[.8,0],[0,.8],[-.8,0],[0,-.8]]);
   flight.fleet.errand(spot.x,spot.z,"next door");
-  const sent=flight.events.find(e=>e.event==="dispatch");
-  assert.equal(sent.drone,6,"the nearest drone was passed over");
+  const clicked=flight.events.find(e=>e.event==="dispatch");
+  assert.notEqual(clicked.drone,6,"the click took D6 off its way to charge");
+  assert.match(clicked.nearer.find(entry=>entry.vehicle==="D6")?.why??"",/^charging, \d+%$/);
+  const away=safeNear(flight.space,flight.poses[5],[[6,0],[0,6],[-6,0],[0,-6]]);
+  const pickup={name:"next door",x:spot.x,z:spot.z,set:{x:spot.x,y:flight.space.height(spot.x,spot.z),z:spot.z}};
+  const drop={name:"a little way off",x:away.x,z:away.z,set:{x:away.x,y:flight.space.height(away.x,away.z),z:away.z}};
+  flight.fleet.deliver({id:"N1",kind:"deliver",from:pickup,to:drop,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:300});
+  const sent=flight.events.find(e=>e.event==="dispatch"&&e.id==="N1");
+  assert.equal(sent.drone,6,"the nearest drone was passed over for the delivery");
   assert.equal(sent.recalled,true);
   flight.run(30);
   assert.deepEqual(flight.problems,[]);
