@@ -733,7 +733,7 @@ function modelGeometry(data) {
 }
 
 const MOVERS={
-  city:["city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
+  city:["chicago_l_car","chicago_tour_boat","chicago_water_taxi","city_tour_boat","city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
     "city_mast","city_steam","city_fan","city_fan_rotor","delivery_rover","delivery_rover_lid","delivery_rover_dock"],
   floor:["floor_forklift","floor_tugger","floor_cart","floor_agv","floor_worker","floor_scrubber","floor_trolley",
     "floor_fan","floor_fan_blades","floor_stacklight","floor_wrapper","floor_wrapper_load","floor_conveyor","floor_tote",
@@ -1218,7 +1218,7 @@ function initVehicle(){
     button.onclick=()=>{if(!drone)return;ground?.follow(-1);drone.follow(i);setCam("follow");};
     $("flightLabels").append(button);
   });
-  if(site.city)ground=cityGround(T,{site,parent:scene,assets:library.geometry,host,labelHost:$("flightLabels"),camera,
+  if(site.city)ground=cityGround(T,{site,parent:scene,assets:library.geometry,host,labelHost:$("flightLabels"),camera,motion:true,
     onFollow:()=>setCam("follow"),hidden:()=>camMode==="robot",watch:()=>drone?.focus});
 }
 const projected=new T.Vector3();
