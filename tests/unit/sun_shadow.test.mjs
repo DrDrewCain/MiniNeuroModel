@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../../data/robots-10/three.module.min.js";
-import {cityShadowChunk, CITY_SHADOW, farWindow, groundFocus, snapToTexels, shadowSchedule, freshSchedule, isCityCaster, cityCasters, createCityShadow} from "../../scripts/sun_shadow.js";
+import {cityShadowChunk, cityShadowFunctions, installCityShadow, CITY_SHADOW, farWindow, groundFocus, snapToTexels, shadowSchedule, freshSchedule, isCityCaster, cityCasters, createCityShadow} from "../../scripts/sun_shadow.js";
 
 const chunk = THREE.ShaderChunk.lights_fragment_begin;
 const unroll = (source, count) => source.replace(/#pragma unroll_loop_start\s+for \( int i = 0; i < NUM_DIR_LIGHTS; i \+\+ \) \{([\s\S]*?)\}\s+#pragma unroll_loop_end/, (all, body) => Array.from({length: count}, (_, k) => body.replace(/\[ i \]/g, "[ " + k + " ]").replace(/UNROLLED_LOOP_INDEX/g, String(k))).join("\n"));
@@ -34,10 +34,39 @@ test("the patch darkens the sun by the nearer of its two shadows and leaves the 
   assert.equal(typeof patched, "string");
   const two = active(unroll(directional(patched), 2), LIGHTS(2));
   assert.equal((two.match(/getShadow\( directionalShadowMap\[ 0 \]/g) ?? []).length, 1);
-  assert.equal((two.match(/getShadow\( directionalShadowMap\[ 1 \]/g) ?? []).length, 1);
+  assert.equal((two.match(/getShadow\( directionalShadowMap\[ 1 \]/g) ?? []).length, 0);
+  assert.equal((two.match(/cityFarShadow\( directionalShadowMap\[ 1 \]/g) ?? []).length, 1);
   assert.match(two, /min\(/);
   assert.equal((two.match(/directionalLights\[ 1 \]/g) ?? []).length, 0);
   assert.equal((two.match(/RE_Direct\( directLight/g) ?? []).length >= 1, true);
+});
+
+const pars = THREE.ShaderChunk.shadowmap_pars_fragment;
+const SHADOWS = (count, filter) => ({USE_SHADOWMAP: 1, NUM_DIR_LIGHT_SHADOWS: count, [filter]: 1});
+
+test("the far map is read with four taps whatever soft filter the near map uses, and only when there is a far map", () => {
+  const patched = cityShadowFunctions(pars);
+  assert.equal(typeof patched, "string");
+  for (const filter of ["SHADOWMAP_TYPE_PCF_SOFT", "SHADOWMAP_TYPE_PCF", "SHADOWMAP_TYPE_BASIC"]) {
+    const two = active(patched, SHADOWS(2, filter)), start = two.indexOf("float cityFarShadow(");
+    assert.ok(start > two.indexOf("float texture2DCompare("), filter);
+    assert.equal(two.split("float cityFarShadow(").length, 2, filter);
+    const body = two.slice(start, two.indexOf("return mix(", start));
+    assert.equal((body.match(/texture2DCompare\(/g) ?? []).length, 4, filter);
+    assert.equal(active(patched, SHADOWS(1, filter)), active(pars, SHADOWS(1, filter)), filter);
+  }
+  assert.equal(cityShadowFunctions("void main() {}"), null);
+  assert.equal(cityShadowFunctions(patched), patched);
+});
+
+test("installing patches both shader chunks or neither", () => {
+  const broken = {ShaderChunk: {lights_fragment_begin: chunk, shadowmap_pars_fragment: "void main() {}"}};
+  assert.equal(installCityShadow(broken), false);
+  assert.equal(broken.ShaderChunk.lights_fragment_begin, chunk);
+  const sound = {ShaderChunk: {lights_fragment_begin: chunk, shadowmap_pars_fragment: pars}};
+  assert.equal(installCityShadow(sound), true);
+  assert.equal(sound.ShaderChunk.lights_fragment_begin, cityShadowChunk(chunk));
+  assert.equal(sound.ShaderChunk.shadowmap_pars_fragment, cityShadowFunctions(pars));
 });
 
 test("with one shadowed sun the patched chunk lights exactly as three's own", () => {

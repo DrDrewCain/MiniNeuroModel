@@ -6,7 +6,21 @@ export const CITY_SHADOW = Object.freeze({
 const BODY_START = "\t\tdirectionalLight = directionalLights[ i ];";
 const SHADOW_LINE = "\t\tdirectLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;";
 const BODY_END = "\t\tRE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );\n\t}\n\t#pragma unroll_loop_end\n#endif\n#if ( NUM_RECT_AREA_LIGHTS > 0 )";
-const FAR_SHADOW = "getShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, directionalLightShadows[ 1 ].shadowRadius, vDirectionalShadowCoord[ 1 ] )";
+const FAR_SHADOW = "cityFarShadow( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ].shadowMapSize, directionalLightShadows[ 1 ].shadowIntensity, directionalLightShadows[ 1 ].shadowBias, vDirectionalShadowCoord[ 1 ] )";
+const FUNCTIONS_ANCHOR = "float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity";
+const FAR_FUNCTION = [
+  "#if NUM_DIR_LIGHT_SHADOWS > 1",
+  "\tfloat cityFarShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, vec4 shadowCoord ) {",
+  "\t\tshadowCoord.xyz /= shadowCoord.w;",
+  "\t\tshadowCoord.z += shadowBias;",
+  "\t\tif ( shadowCoord.x < 0.0 || shadowCoord.x > 1.0 || shadowCoord.y < 0.0 || shadowCoord.y > 1.0 || shadowCoord.z > 1.0 ) return 1.0;",
+  "\t\tvec2 offset = 0.5 / shadowMapSize;",
+  "\t\tfloat shadow = 0.25 * ( texture2DCompare( shadowMap, shadowCoord.xy - offset, shadowCoord.z ) + texture2DCompare( shadowMap, shadowCoord.xy + offset, shadowCoord.z ) + texture2DCompare( shadowMap, shadowCoord.xy + vec2( offset.x, - offset.y ), shadowCoord.z ) + texture2DCompare( shadowMap, shadowCoord.xy + vec2( - offset.x, offset.y ), shadowCoord.z ) );",
+  "\t\treturn mix( 1.0, shadow, shadowIntensity );",
+  "\t}",
+  "#endif",
+  ""
+].join("\n");
 const SKIP = "\t\t#if !( defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 1 )";
 const SHADOW_BOTH = "\t\t#if NUM_DIR_LIGHT_SHADOWS > 1 && UNROLLED_LOOP_INDEX == 0\n" +
   "\t\tdirectLight.color *= ( directLight.visible && receiveShadow ) ? min( getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ), " + FAR_SHADOW + " ) : 1.0;\n" +
@@ -18,10 +32,17 @@ export function cityShadowChunk(chunk) {
   return chunk.replace(BODY_START, SKIP + "\n" + BODY_START).replace(SHADOW_LINE, SHADOW_BOTH).replace(BODY_END, BODY_END.replace("reflectedLight );\n", "reflectedLight );\n\t\t#endif\n"));
 }
 
+export function cityShadowFunctions(chunk) {
+  if (chunk.includes("float cityFarShadow(")) return chunk;
+  if (chunk.split(FUNCTIONS_ANCHOR).length !== 2) return null;
+  return chunk.replace(FUNCTIONS_ANCHOR, FAR_FUNCTION + "\t" + FUNCTIONS_ANCHOR);
+}
+
 export function installCityShadow(T) {
-  const chunk = cityShadowChunk(T.ShaderChunk.lights_fragment_begin);
-  if (chunk === null) return false;
-  T.ShaderChunk.lights_fragment_begin = chunk;
+  const lights = cityShadowChunk(T.ShaderChunk.lights_fragment_begin), functions = cityShadowFunctions(T.ShaderChunk.shadowmap_pars_fragment);
+  if (lights === null || functions === null) return false;
+  T.ShaderChunk.lights_fragment_begin = lights;
+  T.ShaderChunk.shadowmap_pars_fragment = functions;
   return true;
 }
 
