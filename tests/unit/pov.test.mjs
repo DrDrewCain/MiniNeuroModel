@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {rideStep, rideAngles, RIDE} from "../../scripts/pov.js";
+import {rideStep, rideAngles, riderReadout, eyeLift, RIDE} from "../../scripts/pov.js";
 
 const fly = (path, dt = 1 / 60) => path.reduce((rides, pose) => [...rides, rideStep(rides.at(-1), pose, dt)], [{ready: false}]).slice(1);
 
@@ -55,4 +55,34 @@ test("angles face the heading, keep the look offset and roll right in a right tu
   const forward = [-sy, 0, -cy], up = [-sr * cy, cr, sr * sy];
   assert.ok(Math.abs(forward[0] - 1) < 1e-12 && Math.abs(forward[2]) < 1e-12, "faces east at heading 0");
   assert.ok(up[2] > 0.2, "up leans toward south, the inside of a right turn when flying east");
+});
+
+const circle = (count, radius, speed, y) => Array.from({length: count}, (_, i) => {
+  const angle = speed / radius * i / 60;
+  return {x: radius * Math.sin(angle), y, z: radius * (1 - Math.cos(angle)), yaw: angle};
+});
+
+test("a ground vehicle takes the same turn flat while a drone banks", () => {
+  const path = circle(900, 8, 5, 0);
+  const ground = path.reduce((rides, pose) => [...rides, rideStep(rides.at(-1), pose, 1 / 60, false)], [{ready: false}]).slice(301);
+  const air = path.reduce((rides, pose) => [...rides, rideStep(rides.at(-1), pose, 1 / 60, true)], [{ready: false}]).slice(301);
+  assert.ok(ground.every(r => r.bank === 0), "rover stays level");
+  assert.ok(air.every(r => r.bank > 0.05), "drone banks");
+  assert.ok(Math.abs(ground.at(-1).heading - air.at(-1).heading) < 1e-9, "both face the same way");
+});
+
+test("the readout names the followed vehicle and shows altitude only for things that fly", () => {
+  const ride = {heading: -Math.PI / 2, y: 60, speed: 3.5};
+  const metres = v => v / 0.25;
+  assert.equal(riderReadout({id: "D2", kind: "drone"}, ride, metres), "D2  000°  alt 240.0 m  14.0 m/s");
+  assert.equal(riderReadout({id: "R1", kind: "rover"}, {...ride, heading: 0, y: 0.1}, metres), "R1  090°  14.0 m/s");
+  assert.equal(riderReadout({id: "A3", kind: "android"}, {...ride, heading: Math.PI, speed: 0.35}, metres), "A3  270°  1.4 m/s");
+});
+
+test("the eye sits at the vehicle's own height in metres and a drone keeps its belly camera", () => {
+  const unitsPerMetre = 0.25;
+  assert.equal(eyeLift({kind: "rover", eye: 0.5}, unitsPerMetre), 0.125);
+  assert.equal(eyeLift({kind: "android", eye: 1.6}, unitsPerMetre), 0.4);
+  assert.equal(eyeLift({kind: "drone"}, unitsPerMetre), -RIDE.drop);
+  assert.equal(eyeLift({kind: "rover", eye: Number.NaN}, unitsPerMetre), -RIDE.drop);
 });

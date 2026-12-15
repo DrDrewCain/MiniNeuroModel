@@ -4,7 +4,9 @@ const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const ease = (dt, time) => 1 - Math.exp(-dt / time);
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 
-export function rideStep(ride, pose, dt) {
+const flies = rider => rider.kind === "drone";
+
+export function rideStep(ride, pose, dt, air = true) {
   if (!ride.ready) return {...ride, ready: true, x: pose.x, y: pose.y, z: pose.z, vx: 0, vy: 0, vz: 0, heading: pose.yaw, bank: 0, pitch: 0, speed: 0};
   if (!(dt > 0)) return ride;
   const k = ease(dt, RIDE.settle);
@@ -16,7 +18,7 @@ export function rideStep(ride, pose, dt) {
   const turn = wrap(wanted - ride.heading) * ease(dt, RIDE.turn);
   const heading = wrap(ride.heading + turn);
   const accel = (speed - ride.speed) / dt;
-  const bank = ride.bank + (RIDE.maxBank * Math.tanh(Math.atan(speed * (turn / dt) / RIDE.gravity) / RIDE.maxBank) - ride.bank) * ease(dt, RIDE.bankEase);
+  const bank = air ? ride.bank + (RIDE.maxBank * Math.tanh(Math.atan(speed * (turn / dt) / RIDE.gravity) / RIDE.maxBank) - ride.bank) * ease(dt, RIDE.bankEase) : 0;
   const pitch = ride.pitch + (clamp(-0.5 * Math.atan(accel / RIDE.gravity), -RIDE.maxPitch, RIDE.maxPitch) - ride.pitch) * ease(dt, RIDE.turn);
   return {ready: true, x, y, z, vx, vy, vz, heading, bank, pitch, speed};
 }
@@ -24,6 +26,16 @@ export function rideStep(ride, pose, dt) {
 export function rideAngles(ride, lookYaw, lookPitch) {
   return {yaw: -ride.heading - Math.PI / 2 + lookYaw, pitch: ride.pitch + lookPitch, roll: -ride.bank};
 }
+
+export function riderReadout(rider, ride, metres) {
+  const bearing = Math.round(((ride.heading * 180 / Math.PI + 90) % 360 + 360) % 360);
+  const parts = [rider.id, String(bearing).padStart(3, "0") + "°"];
+  if (flies(rider)) parts.push("alt " + metres(ride.y).toFixed(1) + " m");
+  parts.push(metres(ride.speed).toFixed(1) + " m/s");
+  return parts.join("  ");
+}
+
+export const eyeLift = (rider, unitsPerMetre) => Number.isFinite(rider.eye) ? rider.eye * unitsPerMetre : -RIDE.drop;
 
 function readout(host) {
   const panel = document.createElement("div");
@@ -35,9 +47,9 @@ function readout(host) {
   return panel;
 }
 
-export function createPov(T, {host, camera, view, fleet, metres}) {
+export function createPov(T, {host, camera, view, rider: followed, metres}) {
   const panel = readout(host), euler = new T.Euler(0, 0, 0, "YXZ"), forward = new T.Vector3();
-  let active = false, entry = null, ride = {ready: false}, rider = null, lookYaw = 0, lookPitch = 0, shownAt = 0, hidden = null, dragged = 0;
+  let active = false, entry = null, ride = {ready: false}, ridingId = null, lookYaw = 0, lookPitch = 0, shownAt = 0, hidden = null, dragged = 0;
   const stop = event => { event.preventDefault(); event.stopImmediatePropagation(); };
   function show(body) {
     if (hidden && hidden !== body) hidden.visible = true;
@@ -45,7 +57,7 @@ export function createPov(T, {host, camera, view, fleet, metres}) {
     if (body) body.visible = false;
   }
   function enter() {
-    active = true; entry = view().mode; ride = {ready: false}; rider = null; lookYaw = 0; lookPitch = 0;
+    active = true; entry = view().mode; ride = {ready: false}; ridingId = null; lookYaw = 0; lookPitch = 0;
   }
   function leave() {
     active = false; panel.hidden = true; show(null);
@@ -53,7 +65,7 @@ export function createPov(T, {host, camera, view, fleet, metres}) {
   host.addEventListener("wheel", event => {
     if (active) { stop(event); if (event.deltaY > 0) leave(); return; }
     const state = view();
-    if (!fleet()?.focus || !state.following || !state.closest || event.deltaY >= 0) return;
+    if (!followed() || !state.following || !state.closest || event.deltaY >= 0) return;
     stop(event);
     enter();
   }, {capture: true, passive: false});
@@ -66,33 +78,32 @@ export function createPov(T, {host, camera, view, fleet, metres}) {
     lookPitch = clamp(lookPitch - event.movementY * RIDE.look, -RIDE.lookLimit, RIDE.lookLimit);
   }, {capture: true});
   host.addEventListener("pointerup", event => { if (active && dragged > 3) event.stopImmediatePropagation(); }, {capture: true});
-  function place(pose, dt) {
-    if (pose !== rider) { rider = pose; ride = {ready: false}; }
-    ride = rideStep(ride, pose, dt);
+  function place(vehicle, dt) {
+    const pose = vehicle.pose;
+    if (vehicle.id !== ridingId) { ridingId = vehicle.id; ride = {ready: false}; }
+    ride = rideStep(ride, pose, dt, flies(vehicle));
     const angles = rideAngles(ride, lookYaw, lookPitch);
     camera.quaternion.setFromEuler(euler.set(angles.pitch, angles.yaw, angles.roll, "YXZ"));
     forward.set(Math.cos(ride.heading), 0, Math.sin(ride.heading));
-    camera.position.set(ride.x, ride.y - RIDE.drop, ride.z).addScaledVector(forward, RIDE.ahead);
+    camera.position.set(ride.x, ride.y + eyeLift(vehicle, 1 / metres(1)), ride.z).addScaledVector(forward, RIDE.ahead);
     camera.fov = RIDE.fov;
     camera.near = RIDE.near;
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }
-  function report(index, now) {
+  function report(vehicle, now) {
     if (now - shownAt < 200) return;
     shownAt = now;
-    const bearing = Math.round(((ride.heading * 180 / Math.PI + 90) % 360 + 360) % 360);
-    panel.textContent = "D" + (index + 1) + "  " + String(bearing).padStart(3, "0") + "°  alt " + metres(ride.y).toFixed(1) + " m  " + metres(ride.speed).toFixed(1) + " m/s";
+    panel.textContent = riderReadout(vehicle, ride, metres);
     panel.hidden = false;
   }
   function frame(dt, now) {
     if (!active) return false;
-    const drone = fleet(), pose = drone?.focus;
-    if (!pose || view().mode !== entry) { leave(); return false; }
-    const index = drone.poses.indexOf(pose);
-    show(drone.body.children[index] ?? null);
-    place(pose, dt);
-    report(index, now);
+    const vehicle = followed();
+    if (!vehicle?.pose || view().mode !== entry) { leave(); return false; }
+    show(vehicle.body ?? null);
+    place(vehicle, dt);
+    report(vehicle, now);
     return true;
   }
   return {frame, get active() { return active; }, dispose: () => { leave(); panel.remove(); }};
