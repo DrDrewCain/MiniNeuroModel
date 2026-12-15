@@ -197,3 +197,56 @@ test("a rover joining the fleet is enrolled in the ledger, so its assigned event
   assert.equal(assigned.vehicle,"R1");
   assert.deepEqual(flight.refused,[]);
 });
+
+test("two orders from one pickup are both delivered, the second drone waiting its turn instead of stopping the fleet",()=>{
+  const flight=courier("camp",11);
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),drops=flight.site.points.filter(point=>point.role==="drop");
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to:drops[0],parcel:parcelKinds[0],payload:1.2,due:300});
+  flight.fleet.deliver({id:"A2",kind:"deliver",from,to:drops[1],parcel:parcelKinds[0],payload:1.2,due:300});
+  for(let n=0;n<150&&flight.ledger.totals().delivered<2;n++)flight.run(1);
+  assert.deepEqual(flight.events.filter(event=>["rejected","hold","retrying"].includes(event.event)).map(event=>event.event+" "+(event.message??"")),[]);
+  assert.equal(flight.ledger.totals().delivered,2);
+  assert.deepEqual(flight.refused,[]);
+  assert.deepEqual(flight.problems,[]);
+});
+
+test("an order whose drone is held and never reaches the pickup goes back to dispatch and another drone delivers it",()=>{
+  const flight=courier("camp",11);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  flight.fleet.deliver({id:"H1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:600});
+  const first=flight.books.find(book=>book.type==="assigned").vehicle;
+  flight.fleet.stop();
+  for(let n=0;n<400&&!flight.ledger.totals().delivered;n++)flight.run(1);
+  const assigned=flight.books.filter(book=>book.type==="assigned").map(book=>book.vehicle);
+  assert.equal(flight.ledger.totals().delivered,1,"the held order was never delivered");
+  assert.equal(assigned[0],first);
+  assert.notEqual(assigned.at(-1),first);
+  assert.ok(flight.events.some(event=>event.event==="released"&&event.drone===Number(first.slice(1))));
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a held fleet still sends each drone to charge as it nears its reserve, none runs flat, and it stays held until told to resume",()=>{
+  const {space,poses}=world("camp",11);
+  const energy=createEnergy(space,6,{levels:[24,26,28,60,70,80]});
+  const events=[];
+  const fleet=createFleet(space,poses,event=>events.push({...event,at:fleet.clock}),()=>{},{energy});
+  fleet.send("survey");
+  for(let n=0;n<5*60;n++){fleet.tick(1/60);if(fleet.scanning)fleet.observe(blank,160,96);}
+  fleet.stop();
+  const stoppedAt=fleet.clock;
+  let lowest=100;
+  for(let n=0;n<10*60*60;n++){
+    fleet.tick(1/60);
+    for(let i=0;i<6;i++)lowest=Math.min(lowest,energy.charge(i));
+  }
+  const after=events.filter(event=>event.at>stoppedAt);
+  assert.ok(lowest>8,"a held drone fell to "+lowest.toFixed(1)+"%");
+  assert.deepEqual([...new Set(after.filter(event=>event.event==="charge").map(event=>event.drone))].sort(),[2,3,4]);
+  assert.deepEqual(after.filter(event=>["assignment","scan","redirect"].includes(event.event)).map(event=>event.event),[]);
+  assert.equal(fleet.send("resume"),null);
+  const resumedAt=fleet.clock;
+  for(let n=0;n<20*60;n++){fleet.tick(1/60);if(fleet.scanning)fleet.observe(blank,160,96);}
+  assert.ok(events.some(event=>event.at>=resumedAt&&["assignment","scan","redirect"].includes(event.event)),"the survey did not resume");
+});

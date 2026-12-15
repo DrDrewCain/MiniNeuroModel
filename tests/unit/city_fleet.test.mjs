@@ -133,3 +133,24 @@ test("once the timer says a planning slice is spent, a tick does at most one ste
   assert.ok(events.some(e=>e.event==="arrived"),"the fleet never reached Willis Tower");
   assert.ok(busiest<=50000,"one tick sampled the terrain "+busiest+" times after its slice was spent");
 });
+
+test("on Chicago with the order stream the fleet never holds itself over crowded targets",async()=>{
+  const {placeChargers,createEnergy}=await import("../../scripts/energy.js");
+  const {placeDeliveryPoints,createOrderStream}=await import("../../scripts/delivery.js");
+  const LW=await import("../../scripts/living_world.js");
+  const stocked=placeDeliveryPoints(placeChargers(citySite(chicago,{manifest})));
+  const deliveries=airspace(stocked,packagesFor(stocked,LW.rng(LW.hash(stocked.seed,"parcels"))));
+  const poses=formation(deliveries,deliveries.home,6).map(p=>({...p,yaw:0}));
+  const events=[];
+  const fleet=createFleet(deliveries,poses,event=>events.push({...event,at:fleet.clock}),()=>{},{energy:createEnergy(deliveries,6)});
+  const stream=createOrderStream(stocked,{seed:5});
+  fleet.send("survey");
+  for(let n=0;n<180*60;n++){
+    fleet.tick(1/60);
+    const order=stream.next(fleet.clock,fleet.openDeliveries);
+    if(order)fleet.deliver(order);
+    if(fleet.scanning)fleet.observe(blank,160,96);
+  }
+  assert.deepEqual(events.filter(event=>event.event==="rejected"||event.event==="hold").map(event=>event.at.toFixed(1)+" "+event.event+" "+(event.message??"")),[]);
+  assert.ok(events.filter(event=>event.event==="delivered").length>=2);
+});
