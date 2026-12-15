@@ -29,7 +29,8 @@ PIECE_LIMIT = 900_000
 MAX_PIECES = 32
 PIECE_FILE = re.compile(r"-piece-[1-9][0-9]*\.json\.gz$")
 PIECE_KEYS = ("buildings", "parts", "roads", "paths", "rail", "stations", "water", "waterways", "green", "surfaces",
-              "trees", "landmarks", "places")
+              "land", "trees", "rows", "landmarks", "places")
+ROW_TALLEST = {"trees": 80.0, "hedge": 8.0}
 CREDIT = {
     "copyright": "© OpenStreetMap contributors",
     "license": "ODbL 1.0",
@@ -97,8 +98,16 @@ GREEN = (
     ("landuse", "meadow", "grass"), ("landuse", "village_green", "grass"), ("landuse", "recreation_ground", "grass"),
     ("landuse", "forest", "wood"), ("natural", "wood", "wood"), ("natural", "scrub", "scrub"),
     ("natural", "grassland", "grass"), ("natural", "heath", "scrub"), ("landuse", "cemetery", "cemetery"),
-    ("landuse", "flowerbed", "garden"), ("landuse", "allotments", "garden"),
+    ("landuse", "flowerbed", "garden"), ("landuse", "allotments", "garden"), ("landuse", "plant_nursery", "garden"),
+    ("landuse", "farmland", "farmland"), ("landuse", "orchard", "orchard"), ("landuse", "vineyard", "vineyard"),
+    ("natural", "wetland", "wetland"),
 )
+LAND_USE = {"residential": "residential", "commercial": "commercial", "retail": "commercial", "industrial": "industrial",
+            "construction": "construction", "brownfield": "construction", "greenfield": "construction",
+            "railway": "railway", "farmyard": "farmyard"}
+LOOSE_SURFACE = {"gravel": "gravel", "fine_gravel": "gravel", "compacted": "gravel", "pebblestone": "gravel",
+                 "dirt": "dirt", "ground": "dirt", "earth": "dirt", "mud": "dirt", "unpaved": "dirt", "woodchips": "dirt",
+                 "sand": "sand", "grass": "grass", "grass_paver": "grass"}
 ORDER_AMENITIES = ("restaurant", "cafe", "fast_food", "pharmacy", "hospital", "fire_station", "school")
 HOTELS = ("hotel", "hostel", "motel", "guest_house")
 PLACE_WEIGHT = {"suburb": 0.6, "quarter": 0.8, "neighbourhood": 1.0}
@@ -1023,6 +1032,17 @@ def surface_kind(tags: Tags, relation: bool) -> str | None:
     return None
 
 
+def land_kind(tags: Tags, relation: bool) -> str | None:
+    return LAND_USE.get(tags.get("landuse", ""))
+
+
+def loose_surface(tags: Tags, kind: str) -> str | None:
+    surface = tags.get("surface")
+    if surface is None and kind == "track":
+        return "dirt"
+    return LOOSE_SURFACE.get(surface or "")
+
+
 def road_class(tags: Tags) -> str | None:
     highway = tags.get("highway", "")
     return highway if highway in ROAD_WIDTH and tags.get("area") != "yes" else None
@@ -1594,6 +1614,9 @@ def road_base(ident: int, tags: Tags, kind: str) -> tuple[Json, bool]:
     item: Json = {"id": f"w{ident}", "c": kind}
     names(tags, item)
     item["w"] = num(road_width(tags, kind))
+    loose = loose_surface(tags, kind)
+    if loose:
+        item["s"] = loose
     direction = oneway(tags, kind)
     if direction:
         item["o"] = 1
@@ -1606,6 +1629,9 @@ def path_base(ident: int, tags: Tags, kind: str) -> Json:
     names(tags, item)
     width = parse_length(tags.get("width"))
     item["w"] = num(width if width is not None and 0.5 <= width <= 30 else PATH_WIDTH[kind])
+    loose = loose_surface(tags, kind)
+    if loose:
+        item["s"] = loose
     grade(tags, item, False)
     return item
 
@@ -1638,6 +1664,7 @@ class Lines:
     paths: list[Json] = field(default_factory=list)
     rail: list[Json] = field(default_factory=list)
     waterways: list[Json] = field(default_factory=list)
+    rows: list[Json] = field(default_factory=list)
     rail_metres: float = 0.0
 
 
@@ -1668,7 +1695,25 @@ def lines_layer(area: Area) -> Lines:
             out.rail_metres += metres
         elif waterway in WATERWAY_WIDTH:
             out.waterways += line_items(area, refs, waterway_base(ident, tags, waterway))[0]
+        elif row_kind(tags):
+            out.rows += line_items(area, refs, row_base(ident, tags, row_kind(tags)))[0]
     return out
+
+
+def row_kind(tags: Tags) -> str | None:
+    if tags.get("natural") == "tree_row":
+        return "trees"
+    if tags.get("barrier") == "hedge":
+        return "hedge"
+    return None
+
+
+def row_base(ident: int, tags: Tags, kind: str) -> Json:
+    item: Json = {"id": f"w{ident}", "k": kind}
+    height = parse_length(tags.get("height"))
+    if height is not None and 0 < height <= ROW_TALLEST[kind]:
+        item["h"] = num(height)
+    return item
 
 
 def deduped(found: list[tuple[int, Json, Point]], key: Callable[[Json], str]) -> list[Json]:
@@ -1820,6 +1865,7 @@ def build_area(store: Store, boxes: Sequence[Box], index: int) -> Json:
     water = water_layer(area, evidence)
     green = cut_all(area, lambda tags, relation: green_kind(tags), evidence_for(area, outlines, True))
     surfaces = cut_all(area, surface_kind, evidence)
+    land = cut_all(area, land_kind, evidence)
     lines = lines_layer(area)
     buildings = [j for j in (building_json(b) for b in outlines) if j is not None]
     part_items = [j for j in (building_json(p) for p in parts) if j is not None]
@@ -1830,6 +1876,7 @@ def build_area(store: Store, boxes: Sequence[Box], index: int) -> Json:
     water_items = [i for cut in water for i in polygon_items(cut.ident, cut.kind, cut.tags, cut.polygons)]
     green_items = [i for cut in green for i in polygon_items(cut.ident, cut.kind, cut.tags, cut.polygons)]
     surface_items = [i for cut in surfaces for i in polygon_items(cut.ident, cut.kind, cut.tags, cut.polygons)]
+    land_items = [i for cut in land for i in polygon_items(cut.ident, cut.kind, cut.tags, cut.polygons)]
     sources = Counter(b.source for b in outlines)
     south, west, north, east = area.bounds
     return {
@@ -1849,7 +1896,9 @@ def build_area(store: Store, boxes: Sequence[Box], index: int) -> Json:
         "waterways": lines.waterways,
         "green": green_items,
         "surfaces": surface_items,
+        "land": land_items,
         "trees": trees,
+        "rows": lines.rows,
         "landmarks": landmarks,
         "places": places,
         "stats": {
@@ -1858,7 +1907,7 @@ def build_area(store: Store, boxes: Sequence[Box], index: int) -> Json:
             "heightEstimated": sources["estimate"], "roads": len(lines.roads), "paths": len(lines.paths),
             "rail": len(lines.rail), "railTrackKm": round(lines.rail_metres / 1000, 3), "stations": len(stations),
             "water": len(water_items), "waterways": len(lines.waterways), "green": len(green_items),
-            "surfaces": len(surface_items), "trees": len(trees), "landmarks": len(landmarks), "places": len(places),
+            "surfaces": len(surface_items), "land": len(land_items), "trees": len(trees), "rows": len(lines.rows), "landmarks": len(landmarks), "places": len(places),
             "placeCategories": dict(sorted(Counter(str(p["c"]) for p in places).items())),
             "buildingsInWater": wet_share(outlines, water), "notes": dict(sorted(area.notes.items())),
         },
