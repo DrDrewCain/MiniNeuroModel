@@ -26,7 +26,7 @@ function courier(kind,seed,options={}){
   const {site,space,poses}=world(kind,seed);
   const ledger=createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:memoryStore(),now:()=>0,place:kind});
   const books=[],refused=[],events=[],problems=[];
-  const energy=createEnergy(space,6);
+  const energy=createEnergy(space,6,options.levels?{levels:options.levels}:{});
   let said="";
   const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy,...options,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);return result;},enrol:vehicle=>ledger.enrol(vehicle)}});
   function run(seconds,stream){
@@ -44,7 +44,7 @@ function courier(kind,seed,options={}){
       });
     }
   }
-  return {site,space,poses,fleet,ledger,books,refused,events,problems,run,get status(){fleet.status();return said;}};
+  return {site,space,poses,fleet,ledger,books,refused,events,energy,problems,run,get status(){fleet.status();return said;}};
 }
 
 test("every site kind gets drone pickup and drop points on dry open ground, with a safe hover above each",()=>{
@@ -471,4 +471,115 @@ test("for a click, pricing stops only once no farther machine could arrive soone
   });
   assert.equal(chooseVehicle(fleet,{id:"O1",kind:"click",to:{x:0,y:2,z:0},payload:0}).vehicle.id,"D1");
   assert.ok(new Set(asked).size<3,"priced "+[...new Set(asked)].join(" "));
+});
+
+const toCollecting=[
+  ["recharge",n=>"d"+n+" go recharge","sent to charge by you"],
+  ["home",n=>"send d"+n+" home","sent home by you"],
+  ["survey",n=>"d"+n+" back to survey","sent back to survey by you"]
+];
+
+function oneOrder(flight){
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:300});
+  return {from,to,first:clickedBy(flight,"A1")};
+}
+
+const obeyed={
+  recharge:(flight,i)=>["charging","charged"].includes(flight.energy.snapshot(flight.poses).drones[i]),
+  home:(flight,i,homes)=>flat(flight.poses[i],homes[i])<.3&&Math.abs(flight.poses[i].y-homes[i].y)<.3,
+  survey:(flight,i)=>!flight.fleet.errands.some(errand=>errand.index===i)&&flat(flight.poses[i],flight.fleet.targets[i])<.3
+};
+
+test("telling the drone on its way to a pickup to recharge, to go home or back to survey hands the order to another machine, which delivers it, and the drone does what it was told",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const collected=[];
+  for(const [action,typed,reason] of toCollecting){
+    const flight=courier("camp",11),homes=flight.poses.map(({x,y,z})=>({x,y,z}));
+    const {to,first}=oneOrder(flight),i=droneOf(first),words=typed(i+1);
+    assert.equal(flight.fleet.send(words),null,words);
+    const released=flight.events.find(event=>event.event==="released"&&event.drone===i+1);
+    assert.equal(released?.reason,reason,words);
+    assert.equal(describeEvent(released),first+" "+reason+" · Food bag to "+to.name+" offered to another machine",words);
+    const second=clickedBy(flight,"A1");
+    assert.ok(second&&second!==first,words+" left the order with "+second);
+    assert.equal(flight.fleet.openDeliveries,1,words);
+    const given=flight.fleet.clock;
+    assert.ok(runUntil(flight,240,()=>flight.books.some(book=>book.type==="pickup"&&book.vehicle===second)),words+": never collected");
+    collected.push(flight.fleet.clock-given);
+    let done=false;
+    assert.ok(runUntil(flight,240,()=>{done||=obeyed[action](flight,i,homes);return done&&flight.ledger.totals().delivered===1;}),words+": "+(done?"never delivered":"the drone did not do what it was told"));
+    assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,second,words);
+    assert.deepEqual(flight.refused,[],words);
+    assert.deepEqual(flight.problems,[],words);
+  }
+  assert.ok(Math.max(...collected)-Math.min(...collected)<=2,"the machine given the order did not set off at once for every command: collected after "+collected.map(s=>s.toFixed(1)).join(", ")+" s");
+});
+
+test("the same commands to a drone carrying the parcel are refused in words that say when it will set the parcel down, nothing changes, and it delivers about then",()=>{
+  for(const [,typed] of toCollecting){
+    const flight=courier("camp",11);
+    const {to,first}=oneOrder(flight),i=droneOf(first),words=typed(i+1);
+    assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="pickup")),"never collected");
+    flight.run(2);
+    const marked=flight.events.length,answer=flight.fleet.send(words);
+    const said=(answer??"").match(new RegExp("^"+first+" is carrying the food bag to "+to.name+" and will set it down first, in about (\\d+) s\\. Nothing was changed; ask again after the drop\\.$"));
+    assert.ok(said,words+" answered "+answer);
+    assert.deepEqual(flight.events.slice(marked),[],words+" changed something");
+    const at=flight.fleet.clock;
+    assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),words+": never delivered");
+    const took=flight.fleet.clock-at;
+    assert.ok(Math.abs(took-Number(said[1]))<=2,words+": said about "+said[1]+" s, took "+took.toFixed(1)+" s");
+    assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first,words);
+    assert.deepEqual(flight.refused,[],words);
+  }
+});
+
+test("a command to the whole fleet leaves a carrier on its drop and says so, and a command naming a carrier among several drones changes nothing",()=>{
+  const flight=courier("camp",11);
+  const {to,first}=oneOrder(flight),i=droneOf(first),other=i===0?1:0;
+  assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="pickup")),"never collected");
+  const sentence=new RegExp("^"+first+" is carrying the food bag to "+to.name+" and will set it down first, in about \\d+ s\\. ");
+  const marked=flight.events.length,several=flight.fleet.sendTo([other,i],flight.poses[other].x+4,flight.poses[other].z,"the field");
+  assert.match(several??"",new RegExp(sentence.source+"Nothing was changed; ask again after the drop, or leave "+first+" out\\.$"));
+  assert.deepEqual(flight.events.slice(marked),[],"something changed");
+  const everyone=flight.fleet.send("everyone go recharge");
+  assert.match(everyone??"",new RegExp(sentence.source+"It was left out; ask again after the drop\\.$"));
+  assert.ok(flight.events.some(event=>event.event==="charge"&&event.drone===other+1),"the other drones were not sent to charge");
+  assert.ok(!flight.events.some(event=>event.event==="released"),"the carried order was released");
+  assert.ok(runUntil(flight,120,()=>flight.ledger.totals().delivered===1),"never delivered");
+  assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first);
+});
+
+test("a recharge no charger can take is refused and leaves the drone on its delivery",()=>{
+  const flight=courier("camp",11);
+  const {first}=oneOrder(flight),i=droneOf(first);
+  flight.energy.request=()=>null;
+  assert.equal(flight.fleet.send("d"+(i+1)+" go recharge"),"Every charger bay and waiting spot is taken");
+  assert.ok(!flight.events.some(event=>event.event==="released"),"the order was released");
+  assert.equal(clickedBy(flight,"A1"),first);
+  assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),"never delivered");
+  assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first);
+});
+
+test("a released order that no other machine can take waits as an open order with a row saying why, and is delivered once a drone has charged",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const flight=courier("camp",11,{levels:[90,13,13,13,13,13]});
+  const {first}=oneOrder(flight),i=droneOf(first);
+  assert.equal(first,"D1");
+  assert.equal(flight.fleet.send("d"+(i+1)+" go recharge"),null);
+  const waited=flight.events.find(event=>event.event==="waiting");
+  assert.ok(waited,"no row says the order is waiting");
+  assert.match(describeEvent(waited)??"",/^Food bag to .+ waits · Waiting for charge: /);
+  assert.equal(flight.fleet.openDeliveries,1);
+  assert.ok(!flight.books.some(book=>["cancelled","failed"].includes(book.type)),"the order was closed");
+  let charging=false;
+  assert.ok(runUntil(flight,400,()=>{
+    charging||=obeyed.recharge(flight,i);
+    assert.ok(charging||!flight.books.some(book=>book.type==="pickup"&&book.vehicle===first),first+" was taken off the charge it was sent to");
+    return flight.ledger.totals().delivered===1;
+  }),"never delivered: "+JSON.stringify(flight.ledger.orders(1)[0]));
+  assert.deepEqual(flight.refused,[]);
 });

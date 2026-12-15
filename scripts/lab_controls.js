@@ -56,7 +56,7 @@ export function describeEvent(row){
     case "failed":return d+" could not finish · "+row.command+" · "+row.reason;
     case "waiting":return row.command+" waits · "+row.message;
     case "retrying":return "No safe route for that change yet, trying again · "+row.message;
-    case "released":return d+" had not reached the pickup after "+Math.round(row.waited)+" s · "+row.command+" offered to another machine";
+    case "released":return (row.reason?d+" "+row.reason:d+" had not reached the pickup after "+Math.round(row.waited)+" s")+" · "+row.command+" offered to another machine";
     case "finished":return d+" done at "+row.command+", back to work";
     case "superseded":return "Replaced · "+row.command+" by "+row.by+(row.drone?" · "+d+" freed":"");
     default:return row.event;
