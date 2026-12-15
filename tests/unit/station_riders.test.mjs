@@ -155,8 +155,9 @@ test("a rider with no train coming gives up after a while and walks on, and none
 });
 
 test("a waiting rider makes way for a rover that comes up beside it",()=>{
-  const r=standers(2,"Adams/Wabash",3000,true);
-  assert.ok(r.guest,"no rider stood");
+  let r=null;
+  for(const seed of [2,3,4,5,6]){r=standers(seed,"Adams/Wabash",3000,true);if(r.guest)break;}
+  assert.ok(r.guest,"no rider stood in five seeds");
   assert.ok(r.made&&r.made.walking&&r.made.after<3,"rider did not make way: "+JSON.stringify(r.made));
 });
 

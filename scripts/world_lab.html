@@ -194,6 +194,7 @@ import {placeIndex} from "/places.js";
 import {packagesFor} from "/flight.js";
 import {createPov} from "/pov.js";
 import {cityGround} from "/ground.js";
+import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
 import {createLedger,browserStore} from "/ledger.js";
 import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
@@ -740,12 +741,13 @@ function modelGeometry(data) {
     return m;
   });
   const dominant = data.parts.reduce((best, p) => p.count > best.count ? p : best, data.parts[0]);
-  return {geometry: g, materials, maps: false, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
+  return {geometry: g, materials, maps: false, source: data.source ?? null, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
 }
 
 const MOVERS={
   city:["chicago_l_car","chicago_tour_boat","chicago_water_taxi","city_tour_boat","city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
-    "city_mast","city_steam","city_fan","city_fan_rotor","delivery_rover","delivery_rover_lid","delivery_rover_dock"],
+    "city_mast","city_steam","city_fan","city_fan_rotor","delivery_rover","delivery_rover_lid","delivery_rover_dock",
+    ...PEOPLE_KINDS.flatMap(p=>[p.model,...PEOPLE_PARTS.map(part=>p.model+"_"+part)])],
   floor:["floor_forklift","floor_tugger","floor_cart","floor_agv","floor_worker","floor_scrubber","floor_trolley",
     "floor_fan","floor_fan_blades","floor_stacklight","floor_wrapper","floor_wrapper_load","floor_conveyor","floor_tote",
     "city_lamp"]

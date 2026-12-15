@@ -2,6 +2,7 @@ import {drawnSolids,streetGraph,railPillars} from "./city_layer.js";
 import {cityLife,signalLight} from "./city_life.js";
 import {cityMotion,motionLayer,stationRiders} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
+import {PEOPLE_KINDS,peopleLayer} from "./people.js";
 
 export const GROUND_KINDS=Object.freeze({
   rover:Object.freeze({kind:"rover",prefix:"R",model:"delivery_rover",lid:"delivery_rover_lid",dock:"delivery_rover_dock",
@@ -884,7 +885,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
   const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
-  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen,stations:moving?.trains?.stations??[]});
+  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen,stations:moving?.trains?.stations??[],builds:PEOPLE_KINDS.map(p=>p.pace)});
   const riders=moving?.trains?stationRiders(moving.trains,life,{seed:site.seed}):null;
   const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
   const demo=roverDispatch(fleet,targets);
@@ -953,7 +954,7 @@ export function dockApron(fleet){
   return fleet.docks.flatMap(d=>[{x:d.bay.x,z:d.bay.z,r},{x:d.bay.x-Math.cos(d.yaw)*seat,z:d.bay.z-Math.sin(d.yaw)*seat,r}]);
 }
 
-export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.radius*scale,unseen=null,stations=[]}){
+export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.radius*scale,unseen=null,stations=[],builds=[1]}){
   const carHalf=STREET.carHalf*scale,walkHalf=STREET.walkHalf*scale;
   const allowWet=e=>Boolean(e.bridge)||e.class==="pier";
   const kept=(x,z)=>keep.some(k=>Math.hypot(k.x-x,k.z-z)<k.r);
@@ -961,7 +962,7 @@ export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.rad
   const ground=e=>allowWet(e)?obstacles:dry;
   const walkGround=e=>({...ground(e),solid:(x,z)=>ground(e).solid(x,z)||kept(x,z)});
   const walked=new WeakMap();
-  return cityLife(graph,{scale,seed,radius,unseen,stations,
+  return cityLife(graph,{scale,seed,radius,unseen,stations,builds,
     open:(x,z)=>!dry.solid(x,z)&&!kept(x,z)&&!obstacles.post(x,z,STREET.walkHalf*scale/2),
     clearCar:(points,e)=>wayClear(ground(e),points,{clear:carHalf,wet:allowWet(e)}),
     clearWalk:(points,e)=>{
@@ -999,7 +1000,8 @@ export function streetLayer(T,{parent,life,assets,solid,scale}){
     kit.paint(mesh,cars.map(c=>CAR[c.paint%CAR.length]));
     return {mesh,cars};
   }).filter(f=>f.mesh);
-  const people=kit.batch("Mapped pedestrians","city_pedestrian",life.walkers.length,actorMaterial(T,{walk:[.9,1.43,.19]}),{stride:true});
+  const crowd=PEOPLE_KINDS.some(p=>assets.get(p.model))?peopleLayer(T,{kit,assets,walkers:life.walkers,scale}):null;
+  const people=crowd?null:kit.batch("Mapped pedestrians","city_pedestrian",life.walkers.length,actorMaterial(T,{walk:[.9,1.43,.19]}),{stride:true});
   kit.paint(people,life.walkers.map(w=>CLOTHES[w.paint%CLOTHES.length]));
   const poles=kit.batch("Mapped traffic signals","city_signal",STREET.poles,actorMaterial(T));
   const heads=kit.batch("Mapped signal lights","city_lamp",STREET.poles,actorMaterial(T,{basic:true}));
@@ -1049,6 +1051,7 @@ export function streetLayer(T,{parent,life,assets,solid,scale}){
       stride.needsUpdate=true;
       people.instanceMatrix.needsUpdate=true;
     }
+    crowd?.draw(points,dt);
   }
   return {group:kit.group,draw,dispose:()=>kit.dispose(),summary:()=>kit.summary()};
 }
