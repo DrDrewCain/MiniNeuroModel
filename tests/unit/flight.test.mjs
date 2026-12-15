@@ -436,3 +436,244 @@ test("tractors, boats and floor machines keep clear of parcels and crates",()=>{
   }
   assert.ok(belts>=4,"conveyor loops "+belts);
 });
+
+const pilotStep=1/60;
+function pilotOn(space,start,keep=true){
+  const poses=start.map(p=>({...p,yaw:0}));
+  const events=[],reports=[];
+  const fleet=createFleet(space,poses,e=>events.push(e),(activity,detail)=>reports.push({activity,detail}));
+  const history=[poses.map(({x,y,z})=>({x,y,z}))];
+  function step(count=1,check=()=>{}){
+    for(let i=0;i<count;i++){
+      fleet.tick(pilotStep);
+      history.push(poses.map(({x,y,z})=>({x,y,z})));
+      if(!keep&&history.length>3)history.shift();
+      check();
+    }
+  }
+  function velocity(i,back=0){
+    const a=history.at(-2-back)[i],b=history.at(-1-back)[i];
+    return {x:(b.x-a.x)/pilotStep,y:(b.y-a.y)/pilotStep,z:(b.z-a.z)/pilotStep};
+  }
+  function until(condition,limit=60*120,check=()=>{}){
+    for(let i=0;i<limit;i++){
+      if(condition())return;
+      step(1,check);
+    }
+    assert.fail("Timed out. Last event "+JSON.stringify(events.at(-1)));
+  }
+  return {space,poses,events,reports,fleet,history,step,velocity,until};
+}
+function pilotFixture(){
+  const space=sample();
+  return pilotOn(space,formation(space,space.home,6));
+}
+function pilotSafe(space,poses){
+  const top=space.site.kind==="city"?36:16;
+  poses.forEach((p,i)=>{
+    assert.ok(space.safe(p.x,p.y,p.z)&&p.y<=top,"drone "+(i+1)+" unsafe at "+[p.x,p.y,p.z].map(v=>v.toFixed(3)));
+    poses.slice(i+1).forEach((q,k)=>assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>=1.2||Math.abs(p.y-q.y)>=1,
+      "drones "+(i+1)+" and "+(i+2+k)+" closer than 1.2 m across and 1 m apart vertically"));
+  });
+}
+const pilotLead=f=>{const v=f.velocity(0);return {across:Math.hypot(v.x,v.z),vertical:v.y};};
+const pilotMoments={
+  climbing:f=>{f.step(18);assert.ok(pilotLead(f).vertical>0,"lead is not climbing");},
+  crossing:f=>f.until(()=>f.history.length>2&&pilotLead(f).across>2),
+  descending:f=>f.until(()=>f.history.length>2&&pilotLead(f).vertical<-.5&&pilotLead(f).across<.05),
+  holding:f=>{f.step(90);f.fleet.stop();f.step(30);}
+};
+
+test("a new order mid-climb, mid-crossing, mid-descent or while held turns every drone toward it within half a second",()=>{
+  for(const [moment,[x,z]] of [["climbing",[-12,4]],["crossing",[-10,10]],["descending",[-12,4]],["holding",[-12,4]]]){
+    const f=pilotFixture();
+    f.fleet.send("fly to 12 -8");
+    const old=f.fleet.targets.map(({x,y,z})=>({x,y,z}));
+    pilotMoments[moment](f);
+    f.fleet.send("fly to "+x+" "+z);
+    const away=()=>f.poses.map((p,i)=>Math.hypot(p.x-old[i].x,p.y-old[i].y,p.z-old[i].z));
+    f.step(30,()=>pilotSafe(f.space,f.poses));
+    f.poses.forEach((p,i)=>{
+      const v=f.velocity(i),dx=x-p.x,dz=z-p.z;
+      assert.ok((v.x*dx+v.z*dz)/Math.hypot(dx,dz)>.05,moment+": drone "+(i+1)+" is not heading to the new destination 0.5 s after the order");
+    });
+    let last=away();
+    f.step(15,()=>{
+      const now=away();
+      now.forEach((d,i)=>assert.ok(d>=last[i]-1e-9,moment+": drone "+(i+1)+" is still closing on its old target"));
+      last=now;
+      pilotSafe(f.space,f.poses);
+    });
+  }
+});
+
+test("a second order 0.3 s after the first replaces it at once and the fleet never closes on the first",()=>{
+  const f=pilotFixture();
+  f.fleet.send("fly to 12 -8");
+  f.step(18);
+  const start=f.poses.map(p=>Math.hypot(p.x-12,p.z+8));
+  f.fleet.send("fly to -12 4");
+  f.until(()=>f.events.at(-1).event==="arrived",60*60,()=>{
+    pilotSafe(f.space,f.poses);
+    f.poses.forEach((p,i)=>assert.ok(Math.hypot(p.x-12,p.z+8)>=start[i]-.2,"drone "+(i+1)+" closed on the first destination"));
+  });
+  assert.equal(f.events.at(-1).command,"X -12 · Z 4");
+  assert.ok(!f.events.some(e=>e.event==="arrived"&&e.command==="X 12 · Z -8"));
+  for(const p of f.poses)assert.ok(Math.hypot(p.x+12,p.z-4)<4);
+});
+
+test("each drone flies its own leg, so a short leg arrives before a long one",()=>{
+  const f=pilotFixture();
+  f.fleet.send("survey");
+  const targets=f.fleet.targets.map(({x,y,z})=>({x,y,z}));
+  const legs=f.poses.map((p,i)=>Math.hypot(p.x-targets[i].x,p.z-targets[i].z));
+  const settled=Array(6).fill(0);
+  f.until(()=>{
+    f.poses.forEach((p,i)=>{
+      const t=targets[i];
+      if(p.x!==t.x||p.y!==t.y||p.z!==t.z)settled[i]=f.history.length;
+    });
+    return f.fleet.scanning;
+  });
+  const short=legs.indexOf(Math.min(...legs)),long=legs.indexOf(Math.max(...legs));
+  assert.ok(legs[long]-legs[short]>5);
+  assert.ok(settled[short]+60<settled[long],"short leg settled at step "+settled[short]+", long leg at step "+settled[long]);
+});
+
+test("a redirect is recorded once with each drone's position and new target, and the status names it at once",()=>{
+  const f=pilotFixture();
+  const rounded=list=>list.map(({x,y,z})=>[x,y,z].map(v=>Math.round(v*1000)/1000));
+  f.fleet.send("fly to 12 -8");
+  f.step(60);
+  const from=rounded(f.poses),before=f.events.length;
+  f.fleet.send("fly to -12 4");
+  f.fleet.status();
+  assert.equal(f.reports.at(-1).activity,"Flying to X -12 · Z 4");
+  const redirects=f.events.slice(before).filter(e=>e.event==="redirect");
+  assert.equal(redirects.length,1);
+  const [record]=redirects;
+  assert.equal(record.command,"X -12 · Z 4");
+  assert.deepEqual(record.from,from);
+  assert.deepEqual(record.to,rounded(f.fleet.targets));
+  assert.equal(record.headingAfter.length,6);
+  assert.ok(record.headingAfter.every(t=>t>=0&&t<=.5),JSON.stringify(record.headingAfter));
+  assert.ok(record.extraDistance.every(d=>d>=0),JSON.stringify(record.extraDistance));
+  f.step(1);
+  f.fleet.status();
+  assert.equal(f.reports.at(-1).activity,"Flying to X -12 · Z 4");
+});
+
+test("a click on an unreachable spot is refused without cancelling the standing order",()=>{
+  const f=pilotFixture();
+  f.fleet.send("fly to 12 -8");
+  f.step(30);
+  const error=f.fleet.go(100,100,"far away");
+  assert.equal(typeof error,"string");
+  assert.equal(f.fleet.held,false);
+  const before=structuredClone(f.poses);
+  f.step(10);
+  assert.notDeepEqual(f.poses,before);
+  assert.equal(f.events.filter(e=>e.event==="rejected"||e.event==="hold").length,0);
+});
+
+test("the same seed, orders and time steps give the same flight",()=>{
+  function run(){
+    const f=pilotFixture();
+    f.fleet.send("survey");
+    f.step(130);
+    f.fleet.send("fly to 12 -8");
+    f.step(20);
+    f.fleet.send("find the red parcel");
+    f.step(600,()=>{if(f.fleet.scanning)f.fleet.observe(blank,160,96);});
+    f.fleet.go(-12,4,"west meadow");
+    f.step(400);
+    return JSON.stringify({events:f.events,history:f.history});
+  }
+  assert.equal(run(),run());
+});
+
+const pilotJson=path=>JSON.parse(readFileSync(new URL("../../assets/"+path,import.meta.url)));
+const pilotModels=pilotJson("models/manifest.json");
+function pilotSpace(site){
+  const space=airspace(site,packagesFor(site,rng(hash(site.seed??11,"parcels"))));
+  return {space,start:formation(space,space.home,6)};
+}
+function pilotCity(name){
+  const {seed,profile}=placeIndex(pilotJson("places.json"))(name);
+  return expedition("city",seed,"small",rng(seed),pilotModels,profile);
+}
+function pilotDestination(space,r,around,reach){
+  for(let tries=0;tries<30;tries++){
+    const angle=r()*2*Math.PI,d=reach[0]+r()*(reach[1]-reach[0]);
+    const x=+(around.x+Math.cos(angle)*d).toFixed(2),z=+(around.z+Math.sin(angle)*d).toFixed(2);
+    try{
+      const order=command(space,{...around,yaw:0},"fly to "+x+" "+z);
+      formation(space,order.to,6,.74,2.5);
+      formation(space,order.to,6,1.48,3.5);
+      return {x,z,label:order.label};
+    }catch{}
+  }
+  return null;
+}
+function pilotOrder(f,r,final){
+  const {space,fleet,poses}=f;
+  const around={x:poses.reduce((s,p)=>s+p.x,0)/6,y:3,z:poses.reduce((s,p)=>s+p.z,0)/6};
+  const roll=r();
+  if(final||roll<.55){
+    const spot=pilotDestination(space,r,around,final?[5,20]:[6,25]);
+    if(!spot){fleet.send("return home");return "Home";}
+    if(roll<.3)fleet.go(spot.x,spot.z,"spot "+spot.x+" "+spot.z);
+    else fleet.send("fly to "+spot.x+" "+spot.z);
+    return roll<.3?"spot "+spot.x+" "+spot.z:spot.label;
+  }
+  if(roll<.67)fleet.send("survey");
+  else if(roll<.77)fleet.send("find the "+["red","blue","green"][Math.floor(r()*3)]+" parcel");
+  else if(roll<.85)fleet.send("return home");
+  else fleet.stop();
+  return null;
+}
+
+test("200 seeded redirect scenarios keep every drone inside safe airspace and separated, and the fleet arrives",()=>{
+  const sites=[
+    sample(11,"small"),sample(3,"medium"),pilotSpace(expedition("camp",11,"small",rng(11),pilotModels)).space,sample(7,"large"),
+    pilotSpace(pilotCity("Chicago")).space,sample(5,"small"),pilotSpace(expedition("coast",4,"small",rng(4),pilotModels)).space,
+    sample(2,"medium"),pilotSpace(pilotCity("Denver")).space,sample(9,"small")
+  ].map(space=>({space,start:formation(space,space.home,6)}));
+  let redirects=0;
+  for(let index=0;index<200;index++){
+    const {space,start}=sites[index%sites.length];
+    const f=pilotOn(space,start,false),r=rng(hash(index,"redirects"));
+    const top=space.site.kind==="city"?36:16;
+    let stopped=false;
+    const check=()=>{
+      const [a,b,c]=f.history.length===3?f.history:[f.history[0],f.history[0],f.history.at(-1)];
+      c.forEach((p,i)=>{
+        if(p.x!==b[i].x||p.y!==b[i].y||p.z!==b[i].z){
+          assert.ok(space.safe(p.x,p.y,p.z)&&p.y<=top,"scenario "+index+": drone "+(i+1)+" unsafe at "+[p.x,p.y,p.z].map(v=>v.toFixed(3)));
+        }
+        const move=Math.hypot(p.x-b[i].x,p.y-b[i].y,p.z-b[i].z);
+        assert.ok(move<=.15,"scenario "+index+": drone "+(i+1)+" jumped "+move.toFixed(3)+" m");
+        const turn=Math.hypot(p.x-2*b[i].x+a[i].x,p.y-2*b[i].y+a[i].y,p.z-2*b[i].z+a[i].z)/pilotStep;
+        assert.ok(stopped||turn<=.3,"scenario "+index+": drone "+(i+1)+" changed velocity by "+turn.toFixed(3)+" m/s in one step");
+        c.slice(i+1).forEach((q,k)=>assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>=1.2||Math.abs(p.y-q.y)>=1,
+          "scenario "+index+": drones "+(i+1)+" and "+(i+2+k)+" too close"));
+      });
+      stopped=false;
+    };
+    f.fleet.send("survey");
+    const orders=2+Math.floor(r()*3);
+    for(let k=0;k<orders;k++){
+      f.step(r()<.7?3+Math.floor(r()*90):90+Math.floor(r()*300),check);
+      const held=f.fleet.held;
+      pilotOrder(f,r,false);
+      stopped=!held&&f.fleet.held;
+    }
+    f.step(3+Math.floor(r()*60),check);
+    const mark=f.events.length;
+    const label=pilotOrder(f,r,true);
+    f.until(()=>f.events.slice(mark).some(e=>e.event==="arrived"&&e.command===label),60*150,check);
+    assert.equal(f.events.filter(e=>e.event==="rejected").length,0,"scenario "+index+" "+JSON.stringify(f.events.find(e=>e.event==="rejected")));
+    redirects+=f.events.filter(e=>e.event==="redirect").length;
+  }
+  assert.ok(redirects>=200,"redirects "+redirects);
+});
