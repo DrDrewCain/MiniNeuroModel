@@ -501,7 +501,7 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 self.send_error(403)
                 return
             parts = urlsplit(self.path)
-            if parts.path == "/" and re.fullmatch(r"[A-Za-z0-9_=&.,]{0,200}", parts.query):
+            if parts.path == "/" and re.fullmatch(r"[A-Za-z0-9_=&.,%+'-]{0,200}", parts.query):
                 self.send(page.read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/three.js":
                 self.send(lab.three, "text/javascript")
