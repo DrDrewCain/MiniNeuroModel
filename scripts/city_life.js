@@ -8,6 +8,8 @@ export const CYCLE=36;
 const EDGE_M=12,AXLE=.3,SPARE_M=.1,CAR_SPARE_M=.2,NEED_SPARE=4,GUEST_TURN_S=.5,DODGE_S=4,DODGE_SPARE_M=.2,DODGE_MAX_M=1.6,SHIFT_M=1,DANGLE_M=4,GUEST_M=.45,WALKER_M=.3,CLEAR_M=.5,TURN_S=4,SPAN_DEPTH=4,CLUSTER_M=30,GREEN=14,AMBER=3,BUCKET=16,NEAR=64,SIGNAL_REACH_M=14,YIELD_M=18,STOP_M=3,GAP_M=2.5,LANE_SIDE=.25,WALK_SIDE_M=.55;
 const CARS=Object.freeze([["hatchback",18,4.4,.92],["taxi",9,4.6,1.08],["van",8,5.7,1.16],["truck",4,7.9,1.39],["bus",3,12,1.44]]);
 const CAR_SPEED_M=8,WALK_SPEED_M=1.35,PEOPLE=72,PERSON_M=.6,JUNCTION_M=6,STUCK_S=40,RIM=.7,PLAN_M=40,PLAN_MAX=12,CROSS_HALF_M=2,SAMPLE_M=.5;
+const RIDER_SHARE=.3,RIDER_TURN=.04,RIDER_QUEUE=6,ROUTE_M=240,AIM_M=100,ACCESS_M=40,RIDER_WAIT_S=240,MAKE_WAY_M=2;
+const OUT_STEP_M=.7,OUT_SEARCH_M=8,OUT_GAP_S=3,OWED_S=90,OWED_MAX=12;
 
 function hashOf(...parts){
   let h=2166136261;
@@ -203,6 +205,71 @@ function projectOn(way,x,z){
   return at;
 }
 
+function mainNetwork(ways,out){
+  const order=[],seen=new Set();
+  for(const root of ways){
+    if(seen.has(root))continue;
+    seen.add(root);
+    const stack=[[root,0]];
+    while(stack.length){
+      const top=stack[stack.length-1],next=onward(out,top[0]);
+      if(top[1]<next.length){const way=next[top[1]++];if(!seen.has(way)){seen.add(way);stack.push([way,0]);}}
+      else{order.push(top[0]);stack.pop();}
+    }
+  }
+  const into=new Map();
+  for(const way of ways)for(const next of onward(out,way)){if(!into.has(next))into.set(next,[]);into.get(next).push(way);}
+  const group=new Map(),size=new Map();
+  for(let i=order.length-1;i>=0;i--){
+    const root=order[i];
+    if(group.has(root))continue;
+    group.set(root,root);
+    let count=0;
+    const stack=[root];
+    while(stack.length){
+      const way=stack.pop();count++;
+      for(const from of into.get(way)??[])if(!group.has(from)){group.set(from,root);stack.push(from);}
+    }
+    size.set(root,count);
+  }
+  return way=>size.get(group.get(way))??0;
+}
+
+function entranceOf(station,ways,near,reach,joined){
+  const options=[];
+  for(const k of near(station.x,station.z,reach*3)){
+    const way=ways[k];
+    if(way.edge.class==="crossing")continue;
+    const s=projectOn(way,station.x,station.z),p=alongLine(way,s,{hint:1}),d=Math.hypot(p.x-station.x,p.z-station.z);
+    if(d<=reach)options.push({id:station.id??station.name,name:station.name,way,s,x:p.x,z:p.z,d,size:joined?.(way)??0});
+  }
+  const largest=Math.max(0,...options.map(o=>o.size));
+  return options.filter(o=>o.size*2>=largest).reduce((best,o)=>!best||o.d<best.d?o:best,null);
+}
+
+function routeTo(out,start,s,target,reach){
+  const atEnd=way=>way===target.way?target.s:way===target.way.back?way.length-target.s:null;
+  const here=atEnd(start);
+  if(here!==null&&here>=s)return {way:start,s:here,route:[]};
+  const cost=new Map([[start,start.length-s]]),prev=new Map(),open=[start];
+  while(open.length){
+    let k=0;
+    for(let i=1;i<open.length;i++)if(cost.get(open[i])<cost.get(open[k]))k=i;
+    const way=open.splice(k,1)[0];
+    if(way!==start&&atEnd(way)!==null){
+      const route=[];
+      for(let w=way;w!==start;w=prev.get(w))route.unshift(w);
+      return {way,s:atEnd(way),route};
+    }
+    for(const next of onward(out,way)){
+      const d=cost.get(way)+(atEnd(next)??next.length);
+      if(d>reach||d>=(cost.get(next)??Infinity))continue;
+      cost.set(next,cost.get(way)+next.length);prev.set(next,way);open.push(next);
+    }
+  }
+  return null;
+}
+
 function linkWays(list){
   const out=new Map(),into=new Map();
   list.forEach((way,i)=>{
@@ -248,7 +315,7 @@ function buildWays(edges,offsetOf,twoWay,clear){
   return {ways,out,into};
 }
 
-export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NEAR,clearCar=()=>true,clearWalk=()=>true,open=()=>true,unseen=null}={}){
+export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NEAR,clearCar=()=>true,clearWalk=()=>true,open=()=>true,unseen=null,stations=[]}={}){
   const carEdges=graph.edges.filter(e=>e.kind==="road"&&!e.tunnel&&LIFE_CLASSES.car.has(e.class)&&e.points.length>1&&e.length>1e-6);
   const walkEdges=graph.edges.filter(e=>!e.tunnel&&LIFE_CLASSES.walk.has(e.class)&&e.points.length>1&&e.length>1e-6);
   const signals=buildSignals(graph,carEdges,scale);
@@ -260,6 +327,8 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   const paths=buildWays(walkEdges,()=>0,()=>true,clearWalk);
   const roadNear=bucketIndex(roads.ways,w=>w.points[w.points.length>>1]);
   const pathNear=bucketIndex(paths.ways,w=>w.points[w.points.length>>1]);
+  const joined=stations.length?mainNetwork(paths.ways,paths.out):null;
+  const access=stations.map(st=>entranceOf(st,paths.ways,pathNear,ACCESS_M*scale,joined)).filter(Boolean).map(a=>({...a,owed:[],out:-Infinity,taker:null}));
   const waysOfEdge=new Map();
   for(const way of roads.ways){way.walks=[];if(!waysOfEdge.has(way.edge.edge))waysOfEdge.set(way.edge.edge,[]);waysOfEdge.get(way.edge.edge).push(way);}
   for(const record of new Set(crossings.values()))for(const way of waysOfEdge.get(record.road)??[])way.walks.push(projectOn(way,record.x,record.z));
@@ -270,10 +339,11 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   const random=randomFrom(seed);
   const fleet=[];
   for(const [kind,count,length,half] of cars)for(let i=0;i<count;i++)fleet.push({kind,length:length*scale,half:half*scale,paint:Math.floor(random()*8),way:null,prev:null,s:0,plan:[],claims:[],odo:0,stopped:false,stuck:0,pose:{x:0,z:0,yaw:0,hint:1}});
-  const walkers=Array.from({length:people},()=>({paint:Math.floor(random()*8),pace:WALK_SPEED_M*scale*(.8+random()*.4),side:(random()<.5?-1:1)*WALK_SIDE_M*scale*(.4+random()*.6),way:null,s:0,waiting:false,blocked:0,dodging:0,tried:false,lateral:0,aim:0,stride:0,pose:{x:0,z:0,yaw:0,hint:1}}));
+  const walkers=Array.from({length:people},()=>({paint:Math.floor(random()*8),pace:WALK_SPEED_M*scale*(.8+random()*.4),side:(random()<.5?-1:1)*WALK_SIDE_M*scale*(.4+random()*.6),way:null,s:0,waiting:false,blocked:0,dodging:0,tried:false,lateral:0,aim:0,stride:0,bound:null,route:[],standing:false,waited:0,pose:{x:0,z:0,yaw:0,hint:1}}));
   let time=0,focus=[],guests=[],filled=false;
   const onWay=new Map(),holders=new Map(),spans=new Map();
   const nearFocus=(x,z,margin=0)=>focus.some(p=>Math.hypot(p.x-x,p.z-z)<=radius+margin);
+  const hiddenAt=(x,z)=>unseen?unseen(x,z):!focus.some(p=>Math.hypot(p.x-x,p.z-z)<RIM*radius);
   const pick=(near,ways,avoid)=>{
     if(!focus.length)return null;
     for(let tries=0;tries<12;tries++){
@@ -359,7 +429,28 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
     const spot=pick(near,ways,(way,s)=>agent.length?crowded(way,s,agent.length,agent.half):walkerCrowded(way,s));
     if(!spot){agent.way=null;return;}
     if(agent.length){enter(agent,spot.way,spot.s);agent.plan.length=0;agent.odo=0;}
-    else{agent.way=spot.way;agent.s=spot.s;agent.next=chooseNext(paths.out,spot.way);agent.pose.hint=1;agent.lateral=agent.aim=agent.side;agent.dodging=0;}
+    else{
+      agent.way=spot.way;agent.s=spot.s;agent.next=chooseNext(paths.out,spot.way);agent.pose.hint=1;agent.lateral=agent.aim=agent.side;agent.dodging=0;
+      unbind(agent);
+      if(access.length&&random()<RIDER_SHARE)headFor(agent);
+    }
+  };
+  const unbind=w=>{w.bound=null;w.route=[];w.standing=false;w.waited=0;};
+  const bound=id=>walkers.filter(w=>w.bound?.access.id===id).length;
+  const headFor=w=>{
+    const at=alongLine(w.way,w.s,{hint:1}),reach=AIM_M*scale;
+    const options=access.filter(a=>Math.hypot(a.x-at.x,a.z-at.z)<=reach&&nearFocus(a.x,a.z)&&bound(a.id)<RIDER_QUEUE);
+    const first=Math.floor(random()*options.length);
+    for(let k=0;k<options.length;k++)if(bindTo(w,options[(first+k)%options.length],true))return;
+  };
+  const bindTo=(w,target,turn)=>{
+    const reach=ROUTE_M*scale;
+    let found=routeTo(paths.out,w.way,w.s,target,reach),back=false;
+    if(!found&&turn&&w.way.back){found=routeTo(paths.out,w.way.back,w.way.length-w.s,target,reach);back=Boolean(found);}
+    if(!found)return false;
+    if(back){w.s=w.way.length-w.s;w.way=w.way.back;w.pose.hint=1;w.side=-w.side;w.lateral=-w.lateral;w.aim=-w.aim;}
+    w.bound={access:target,way:found.way,s:found.s};w.route=found.route;w.next=found.route[0]??null;
+    return true;
   };
   const stopLines=car=>{
     const lines=[],path=pathOf(car);
@@ -501,7 +592,13 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
       if(w.way)alongLine(w.way,w.s,w.pose);
       return;
     }
+    if(w.standing){
+      w.waited+=dt;
+      if(w.waited<RIDER_WAIT_S&&!guests.some(g=>Math.hypot(g.x-w.pose.x,g.z-w.pose.z)<MAKE_WAY_M*scale)){w.waiting=true;return;}
+      unbind(w);w.next=chooseNext(paths.out,w.way);
+    }
     let move=w.pace*dt,free=false;
+    if(w.bound&&w.way===w.bound.way)move=Math.min(move,Math.max(0,w.bound.s-w.s));
     const entering=w.s+move>w.way.length&&w.next&&w.next.edge.class==="crossing"&&w.way.edge.class!=="crossing";
     if(entering&&(!mayCross(w.way.to,time,crossingSpan(w.next)/w.pace)||carOnLine(w.next.points,(WALKER_M+WALK_SIDE_M)*scale))){move=Math.max(0,w.way.length-w.s);w.waiting=true;}
     else{
@@ -523,8 +620,12 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
     while(w.way&&w.s>w.way.length){
       const extra=w.s-w.way.length,next=w.next;
       if(!next){w.s=w.way.length;turnBack(w,null);break;}
-      w.way=next;w.s=extra;w.next=chooseNext(paths.out,next);w.pose.hint=1;
+      w.way=next;w.s=extra;w.pose.hint=1;
+      if(w.bound)w.route.shift();
+      w.next=w.bound?w.route[0]??null:chooseNext(paths.out,next);
+      if(!w.bound&&access.length&&random()<RIDER_TURN)headFor(w);
     }
+    if(w.bound&&w.way===w.bound.way&&w.s>=w.bound.s-1e-9){w.s=w.bound.s;w.standing=true;w.waiting=true;}
     if(w.dodging>0){w.dodging-=dt;if(w.dodging<=0)w.aim=w.side;}
     const shift=SHIFT_M*scale*dt,was=w.lateral;
     w.lateral+=Math.max(-shift,Math.min(shift,w.aim-w.lateral));
@@ -573,8 +674,48 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   function turnBack(w,away){
     if(!w.way.back)return;
     w.s=w.way.length-w.s;w.way=w.way.back;w.pose.hint=1;w.blocked=0;w.side=-w.side;w.lateral=-w.lateral;w.aim=-w.aim;
+    if(w.bound&&bindTo(w,w.bound.access,false))return;
+    unbind(w);
     const options=(paths.out.get(w.way.to)??[]).filter(o=>o!==w.way.back);
     w.next=away&&options.length?options.reduce((a,b)=>{const end=o=>o.points[o.points.length-1];return Math.hypot(end(b)[0]-away.x,end(b)[1]-away.z)>Math.hypot(end(a)[0]-away.x,end(a)[1]-away.z)?b:a;}):chooseNext(paths.out,w.way);
+  }
+  function outSpot(a,rider){
+    const side=rider.side;
+    const step=OUT_STEP_M*scale,reach=Math.floor(OUT_SEARCH_M/OUT_STEP_M);
+    const fits=(way,s)=>{
+      if(!way||s<0||s>way.length)return null;
+      const p=alongLine(way,s,{hint:1}),x=p.x-Math.sin(p.yaw)*side,z=p.z+Math.cos(p.yaw)*side;
+      if(!open(x,z)||!hiddenAt(x,z)||carAt(x,z,WALKER_M*scale))return null;
+      if(walkers.some(o=>o!==rider&&o.way&&Math.hypot(o.pose.x-x,o.pose.z-z)<PERSON_M*scale))return null;
+      if(guests.some(g=>Math.hypot(g.x-x,g.z-z)<(GUEST_M+WALKER_M)*scale))return null;
+      return {way,s};
+    };
+    for(let k=0;k<=reach;k++){
+      const spot=fits(a.way,a.s+k*step)??fits(a.way.back,a.way.length-a.s+k*step);
+      if(spot)return spot;
+    }
+    return null;
+  }
+  const spare=v=>!v.bound&&!(v.arrived&&time-v.arrived.time<OWED_S);
+  function due(a){
+    while(a.owed.length&&time-a.owed[0]>OWED_S)a.owed.shift();
+    return a.owed.length>0&&time-a.out>=OUT_GAP_S&&nearFocus(a.x,a.z)&&hiddenAt(a.x,a.z);
+  }
+  function takerFor(a){
+    a.taker=due(a)?walkers.find(v=>spare(v)&&!v.way)??walkers.find(v=>spare(v)&&hiddenAt(v.pose.x,v.pose.z))??null:null;
+  }
+  function comeOut(a){
+    const w=a.taker;
+    a.taker=null;
+    if(!w||!spare(w)||!due(a)||w.way&&!hiddenAt(w.pose.x,w.pose.z))return;
+    const spot=outSpot(a,w);
+    if(!spot)return;
+    a.owed.shift();a.out=time;
+    w.way=spot.way;w.s=spot.s;w.next=chooseNext(paths.out,spot.way);
+    w.pose.hint=1;w.lateral=w.aim=w.side;w.dodging=0;w.blocked=0;w.tried=false;w.waiting=false;
+    alongLine(w.way,w.s,w.pose);
+    w.pose.x-=Math.sin(w.pose.yaw)*w.lateral;w.pose.z+=Math.cos(w.pose.yaw)*w.lateral;
+    w.arrived={id:a.id,time};
   }
   function personAt(x,z,r){
     return walkers.some(w=>w.way&&Math.abs(w.pose.x-x)<r+WALKER_M*scale&&Math.abs(w.pose.z-z)<r+WALKER_M*scale&&Math.hypot(w.pose.x-x,w.pose.z-z)<r+WALKER_M*scale);
@@ -607,6 +748,25 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
     get time(){return time;},
     mayCross,carsNear,clearFor,stopLines,cuts,
     bodyAt:(x,z,r)=>carAt(x,z,r),personAt,personNearer,
+    stations:access,
+    waitingAt:id=>walkers.filter(w=>w.standing&&w.bound.access.id===id).length,
+    board(id,room){
+      let n=0;
+      for(const w of walkers){
+        if(n>=room)break;
+        if(!w.standing||w.bound.access.id!==id||!hiddenAt(w.pose.x,w.pose.z))continue;
+        w.way=null;unbind(w);n++;
+      }
+      return n;
+    },
+    alight(id,count){
+      const at=access.find(a=>a.id===id);
+      if(!at||!nearFocus(at.x,at.z))return 0;
+      const n=Math.max(0,Math.min(count,OWED_MAX-at.owed.length));
+      for(let k=0;k<n;k++)at.owed.push(time);
+      return n;
+    },
+    owedAt:id=>access.find(a=>a.id===id)?.owed.length??0,
     focusOn(points){focus=points.filter(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z)).map(p=>({x:p.x,z:p.z}));},
     share(points){guests=points;},
     step(dt){
@@ -614,7 +774,9 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
       time+=dt;
       const crowd=crowdOf();
       for(const car of fleet)stepCar(car,dt,crowd);
+      for(const a of access)takerFor(a);
       for(const w of walkers)stepWalker(w,dt);
+      for(const a of access)comeOut(a);
       if(focus.length)filled=true;
     },
     signalsNear(points,reach=radius){

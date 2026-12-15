@@ -1,6 +1,6 @@
 import {drawnSolids,streetGraph,railPillars} from "./city_layer.js";
 import {cityLife,signalLight} from "./city_life.js";
-import {cityMotion,motionLayer} from "./city_motion.js";
+import {cityMotion,motionLayer,stationRiders} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
 
 export const GROUND_KINDS=Object.freeze({
@@ -883,17 +883,18 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
   const spot=new T.Vector3();
   const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
-  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen});
+  const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
+  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen,stations:moving?.trains?.stations??[]});
+  const riders=moving?.trains?stationRiders(moving.trains,life,{seed:site.seed}):null;
   const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
   const demo=roverDispatch(fleet,targets);
   let watched=watch();
   demo.step();
   const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
   const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
-  const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
   const movingLayer=moving?motionLayer(T,{parent,fleets:moving.fleets,assets,scale:area.scale}):null;
   const near=[],look={x:0,z:0},facing=new T.Vector3();
-  return {...layer,fleet,net,targets,life,street,motion:moving,motionLayer:movingLayer,
+  return {...layer,fleet,net,targets,life,street,motion:moving,motionLayer:movingLayer,riders,
     join:side=>demo.join(side),
     get focus(){return layer.focus;},
     get poses(){return fleet.poses;},
@@ -912,7 +913,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       street.draw(near,dt);
       if(!moving)return;
       moving.focusOn(near);
-      if(dt>0)moving.step(dt);
+      if(dt>0){moving.step(dt);riders?.step();}
       movingLayer.draw();
     },
     dispose(){
@@ -952,7 +953,7 @@ export function dockApron(fleet){
   return fleet.docks.flatMap(d=>[{x:d.bay.x,z:d.bay.z,r},{x:d.bay.x-Math.cos(d.yaw)*seat,z:d.bay.z-Math.sin(d.yaw)*seat,r}]);
 }
 
-export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.radius*scale,unseen=null}){
+export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.radius*scale,unseen=null,stations=[]}){
   const carHalf=STREET.carHalf*scale,walkHalf=STREET.walkHalf*scale;
   const allowWet=e=>Boolean(e.bridge)||e.class==="pier";
   const kept=(x,z)=>keep.some(k=>Math.hypot(k.x-x,k.z-z)<k.r);
@@ -960,7 +961,7 @@ export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.rad
   const ground=e=>allowWet(e)?obstacles:dry;
   const walkGround=e=>({...ground(e),solid:(x,z)=>ground(e).solid(x,z)||kept(x,z)});
   const walked=new WeakMap();
-  return cityLife(graph,{scale,seed,radius,unseen,
+  return cityLife(graph,{scale,seed,radius,unseen,stations,
     open:(x,z)=>!dry.solid(x,z)&&!kept(x,z)&&!obstacles.post(x,z,STREET.walkHalf*scale/2),
     clearCar:(points,e)=>wayClear(ground(e),points,{clear:carHalf,wet:allowWet(e)}),
     clearWalk:(points,e)=>{

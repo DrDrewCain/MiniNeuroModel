@@ -3,7 +3,7 @@ import {actorKit,actorMaterial} from "./field_detail.js";
 import {DECK_DEPTH_METRES} from "./city_water.js";
 
 export const TRAIN=Object.freeze({model:"chicago_l_car",forward:"+z",cars:4,carM:14.63,halfM:1.32,truckM:5.2,gapM:.6,cruiseM:13,accelM:.9,brakeM:1.1,
-  lateralM:.8,headM:40,stopM:6,dwellS:18,stationM:10,count:6,reachM:700,railM:.24,marginM:.3,turnDeg:40,ridersPerCar:70,aboard:.5,alight:Object.freeze([.1,.35]),alightMax:8});
+  lateralM:.8,headM:40,stopM:6,dwellS:18,stationM:10,count:6,reachM:700,railM:.24,marginM:.3,turnDeg:40,ridersPerCar:70,aboard:.08,alight:Object.freeze([.1,.35]),alightMax:10});
 export const BOAT_KINDS=Object.freeze({
   tour:Object.freeze({kind:"tour",model:"chicago_tour_boat",forward:"-z",lengthM:29.75,halfM:4.32,heightM:5.5,cruiseM:2.6}),
   taxi:Object.freeze({kind:"taxi",model:"chicago_water_taxi",forward:"-z",lengthM:21.2,halfM:3.27,heightM:5.5,cruiseM:4.1,dock:/water taxi/i}),
@@ -582,7 +582,7 @@ function addStops(lanes,stations,{scale,reachM,kind,wet=null}){
         if(kind==="dock"&&(b[0]-a[0])*(st.z-qz)-(b[1]-a[1])*(st.x-qx)<0)continue;
         best={s:lane.cum[i-1]+Math.hypot(qx-a[0],qz-a[1]),d};
       }
-      if(best)lane.stops.push({s:best.s,name:st.n??"",kind,d:best.d});
+      if(best)lane.stops.push({s:best.s,name:st.n??"",id:st.id??st.n??"",x:st.x,z:st.z,kind,d:best.d});
     }
   }
   for(const lane of lanes){
@@ -767,7 +767,8 @@ export function cityTrains(area,{seed=1,count=TRAIN.count,unseen,lanes=railLanes
   const zones=conflictZones(lanes,{scale,marginM:TRAIN.marginM,mergeM:longest/scale,
     reachOf:(lane,s)=>spec.cars[0].half+overhang(TRAIN.carM,TRAIN.truckM,lane.radius[Math.min(lane.radius.length-1,Math.round(s/lane.step))]/scale)*scale});
   const fleet=guidedFleet(lanes,{specs:Array.from({length:lanes.length?count:0},()=>spec),random:seeded(textSeed("trains:"+seed)),reach:TRAIN.reachM*scale,unseen});
-  return Object.assign(fleet,{spec,zones});
+  const stations=[...new Map(lanes.flatMap(l=>l.stops).map(s=>[s.id,{id:s.id,name:s.name,x:s.x,z:s.z}])).values()];
+  return Object.assign(fleet,{spec,zones,stations});
 }
 
 function clearanceOf(area,lane){
@@ -852,7 +853,7 @@ export function stationRiders(trains,life,{seed=1,perCar=TRAIN.ridersPerCar}={})
     ridersOf:v=>state.get(v)?.riders??0,
     step(){
       for(const v of trains.vehicles){
-        const s=stateOf(v),now=v.active?v.standing?.name??null:null;
+        const s=stateOf(v),now=v.active?v.standing?.id??null:null;
         if(s.standing&&s.standing!==now){
           const [low,high]=TRAIN.alight,want=Math.min(TRAIN.alightMax,Math.round(s.riders*(low+random()*(high-low))));
           s.riders-=life.alight(s.standing,want);
