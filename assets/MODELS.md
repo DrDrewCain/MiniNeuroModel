@@ -167,3 +167,35 @@ lib.release(name, "hero"); lib.dispose();
 
 Deep links follow `hashchange`. The server reads only files listed in the manifest, verifies their sha256,
 and refuses foreign Host headers.
+
+## Charging and delivery kit (`families/delivery.py`)
+
+All names start with `delivery_`. Coordinates are Three.js metres (y up). The origin is the centre of the
+footprint on the ground, and the front of each model faces +z, unless a row says otherwise. The charging
+models use the `dock` category: `model_select` never picks them, so place them by name. Each one carries its
+own collision boxes.
+
+### Charging stations
+
+| Model | What it is | Footprint x × z | Height | Landing surface y | Bays and landing points (x, z) |
+| --- | --- | --- | --- | --- | --- |
+| `delivery_drone_nest` | Rooftop nest for one drone. Clamshell lids shown open, copper contact rails, centring bars, weather skirt, cable run into a roof pitch pocket, weather mast. | 1.60 × 1.34 (body 1.32 × 1.24) | 1.57 | 0.870 | 1 bay: (0, 0). Clear area x ±0.52, z ±0.48. |
+| `delivery_charge_deck` | Raised rooftop deck with four bays, grating walkways and an equipment cabinet at -x. | 5.16 × 1.34 | 1.34 | 0.600 | 4 bays: (-1.30, 0), (-0.20, 0), (0.90, 0), (2.00, 0). Plates 1.0 × 1.1. |
+| `delivery_swap_cabinet` | Battery-swap cabinet. Landing deck on the roof with a swap port, 15 battery slots behind a glass door, rear ladder. | 1.30 × 1.18 | 2.23 | 2.200 | 1 bay: (0, 0). Clear area x ±0.59, z ±0.49. |
+| `delivery_solar_charger` | Charging pad beside a 4 × 3 solar canopy that shades the battery cabinet. The pad is open to the sky so a drone can land straight down. | 2.40 × 2.74 | 2.76 | 0.750 | 1 bay: (0, 0.85). Canopy underside is 2.3 to 2.7 m, over z -1.38 to 0.23. |
+| `delivery_mast_charger` | Pole-top perch for one drone on a 4.2 m mast, with a charger cabinet at the foot. | 0.92 × 0.92 | 4.20 | 4.200 | 1 bay: (0, 0). Round plate r 0.45, concentric contact rings. |
+| `delivery_rover_dock` | Rover charging dock: backstop tower, spring contacts, wheel guide rails. | 1.42 × 1.07 | 0.65 | none | 1 rover: rover origin at (0.201, 0), heading 0 (facing +x). Rear contacts meet at x -0.235, y 0.17 to 0.21. |
+| `delivery_kerb_charger` | Kerbside rover charging post. | 0.32 × 0.36 | 1.04 | none | 1 rover: rover origin at (0.546, 0), heading 0. Contacts at x 0.11, y 0.17 to 0.21. |
+| `delivery_battery_pack` | Swappable drone battery (dressing prop). | 0.14 × 0.22 | 0.07 | none | Origin at the bottom centre. Charge LEDs at the +z end, contacts at the -z end. |
+
+Landing surfaces are flat. Copper rails and rings stand 1.5 mm proud and painted marks 1 mm.
+
+**Status light.** Each charger draws its status light as its own part: the `parts` entry with `name: "glow"`,
+`material: "emissive"` and an emissive hex no other model uses.
+
+- Bay 1 is `#eef4f0`, bay 2 `#eef4f1`, bay 3 `#eef4f2` and bay 4 `#eef4f3`. Single-bay models use `#eef4f0`.
+- To colour a light by state (free, charging, full), find the index `i` where `data.parts[i].emissive`
+  matches, clone `mesh.material[i]` for that instance, and set its `emissive`. `model_loader.js` shares
+  materials across meshes, so recolour only the clone.
+- The base colour is near-white, so the emissive you set decides the look.
+- The status part is present in all three tiers.
