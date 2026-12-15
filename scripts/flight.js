@@ -707,20 +707,23 @@ export function fleetPlan(space,poses,targets) {
   return drain(fleetPlanning(space,poses,targets));
 }
 
+const separation={across:1.2,above:1};
+const tooClose=(ax,ay,az,bx,by,bz)=>Math.abs(ay-by)<separation.above&&Math.hypot(ax-bx,az-bz)<separation.across;
+const crowdedTargets=targets=>targets.some((p,i)=>targets.slice(i+1).some(q=>distance(p,q)<separation.across));
+
 function* fleetPlanning(space,poses,targets) {
   if(poses.length!==targets.length)throw Error("Incomplete assignment");
-  for(const group of [poses,targets]){
-    if(group.some((p,i)=>!space.safe(p.x,p.y,p.z)||group.slice(i+1).some(q=>distance(p,q)<1.2)))
-      throw Error("Insufficient clearance");
-  }
+  if([...poses,...targets].some(p=>!space.safe(p.x,p.y,p.z))||crowdedTargets(targets)||
+    poses.some((p,i)=>poses.slice(i+1).some(q=>tooClose(p.x,p.y,p.z,q.x,q.y,q.z))))throw Error("Insufficient clearance");
   const legs=[];
   for(const [i,p] of poses.entries())legs.push(yield* flightPlanning(space,p,targets[i]));
   const base=Math.max(...poses.map(p=>p.y),...targets.map(p=>p.y),...legs.flatMap(l=>l.map(s=>s.end.y)));
   if(base+(poses.length-1)*1.05>maxAltitude(space.site))throw Error("Not enough airspace for this formation");
-  const fixed=poses.map((p,i)=>distance(p,targets[i])<1e-8 && p.y===targets[i].y);
-  let lane=fixed.filter(Boolean).length;
+  const fixed=poses.map((p,i)=>distance(p,targets[i])<1e-8 && p.y===targets[i].y),first=fixed.filter(Boolean).length;
+  const rising=poses.map((_,i)=>i).filter(i=>!fixed[i]).sort((i,j)=>poses[i].y-poses[j].y||i-j);
+  const lanes=new Map(rising.map((i,k)=>[i,base+(first+k)*1.05]));
   const routes=poses.map((p,i)=>{
-    const y=fixed[i]?p.y:base+lane++*1.05;
+    const y=fixed[i]?p.y:lanes.get(i);
     return [{x:p.x,y:p.y,z:p.z},{x:p.x,y,z:p.z},{x:targets[i].x,y,z:targets[i].z},targets[i]];
   });
   return ["Climbing","Crossing","Descending"].map((phase,k)=>{
@@ -1083,7 +1086,7 @@ export function detour(space,from,to,ceiling=maxAltitude(space.site)-.5){
 function targetProblem(space,targets,count){
   if(!Array.isArray(targets)||targets.length!==count)return "Give one target for each drone";
   if(targets.some(p=>!p||!space.safe(p.x,p.y,p.z)))return "Outside the map or unsafe altitude";
-  if(targets.some((p,i)=>targets.slice(i+1).some(q=>distance(p,q)<1.2)))return "Insufficient clearance";
+  if(crowdedTargets(targets))return "Insufficient clearance";
   return "";
 }
 
@@ -1249,7 +1252,7 @@ function conflictAt(track,planned){
     const a=Math.min(n,track.end)*stride;
     for(const other of planned){
       const b=Math.min(n,other.end)*stride,theirs=other.data;
-      if(Math.abs(mine[a+1]-theirs[b+1])<1&&Math.hypot(mine[a]-theirs[b],mine[a+2]-theirs[b+2])<1.2)return n;
+      if(tooClose(mine[a],mine[a+1],mine[a+2],theirs[b],theirs[b+1],theirs[b+2]))return n;
     }
   }
   return -1;
@@ -1649,7 +1652,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     const placed=points.filter((_,i)=>fixed.has(i));
     return points.map((point,i)=>{
       if(fixed.has(i)||!point)return point;
-      const spot=placed.some(other=>other&&distance(point,other)<1.2)?standNear(point,placed)??point:point;
+      const spot=placed.some(other=>other&&distance(point,other)<separation.across)?standNear(point,placed)??point:point;
       placed.push(spot);
       return spot;
     });
@@ -1916,7 +1919,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     const pick=chooseVehicle([...fleetVehicles,...guests].filter(vehicle=>vehicle.id!==without),{id:job.id,kind:job.kind,...legs,payload:job.payload??0,due:job.due,at:clock});
     if(!pick.vehicle){
       job.reason=pick.reason;
-      if(!waiting.includes(job)){waiting.push(job);log("waiting",{command:job.label,message:pick.reason});}
+      if(!waiting.includes(job)){waiting.push(job);log("waiting",{id:job.id??null,command:job.label,message:pick.reason});}
       return null;
     }
     waiting=waiting.filter(other=>other!==job);
@@ -1948,7 +1951,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   function handOff(i,reason){
     const job=errands.get(i);
     if(job?.kind!=="deliver")return;
-    errands.delete(i);pins.delete(i);
+    errands.delete(i);pins.delete(i);job.winch=null;
     log("released",{drone:i+1,command:job.label,waited:thousandths(clock-job.assignedAt),reason});
     assignErrand(job,"D"+(i+1));
   }
@@ -2208,7 +2211,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
       book({type:"order",id:job.id,kind:"visit",from:null,to:{name:label,x:thousandths(job.point.x),z:thousandths(job.point.z)},by:"user"});
       let answer=null;
       attempt(()=>{
-        log("command",{command:label,agents:1});
+        log("command",{id:job.id,command:label,agents:1});
         const taker=assignErrand(job);
         hear(taker?.index??-1,job);
         if(taker?.kind==="drone"||freed.size)retask();

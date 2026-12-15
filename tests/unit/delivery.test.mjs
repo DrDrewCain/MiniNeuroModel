@@ -583,3 +583,27 @@ test("a released order that no other machine can take waits as an open order wit
   }),"never delivered: "+JSON.stringify(flight.ledger.orders(1)[0]));
   assert.deepEqual(flight.refused,[]);
 });
+
+test("a recharge typed while the line is down at the pickup hands the parcel to one other machine, which collects it at the pickup; once the parcel has left the pad the drone refuses like a carrier",()=>{
+  for(const moment of [.5,1.5,2.5]){
+    const flight=courier("camp",11);
+    const {from,first}=oneOrder(flight),i=droneOf(first);
+    const winch=()=>flight.fleet.errands.find(errand=>errand.index===i)?.winch;
+    assert.ok(runUntil(flight,120,()=>winch()?.stage==="pickup"&&winch().t>=moment),"never winched at "+moment);
+    const answer=flight.fleet.send("d"+(i+1)+" go recharge"),hover=hoverOver(flight.space,from.set);
+    const collected=[];
+    assert.ok(runUntil(flight,240,()=>{
+      for(const book of flight.books.filter(book=>book.type==="pickup"&&!collected.includes(book))){
+        collected.push(book);
+        const at=flight.poses[droneOf(book.vehicle)];
+        assert.ok(flat(at,hover)<.5&&Math.abs(at.y-hover.y)<.5,moment+": "+book.vehicle+" collected "+flat(at,hover).toFixed(1)+" from the pickup");
+      }
+      return flight.ledger.totals().delivered===1;
+    }),moment+": never delivered");
+    assert.equal(collected.length,1,moment+": collected by "+collected.map(book=>book.vehicle).join(" "));
+    const carried=moment>1.6;
+    assert.equal(answer===null,!carried,moment+" answered "+answer);
+    assert.equal(collected[0].vehicle===first,carried,moment+": collected by "+collected[0].vehicle);
+    assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,carried?first:collected[0].vehicle);
+  }
+});

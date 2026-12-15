@@ -8,6 +8,8 @@ import {createFleet,airspace,advanceFlight,command,formation,fleetPlan,packagesF
 import {hash,rng} from "../../scripts/living_world.js";
 import {placeIndex} from "../../scripts/places.js";
 import {paints} from "../../scripts/field_detail.js";
+import {placeChargers,createEnergy} from "../../scripts/energy.js";
+import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
 
 function sample(seed=11,size="small"){
   const site=valley(seed,size,rng(seed));
@@ -766,4 +768,123 @@ test("an order between the far corners of an 872 by 1,139 site is accepted and t
   f.until(()=>f.events.some(e=>e.event==="arrived"||e.event==="rejected"),60*900,()=>pilotSafe(f.space,f.poses));
   assert.deepEqual(f.events.filter(e=>e.event==="rejected"),[]);
   assert.ok(f.poses.every(p=>Math.hypot(p.x-424,p.z-556)<6),JSON.stringify(f.poses.map(xyz=>[xyz.x,xyz.z])));
+});
+
+const tooClose=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z)<1.2&&Math.abs(a.y-b.y)<1;
+
+function restingFleet(space,poses){
+  const events=[],start=poses.map(({x,y,z})=>({x,y,z}));
+  const fleet=createFleet(space,poses,event=>events.push(event),()=>{},{timer:()=>0,sliceMs:Infinity});
+  function watch(seconds,label){
+    for(let n=0;n<seconds*60;n++){
+      fleet.tick(1/60);
+      poses.forEach((p,i)=>poses.slice(i+1).forEach((q,k)=>assert.ok(!tooClose(p,q),label+": D"+(i+1)+" and D"+(i+2+k)+" too close at "+n)));
+    }
+  }
+  const moved=i=>Math.hypot(poses[i].x-start[i].x,poses[i].y-start[i].y,poses[i].z-start[i].z);
+  return {fleet,events,watch,moved};
+}
+
+function stackings(space){
+  const home=space.home,cases=[];
+  const at=(x,z,y)=>({x:home.x+x,y:space.height(home.x+x,home.z+z)+y,z:home.z+z,yaw:0});
+  const open=[];
+  for(let x=-14;x<=14;x+=2)for(let z=-14;z<=14;z+=2)if([2.5,6.5].every(y=>{const p=at(x,z,y);return space.safe(p.x,p.y,p.z);}))open.push([x,z]);
+  const fill=(used,count)=>open.filter(([x,z])=>used.every(p=>Math.hypot(p.x-home.x-x,p.z-home.z-z)>=3)).filter((_,k)=>k%7===0).slice(0,count).map(([x,z])=>at(x,z,3));
+  for(const across of [0,.5,1,1.19])for(const above of [1.05,1.5])for(const upperFirst of [true,false]){
+    const lower=at(4,4,3),upper=at(4+across,4,3+above),pair=upperFirst?[upper,lower]:[lower,upper];
+    cases.push({label:"pair "+across+" across, "+above+" above, "+(upperFirst?"upper":"lower")+" first",poses:[...pair,...fill(pair,4)]});
+  }
+  for(const order of [[0,1,2],[2,1,0],[1,0,2],[1,2,0],[0,2,1],[2,0,1]]){
+    const column=[at(4,4,3),at(4,4,4.1),at(4,4,5.2)],stack=order.map(k=>column[k]);
+    cases.push({label:"column "+order.join(""),poses:[...stack,...fill(stack,3)]});
+  }
+  const random=rng(hash(11,"stacked starts"));
+  while(cases.length<40){
+    const [x,z]=open[Math.floor(random()*open.length)],across=1.19*random(),above=1.05+random();
+    const lower=at(x,z,2.5+random()),upper={...at(x+across,z,0),y:lower.y+above};
+    const poses=random()<.5?[upper,lower]:[lower,upper];
+    for(let tries=0;poses.length<6&&tries<200;tries++){
+      const [u,v]=open[Math.floor(random()*open.length)],p=at(u,v,2.5+4*random());
+      if(space.safe(p.x,p.y,p.z)&&!poses.some(q=>tooClose(p,q)))poses.push(p);
+    }
+    if(poses.length===6&&poses.every(p=>space.safe(p.x,p.y,p.z)))cases.push({label:"random "+cases.length,poses});
+  }
+  return {open,cases:cases.filter(({poses})=>poses.length===6&&poses.every(p=>space.safe(p.x,p.y,p.z)))};
+}
+
+function errandsFor(space,poses,open){
+  const home=space.home,top=Math.max(...poses.slice(0,3).map(p=>p.y));
+  const stacked=poses.filter(p=>poses.some(q=>q!==p&&Math.hypot(p.x-q.x,p.z-q.z)<1.2));
+  const far=open.map(([x,z])=>({x:home.x+x,z:home.z+z})).filter(spot=>poses.every(p=>Math.hypot(p.x-spot.x,p.z-spot.z)>=6));
+  return poses.map((p,i)=>{
+    if(stacked.includes(p)&&p.y===Math.max(...stacked.filter(q=>Math.hypot(p.x-q.x,p.z-q.z)<1.2).map(q=>q.y)))return {x:p.x,z:p.z,label:"straight down"};
+    const spot=far[(i*5)%far.length];
+    return {x:spot.x,z:spot.z,label:"away "+i};
+  }).map((to,i,all)=>all.findIndex(other=>Math.hypot(other.x-to.x,other.z-to.z)<3)===i?to:{...far[(i*5+2)%far.length],label:"away "+i+"b"});
+}
+
+test("from resting poses the separation rule allows, including stacked pairs in either order and a column of three, a drone sent straight down past another and the rest sent away all arrive without a retry",()=>{
+  const space=sample();
+  const {cases,open}=stackings(space);
+  assert.ok(cases.length>=40,"only "+cases.length+" cases");
+  for(const {label,poses} of cases){
+    assert.ok(poses.every((p,i)=>poses.slice(i+1).every(q=>!tooClose(p,q))),label+" breaks the rule itself");
+    const {fleet,events,watch}=restingFleet(space,poses);
+    const errands=errandsFor(space,poses,open);
+    errands.forEach((to,i)=>assert.equal(fleet.sendTo([i],to.x,to.z,to.label),null,label+" D"+(i+1)+" "+to.label));
+    watch(25,label);
+    assert.deepEqual(events.filter(event=>event.event==="retrying").map(event=>event.message),[],label);
+    assert.equal(events.filter(event=>event.event==="arrived").length,6,label+": arrived "+events.filter(event=>event.event==="arrived").map(event=>event.drone).join(" "));
+  }
+});
+
+function stepBudgetRun(seed,seconds,steps){
+  const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
+  const site=placeDeliveryPoints(placeChargers(expedition("camp",11,"medium",rng(11),manifest,{})));
+  const space=airspace(site,packagesFor(site,rng(hash(11,"parcels"))));
+  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0})),books=[];
+  let calls=0;
+  const fleet=createFleet(space,poses,()=>{},()=>{},{energy:createEnergy(space,6),timer:()=>calls++,sliceMs:steps,ledger:{record:event=>books.push(event)}});
+  const stream=createOrderStream(site,{seed}),blank=new Uint8Array(160*96*4);
+  fleet.send("survey");
+  for(let n=0;n<seconds*60;n++){
+    fleet.tick(1/60);
+    const order=stream.next(fleet.clock,fleet.openDeliveries);
+    if(order)fleet.deliver(order);
+    if(fleet.scanning)fleet.observe(blank,160,96);
+  }
+  return books;
+}
+
+test("with the planner given a step budget instead of a time budget, two runs of the same seed book the same ledger",()=>{
+  const first=stepBudgetRun(5,600,60),second=stepBudgetRun(5,600,60);
+  assert.ok(first.filter(book=>book.type==="delivered").length>=5,"too few deliveries to compare");
+  assert.deepEqual(second,first);
+});
+
+test("the fallback planner takes every resting start the separation rule allows and refuses one it does not",()=>{
+  const space=sample();
+  const {cases,open}=stackings(space);
+  for(const {label,poses} of cases){
+    const targets=errandsFor(space,poses,open).map(to=>({x:to.x,y:Math.max(2.3,space.height(to.x,to.z)+.65),z:to.z}));
+    assert.doesNotThrow(()=>fleetPlan(space,poses,targets),label);
+  }
+  const [{poses}]=cases,clash=poses.map(p=>({...p}));
+  clash[1]={...clash[0],y:clash[0].y+.9};
+  const targets=errandsFor(space,poses,open).map(to=>({x:to.x,y:Math.max(2.3,space.height(to.x,to.z)+.65),z:to.z}));
+  assert.throws(()=>fleetPlan(space,clash,targets),/Insufficient clearance/);
+});
+
+test("a click no drone can take yet carries its order id on its command and waiting rows",()=>{
+  const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
+  const site=placeDeliveryPoints(placeChargers(expedition("camp",11,"medium",rng(11),manifest,{})));
+  const space=airspace(site,packagesFor(site,rng(hash(11,"parcels"))));
+  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0})),events=[],books=[];
+  const fleet=createFleet(space,poses,event=>events.push(event),()=>{},{energy:createEnergy(space,6,{levels:[12.5,12.5,12.5,12.5,12.5,12.5]}),ledger:{record:event=>books.push(event)}});
+  fleet.errand(space.home.x+20,space.home.z,"the far field");
+  const id=books.find(book=>book.type==="order")?.id;
+  assert.ok(id,"the click was not booked");
+  assert.equal(events.find(event=>event.event==="command")?.id,id);
+  assert.equal(events.find(event=>event.event==="waiting")?.id,id,"no waiting row with the order id: "+JSON.stringify(events.map(event=>event.event)));
 });
