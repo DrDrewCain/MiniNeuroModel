@@ -108,3 +108,28 @@ test("a 90 s survey and three redirects across the Loop are accepted, stay out o
   assert.ok(events.filter(e=>e.event==="scan").length>=6);
   console.log("fleet in Chicago: "+events.filter(e=>e.event==="assignment").length+" assignments, "+events.filter(e=>e.event==="redirect").length+" redirects, "+events.filter(e=>e.event==="scan").length+" scans, lowest margin above the safe height "+worst.toFixed(3));
 });
+
+test("once the timer says a planning slice is spent, a tick does at most one step of planning on Chicago",()=>{
+  let samples=0,time=0;
+  const counted={...space,height:(x,z)=>{samples++;return space.height(x,z);},safe:(x,y,z)=>{samples++;return space.safe(x,y,z);}};
+  const sliceMs=2,spentAtEveryLook=()=>time+=sliceMs;
+  const poses=formation(counted,counted.home,6).map(p=>({...p,yaw:0}));
+  const events=[];
+  const fleet=createFleet(counted,poses,e=>events.push(e),()=>{},{sliceMs,timer:spentAtEveryLook});
+  let busiest=0;
+  function fly(seconds,done=()=>false){
+    for(let n=0;n<seconds*60&&!done();n++){
+      samples=0;
+      fleet.tick(1/60);
+      busiest=Math.max(busiest,samples);
+      if(fleet.scanning)fleet.observe(blank,160,96);
+    }
+  }
+  fleet.send("survey");
+  fly(12);
+  assert.equal(fleet.go(-350,50,"Willis Tower"),null);
+  fly(180,()=>events.some(e=>e.event==="arrived"));
+  assert.deepEqual(events.filter(e=>e.event==="rejected"),[]);
+  assert.ok(events.some(e=>e.event==="arrived"),"the fleet never reached Willis Tower");
+  assert.ok(busiest<=50000,"one tick sampled the terrain "+busiest+" times after its slice was spent");
+});

@@ -753,7 +753,8 @@ const xyz=p=>[p.x,p.y,p.z].map(v=>Math.round(v*1000)/1000);
 
 const heardFor=8,winchDown=1.6,winchUp=1.4,capitalFirst=text=>text.charAt(0).toUpperCase()+text.slice(1);
 const droneLift=2.5,flightStep=1/60,cruiseSpeed=5,climbSpeed=3,speedUp=6,brakeLimit=12,liftUp=4,liftLimit=8,yawRate=2.3;
-const driftMargin=1.5,laneGap=1.05,stride=7,syncSteps=9000,frameSteps=7000,rescueSteps=40000,effort={units:0};
+const driftMargin=1.5,laneGap=1.05,stride=7,syncSteps=9000,frameSteps=7000,effort={units:0};
+const sliceTime=4,now=()=>performance.now();
 const terrains=new WeakMap();
 const frameAt=clock=>Math.floor(clock/flightStep+1e-6);
 const thousandths=v=>Math.round(v*1000)/1000;
@@ -979,18 +980,27 @@ function heapPop(heap){
 
 const gridSteps=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 
+const searchPool=3;
+
 function searchBuffers(terrain,total){
-  const key="search:"+total,cached=terrain.cells.get(key);
-  if(cached&&!cached.busy)return cached;
+  const key="search:"+total;
+  if(!terrain.cells.has(key))terrain.cells.set(key,[]);
+  const pool=terrain.cells.get(key),free=pool.find(buffers=>!buffers.busy);
+  if(free)return free;
   const fresh={cost:new Float64Array(total),parent:new Int32Array(total),seen:new Uint32Array(total),shut:new Uint32Array(total),generation:0,busy:false};
-  if(!cached)terrain.cells.set(key,fresh);
+  if(pool.length<searchPool)pool.push(fresh);
   return fresh;
 }
 
-function* searchCells({cols,rows,size},goal,starts,open,buffers){
+function* searchCells(grid,goal,starts,open,buffers){
+  buffers.busy=true;
+  try{return yield* searchWith(grid,goal,starts,open,buffers);}
+  finally{buffers.busy=false;}
+}
+
+function* searchWith({cols,rows,size},goal,starts,open,buffers){
   const {cost,parent,seen,shut}=buffers,mark=++buffers.generation;
   const costOf=cell=>seen[cell]===mark?cost[cell]:Infinity,closed=cell=>shut[cell]===mark;
-  buffers.busy=true;
   const wanted=new Set(starts),points=[...wanted].map(cell=>[cell%cols,Math.floor(cell/cols)]);
   const estimate=cell=>{
     const c=cell%cols,r=Math.floor(cell/cols);
@@ -1033,7 +1043,6 @@ function* searchCells({cols,rows,size},goal,starts,open,buffers){
     return cells;
   };
   const found=new Map([...wanted].map(start=>[start,trace(start)]));
-  buffers.busy=false;
   return start=>found.get(start)??null;
 }
 
@@ -1065,18 +1074,20 @@ function pullRoute(terrain,grid,floor,from,cells,to){
 function* detours(space,poses,targets,still,ceiling){
   const terrain=terrainOf(space),grid=gridOf(space),floor=ceiling-.35,open=openCells(space,terrain,grid,floor);
   const paths=targets.map(target=>[target]),groups=[];
-  poses.forEach((p,i)=>{
-    if(still[i]||terrain.top(p,targets[i])<=ceiling)return;
+  for(const [i,p] of poses.entries()){
+    yield;
+    if(still[i]||terrain.top(p,targets[i])<=ceiling)continue;
     const group=groups.find(members=>distance(targets[members[0]],targets[i])<=20);
     if(group)group.push(i);
     else groups.push([i]);
-  });
+  }
   for(const group of groups){
     const lead=targets[group[0]],cellOf=p=>grid.id(p.x,p.z);
     const route=yield* searchCells(grid,cellOf(lead),group.map(i=>cellOf(poses[i])),open,searchBuffers(terrain,grid.cols*grid.rows));
     for(const i of group){
       const cells=route(cellOf(poses[i]));
       if(!cells)return null;
+      yield;
       paths[i]=pullRoute(terrain,grid,floor,poses[i],cells,targets[i]);
     }
   }
@@ -1391,7 +1402,7 @@ function* fromRest(space,prefix,frames,targets){
   const poses=prefix.map(data=>({x:data[frames*stride],y:data[frames*stride+1],z:data[frames*stride+2],yaw:data[frames*stride+6]}));
   const still=poses.map(()=>({x:0,y:0,z:0}));
   try{return spliced(yield* routeNow(space,poses,targets,still),prefix,frames);}
-  catch{return spliced(synchronised(space,poses,targets),prefix,frames);}
+  catch{return spliced(yield* synchronising(space,poses,targets),prefix,frames);}
 }
 
 function brakingFrames(previous){
@@ -1467,24 +1478,27 @@ function* routeNow(space,poses,targets,velocities){
   }
 }
 
-function verifiedTracks(terrain,tracks){
+function* verifiedTracks(terrain,tracks){
   for(const [i,{data,end}] of tracks.entries()){
     for(let n=0;n<=end;n++){
+      if(n%256===255)yield;
       if(!terrain.safe(data[n*stride],data[n*stride+1],data[n*stride+2]))throw Error("Outside flight bounds or too close to an obstacle");
     }
+    yield;
     if(conflictAt(tracks[i],tracks.slice(i+1))>=0)throw Error("Insufficient clearance");
   }
   return tracks;
 }
 
-function synchronised(space,poses,targets){
+function* synchronising(space,poses,targets){
   const stages=fleetPlan(space,poses,targets);
   const current=poses.map(({x,y,z,yaw})=>({x,y,z,yaw:yaw??0}));
   const samples=current.map(p=>[p.x,p.y,p.z,0,0,0,p.yaw]);
-  let top=0;
+  let top=0,frames=0;
   for(const {phase,paths} of stages){
     if(phase==="Descending")top=samples[0].length/stride-1;
     while(paths.some(path=>path.length)){
+      if(++frames%256===0)yield;
       paths.forEach((path,i)=>{
         const p=current[i],{x,y,z}=p;
         if(path.length)advanceFlight(path,p,flightStep);
@@ -1494,8 +1508,10 @@ function synchronised(space,poses,targets){
   }
   const tracks=samples.map(data=>({data:Float64Array.from(data),top,end:data.length/stride-1}));
   tracks.forEach(({data,end})=>data.fill(0,end*stride+3,end*stride+6));
-  return flightOf(verifiedTracks(terrainOf(space),tracks),targets);
+  return flightOf(yield* verifiedTracks(terrainOf(space),tracks),targets);
 }
+
+const synchronised=(space,poses,targets)=>drain(synchronising(space,poses,targets));
 
 function flightPhase({tracks},index){
   let phase="Descending";
@@ -1508,7 +1524,7 @@ function flightPhase({tracks},index){
   return phase;
 }
 
-export function createFleet(space,poses,record,report,{energy=null,ledger=null}={}){
+export function createFleet(space,poses,record,report,{energy=null,ledger=null,sliceMs=sliceTime,timer=now}={}){
   const count=poses.length;
   const pins=new Map(),errands=new Map(),asked=new Map(),dropped=[];
   let orders=0,clock=0,heard=null;
@@ -1534,32 +1550,29 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
     log("hold",{positions:poses.map(xyz)});
     report(message);
   }
-  function route(points){
-    try{return routeFleet(space,poses,points,velocities,state.kind==="transit"?{tracks:state.plan.tracks,index:frameAt(state.clock)}:null);}
-    catch(error){
-      if(velocities.some(v=>v.x||v.y||v.z))throw error;
-      return synchronised(space,poses,points);
-    }
-  }
-  function working(steps,budget){
+  function working(steps,units,until){
     const from=effort.units;
     for(;;){
       const {value,done}=steps.next();
       if(done)return {plan:value};
-      if(effort.units-from>=budget)return null;
+      if(effort.units-from>=units||timer()>=until)return null;
     }
   }
   function begun(points){
     const previous=state.kind==="transit"?{tracks:state.plan.tracks,index:frameAt(state.clock)}:null;
-    try{return working(routeSteps(space,poses,points,velocities,previous),syncSteps);}
-    catch(error){
+    const steps=routeSteps(space,poses,points,velocities,previous);
+    try{
+      const started=working(steps,syncSteps,Infinity);
+      if(!started)steps.return();
+      return started;
+    }catch(error){
       if(velocities.some(v=>v.x||v.y||v.z)||space.site.city)throw error;
       return {plan:synchronised(space,poses,points)};
     }
   }
   function planningWindow(points){
     const steps=2*points.reduce((sum,p,i)=>sum+Math.hypot(p.x-poses[i].x,p.y-poses[i].y,p.z-poses[i].z),0)/(cruiseSpeed*flightStep);
-    return Math.min(300,Math.max(15,Math.ceil(3*steps/frameSteps)));
+    return Math.min(300,Math.max(30,Math.ceil(3*steps/frameSteps)));
   }
   function later(points,label,flying,purpose,quiet){
     const previous=flying?{tracks:state.plan.tracks,index:frameAt(state.clock)}:null;
@@ -1574,49 +1587,57 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
     state={kind:"transit",plan:{tracks:prefix,end,adaptation:null},points,clock:0,purpose,pending:{steps,window,label,prefix,announce:flying&&!quiet}};
     checks.clear();
   }
-  function refine(dt){
-    const {steps,window,prefix,restarts=0}=state.pending,index=frameAt(state.clock);
-    const room=Math.min(...prefix.map(track=>track.end))-index,spare=room>30&&restarts<2;
-    if(index>=window-1&&spare){restart(index,room);return;}
+  function refine(){
+    const pending=state.pending,index=frameAt(state.clock);
     let finished;
-    try{finished=working(steps,index>=window-1?Infinity:frameSteps*Math.min(3,Math.max(1,Math.round(dt/flightStep))));}
+    try{finished=working(pending.steps,Infinity,timer()+sliceMs);}
     catch{
-      if(spare){restart(index,room);return;}
-      const {label,announce}=state.pending;
-      const ahead=prefix.map(track=>stateAt(track,index));
-      let rescue=null;
-      try{rescue=working(routeSteps(space,ahead.map(a=>a.pose),state.points,ahead.map(a=>a.velocity),{tracks:prefix,index}),rescueSteps);}
-      catch{rescue=null;}
-      if(!rescue){hold("No safe route from here yet, holding");return;}
-      state.plan=rescue.plan;
-      state.clock-=index*flightStep;
-      state.pending=null;
-      if(announce)log("route",{command:label,...state.plan.adaptation});
+      if(pending.settling){hold("No safe route from here yet, holding");return;}
+      brake(index);
       return;
     }
-    if(!finished)return;
-    const {label,announce}=state.pending;
-    const later=values=>values.map(value=>thousandths(value+window*flightStep));
-    const {headingAfter,extraDistance,arrivalAfter}=finished.plan.adaptation;
-    state.next=finished.plan;
-    state.switchAt=window;
+    if(finished){adopt(finished.plan);return;}
+    if(!pending.settling&&index>=pending.window-1)brake(index);
+  }
+  function adopt(plan){
+    const {label,announce,window,settling}=state.pending;
     state.pending=null;
+    if(settling){
+      state.plan=plan;
+      if(announce)log("route",{command:label,...plan.adaptation});
+      return;
+    }
+    const later=values=>values.map(value=>thousandths(value+window*flightStep));
+    const {headingAfter,extraDistance,arrivalAfter}=plan.adaptation;
+    state.next=plan;
+    state.switchAt=window;
     if(announce)log("route",{command:label,headingAfter:later(headingAfter),extraDistance,arrivalAfter:later(arrivalAfter)});
   }
-  function restart(index,room){
-    const {prefix,restarts=0}=state.pending,start=index+Math.min(state.pending.window,Math.floor(room/2));
-    const ahead=prefix.map(track=>stateAt(track,start));
-    const steps=routeSteps(space,ahead.map(a=>a.pose),state.points,ahead.map(a=>a.velocity),{tracks:prefix,index:start});
-    state.pending={...state.pending,steps,window:start,restarts:restarts+1};
+  function brake(index){
+    const {prefix,steps,label,announce}=state.pending;
+    steps.return();
+    const previous={tracks:prefix,index},frames=brakingFrames(previous);
+    settle(brakingPrefix(previous,frames),frames,label,announce);
+    state.clock-=index*flightStep;
+  }
+  function settle(prefix,frames,label,announce){
+    const tracks=prefix.map(data=>({data,top:-1,end:frames}));
+    state.plan={tracks,end:frames,adaptation:null};
+    state.next=null;
+    state.pending={steps:fromRest(space,prefix,frames,state.points),window:frames,prefix:tracks,label,announce,settling:true};
+  }
+  function release(pending){
+    pending?.steps.return();
   }
   function depart(points,label=order.label,purpose="order",quiet=purpose==="energy"){
-    const flying=state.kind==="transit";
+    const flying=state.kind==="transit",replaced=state.kind==="hold"?state.paused?.pending:state.pending;
     let started;
     try{started=begun(points);}
     catch(error){
       state={kind:"hold"};
       throw error;
     }
+    release(replaced);
     if(!started){
       later(points,label,flying,purpose,quiet);
       return;
@@ -1687,7 +1708,12 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
     if(state.kind!=="hold")return;
     const {paused}=state;
     if(!paused){begin({type:"survey",label:"Survey"});return;}
-    state=paused.kind==="transit"?{...paused,plan:route(paused.points),clock:0,pending:null,next:null}:paused;
+    state=paused;
+    if(paused.kind==="transit"){
+      release(paused.pending);
+      state={...paused,clock:0};
+      settle(poses.map(({x,y,z,yaw})=>Float64Array.of(x,y,z,0,0,0,yaw??0)),0,order.label,false);
+    }
     log("resumed",{command:order.label});
   }
   function start(next){
@@ -1723,16 +1749,17 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
       if(state.remaining<=0)dispatch();
     }else if(state.kind==="transit"){
       state.clock+=dt;
-      if(state.pending)refine(dt);
+      if(state.pending)refine();
       if(state.kind!=="transit")return;
       if(state.next&&frameAt(state.clock)>=state.switchAt){
         state.plan=state.next;
         state.clock-=state.switchAt*flightStep;
         state.next=null;
       }
+      if(state.pending?.settling)state.clock=Math.min(state.clock,state.pending.window*flightStep);
       const index=frameAt(state.clock);
       state.plan.tracks.forEach((track,i)=>place(i,track,index));
-      if(index<state.plan.end)return;
+      if(index<state.plan.end||state.pending)return;
       const {points,purpose}=state;
       watch();
       arrived(points,purpose);
@@ -2073,7 +2100,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null}=
       attempt(()=>depart(points,label));
       return null;
     },
-    reset(text){state={kind:"hold"};halt();log("restart");attempt(()=>begin(command(space,poses[0],text)));},
+    reset(text){release(state.pending??state.paused?.pending);state={kind:"hold"};halt();log("restart");attempt(()=>begin(command(space,poses[0],text)));},
     follow(i){if(poses[i])focus=i;},
     highlighted:i=>checks.has(i)||lock?.index===i,
     get focus(){return poses[focus];},
