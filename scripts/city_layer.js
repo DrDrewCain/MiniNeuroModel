@@ -1,3 +1,5 @@
+import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
+
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
 export const CITY_CREDIT="© OpenStreetMap contributors, ODbL 1.0";
@@ -216,6 +218,12 @@ export function fillRings(grid,rings,value){
   }
 }
 
+function raiseBox({x0,z0,cell,cols,rows,data},x,z,half,value){
+  const c0=Math.max(0,Math.floor((x-half-x0)/cell)),c1=Math.min(cols-1,Math.floor((x+half-x0)/cell));
+  const r0=Math.max(0,Math.floor((z-half-z0)/cell)),r1=Math.min(rows-1,Math.floor((z+half-z0)/cell));
+  for(let r=r0;r<=r1;r++)for(let k=r*cols+c0,end=r*cols+c1;k<=end;k++)if(data[k]<value)data[k]=value;
+}
+
 export function fillSquare(grid,x,z,half,value){
   fillRings(grid,[[[x-half,z+half],[x+half,z+half],[x+half,z-half],[x-half,z-half]]],value);
 }
@@ -341,7 +349,15 @@ export function streetLamps(area,{heights,water,roads}){
   return lamps;
 }
 
-export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,furniture=true}={}){
+function woodsIn(area,{heights,water,roads}){
+  const solid=WOOD_CLEAR.solid*area.scale,road=WOOD_CLEAR.road*area.scale;
+  const open=(x,z)=>!gridAt(water,x,z)&&!gridMax(heights,x-solid,x+solid,z-solid,z+solid)&&!gridMax(roads,x-road,x+road,z-road,z+road);
+  const woods=plantWoods(area,open);
+  for(const t of woods)raiseBox(heights,t.x,t.z,WOOD_CROWN*t.h,t.h);
+  return woods;
+}
+
+export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,furniture=true,woods=trees}={}){
   const heights=createGrid(area.extent);
   const {outlines,parts}=drawnSolids(area,hidden);
   for(const f of outlines)fillRings(heights,f.rings,f.h);
@@ -353,11 +369,12 @@ export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,f
   for(const w of area.water)fillRings(water,w.rings,1);
   const roads=createGrid(area.extent,GRID_CELL,Uint8Array);
   for(const r of area.roads)if(!r.t)fillStroke(roads,r.line,Math.max(r.w/2,.5),1);
+  const planted=trees&&woods?woodsIn(area,{heights,water,roads}):[];
   const plant=furniture?roofPlant(area,hidden):[];
   const lamps=furniture?streetLamps(area,{heights,water,roads}):[];
   for(const u of plant)fillRings(heights,[unitRing(u)],u.base+u.h);
   for(const l of lamps)fillSquare(heights,l.x,l.z,LAMP_CLEAR_M*area.scale,l.h);
-  return {heights,water,roads,plant,lamps,solids:gridBoxes(heights),tallest:tallestIn(heights)};
+  return {heights,water,roads,plant,lamps,woods:planted,solids:gridBoxes(heights),tallest:tallestIn(heights)};
 }
 
 export const ceilingFor=tallest=>Math.ceil(tallest+CORRIDOR+(LANES-1)*LANE_GAP+HEADROOM);

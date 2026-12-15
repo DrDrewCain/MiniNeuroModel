@@ -1,6 +1,6 @@
 import {WORLD_SCALE,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
-import {nearTreeGeometry,leafTexture,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
+import {nearTreeGeometry,leafTexture,WOOD_TREE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
 import {materialSlots} from "./city_materials.js";
 import {landmarksFor} from "./city_landmarks.js";
@@ -10,6 +10,9 @@ import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 export {cityRequest,unmappedNotice};
 
 const CHUNK=400,CLEAR_CELL=8,CLEAR_REACH=8,CLEAR_PAD=1.5,LAYER_UNITS=8,TREE_SWAP=80;
+const FAR_TREE=[7,5],FAR_WOOD=[6,4];
+export const CLEAR_SLICE=1<<17;
+const LAND_SLOPE=1;
 const LAYER={land:1,green:2,water:3,surface:4,ballast:5,road:6,path:7,rail:8};
 const GREEN={park:0x6f9a55,garden:0x75a05a,grass:0x7fa860,wood:0x4b7340,scrub:0x7e8b57,pitch:0x5f9d4f,
   playground:0xb49a73,golf:0x79ad5f,cemetery:0x6c8e59};
@@ -398,7 +401,7 @@ function groundDetail(material,detail,scale){
 function layerMaterial(T,layer,options={},detail=null){
   const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0,...options});
   material.polygonOffset=true;
-  material.polygonOffsetFactor=0;
+  material.polygonOffsetFactor=layer===LAYER.land?LAND_SLOPE:0;
   material.polygonOffsetUnits=-LAYER_UNITS*layer;
   material.userData.layer=layer;
   return detail?groundDetail(material,detail,WORLD_SCALE):material;
@@ -536,8 +539,8 @@ function mergeIndexed(T,parts){
 
 const shared=geometry=>geometry.userData.shared===true;
 
-function farTreeGeometry(T){
-  const canopy=new T.SphereGeometry(1,7,5),leaf=new T.Color(0x4f7d3f),p=canopy.getAttribute("position");
+function farTreeGeometry(T,[around,up]=FAR_TREE){
+  const canopy=new T.SphereGeometry(1,around,up),leaf=new T.Color(LEAF_TINT),p=canopy.getAttribute("position");
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i),k=lumpy(x*2,y*2,z*2);
     p.setXYZ(i,x*.32*k,.64+y*.3*k,z*.32*k);
@@ -562,16 +565,17 @@ function tileReadiness(T,[x0,x1,z0,z1]){
 function treeMaterial(T,near,readiness,shared){
   const material=new T.MeshStandardMaterial(near?{vertexColors:true,roughness:.82,map:shared.leaf,alphaTest:.42,side:T.DoubleSide}:{vertexColors:true,roughness:.95});
   const uniforms={cityTreeSwap:{value:TREE_SWAP},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE},
-    cityBark:{value:shared.blank},cityBarkOn:{value:0}};
+    cityBark:{value:shared.blank},cityBarkOn:{value:0},cityLeafTint:{value:new T.Color(LEAF_TINT)}};
+  if(near)material.userData.leafTint=uniforms.cityLeafTint.value;
   const hide=near?"length(cityTreeAt-cameraPosition)>=cityTreeSwap":
     "length(cityTreeAt-cameraPosition)<cityTreeSwap&&texelFetch(cityTileReady,ivec2(floor(cityTreeAt.xz/cityTileSize)-cityTileOrigin),0).r>.5";
-  material.customProgramCacheKey=()=>near?"city-tree-near-v2":"city-tree-far";
+  material.customProgramCacheKey=()=>near?"city-tree-near-v3":"city-tree-far";
   material.userData.useSlots=slots=>{uniforms.cityBark.value=slots.bark?.colour??shared.blank;uniforms.cityBarkOn.value=slots.bark?1:0;};
   material.onBeforeCompile=program=>{
     Object.assign(program.uniforms,uniforms);
     if(near){
       program.vertexShader="attribute float leaf;\nvarying float cityLeaf;\n"+program.vertexShader.replace("#include <color_vertex>",LEAF_VERTEX);
-      program.fragmentShader="varying float cityLeaf;\nuniform sampler2D cityBark;\nuniform float cityBarkOn;\n"+program.fragmentShader
+      program.fragmentShader="varying float cityLeaf;\nuniform sampler2D cityBark;\nuniform float cityBarkOn;\nuniform vec3 cityLeafTint;\n"+program.fragmentShader
         .replace("#include <color_fragment>",LEAF_COLOUR).replace("#include <normal_fragment_begin>",LEAF_NORMAL).replace("#include <emissivemap_fragment>",LEAF_GLOW);
     }
     program.vertexShader="uniform float cityTreeSwap;\nuniform sampler2D cityTileReady;\nuniform vec2 cityTileOrigin;\nuniform float cityTileSize;\n"+
@@ -606,10 +610,9 @@ function treeMesh(T,list,geometry,material,name){
   return mesh;
 }
 
-function farTrees(T,group,area,material){
-  const chunks=Map.groupBy(area.trees,t=>chunkKey([t.x,t.z])),geometry=farTreeGeometry(T);
-  for(const [key,list] of chunks)group.add(treeMesh(T,list,geometry,material,"City trees far "+key));
-  return geometry;
+function farTrees(T,group,trees,geometry,material,label){
+  const chunks=Map.groupBy(trees,t=>chunkKey([t.x,t.z]));
+  for(const [key,list] of chunks)group.add(treeMesh(T,list,geometry,material,label+" "+key));
 }
 
 function prism(T,s,ring,y0,y1,color){
@@ -633,11 +636,12 @@ function plantInto(T,s,u){
 function tileContents(site){
   const area=site.city,{lamps,plant}=area.world,byTile=new Map();
   const slot=key=>{
-    if(!byTile.has(key))byTile.set(key,{trees:[],lamps:[],plant:[],parapets:[],roads:[],top:0});
+    if(!byTile.has(key))byTile.set(key,{trees:[],woods:[],lamps:[],plant:[],parapets:[],roads:[],top:0});
     return byTile.get(key);
   };
   const put=(list,x,z,item,top)=>{const tile=slot(tileKey(...tileOf(x,z)));tile[list].push(item);tile.top=Math.max(tile.top,top);};
   for(const t of area.trees)put("trees",t.x,t.z,t,t.h);
+  for(const t of area.world.woods)put("woods",t.x,t.z,t,t.h);
   for(const l of lamps)put("lamps",l.x,l.z,l,l.h);
   for(const u of plant)put("plant",u.x,u.z,u,u.base+u.h);
   const {outlines,parts}=drawnSolids(area,new Set());
@@ -703,12 +707,13 @@ function tileMesh(T,tile,s,material,name){
 }
 
 function nearTile(ctx,i,j){
-  const {T,group,contents,materials,shape,readiness,paved,scale,later}=ctx,key=tileKey(i,j),items=contents.get(key);
+  const {T,group,contents,materials,shape,woodShape,readiness,paved,scale,later}=ctx,key=tileKey(i,j),items=contents.get(key);
   const tile=new T.Group();
   tile.name="City tile "+key;
   tile.userData.tile=[i,j];
   readiness.mark(i,j,true);
   if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+key));
+  if(items?.woods.length)tile.add(treeMesh(T,items.woods,woodShape,materials.treeNear,"City woods near "+key));
   const fixtures=sink(),lamp=new T.Color(LAMP);
   for(const l of items?.lamps??[])lampInto(T,fixtures,l,lamp);
   for(const u of items?.plant??[])plantInto(T,fixtures,u);
@@ -786,29 +791,38 @@ function clearanceGrid(site){
   const {heights,tallest}=site.city.world;
   const step=CLEAR_CELL/heights.cell;
   const cols=Math.ceil(heights.cols/step),rows=Math.ceil(heights.rows/step);
-  const data=new Float32Array(cols*rows);
-  for(let r=0;r<heights.rows;r++){
-    const row=Math.floor(r/step)*cols;
-    for(let c=0;c<heights.cols;c++){
-      const v=heights.data[r*heights.cols+c],k=row+Math.floor(c/step);
-      if(v>data[k])data[k]=v;
+  return {x0:heights.x0,z0:heights.z0,cols,rows,step,heights,data:new Float32Array(cols*rows),done:0,ready:0,tallest,top:tallest+CLEAR_PAD};
+}
+
+function clearanceSlice(grid){
+  const {heights,step,cols,data}=grid,width=heights.cols,source=heights.data;
+  const end=Math.min(heights.rows,grid.done+Math.max(1,Math.floor(CLEAR_SLICE/width)));
+  for(let r=grid.done;r<end;r++){
+    const row=Math.floor(r/step)*cols,base=r*width;
+    for(let k=0;k<cols;k++){
+      let top=data[row+k];
+      for(let c=Math.ceil(k*step),stop=Math.min(width,Math.ceil((k+1)*step));c<stop;c++)if(source[base+c]>top)top=source[base+c];
+      data[row+k]=top;
     }
   }
-  return {x0:heights.x0,z0:heights.z0,cols,rows,data,top:tallest+CLEAR_PAD};
+  grid.done=end;
+  grid.ready=end===heights.rows?grid.rows:Math.floor(end/step);
 }
 
 const clearances=new WeakMap();
 
 export function cityClearance(site,position,points=[]){
   if(!clearances.has(site.city))clearances.set(site.city,clearanceGrid(site));
-  const {x0,z0,cols,rows,data,top}=clearances.get(site.city);
+  const grid=clearances.get(site.city);
+  if(grid.ready<grid.rows)clearanceSlice(grid);
+  const {x0,z0,cols,rows,data,top,ready,tallest}=grid;
   const c=Math.floor((position.x-x0)/CLEAR_CELL),r=Math.floor((position.z-z0)/CLEAR_CELL);
   let best=Math.max(0,position.y-CLEAR_PAD);
   for(let j=Math.max(0,r-CLEAR_REACH);j<=Math.min(rows-1,r+CLEAR_REACH);j++){
     for(let i=Math.max(0,c-CLEAR_REACH);i<=Math.min(cols-1,c+CLEAR_REACH);i++){
-      const bx=x0+i*CLEAR_CELL,bz=z0+j*CLEAR_CELL;
+      const bx=x0+i*CLEAR_CELL,bz=z0+j*CLEAR_CELL,roof=j<ready?data[j*cols+i]:tallest;
       const dx=Math.max(bx-position.x,0,position.x-bx-CLEAR_CELL),dz=Math.max(bz-position.z,0,position.z-bz-CLEAR_CELL);
-      best=Math.min(best,Math.hypot(dx,Math.max(0,position.y-data[j*cols+i]-CLEAR_PAD),dz));
+      best=Math.min(best,Math.hypot(dx,Math.max(0,position.y-roof-CLEAR_PAD),dz));
     }
   }
   best=Math.min(best,Math.max(CLEAR_REACH*CLEAR_CELL,position.y-top));
@@ -833,12 +847,14 @@ export function buildCity(T,root,site){
   root.userData.waterTone=new T.Color(WATER).toArray();
   const triangles=buildingMeshes(T,group,area,new Set(),materials,(f,x,z)=>lookupOf(site).card(f,x,z));
   elevated(T,group,area,materials.steel);
-  const farTree=farTrees(T,group,area,materials.treeFar);
-  const near=new T.Group(),contents=tileContents(site),shape=nearTreeGeometry(T);
+  const farTree=farTreeGeometry(T),farWood=farTreeGeometry(T,FAR_WOOD);
+  farTrees(T,group,area.trees,farTree,materials.treeFar,"City trees far");
+  farTrees(T,group,area.world.woods,farWood,materials.treeFar,"City woods far");
+  const near=new T.Group(),contents=tileContents(site),shape=nearTreeGeometry(T),woodShape=nearTreeGeometry(T,WOOD_TREE);
   near.name="Mapped city near tiles";
   group.add(near);
   const lookup=lookupOf(site),paved=(x,z)=>lookup.groundAt(x,z)==="paved";
-  const ctx={T,group:near,contents,materials,shape,readiness,paved,scale:area.scale,later:null};
+  const ctx={T,group:near,contents,materials,shape,woodShape,readiness,paved,scale:area.scale,later:null};
   const manager=tileManager({extent:area.extent,top:(i,j)=>contents.get(tileKey(i,j))?.top??0,
     build:(i,j)=>nearTile(ctx,i,j),dispose:tile=>disposeTile(tile,readiness)});
   const details=detailQueue(manager.stats);
@@ -855,7 +871,7 @@ export function buildCity(T,root,site){
       if(o.isInstancedMesh)o.dispose();
     });
     for(const m of Object.values(materials))m.dispose();
-    for(const geometry of [farTree,shape])geometry.dispose();
+    for(const geometry of [farTree,farWood,shape,woodShape])geometry.dispose();
     readiness.texture.dispose();
     root.remove(group);
   };

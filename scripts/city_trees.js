@@ -1,8 +1,10 @@
 export const TREE_CARDS=44;
 export const CANOPY={centre:[0,.66,0],radii:[.32,.24,.32],card:.09};
 const TRUNK={sides:7,rings:[[0,.032],[.25,.025],[.5,.018],[.62,.012]]};
+export const WOOD_TREE={cards:22,card:.13,limbs:false,trunk:{sides:5,rings:[[0,.019],[.55,.009]]}};
+export const LEAF_TINT=0x4f7d3f;
 const LIMBS={count:4,from:.46,to:.7,reach:.2,sides:5,radius:[.012,.006]};
-const BARK=[.31,.26,.21];
+const BARK=[.11,.085,.065];
 const ATLAS_LEAVES=620,ATLAS_SEED=20261214;
 
 function random(seed){
@@ -60,8 +62,8 @@ function tube(parts,from,to,[r0,r1],sides,colour){
   }
 }
 
-function trunk(parts){
-  const {sides,rings}=TRUNK,levels=rings.map(([y,radius],level)=>Array.from({length:sides},(_,k)=>{
+function trunk(parts,{sides,rings}){
+  const levels=rings.map(([y,radius],level)=>Array.from({length:sides},(_,k)=>{
     const a=k/sides*Math.PI*2,normal=[Math.cos(a),0,Math.sin(a)],shade=.85+.15*level/rings.length;
     return pushVertex(parts,[normal[0]*radius,y,normal[2]*radius],normal,[k/sides,y*3],BARK.map(c=>c*shade),0);
   }));
@@ -82,9 +84,9 @@ function limbs(parts){
 const cross=([ax,ay,az],[bx,by,bz])=>[ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx];
 const normalise=v=>{const length=Math.hypot(...v)||1;return v.map(c=>c/length);};
 
-function cards(parts){
-  const next=random(7919),{centre,radii,card}=CANOPY;
-  for(let k=0;k<TREE_CARDS;k++){
+function cards(parts,count,card){
+  const next=random(7919),{centre,radii}=CANOPY;
+  for(let k=0;k<count;k++){
     const direction=normalise([next()*2-1,next()*1.6-.6,next()*2-1]),depth=.45+.55*Math.sqrt(next());
     const middle=centre.map((c,i)=>c+direction[i]*radii[i]*depth);
     const facing=normalise([next()*2-1,next()*2-1,next()*2-1]);
@@ -102,11 +104,11 @@ function cards(parts){
   }
 }
 
-export function treeParts(){
+export function treeParts({cards:count=TREE_CARDS,card=CANOPY.card,limbs:branched=true,trunk:stem=TRUNK}={}){
   const parts={position:[],normal:[],uv:[],color:[],leaf:[],index:[]};
-  trunk(parts);
-  limbs(parts);
-  cards(parts);
+  trunk(parts,stem);
+  if(branched)limbs(parts);
+  cards(parts,count,card);
   return parts;
 }
 
@@ -120,8 +122,8 @@ export function leafTexture(T){
   return texture;
 }
 
-export function nearTreeGeometry(T){
-  const parts=treeParts(),g=new T.BufferGeometry();
+export function nearTreeGeometry(T,options){
+  const parts=treeParts(options),g=new T.BufferGeometry();
   g.setAttribute("position",new T.Float32BufferAttribute(parts.position,3));
   g.setAttribute("normal",new T.Float32BufferAttribute(parts.normal,3));
   g.setAttribute("uv",new T.Float32BufferAttribute(parts.uv,2));
@@ -144,6 +146,7 @@ export const LEAF_VERTEX=`
 
 export const LEAF_COLOUR=`
   #include <color_fragment>
+  if(cityLeaf>.5)diffuseColor.rgb*=cityLeafTint;
   if(cityLeaf<.5){
     diffuseColor=vec4(diffuse*vColor.rgb,opacity);
     if(cityBarkOn>.5)diffuseColor.rgb*=texture(cityBark,vMapUv).rgb/max(textureLod(cityBark,vec2(.5),12.).rgb,vec3(.05));
