@@ -47,6 +47,10 @@ def page_status(port: int, query: str) -> tuple[int, bytes]:
     "place=Stratford-upon-Avon",
     "place=S%C3%A3o%20Paulo",
     "place=" + "a" * 194,
+    "place=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E",
+    "place=Washington%20(state)",
+    "place=Yahoo!",
+    "place=a*b~c",
 ])
 def test_place_names_people_type_open_the_page(port: int, query: str) -> None:
     assert page_status(port, query) == (200, PAGE)
