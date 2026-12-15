@@ -33,11 +33,11 @@ test("hedges are drawn as leafy segments that follow each hedge line at its heig
   const far=instances(root,"City hedges far");
   const hedges=city.rows.filter(r=>r.k==="hedge");
   const length=hedges.reduce((sum,r)=>sum+r.line.slice(1).reduce((t,q,i)=>t+Math.hypot(q[0]-r.line[i][0],q[1]-r.line[i][1]),0),0);
-  assert.ok(far.length>=length/(1.5*s));
+  assert.ok(far.length>=length/(12*s));
   for(const p of far){
     const own=hedges.find(r=>offLine(r.line,p)<1e-6);
     assert.ok(own,JSON.stringify([p.x,p.z]));
-    assert.ok(Math.abs(p.h-own.h)<1e-6&&Math.abs(p.y)<1e-9&&p.length<=1.5*s*1.2+1e-9);
+    assert.ok(Math.abs(p.h-own.h)<1e-6&&Math.abs(p.y)<1e-9&&p.length<=12*s+1e-9);
   }
   for(let k=0;k<40;k++)city.focus([{x:cx*s,y:1,z:(cz+30)*s}]);
   const near=instances(root,"City hedges near");

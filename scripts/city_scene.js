@@ -11,7 +11,10 @@ import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 export {cityRequest,unmappedNotice};
 
 const CHUNK=400,CLEAR_CELL=8,CLEAR_REACH=8,CLEAR_PAD=1.5,LAYER_UNITS=8,TREE_SWAP=80;
-const FAR_TREE=[7,5],FAR_WOOD=[6,4],HEDGE_STEP_M=1.5,HEDGE_OVERLAP=1.12,HEDGE_WIDTH_M=.9;
+const FAR_TREE=[7,5],FAR_WOOD=[6,4],HEDGE_OVERLAP=1.12,HEDGE_TOP=1,HEDGE_SPREAD=.5,LEAF_CUT=.42;
+export const PAGE_ROWS=800,PAGE_FOV=39,CARD_PIXELS=2,HEDGE_CELL=16;
+export const HEDGE_STEP_M=1.5,HEDGE_BOX_M=12,HEDGE_WIDTH_M=.9;
+export const HEDGE_SWAP_M=2*HEDGE.card*HEDGE_WIDTH_M*PAGE_ROWS/(2*Math.tan(PAGE_FOV/2*Math.PI/180)*CARD_PIXELS);
 const HEDGE_HUE=[.25,.06],HEDGE_SATURATION=[.32,.16],HEDGE_LIGHTNESS=[.2,.07];
 export const CLEAR_SLICE=1<<17;
 const LAND_SLOPE=1;
@@ -725,38 +728,98 @@ function farTreeGeometry(T,[around,up]=FAR_TREE){
   return mergeIndexed(T,[{geometry:canopy,paint:(x,y)=>{const light=.62+.45*Math.min(1,Math.max(0,(y-.34)/.6));return [leaf.r*light,leaf.g*light,leaf.b*light];}}]);
 }
 
-function farHedgeGeometry(T){
-  const block=new T.BoxGeometry(1,1,1,3,2,2),leaf=new T.Color(LEAF_TINT),p=block.getAttribute("position");
-  for(let i=0;i<p.count;i++){
-    const x=p.getX(i),y=p.getY(i),z=p.getZ(i),k=lumpy(x*3,y*3,z*3);
-    p.setXYZ(i,x*1.08,(y+.5)*(y>0?k:1),z*.92*k);
-  }
-  return mergeIndexed(T,[{geometry:block,paint:(x,y)=>{const light=.55+.45*Math.min(1,Math.max(0,y));return [leaf.r*light,leaf.g*light,leaf.b*light];}}]);
+const quantile=(values,f)=>[...values].sort((a,b)=>a-b)[Math.floor(f*(values.length-1))];
+
+export function cardCloud(shape){
+  const p=shape.getAttribute("position"),tone=shape.getAttribute("color"),ys=[],zs=[];
+  let sum=0;
+  for(let i=0;i<p.count;i++){ys.push(p.getY(i));zs.push(Math.abs(p.getZ(i)));sum+=tone.getX(i);}
+  return {top:quantile(ys,HEDGE_TOP),width:2*quantile(zs,HEDGE_SPREAD),tone:sum/p.count};
 }
 
-function hedgeSegments(rows,scale){
-  const step=HEDGE_STEP_M*scale,width=HEDGE_WIDTH_M*scale,out=[];
+export function leafMean(texture){
+  const data=texture.image.data,sum=[0,0,0];
+  let count=0;
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]<LEAF_CUT*255)continue;
+    for(let c=0;c<3;c++)sum[c]+=data[i+c]/255;
+    count++;
+  }
+  return sum.map(v=>v/count);
+}
+
+function farHedgeGeometry(T,shape,leaf){
+  const {top,width,tone}=cardCloud(shape),mean=leafMean(leaf),tint=new T.Color(LEAF_TINT);
+  const block=new T.BoxGeometry(1,top,width).translate(0,top/2,0),colour=[tint.r*mean[0]*tone,tint.g*mean[1]*tone,tint.b*mean[2]*tone];
+  return mergeIndexed(T,[{geometry:block,paint:()=>colour}]);
+}
+
+function hedgeTint(T,id){
+  const seed=textSeed(id);
+  return new T.Color().setHSL(HEDGE_HUE[0]+HEDGE_HUE[1]*unit(seed),HEDGE_SATURATION[0]+HEDGE_SATURATION[1]*unit(seed+1),HEDGE_LIGHTNESS[0]+HEDGE_LIGHTNESS[1]*unit(seed+2)).toArray();
+}
+
+function hedgeTiers(T,rows,scale){
+  const boxes=[],pieces=[];
+  for(const box of hedgeBoxes(rows,scale)){
+    const own=hedgePieces(box,scale).map(piece=>({...piece,tint:hedgeTint(T,piece.id)}));
+    boxes.push({...box,tint:[0,1,2].map(c=>own.reduce((sum,piece)=>sum+piece.tint[c],0)/own.length)});
+    pieces.push(...own);
+  }
+  return {boxes,pieces};
+}
+
+function hedgeBoxes(rows,scale){
+  const most=HEDGE_BOX_M*scale,width=HEDGE_WIDTH_M*scale,out=[];
   for(const row of rows.filter(r=>r.k==="hedge"))for(let i=1;i<row.line.length;i++){
     const [ax,az]=row.line[i-1],[bx,bz]=row.line[i],length=Math.hypot(bx-ax,bz-az);
     if(length<1e-9)continue;
-    const count=Math.max(1,Math.round(length/step)),piece=length/count,turn=Math.atan2(-(bz-az),bx-ax);
+    const count=Math.max(1,Math.ceil(length/most-1e-9)),piece=length/count,turn=Math.atan2(-(bz-az),bx-ax);
     for(let k=0;k<count;k++){
-      const t=(k+.5)/count;
-      out.push({x:ax+(bx-ax)*t,z:az+(bz-az)*t,turn,length:piece*HEDGE_OVERLAP,h:row.h,w:width,id:row.id+":"+i+":"+k});
+      const t=(k+.5)/count,x=ax+(bx-ax)*t,z=az+(bz-az)*t;
+      out.push({x,z,turn,length:piece,h:row.h,w:width,id:row.id+":"+i+":"+k,swap:[x,0,z],along:[(bx-ax)/length,(bz-az)/length]});
     }
   }
   return out;
 }
 
-function hedgeMesh(T,list,geometry,material,name){
-  const mesh=new T.InstancedMesh(geometry,material,list.length);
+function hedgePieces(box,scale){
+  const count=Math.max(1,Math.round(box.length/(HEDGE_STEP_M*scale))),piece=box.length/count,[ux,uz]=box.along;
+  return Array.from({length:count},(_,k)=>{
+    const offset=((k+.5)/count-.5)*box.length;
+    return {...box,x:box.x+ux*offset,z:box.z+uz*offset,length:piece*HEDGE_OVERLAP,id:box.id+":"+k};
+  });
+}
+
+function hedgeCells(T,pieces,shape,material,name,swap){
+  return [...Map.groupBy(pieces,h=>Math.floor(h.swap[0]/HEDGE_CELL)+":"+Math.floor(h.swap[2]/HEDGE_CELL)).values()].map(list=>{
+    const cx=list.reduce((a,h)=>a+h.swap[0],0)/list.length,cz=list.reduce((a,h)=>a+h.swap[2],0)/list.length;
+    const reach=swap+Math.max(...list.map(h=>Math.hypot(h.swap[0]-cx,h.swap[2]-cz)));
+    const mesh=hedgeMesh(T,list,shape,material,name),lod=new T.LOD();
+    mesh.position.set(-cx,0,-cz);
+    lod.position.set(cx,0,cz);
+    lod.addLevel(mesh,0);
+    lod.addLevel(new T.Object3D(),reach);
+    lod.name=name+" cell";
+    return lod;
+  });
+}
+
+function swapShape(T,shape,list){
+  const geometry=shape.clone();
+  geometry.userData={};
+  geometry.setAttribute("citySwap",new T.InstancedBufferAttribute(new Float32Array(list.flatMap(h=>h.swap)),3));
+  return geometry;
+}
+
+function hedgeMesh(T,list,shape,material,name){
+  const mesh=new T.InstancedMesh(swapShape(T,shape,list),material,list.length);
   const matrix=new T.Matrix4(),colour=new T.Color(),turn=new T.Quaternion(),up=new T.Vector3(0,1,0),at=new T.Vector3(),size=new T.Vector3();
   list.forEach((h,i)=>{
-    const seed=textSeed(h.id);
     turn.setFromAxisAngle(up,h.turn);
     matrix.compose(at.set(h.x,0,h.z),turn,size.set(h.length,h.h,h.w));
     mesh.setMatrixAt(i,matrix);
-    mesh.setColorAt(i,colour.setHSL(HEDGE_HUE[0]+HEDGE_HUE[1]*unit(seed),HEDGE_SATURATION[0]+HEDGE_SATURATION[1]*unit(seed+1),HEDGE_LIGHTNESS[0]+HEDGE_LIGHTNESS[1]*unit(seed+2)));
+    mesh.setColorAt(i,colour.fromArray(h.tint));
   });
   mesh.computeBoundingSphere();
   mesh.name=name;
@@ -783,14 +846,14 @@ function tileReadiness(T,[x0,x1,z0,z1]){
   return {texture,origin:new T.Vector2(i0,j0),mark};
 }
 
-function treeMaterial(T,near,readiness,shared){
-  const material=new T.MeshStandardMaterial(near?{vertexColors:true,roughness:.82,map:shared.leaf,alphaTest:.42,side:T.DoubleSide}:{vertexColors:true,roughness:.95});
-  const uniforms={cityTreeSwap:{value:TREE_SWAP},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE},
+function treeMaterial(T,near,readiness,shared,{swap=TREE_SWAP,grouped=false}={}){
+  const material=new T.MeshStandardMaterial(near?{vertexColors:true,roughness:.82,map:shared.leaf,alphaTest:LEAF_CUT,side:T.DoubleSide}:{vertexColors:true,roughness:.95});
+  const uniforms={cityTreeSwap:{value:swap},cityTileReady:{value:readiness.texture},cityTileOrigin:{value:readiness.origin},cityTileSize:{value:TILE},
     cityBark:{value:shared.blank},cityBarkOn:{value:0},cityLeafTint:{value:new T.Color(LEAF_TINT)}};
   if(near)material.userData.leafTint=uniforms.cityLeafTint.value;
   const hide=near?"length(cityTreeAt-cameraPosition)>=cityTreeSwap":
     "length(cityTreeAt-cameraPosition)<cityTreeSwap&&texelFetch(cityTileReady,ivec2(floor(cityTreeAt.xz/cityTileSize)-cityTileOrigin),0).r>.5";
-  material.customProgramCacheKey=()=>near?"city-tree-near-v4":"city-tree-far";
+  material.customProgramCacheKey=()=>(near?"city-tree-near-v4":"city-tree-far")+(grouped?"-grouped":"");
   material.userData.useSlots=slots=>{uniforms.cityBark.value=slots.bark?.colour??shared.blank;uniforms.cityBarkOn.value=slots.bark?1:0;};
   material.onBeforeCompile=program=>{
     Object.assign(program.uniforms,uniforms);
@@ -799,11 +862,11 @@ function treeMaterial(T,near,readiness,shared){
       program.fragmentShader="varying float cityLeaf;\nuniform sampler2D cityBark;\nuniform float cityBarkOn;\nuniform vec3 cityLeafTint;\n"+program.fragmentShader
         .replace("#include <color_fragment>",LEAF_COLOUR).replace("#include <normal_fragment_begin>",LEAF_NORMAL).replace("#include <emissivemap_fragment>",LEAF_GLOW);
     }
-    program.vertexShader="uniform float cityTreeSwap;\nuniform sampler2D cityTileReady;\nuniform vec2 cityTileOrigin;\nuniform float cityTileSize;\n"+
+    program.vertexShader="uniform float cityTreeSwap;\nuniform sampler2D cityTileReady;\nuniform vec2 cityTileOrigin;\nuniform float cityTileSize;\n"+(grouped?"attribute vec3 citySwap;\n":"")+
       program.vertexShader.replace("#include <project_vertex>",`
       #include <project_vertex>
       #ifdef USE_INSTANCING
-      vec3 cityTreeAt=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
+      vec3 cityTreeAt=${grouped?"(modelMatrix*vec4(citySwap,1.)).xyz":"(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz"};
       if(${hide})gl_Position=vec4(0.,0.,2.,1.);
       #endif
     `);
@@ -863,7 +926,7 @@ function tileContents(site,hedges){
   const put=(list,x,z,item,top)=>{const tile=slot(tileKey(...tileOf(x,z)));tile[list].push(item);tile.top=Math.max(tile.top,top);};
   for(const t of area.trees)put("trees",t.x,t.z,t,t.h);
   for(const t of area.world.woods)put("woods",t.x,t.z,t,t.h);
-  for(const h of hedges)put("hedges",h.x,h.z,h,h.h);
+  for(const h of hedges)put("hedges",h.swap[0],h.swap[2],h,h.h);
   for(const l of lamps)put("lamps",l.x,l.z,l,l.h);
   for(const u of plant)put("plant",u.x,u.z,u,u.base+u.h);
   const {outlines,parts}=drawnSolids(area,new Set());
@@ -936,7 +999,7 @@ function nearTile(ctx,i,j){
   readiness.mark(i,j,true);
   if(items?.trees.length)tile.add(treeMesh(T,items.trees,shape,materials.treeNear,"City trees near "+key));
   if(items?.woods.length)tile.add(treeMesh(T,items.woods,woodShape,materials.treeNear,"City woods near "+key));
-  if(items?.hedges.length)tile.add(hedgeMesh(T,items.hedges,ctx.hedgeShape,materials.treeNear,"City hedges near "+key));
+  for(const cell of hedgeCells(T,items?.hedges??[],ctx.hedgeShape,materials.hedgeNear,"City hedges near "+key,HEDGE_SWAP_M*scale))tile.add(cell);
   const fixtures=sink(),lamp=new T.Color(LAMP);
   for(const l of items?.lamps??[])lampInto(T,fixtures,l,lamp);
   for(const u of items?.plant??[])plantInto(T,fixtures,u);
@@ -1007,7 +1070,8 @@ function cityMaterials(T,readiness,scale){
     water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface,{},"paving"),ballast:layerMaterial(T,LAYER.ballast,{},"gravel"),
     road:layerMaterial(T,LAYER.road,{roughness:.88},"asphalt"),path:layerMaterial(T,LAYER.path,{},"walk"),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
     solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),quay:quayMaterial(T),
-    treeFar:treeMaterial(T,false,readiness,textures),treeNear:treeMaterial(T,true,readiness,textures)};
+    treeFar:treeMaterial(T,false,readiness,textures),treeNear:treeMaterial(T,true,readiness,textures),
+    hedgeFar:treeMaterial(T,false,readiness,textures,{swap:HEDGE_SWAP_M*scale,grouped:true}),hedgeNear:treeMaterial(T,true,readiness,textures,{swap:HEDGE_SWAP_M*scale,grouped:true})};
 }
 
 function clearanceGrid(site){
@@ -1073,9 +1137,9 @@ export function buildCity(T,root,site){
   const farTree=farTreeGeometry(T),farWood=farTreeGeometry(T,FAR_WOOD);
   farTrees(T,group,area.trees,farTree,materials.treeFar,"City trees far");
   farTrees(T,group,area.world.woods,farWood,materials.treeFar,"City woods far");
-  const hedges=hedgeSegments(area.rows??[],area.scale);
-  farHedges(T,group,hedges,farHedgeGeometry(T),materials.treeFar,"City hedges far");
-  const near=new T.Group(),contents=tileContents(site,hedges),shape=nearTreeGeometry(T),woodShape=nearTreeGeometry(T,WOOD_TREE),hedgeShape=nearTreeGeometry(T,HEDGE);
+  const hedges=hedgeTiers(T,area.rows??[],area.scale),hedgeShape=nearTreeGeometry(T,HEDGE),farHedge=farHedgeGeometry(T,hedgeShape,texturesFor(T).leaf);
+  farHedges(T,group,hedges.boxes,farHedge,materials.hedgeFar,"City hedges far");
+  const near=new T.Group(),contents=tileContents(site,hedges.pieces),shape=nearTreeGeometry(T),woodShape=nearTreeGeometry(T,WOOD_TREE);
   near.name="Mapped city near tiles";
   group.add(near);
   const lookup=lookupOf(site),paved=(x,z)=>lookup.groundAt(x,z)==="paved";
@@ -1096,7 +1160,7 @@ export function buildCity(T,root,site){
       if(o.isInstancedMesh)o.dispose();
     });
     for(const m of Object.values(materials))m.dispose();
-    for(const geometry of [farTree,farWood,shape,woodShape])geometry.dispose();
+    for(const geometry of [farTree,farWood,farHedge,shape,woodShape,hedgeShape])geometry.dispose();
     readiness.texture.dispose();
     root.remove(group);
   };
