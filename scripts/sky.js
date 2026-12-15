@@ -202,7 +202,7 @@ const SHOWN = Object.freeze({
   place: (place, now) => now,
 });
 
-const atHour = (lon, ms, hour) => ms + (hour - solarHour(lon, ms)) * HOUR;
+const atHour = (lon, ms, hour) => (Math.floor((ms / HOUR + lon / 15) / 24) * 24 + hour - lon / 15) * HOUR;
 
 export function skyState(place, tick, pin = null) {
   const now = place.clock.now(), at = weatherTime(place, tick);

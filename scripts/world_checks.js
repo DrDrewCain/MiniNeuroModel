@@ -5,6 +5,8 @@ const GATE_SITES = [["racking", "x60", 11], ["racking", "x144", 5], ["workshop",
 const SWEEP_SITES = [["racking", "x60", 11], ["workshop", "x25", 2], ["maze", "room", 3]];
 const BENCH_SIZES = ["x4", "x9", "x25", "x60", "x144"];
 const MIN_LOOKS = 216;
+const WHOLE_DAY = [0, 24];
+const NAMED_HOURS = Object.freeze({"night dim": [21, 28], "noon glare": [11.25, 12.75]});
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -62,8 +64,8 @@ function labelledBytes(lab, cap, label) {
 
 const detect = (lab, cap) => lab.post("/detect", frameBytes(lab, cap));
 
-function lookState(look) {
-  return {seed: look.seed, tick: look.tick, mode: look.mode, range: look.range, over: look.over ?? null, quality: look.quality, paused: true};
+export function lookState(look) {
+  return {seed: look.seed, tick: look.tick, mode: look.mode, range: look.range, over: {...look.over, sky: {hour: look.hour}}, quality: look.quality, paused: true};
 }
 
 function siteZones(lab) {
@@ -152,17 +154,24 @@ async function sweep(lab, report) {
   return {poses: rows.length, table, d90: reliableDistance(table, 0.9), d50: reliableDistance(table, 0.5), sites: SWEEP_SITES.map(s => s.join(":"))};
 }
 
+function lookHour(LW, seed, name) {
+  const [from, to] = NAMED_HOURS[name] ?? WHOLE_DAY;
+  return (from + (to - from) * (LW.hash(seed, "gate-hour") % 1440) / 1440) % 24;
+}
+
 export function lookPlan(LW, total = MIN_LOOKS) {
   const looks = [];
   let k = 0;
   for (const range of RANGES) {
     for (const extreme of LW.EXTREMES) {
-      looks.push({name: extreme.name, range, mode: MODES[k % 3], over: extreme.over, seed: LW.hash(k, "gate-seed"), tick: LW.hash(k, "gate-tick") % 20000, quality: QUALITIES[k % 3]});
+      const seed = LW.hash(k, "gate-seed");
+      looks.push({name: extreme.name, range, mode: MODES[k % 3], over: extreme.over, seed, tick: LW.hash(k, "gate-tick") % 20000, hour: lookHour(LW, seed, extreme.name), quality: QUALITIES[k % 3]});
       k++;
     }
   }
   while (looks.length < total) {
-    looks.push({name: "random", range: RANGES[k % 2], mode: MODES[Math.floor(k / 2) % 3], over: null, seed: LW.hash(k, "gate-seed"), tick: LW.hash(k, "gate-tick") % 40000, quality: QUALITIES[k % 3]});
+    const seed = LW.hash(k, "gate-seed");
+    looks.push({name: "random", range: RANGES[k % 2], mode: MODES[Math.floor(k / 2) % 3], over: null, seed, tick: LW.hash(k, "gate-tick") % 40000, hour: lookHour(LW, seed, "random"), quality: QUALITIES[k % 3]});
     k++;
   }
   return looks;
