@@ -4,6 +4,7 @@ from math import cos, sin, tau
 from typing import Callable
 
 from minimac_kit import Model, Spec, shade
+from vehicle_kit import bus, taxi, truck, van
 
 SHELL = "#fbfbf8"
 GLASS = "#22384a"
@@ -31,109 +32,6 @@ def wheels(m: Model, xs: tuple[float, ...], half: float, radius: float, width: f
             m.cylinder((x, side * (half - width / 2), radius), "Y", radius, width, TYRE, "rubber", m.seg(18, 8))
             if m.hero:
                 m.cylinder((x, side * (half + .004), radius), "Y", radius * .56, .012, HUB, "metal", 12)
-
-
-def lamps(m: Model, a: float, b: float, z: float, size: float) -> None:
-    for side in (-1., 1.):
-        y = side * (b - size * 1.6)
-        box(m, (a - .02, y - size, z), (a + .012, y + size, z + size * .9), HEAD, "glass")
-        box(m, (-a + .02, y - size, z), (-a - .012, y + size, z + size * .9), TAIL, "glass")
-
-
-def mirrors(m: Model, x: float, b: float, z: float) -> None:
-    for side in (-1., 1.):
-        box(m, (x - .05, side * b, z), (x + .05, side * (b + .16), z + .12), INK, "plastic", .01)
-
-
-def taxi(m: Model, w: float, d: float, h: float) -> None:
-    a, b = w / 2, d / 2
-    body = "#f2b631"
-    box(m, (-a, -b + .03, .27), (a, b - .03, .86), body, "paint", .13)
-    box(m, (-a * .6, -b + .1, .8), (a * .42, b - .1, 1.32), GLASS, "glass", .12)
-    box(m, (-a * .52, -b + .14, 1.29), (a * .34, b - .14, 1.4), body, "paint", .05)
-    box(m, (-.34, -.3, 1.4), (.14, .3, 1.55), "#e1ded4", "plastic", .03)
-    box(m, (-.3, -.31, 1.44), (.1, .31, 1.5), "#d8432a", "glass")
-    for side in (-1., 1.) if m.hero else ():
-        y = side * (b - .03)
-        for k in range(12):
-            x0 = -a * .82 + k * a * .14
-            box(m, (x0, y, .56 + (k % 2) * .05), (x0 + a * .07, y + side * .012, .61 + (k % 2) * .05),
-                INK if k % 2 else "#e1ded4", "paint")
-        box(m, (-.1, y, .84), (-.04, y + side * .01, 1.3), body, "paint")
-    wheels(m, (a - .98, -a + .92), b, .33, .22)
-    lamps(m, a, b, .6, .13)
-    mirrors(m, a * .38, b, .92)
-
-
-def bus(m: Model, w: float, d: float, h: float) -> None:
-    a, b = w / 2, d / 2
-    box(m, (-a, -b, .34), (a, b, h - .22), SHELL, "paint", .16)
-    box(m, (-a + .5, -b - .012, 1.42), (a - .4, b + .012, 2.42), GLASS, "glass", .02)
-    box(m, (a - .03, -b + .12, .95), (a + .014, b - .12, 2.6), GLASS, "glass")
-    box(m, (-a - .014, -b + .2, 1.6), (-a + .03, b - .2, 2.4), GLASS, "glass")
-    box(m, (-a + .02, -b - .016, 1.06), (a - .02, b + .016, 1.24), NAVY, "paint")
-    box(m, (-a + .02, -b - .018, .94), (a - .02, b + .018, 1.0), "#c8372b", "paint")
-    for x in (a - 1.3, -.4):
-        box(m, (x - .55, -b - .02, .4), (x + .55, -b + .03, 2.42), "#1a2a34", "glass")
-    box(m, (-a + .3, -b + .12, h - .22), (a - .3, b - .12, h - .17), "#dcdcd6", "paint")
-    box(m, (-1.9, -.8, h - .17), (.7, .8, h), "#c5cbce", "metal", .06)
-    box(m, (-a + .5, -.55, h - .17), (-a + 1.5, .55, h - .06), "#aab3b7", "metal", .03)
-    for k in range(4 if m.hero else 0):
-        x = -1.75 + k * .62
-        m.cylinder((x, 0., h + .002), "Z", .2, .01, "#30383d", "metal", 16)
-    box(m, (a - .04, -.72, 2.62), (a + .01, .72, 2.86), "#16191b", "plastic")
-    box(m, (a - .005, -.6, 2.67), (a + .016, .6, 2.8), AMBER, "glow")
-    for x in range(int(-a + 1), int(a - 1)) if m.hero else ():
-        for side in (-1., 1.):
-            box(m, (x - .02, side * (b + .006), 1.42), (x + .02, side * (b + .02), 2.42), "#3b4850", "metal")
-    wheels(m, (a - 2.5, -a + 3.1), b, .5, .3)
-    lamps(m, a, b, .62, .16)
-    mirrors(m, a - .2, b, 2.1)
-
-
-def van(m: Model, w: float, d: float, h: float) -> None:
-    a, b = w / 2, d / 2
-    cab = a - 1.45
-    box(m, (-a, -b, .36), (cab, b, h - .04), SHELL, "paint", .1)
-    m.prism([(cab, .36), (a, .36), (a, .98), (a - .55, h - .32), (cab, h - .26)], -b + .04, b - .04, SHELL, "paint",
-            axis="Y", bevel=.04)
-    m.prism([(a - .05, 1.0), (a - .55, h - .36), (a - .62, h - .36), (a - .12, 1.0)], -b + .1, b - .1, GLASS,
-            "glass", axis="Y")
-    for side in (-1., 1.):
-        y = side * (b - .02)
-        box(m, (cab + .15, y, 1.08), (a - .55, y + side * .014, h - .5), GLASS, "glass")
-        box(m, (cab - .02, y, .5), (cab + .02, y + side * .012, h - .3), "#c9cbc6", "paint")
-        box(m, (-a + .2, y, .5), (cab - .2, y + side * .01, .56), "#b8bbb6", "paint")
-    box(m, (-a - .01, -b + .12, .5), (-a + .02, -.03, h - .2), "#d9dbd5", "paint")
-    box(m, (-a - .01, .03, .5), (-a + .02, b - .12, h - .2), "#d9dbd5", "paint")
-    box(m, (a - .02, -b + .1, .36), (a + .05, b - .1, .62), INK, "plastic", .03)
-    box(m, (-a - .04, -b + .1, .36), (-a + .02, b - .1, .52), INK, "plastic", .03)
-    wheels(m, (a - .85, -a + 1.0), b, .36, .24)
-    lamps(m, a, b, .74, .13)
-    mirrors(m, a - .6, b, 1.3)
-
-
-def truck(m: Model, w: float, d: float, h: float) -> None:
-    a, b = w / 2, d / 2
-    split = a - 1.95
-    box(m, (-a, -b + .04, .55), (a - .2, b - .04, .8), INK, "metal")
-    box(m, (-a, -b, .8), (split - .1, b, h), SHELL, "paint", .06)
-    box(m, (split, -b + .08, .55), (a, b - .08, h - .55), "#c8372b", "paint", .1)
-    box(m, (a - .05, -b + .16, 1.5), (a + .012, b - .16, h - .7), GLASS, "glass")
-    for side in (-1., 1.):
-        y = side * (b - .08)
-        box(m, (split + .25, y, 1.55), (a - .35, y + side * .014, h - .75), GLASS, "glass")
-        for x in (-a + .02, split - .12):
-            box(m, (x, side * b, .8), (x + .1, side * (b + .02), h), "#9aa5ab", "metal")
-        box(m, (-a + .3, side * b, .82), (split - .3, side * (b + .015), .9), "#9aa5ab", "metal")
-    for k in range(1, 7) if m.hero else ():
-        x = -a + k * (split + a) / 7
-        box(m, (x - .02, -b + .1, h), (x + .02, b - .1, h + .02), "#d7dad6", "paint")
-    box(m, (-a - .03, -b + .1, .9), (-a + .01, b - .1, h - .1), "#d7dad6", "paint")
-    box(m, (a - .02, -b + .14, .55), (a + .06, b - .14, .9), INK, "plastic", .03)
-    wheels(m, (a - .95, -a + 1.3, -a + 2.25), b, .45, .28)
-    lamps(m, a, b, .9, .14)
-    mirrors(m, a - .5, b, 1.9)
 
 
 def person(m: Model, vest: str | None, helmet: str | None, scale: float) -> None:

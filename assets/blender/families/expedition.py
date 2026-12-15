@@ -9,6 +9,7 @@ from random import Random
 
 import bmesh
 from minimac_kit import Model, Spec, shade
+from vehicle_kit import hatchback
 from terrain_land import DEPTH, WIDTH, archipelago, rim
 
 DARK, CREAM, RED, WOOD = "#203449", "#fff3d3", "#da622d", "#945632"
@@ -600,22 +601,6 @@ def tower(m: Model, w: float, d: float, h: float, style: str) -> None:
             m.cylinder((.78, -.75+j*.5, z+.24), "Z", .16, .028, DARK, "metal", 10)
     m.box((-.43, -d*.5, 0.), (.43, -d*.47, .83), DARK, "metal")
     m.box((-.67, -d*.5, .83), (.67, -d*.45, .9), frame, "metal")
-
-
-def hatchback(m: Model, w: float, d: float, h: float) -> None:
-    shell = "#fffffa"
-    glass = "#253a4a"
-    m.box((-2.16, -.87, .26), (2.17, .87, .88), shell, "paint", .12)
-    m.box((-1.82, -.80, .79), (1.12, .80, 1.38), glass, "glass", .13)
-    m.box((-1.56, -.74, 1.34), (.86, .74, 1.46), shell, "paint", .045)
-    for side in (-1., 1.):
-        y = side*.80
-        m.box((-.32, y-.02, .85), (-.21, y+.02, 1.36), shell, "paint")
-        for x in (-1.43, 1.43):
-            m.cylinder((x, y, .32), "Y", .32, .21, "#1d282f", "rubber", m.seg(14, 8))
-            m.cylinder((x, side*.91, .32), "Y", .18, .025, "#c6ced1", "metal", m.seg(10, 6))
-        m.box((2.125, y*.75-.14, .56), (2.183, y*.75+.14, .74), "#fff4bc", "glass")
-        m.box((-2.18, y*.75-.15, .54), (-2.13, y*.75+.15, .77), "#eb432a", "glass")
 
 
 def swift(m: Model, w: float, d: float, h: float) -> None:
