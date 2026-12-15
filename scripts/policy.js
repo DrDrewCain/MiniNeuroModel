@@ -48,7 +48,7 @@ export function describeWeights(weights) {
 
 export function learnFromLedger(ledger, policyFor) {
   return ledger.onClose(report => {
-    if (report.status === "arrived" || !report.vehicle || !report.features) return;
+    if (report.kind !== "deliver" || report.by === "user" || !report.vehicle || !report.features) return;
     policyFor(report.vehicle)?.learn({features: report.features, reward: report.reward});
   });
 }

@@ -111,13 +111,19 @@ const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDe
 
 export function createLedger({vehicles, store, now, place = "default"}) {
   const key = "minimac.ledger.v" + VERSION + "." + place;
-  const kinds = new Map(vehicles.map(v => [v.id, v.kind]));
-  const stored = readStored(store, key) ?? {};
-  const tallies = new Map(vehicles.map(v => [v.id, validTally(stored[v.id]) ? {...emptyTally(), ...structuredClone(stored[v.id])} : emptyTally()]));
+  const roster = vehicles.map(({id, kind}) => ({id, kind}));
+  const kinds = new Map(roster.map(v => [v.id, v.kind]));
+  const dormant = {...(readStored(store, key) ?? {})};
+  const restore = id => {
+    const saved = dormant[id];
+    delete dormant[id];
+    return validTally(saved) ? {...emptyTally(), ...structuredClone(saved)} : emptyTally();
+  };
+  const tallies = new Map(roster.map(v => [v.id, restore(v.id)]));
   const orders = new Map(), listeners = new Set(), closers = new Set(), refusals = [];
 
   function save() {
-    const state = {version: VERSION, vehicles: Object.fromEntries(tallies)};
+    const state = {version: VERSION, vehicles: {...dormant, ...Object.fromEntries(tallies)}};
     try { store.set(key, JSON.stringify(state)); } catch { return; }
   }
 
@@ -128,7 +134,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   }
 
   function closed(order, outcome) {
-    const report = {id: order.id, kind: order.kind, vehicle: order.vehicle, status: order.status, reward: orderReward({status: order.status, ...outcome}), features: order.features};
+    const report = {id: order.id, kind: order.kind, vehicle: order.vehicle, status: order.status, reward: orderReward({status: order.status, ...outcome}), features: order.features, by: order.by};
     for (const closer of closers) {
       try { closer(report); } catch (error) { queueMicrotask(() => { throw error; }); }
     }
@@ -198,7 +204,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
 
   function apply(event) {
     if (event.type === "order") {
-      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null});
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, by: typeof event.by === "string" ? event.by : null});
       prune();
       return;
     }
@@ -221,7 +227,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   function standings() {
     const active = new Map();
     for (const order of orders.values()) if (ACTIVE.has(order.status)) active.set(order.vehicle, (active.get(order.vehicle) ?? 0) + 1);
-    return vehicles.map(({id, kind}) => {
+    return roster.map(({id, kind}) => {
       const t = tallies.get(id);
       return {
         id, kind, delivered: t.delivered, failed: t.failed, visited: t.visited, active: active.get(id) ?? 0,
@@ -240,7 +246,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   function totals() {
     const byKind = {};
     let delivered = 0, failed = 0, visited = 0, open = 0;
-    for (const {id, kind} of vehicles) {
+    for (const {id, kind} of roster) {
       const t = tallies.get(id), sum = byKind[kind] ??= {delivered: 0, failed: 0, visited: 0};
       sum.delivered += t.delivered;
       sum.failed += t.failed;
@@ -258,10 +264,21 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     return () => listeners.delete(listener);
   }
 
+  function enrol(vehicle) {
+    const id = vehicle?.id, kind = vehicle?.kind;
+    if (typeof id !== "string" || !id || typeof kind !== "string" || !kind) return {accepted: false, reason: "A machine needs an id and a kind"};
+    if (kinds.has(id)) return kinds.get(id) === kind ? {accepted: true} : {accepted: false, reason: id + " is a " + kinds.get(id) + ", not a " + kind};
+    kinds.set(id, kind);
+    roster.push({id, kind});
+    tallies.set(id, restore(id));
+    notify();
+    return {accepted: true};
+  }
+
   function onClose(closer) {
     closers.add(closer);
     return () => closers.delete(closer);
   }
 
-  return {record, standings, orders: listOrders, totals, subscribe, onClose, rejected: () => refusals.map(r => ({...r}))};
+  return {record, enrol, standings, orders: listOrders, totals, subscribe, onClose, rejected: () => refusals.map(r => ({...r}))};
 }

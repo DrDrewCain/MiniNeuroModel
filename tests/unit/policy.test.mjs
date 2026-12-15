@@ -181,13 +181,14 @@ test("weights are described in plain words, strongest first, and an untrained mo
   assert.deepEqual(describeWeights({...blank, slack: -0.4, trip: 0.3}), ["takes tight deadlines", "takes long trips"]);
 });
 
-test("the ledger teaches only the vehicle whose order closed, and skips visits and orders without features", () => {
+test("the ledger teaches only the vehicle whose delivery closed, and skips visits, orders the user gave and orders without features", () => {
   const store = memory(), policies = new Map(["D1", "D2", "R1"].map(id => [id, make(id, store, 1, "city:Chicago", id[0] === "R" ? "rover" : "drone")]));
   const ledger = createLedger({vehicles: [{id: "D1", kind: "drone"}, {id: "D2", kind: "drone"}, {id: "R1", kind: "rover"}], store: memory(), now: () => 0, place: "city:Chicago"});
   const stop = learnFromLedger(ledger, id => policies.get(id) ?? null);
   const place = name => ({name, x: 0, z: 0});
-  const run = (id, vehicle, close, features = trip()) => {
-    ledger.record({type: "order", id, kind: close === "arrived" ? "visit" : "deliver", from: close === "arrived" ? null : place("A"), to: place("B"), at: 0, due: 100});
+  const run = (id, vehicle, close, features = trip(), extra = {}) => {
+    const visit = close === "arrived" || extra.kind === "visit";
+    ledger.record({type: "order", id, kind: visit ? "visit" : "deliver", from: visit ? null : place("A"), to: place("B"), at: 0, due: 100, ...extra});
     ledger.record({type: "assigned", id, vehicle, at: 1, bid: {value: 50, features}});
     if (close === "failed") { ledger.record({type: "failed", id, vehicle, at: 9, reason: "Blocked"}); return; }
     if (close === "arrived") { ledger.record({type: "arrived", id, vehicle, at: 30}); return; }
@@ -198,6 +199,9 @@ test("the ledger teaches only the vehicle whose order closed, and skips visits a
   run("b", "D1", "failed");
   run("c", "D2", "arrived");
   run("d", "R1", "delivered", null);
+  run("g", "D2", "failed", trip(), {kind: "visit"});
+  run("h", "D2", "delivered", trip(), {by: "user"});
+  run("i", "D2", "failed", trip(), {by: "user"});
   ledger.record({type: "order", id: "e", kind: "deliver", from: null, to: place("C"), at: 0, due: 90});
   ledger.record({type: "failed", id: "e", at: 5, reason: "Nobody free"});
   assert.deepEqual([...policies].map(([id, p]) => [id, p.updates]), [["D1", 2], ["D2", 0], ["R1", 0]]);
@@ -212,4 +216,15 @@ test("load reads how full the carry is, not how many jobs wait in the queue", ()
   assert.equal(featureVector("drone", trip({payload: 1, capacity: 2, load: 0}))[at], 0.5);
   assert.equal(featureVector("drone", trip({payload: 1, capacity: 2, load: 3}))[at], 0.5);
   assert.equal(featureVector("drone", trip({payload: 1, capacity: null}))[at], 0);
+});
+
+test("a feature that has never been anything but zero never earns a weight or a word", () => {
+  const policy = make(), random = seeded(17);
+  for (let k = 0; k < 800; k++) {
+    const features = trip({wind: 0, slack: null, seconds: 30 + 300 * random(), climb: 80 * random()});
+    policy.learn({features, reward: random() < 0.1 ? -1 : 1.5 - 0.3 * features.seconds / 120});
+  }
+  const weights = policy.weights();
+  for (const name of ["wind", "slack", "windTrip"]) assert.equal(weights[name], 0, name);
+  assert.ok(policy.summary().words.every(words => !/wind|deadline|slack/.test(words)), policy.summary().words.join("; "));
 });

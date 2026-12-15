@@ -223,9 +223,12 @@ test("each closed order is reported once with its own reward and the features it
   ledger.record({type: "assigned", id: "f", vehicle: "R1", at: 2, bid: {value: 400, features: "fast"}});
   ledger.record({type: "failed", id: "f", vehicle: "R1", at: 9, reason: "Blocked"});
   visit(ledger, "v", "D1");
+  ledger.record({type: "order", id: "u", kind: "deliver", from: where("A"), to: where("B"), at: 0, due: 100, by: "user"});
+  ledger.record({type: "failed", id: "u", at: 3, reason: "Cancelled"});
+  assert.equal(closed.at(-1).by, "user");
   stop();
   deliver(ledger, "after", "D1");
-  assert.deepEqual(closed.map(o => [o.id, o.vehicle, o.status]), [["a", "D1", "delivered"], ["late", "D2", "delivered"], ["f", "R1", "failed"], ["v", "D1", "arrived"]]);
+  assert.deepEqual(closed.map(o => [o.id, o.vehicle, o.status]), [["a", "D1", "delivered"], ["late", "D2", "delivered"], ["f", "R1", "failed"], ["v", "D1", "arrived"], ["u", null, "failed"]]);
   assert.deepEqual(closed[0].features, {...features, seconds: 120});
   assert.equal(closed[2].features, null);
   assert.equal(closed[0].reward, REWARD.delivered + REWARD.onTime + REWARD.energy * 5);
@@ -233,6 +236,7 @@ test("each closed order is reported once with its own reward and the features it
   assert.equal(closed[2].reward, REWARD.failed);
   assert.equal(closed[3].reward, 0);
   assert.equal(closed[1].features, null);
+  assert.equal(closed[0].by, null);
   const d1 = closed.filter(o => o.vehicle === "D1").reduce((sum, o) => sum + o.reward, 0);
   assert.ok(Math.abs(d1 - (orderReward({status: "delivered", onTime: true, energy: 5}) + orderReward({status: "arrived", energy: 3}))) < 1e-12);
 });
@@ -257,6 +261,49 @@ function seeded(seed) {
   let t = seed >>> 0;
   return () => { t = (t + 0x6D2B79F5) >>> 0; let r = Math.imul(t ^ t >>> 15, 1 | t); r ^= r + Math.imul(r ^ r >>> 7, 61 | r); return ((r ^ r >>> 14) >>> 0) / 4294967296; };
 }
+
+test("a machine that joins later is enrolled once, counts like the others and shows in standings and totals", () => {
+  const store = memory(), ledger = make(store), heard = [];
+  ledger.subscribe(() => heard.push("change"));
+  assert.equal(ledger.record({type: "order", id: "x", kind: "deliver", from: where("A"), to: where("B"), at: 0}).accepted, true);
+  assert.equal(ledger.record({type: "assigned", id: "x", vehicle: "R2", at: 1}).accepted, false);
+  assert.deepEqual(ledger.enrol({id: "R2", kind: "rover"}), {accepted: true});
+  assert.deepEqual(ledger.enrol({id: "R2", kind: "rover"}), {accepted: true});
+  assert.equal(ledger.standings().filter(r => r.id === "R2").length, 1);
+  deliver(ledger, "r2a", "R2");
+  const row = ledger.standings().find(r => r.id === "R2");
+  assert.equal(row.kind, "rover");
+  assert.equal(row.delivered, 1);
+  assert.equal(ledger.totals().byKind.rover.delivered, 1);
+  assert.ok(heard.length > 0);
+});
+
+test("enrolling refuses a clash of kind or a malformed machine and changes nothing", () => {
+  const ledger = make();
+  const before = JSON.stringify(ledger.standings());
+  assert.equal(ledger.enrol({id: "D1", kind: "rover"}).accepted, false);
+  assert.match(ledger.enrol({id: "D1", kind: "rover"}).reason, /D1 is a drone/);
+  assert.equal(ledger.enrol({id: "", kind: "rover"}).accepted, false);
+  assert.equal(ledger.enrol({id: "R5"}).accepted, false);
+  assert.equal(ledger.enrol(null).accepted, false);
+  assert.equal(JSON.stringify(ledger.standings()), before);
+  assert.deepEqual(ledger.enrol({id: "D1", kind: "drone"}), {accepted: true});
+});
+
+test("a machine enrolled after a reload gets its stored tally back, even after other saves in between", () => {
+  const store = memory(), first = make(store);
+  first.enrol({id: "R2", kind: "rover"});
+  deliver(first, "r2a", "R2");
+  deliver(first, "r2b", "R2", {due: 10, took: 60});
+  const second = make(store);
+  deliver(second, "d1a", "D1");
+  const third = make(store);
+  assert.equal(third.standings().some(r => r.id === "R2"), false);
+  third.enrol({id: "R2", kind: "rover"});
+  const row = third.standings().find(r => r.id === "R2");
+  assert.deepEqual([row.delivered, row.onTimeRate], [2, 0.5]);
+  assert.equal(third.standings().find(r => r.id === "D1").delivered, 1);
+});
 
 test("totals always equal the sum of the rows, whatever arrives", () => {
   const random = seeded(7), ledger = make(), types = ["order", "assigned", "pickup", "delivered", "failed", "arrived"], ids = ["D1", "D2", "R1", "Z9"], kinds = ["deliver", "visit", "survey"];
