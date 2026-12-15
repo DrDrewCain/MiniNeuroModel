@@ -22,13 +22,13 @@ function memoryStore(){
   return {get:key=>values.get(key)??null,set:(key,value)=>values.set(key,value)};
 }
 
-function courier(kind,seed){
+function courier(kind,seed,options={}){
   const {site,space,poses}=world(kind,seed);
   const ledger=createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:memoryStore(),now:()=>0,place:kind});
   const books=[],refused=[],events=[],problems=[];
   const energy=createEnergy(space,6);
   let said="";
-  const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);}}});
+  const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy,...options,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);return result;},enrol:vehicle=>ledger.enrol(vehicle)}});
   function run(seconds,stream){
     for(let n=0;n<seconds*60;n++){
       fleet.tick(1/60);
@@ -150,4 +150,50 @@ test("a visit closes in the ledger when the drone reaches the clicked place",()=
   assert.deepEqual(flight.books.map(book=>book.type),["order","assigned","arrived"]);
   assert.equal(flight.ledger.orders(5)[0].status,"arrived");
   assert.equal(flight.ledger.totals().delivered,0);
+});
+
+const todaysAssigned=[["S1","D6",29.257],["S2","D4",30.099],["S3","D2",26.026],["S4","D1",28.675],["S5","D6",21.668],["S6","D6",27.389],["S7","D1",20.636]];
+const todaysBids=[["D6",[["D6",29.257],["D2",31.494],["D1",33.018],["D3",35.234],["D5",35.154],["D4",38.946]]],["D4",[["D4",30.099],["D5",31.263],["D1",33.442],["D3",36.513],["D2",37.764]]],
+  ["D2",[["D2",26.026],["D1",27.97],["D4",31.865],["D3",36.931],["D6",37.807],["D5",43.482]]],["D1",[["D1",28.675],["D4",33.018],["D3",35.234],["D6",35.154],["D5",38.946]]],
+  ["D6",[["D6",21.668],["D5",23.604],["D1",29.557],["D2",32.169],["D4",36.875],["D3",39.118]]],["D6",[["D6",27.389],["D1",28.332],["D2",30.29],["D5",31.887],["D3",32.718],["D4",34.012]]],
+  ["D1",[["D1",20.636],["D6",27.509],["D2",30.918],["D4",34.206],["D5",38.505],["D3",42.613]]]];
+
+test("the bids, the choice and the ledger's assigned events stay as they were, with slack added to the recorded features",()=>{
+  const flight=courier("coast",5);
+  flight.fleet.send("survey");
+  flight.run(200,createOrderStream(flight.site,{seed:5}));
+  const assigned=flight.books.filter(book=>book.type==="assigned");
+  assert.deepEqual(assigned.map(book=>[book.id,book.vehicle,book.bid.value]),todaysAssigned);
+  assert.deepEqual(flight.events.filter(event=>event.event==="dispatch").map(event=>[event.vehicle,event.bids.map(offer=>[offer.vehicle,offer.value])]),todaysBids);
+  for(const book of assigned){
+    assert.equal("baseline" in book.bid,false);
+    assert.deepEqual(Object.keys(book.bid.features),["seconds","length","energy","climb","wind","load","payload","capacity","charge","slack"]);
+  }
+  const order=flight.books.find(book=>book.type==="order"&&book.id===assigned[0].id);
+  assert.ok(Math.abs(assigned[0].bid.features.slack-(order.due-assigned[0].at-assigned[0].bid.features.seconds))<=.002,"slack "+assigned[0].bid.features.slack);
+});
+
+test("a click on a place is booked as the user's order and a stream order is not",()=>{
+  const flight=courier("camp",11);
+  const spot=flight.site.points.find(point=>point.role==="drop");
+  assert.equal(flight.fleet.errand(spot.x+3,spot.z+3,"by the mailbox"),null);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop"&&point!==spot);
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:300});
+  const orders=flight.books.filter(book=>book.type==="order");
+  assert.deepEqual(orders.map(book=>[book.kind,book.by]),[["visit","user"],["deliver",undefined]]);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a rover joining the fleet is enrolled in the ledger, so its assigned events are refused before and accepted after",()=>{
+  const flight=courier("camp",11);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  const rover=surface("R1","rover",{x:from.x+2,z:from.z,speed:2,payload:20,cost:1.2});
+  const heavy={id:"H1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:6,due:300};
+  assert.equal(flight.ledger.record({type:"order",id:"H0",kind:"deliver",from:{name:from.name,x:from.x,z:from.z},to:{name:to.name,x:to.x,z:to.z},at:0}).accepted,true);
+  assert.deepEqual(flight.ledger.record({type:"assigned",id:"H0",vehicle:"R1",at:0,bid:{value:1,features:{}}}),{accepted:false,reason:"Unknown vehicle R1"});
+  assert.deepEqual(flight.fleet.join(rover),{accepted:true});
+  assert.equal(flight.fleet.deliver(heavy),null);
+  const assigned=flight.books.filter(book=>book.type==="assigned").at(-1);
+  assert.equal(assigned.vehicle,"R1");
+  assert.deepEqual(flight.refused,[]);
 });

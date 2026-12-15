@@ -1840,7 +1840,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   }
   function assignErrand(job){
     const legs=job.kind==="deliver"&&job.stage==="pickup"?{from:job.point,to:hoverOver(space,job.to.set)}:{to:job.point};
-    const pick=chooseVehicle([...fleetVehicles,...guests],{id:job.id,kind:job.kind,...legs,payload:job.payload??0});
+    const pick=chooseVehicle([...fleetVehicles,...guests],{id:job.id,kind:job.kind,...legs,payload:job.payload??0,due:job.due,at:clock});
     if(!pick.vehicle){
       job.reason=pick.reason;
       if(!waiting.includes(job)){waiting.push(job);log("waiting",{command:job.label,message:pick.reason});}
@@ -2035,7 +2035,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     tick:dt=>attempt(()=>{clock+=dt;advance(dt);watchErrands(dt);if(energy)energize(dt);}),observe,status,stop:hold,
     deliver(order){
       const job={id:order.id,kind:"deliver",label:capitalFirst(order.parcel.label)+" to "+order.to.name,from:order.from,to:order.to,parcel:order.parcel,
-        payload:order.payload??order.parcel.kg,stage:"pickup",point:hoverOver(space,order.from.set),placedAt:clock,distance:0,carrying:false,winch:null};
+        payload:order.payload??order.parcel.kg,due:order.due,stage:"pickup",point:hoverOver(space,order.from.set),placedAt:clock,distance:0,carrying:false,winch:null};
       if(!space.safe(job.point.x,job.point.y,job.point.z))return "No safe hover over "+order.from.name;
       book({type:"order",id:job.id,kind:"deliver",from:where(order.from),to:where(order.to),due:order.due});
       log("order",{id:job.id,command:job.label,from:order.from.name,to:order.to.name,parcel:order.parcel.name});
@@ -2080,7 +2080,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
         log("unrecognized",{message:error.message});
         return error.message;
       }
-      book({type:"order",id:job.id,kind:"visit",from:null,to:{name:label,x:thousandths(job.point.x),z:thousandths(job.point.z)}});
+      book({type:"order",id:job.id,kind:"visit",from:null,to:{name:label,x:thousandths(job.point.x),z:thousandths(job.point.z)},by:"user"});
       attempt(()=>{
         log("command",{command:label,agents:1});
         const taker=assignErrand(job);
@@ -2111,7 +2111,11 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     get scanning(){return state.kind==="scan";},
     get velocities(){return velocities.map(v=>({...v}));},
     get vehicles(){return [...fleetVehicles,...guests];},
-    join(vehicle){if(!guests.some(other=>other.id===vehicle.id))guests.push(vehicle);},
+    join(vehicle){
+      const enrolled=ledger?.enrol?.({id:vehicle.id,kind:vehicle.kind})??{accepted:true};
+      if(enrolled.accepted&&!guests.some(other=>other.id===vehicle.id))guests.push(vehicle);
+      return enrolled;
+    },
     get errands(){return [...errands].map(([index,job])=>({index,point:{...job.point},label:job.label,arrived:job.arrived,kind:job.kind??"click",
       carrying:Boolean(job.carrying),winch:job.winch?{stage:job.winch.stage,t:job.winch.t,down:winchDown,up:winchUp}:null,
       parcel:job.parcel?{name:job.parcel.name,h:job.parcel.h}:null,set:job.kind==="deliver"?{...(job.stage==="pickup"?job.from.set:job.to.set)}:null}));},

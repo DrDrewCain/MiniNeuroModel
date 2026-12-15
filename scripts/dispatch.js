@@ -67,6 +67,10 @@ function lowestPossible(vehicle,order){
   return nearness(vehicle,order.from??order.to)/vehicle.speed+bidWeights.load*(vehicle.load??0);
 }
 
+function slackOf(order,seconds){
+  return Number.isFinite(order.due)?order.due-(order.at??0)-seconds:null;
+}
+
 function shortOf(vehicle,legs){
   const spare=(legs.at(-1).spare??Infinity)-total(legs.slice(0,-1),"energy");
   if(spare>=0)return null;
@@ -80,7 +84,7 @@ export function bid(vehicle,order){
   if(!legs)return {...base,value:Infinity,reason:vehicle.id+" has no way there"};
   const short=shortOf(vehicle,legs);
   const features={seconds:total(legs,"seconds"),length:total(legs,"length"),energy:total(legs,"energy"),climb:total(legs,"climb"),
-    wind:Math.max(0,...legs.map(leg=>leg.wind??0)),load:vehicle.load??0,payload:order.payload??0,capacity:vehicle.payload,charge:vehicle.charge??null};
+    wind:Math.max(0,...legs.map(leg=>leg.wind??0)),load:vehicle.load??0,payload:order.payload??0,capacity:vehicle.payload,charge:vehicle.charge??null,slack:slackOf(order,total(legs,"seconds"))};
   if(short)return {...base,value:Infinity,reason:short,features,legs};
   const w=bidWeights;
   const value=features.seconds+w.energy*features.energy+w.climb*features.climb+w.load*features.load+w.wind*features.wind;
