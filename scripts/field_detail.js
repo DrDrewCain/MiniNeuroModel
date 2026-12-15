@@ -587,50 +587,170 @@ function streetLife(T,kit,site,random,parcels,clock){
   return traffic;
 }
 
-function rooftops(T,kit,site,random){
+const ROOF={cell:.03,flat:.03,mast:.55,mastFoot:.24,mastTop:3.1,beacon:.3,beaconOff:0x5a2a24,fan:.42,fanFoot:.36,fanTop:.8};
+
+export function roofSurface(position,index,cell=ROOF.cell){
+  let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+  for(let v=0;v<position.length;v+=3){
+    x0=Math.min(x0,position[v]);x1=Math.max(x1,position[v]);
+    z0=Math.min(z0,position[v+2]);z1=Math.max(z1,position[v+2]);
+  }
+  const cols=Math.max(1,Math.ceil((x1-x0)/cell)),rows=Math.max(1,Math.ceil((z1-z0)/cell));
+  const top=new Float32Array(cols*rows).fill(-Infinity),floor=new Float32Array(cols*rows).fill(-Infinity);
+  const put=(x,z,y)=>{
+    const k=Math.min(rows-1,Math.floor((z-z0)/cell))*cols+Math.min(cols-1,Math.floor((x-x0)/cell));
+    if(y>top[k])top[k]=y;
+  };
+  const edge=(a,b)=>{
+    const steps=Math.ceil(Math.hypot(position[b]-position[a],position[b+2]-position[a+2])*2/cell);
+    for(let s=0;s<=steps;s++){
+      const t=steps?s/steps:0;
+      put(position[a]+(position[b]-position[a])*t,position[a+2]+(position[b+2]-position[a+2])*t,position[a+1]+(position[b+1]-position[a+1])*t);
+    }
+  };
+  for(let t=0;t<index.length;t+=3){
+    const a=index[t]*3,b=index[t+1]*3,c=index[t+2]*3;
+    edge(a,b);edge(b,c);edge(c,a);
+    const ax=position[a],ay=position[a+1],az=position[a+2];
+    const ux=position[b]-ax,uy=position[b+1]-ay,uz=position[b+2]-az,vx=position[c]-ax,vy=position[c+1]-ay,vz=position[c+2]-az;
+    const area=ux*vz-vx*uz;
+    if(Math.abs(area)<1e-9)continue;
+    const c0=Math.max(0,Math.floor((Math.min(ax,ax+ux,ax+vx)-x0)/cell)),c1=Math.min(cols-1,Math.floor((Math.max(ax,ax+ux,ax+vx)-x0)/cell));
+    const r0=Math.max(0,Math.floor((Math.min(az,az+uz,az+vz)-z0)/cell)),r1=Math.min(rows-1,Math.floor((Math.max(az,az+uz,az+vz)-z0)/cell));
+    for(let r=r0;r<=r1;r++)for(let col=c0;col<=c1;col++){
+      const px=x0+(col+.5)*cell-ax,pz=z0+(r+.5)*cell-az;
+      const l1=(px*vz-vx*pz)/area,l2=(ux*pz-px*uz)/area;
+      if(l1<-1e-6||l2<-1e-6||l1+l2>1+1e-6)continue;
+      const y=ay+l1*uy+l2*vy,k=r*cols+col;
+      if(y>top[k])top[k]=y;
+      if(y>floor[k])floor[k]=y;
+    }
+  }
+  return {x0,z0,cols,rows,cell,top,floor,windows:new Map()};
+}
+
+export function roofPlan(site,surfaceOf,random){
   const stations=new Set(site.stations??[]);
   const roofs=site.boxes.map((box,i)=>({box,i,name:site.models?.[i]?.name??""}))
     .filter(({i,name,box})=>!stations.has(i)&&name.startsWith("city_")&&box[4]>3&&Math.min(box[2],box[3])>2.2)
     .sort((a,b)=>b.box[4]-a.box[4]||a.i-b.i);
-  const tall=roofs.slice(0,8),plant=roofs.slice(8).filter((_,k)=>k%3===0).slice(0,24);
-  const vents=roofs.slice(8).filter((_,k)=>k%3===1).slice(0,30);
-  const mast=kit.batch("Roof masts","city_mast",tall.length,actorMaterial(T));
-  const beacon=kit.batch("Obstruction beacons","city_lamp",tall.length,actorMaterial(T,{basic:true}));
-  tall.forEach(({box:[x,z,w,d,h]},k)=>{
-    const ox=(random()-.5)*(w-1.2),oz=(random()-.5)*(d-1.2);
-    if(mast)kit.place(mast,k,x+ox,h,z+oz,random()*6.28,.55);
-    if(beacon)kit.place(beacon,k,x+ox,h+3.2*.55,z+oz,0,1.6);
+  const masts=[],fans=[];
+  let rank=0,plant=0,vents=0;
+  for(const {box,i,name} of roofs){
+    if(masts.length===8&&plant===24&&vents===30)break;
+    const surface=surfaceOf(name);
+    if(!surface)continue;
+    const model=site.models[i];
+    const blocked=site.boxes.filter((b,j)=>j!==i&&Math.abs(b[0]-box[0])<(b[2]+box[2])/2&&Math.abs(b[1]-box[1])<(b[3]+box[3])/2);
+    if(masts.length<8){
+      for(const spot of roofSpots(surface,model,box,ROOF.mastFoot,1,random,blocked))masts.push({i,...spot,yaw:random()*6.28});
+      continue;
+    }
+    const role=rank++%3;
+    if(role===0&&plant<24){
+      const spots=roofSpots(surface,model,box,ROOF.fanFoot,1,random,blocked);
+      plant+=spots.length;
+      for(const spot of spots)fans.push({i,...spot,spin:5+random()*3,steam:true});
+    }
+    if(role===1&&vents<30){
+      const spots=roofSpots(surface,model,box,ROOF.fanFoot,box[2]*box[3]>16?2:1,random,blocked);
+      vents+=Math.min(1,spots.length);
+      for(const spot of spots)fans.push({i,...spot,spin:5+random()*3,steam:false});
+    }
+  }
+  return {masts,fans};
+}
+
+function roofSpots(surface,model,box,half,count,random,blocked=[]){
+  const {x0,z0,cols,rows,cell,windows}=surface,[sx,sy,sz]=model.stretch??[model.k,model.k,model.k];
+  const nx=Math.ceil(half/sx/cell+.5),nz=Math.ceil(half/sz/cell+.5),flat=ROOF.flat/sy,n=cols*rows,key=nx+","+nz;
+  if(!windows.has(key))windows.set(key,roofWindows(surface,nx,nz));
+  const {high,low}=windows.get(key);
+  let peak=-Infinity;
+  for(let k=0;k<n;k++)if(high[k]-low[k]<=flat&&high[k]>peak)peak=high[k];
+  const angle=(model.turn??0)*Math.PI/2,cos=Math.cos(angle),sin=Math.sin(angle),tier=[];
+  for(let k=0;k<n;k++){
+    if(!(high[k]-low[k]<=flat&&high[k]>=peak-flat))continue;
+    const lx=(x0+(k%cols+.5)*cell)*sx,lz=(z0+(Math.floor(k/cols)+.5)*cell)*sz;
+    tier.push({x:box[0]+lx*cos+lz*sin,y:high[k]*sy,z:box[1]-lx*sin+lz*cos});
+  }
+  const chosen=[];
+  while(chosen.length<count){
+    const open=tier.filter(spot=>chosen.every(p=>Math.max(Math.abs(spot.x-p.x),Math.abs(spot.z-p.z))>=2*half)&&
+      blocked.every(([bx,bz,bw,bd])=>Math.abs(spot.x-bx)>=bw/2+half||Math.abs(spot.z-bz)>=bd/2+half));
+    if(!open.length)break;
+    chosen.push(open[Math.floor(random()*open.length)]);
+  }
+  return chosen;
+}
+
+function roofWindows({cols,rows,top,floor},nx,nz){
+  const n=cols*rows,rowHigh=new Float32Array(n).fill(Infinity),rowLow=new Float32Array(n).fill(-Infinity);
+  const high=new Float32Array(n).fill(Infinity),low=new Float32Array(n).fill(-Infinity);
+  slide(top,rowHigh,cols,rows,1,cols,nx,false);
+  slide(floor,rowLow,cols,rows,1,cols,nx,true);
+  slide(rowHigh,high,rows,cols,cols,1,nz,false);
+  slide(rowLow,low,rows,cols,cols,1,nz,true);
+  return {high,low};
+}
+
+function slide(source,target,length,lines,step,stride,radius,lowest){
+  const queue=new Int32Array(length);
+  for(let line=0;line<lines;line++){
+    const base=line*stride;
+    let head=0,tail=0;
+    for(let j=0;j<length;j++){
+      const value=source[base+j*step];
+      while(tail>head&&(lowest?source[base+queue[tail-1]*step]>=value:source[base+queue[tail-1]*step]<=value))tail--;
+      queue[tail++]=j;
+      if(j<2*radius)continue;
+      while(queue[head]<j-2*radius)head++;
+      target[base+(j-radius)*step]=source[base+queue[head]*step];
+    }
+  }
+}
+
+function rooftops(T,kit,site,random,assets){
+  const surfaces=new Map(),surfaceOf=name=>{
+    if(!surfaces.has(name)){
+      const geometry=assets.get(name)?.geometry;
+      surfaces.set(name,geometry?roofSurface(geometry.getAttribute("position").array,geometry.getIndex().array):null);
+    }
+    return surfaces.get(name);
+  };
+  const {masts,fans}=roofPlan(site,surfaceOf,random);
+  surfaces.clear();
+  const mast=kit.batch("Roof masts","city_mast",masts.length,actorMaterial(T));
+  const beacon=kit.batch("Obstruction beacons","city_lamp",masts.length,actorMaterial(T,{basic:true}));
+  masts.forEach((m,k)=>{
+    if(mast)kit.place(mast,k,m.x,m.y,m.z,m.yaw,ROOF.mast);
+    if(beacon)kit.place(beacon,k,m.x,m.y+ROOF.mastTop*ROOF.mast,m.z,0,ROOF.beacon);
   });
   const wind=random()*Math.PI*2,gx=Math.cos(wind),gz=Math.sin(wind),puffs=[];
-  plant.forEach(({box:[x,z,w,d,h]})=>{
-    const ox=(random()-.5)*(w-1.6),oz=(random()-.5)*(d-1.6),life=6+random()*3,size=.7+random()*.5;
-    for(let k=0;k<5;k++)puffs.push({x:x+ox,z:z+oz,h,life,size,offset:k/5+random()*.04});
+  fans.filter(f=>f.steam).forEach(f=>{
+    const life=6+random()*3,size=.7+random()*.5;
+    for(let k=0;k<5;k++)puffs.push({x:f.x,z:f.z,h:f.y+ROOF.fanTop*ROOF.fan,life,size,offset:k/5+random()*.04});
   });
   const steam=kit.batch("Roof plant steam","city_steam",puffs.length,actorMaterial(T,{opacity:.62}),{hidden:true});
-  const fans=[];
-  vents.forEach(({box:[x,z,w,d,h]})=>{
-    const n=w*d>16?2:1;
-    for(let k=0;k<n;k++)fans.push({x:x+(random()-.5)*(w-1.2),z:z+(random()-.5)*(d-1.2),h,spin:5+random()*3});
-  });
   const housing=kit.batch("Roof fans","city_fan",fans.length,actorMaterial(T));
   const rotor=kit.batch("Roof fan rotors","city_fan_rotor",fans.length,actorMaterial(T));
-  fans.forEach((f,i)=>{if(housing)kit.place(housing,i,f.x,f.h,f.z,0,.42);});
+  fans.forEach((f,i)=>{if(housing)kit.place(housing,i,f.x,f.y,f.z,0,ROOF.fan);});
   if(housing)housing.instanceMatrix.needsUpdate=true;
   kit.updates.push(time=>{
     if(beacon){
       const on=(time*.667)%1<.24;
-      tall.forEach((_,k)=>beacon.setColorAt(k,kit.color.setHex(on?LIGHT.red:LIGHT.off)));
+      masts.forEach((_,k)=>beacon.setColorAt(k,kit.color.setHex(on?LIGHT.red:ROOF.beaconOff)));
       beacon.instanceColor.needsUpdate=true;
     }
     if(steam){
       puffs.forEach((p,i)=>{
         const u=(time/p.life+p.offset)%1,grow=Math.min(1,u*5)*(1-Math.max(0,u-.7)/.3);
-        kit.place(steam,i,p.x+gx*u*2.4,p.h+.2+u*2.2,p.z+gz*u*2.4,u*2,p.size*(.6+1.9*u)*grow);
+        kit.place(steam,i,p.x+gx*u*2.4,p.h+u*2.2,p.z+gz*u*2.4,u*2,p.size*(.6+1.9*u)*grow);
       });
       steam.instanceMatrix.needsUpdate=true;
     }
     if(rotor){
-      fans.forEach((f,i)=>kit.place(rotor,i,f.x,f.h+.8*.42-.03,f.z,time*f.spin,.42));
+      fans.forEach((f,i)=>kit.place(rotor,i,f.x,f.y+ROOF.fanTop*ROOF.fan,f.z,time*f.spin,ROOF.fan));
       rotor.instanceMatrix.needsUpdate=true;
     }
   });
@@ -794,7 +914,7 @@ export function fieldMotion(T,root,site,assets,random,parcelRandom){
   const city=Boolean(site.district);
   if(city){
     streetLife(T,kit,site,random,parcels,clock);
-    rooftops(T,kit,site,random);
+    rooftops(T,kit,site,random,assets);
   }
   swifts(T,kit,site,random,clock,city);
   if(site.kind==="canyon"||site.kind==="spider")airborne(T,kit,site,random);
