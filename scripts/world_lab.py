@@ -44,6 +44,7 @@ REPORT_NAMES = frozenset(("vision_gate", "readout_score", "bench", "calibration"
 PORT = 7463
 RESERVED = frozenset(range(7448, 7453)) | {7461, 7462}
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
+MAP = re.compile(r"([a-z][a-z0-9_]{0,47})\.(far|room|hero)\.(colour|normal|orm)\.png")
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,47}")
 SITE = re.compile(r"kind=([a-z][a-z0-9_]{0,23})&seed=([0-9]{1,10})&size=([a-z0-9][a-z0-9_.]{0,15})")
 FREE_SIZE = re.compile(r"[0-9]{2,3}(\.[0-9])?x[0-9]{2,3}(\.[0-9])?")
@@ -95,6 +96,24 @@ class Library:
         except OSError:
             return None
         return data if sha256(data).hexdigest() == entry["sha256"] else None
+
+    def texture(self, file: str) -> bytes | None:
+        raw = self.manifest()
+        found = MAP.fullmatch(file)
+        if raw is None or found is None:
+            return None
+        name, tier, kind = found.groups()
+        entry = next((m for m in json.loads(raw)["models"] if isinstance(m, dict) and m.get("name") == name), None)
+        maps = entry.get("maps") if isinstance(entry, dict) else None
+        tiers = maps.get(tier) if isinstance(maps, dict) else None
+        listed = tiers.get(kind) if isinstance(tiers, dict) else None
+        if not isinstance(listed, dict) or listed.get("file") != f"maps/{file}" or not isinstance(listed.get("sha256"), str):
+            return None
+        try:
+            data = (self.directory / "maps" / file).read_bytes()
+        except OSError:
+            return None
+        return data if sha256(data).hexdigest() == listed["sha256"] else None
 
 
 class Cities:
@@ -535,6 +554,12 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                     self.send_error(404)
                 else:
                     self.send(found, JSON)
+            elif parts.path.startswith("/models/maps/") and not parts.query:
+                texture = lab.library.texture(parts.path[len("/models/maps/"):])
+                if texture is None:
+                    self.send_error(404)
+                else:
+                    self.send(texture, "image/png")
             elif self.path == "/cities.json":
                 index = lab.cities.index()
                 if index is None:
