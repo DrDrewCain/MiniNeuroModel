@@ -1,6 +1,6 @@
 # Latent inputs when labels are few
 
-**Status: plan only, nothing has run.** Everything below is fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
+**Status: the encoder settings have run, and none is healthy. Following the plan, the test stopped there; no head has been fitted.** See "Result of the encoder settings" at the end. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
 ## The question
 
@@ -99,8 +99,10 @@ The encoder reads 96 values per frame. The weights include biases.
 | Untrained encoder | the latent's width | the latent must beat it in the main cell; secondary against raw |
 | Raw and untrained encoder | 456 or 520 | secondary |
 | PCA of the raw row | the latent's width | the latent must beat it in the main cell; secondary against raw |
-| MiniMac-13 hidden state | MiniMac's width | secondary, on its own subsample (see below) |
-| Raw, MiniMac's facts only | the facts in MiniMac's text | MiniMac's opponent, if its text cannot hold the whole frame (see below) |
+| MiniMac-13 on the long text | MiniMac's width | secondary, on its own subsample (see below) |
+| MiniMac-13 on the short text | MiniMac's width | secondary, on the same subsample |
+| Raw, the long text's facts | the anchor frame and the earlier speeds and paces | the long text's opponent |
+| Raw, the short text's facts | eleven facts | the short text's opponent |
 
 ## Labels as they would come in live
 
@@ -146,22 +148,31 @@ They show what a head from 20 labels is up against.
 
 ## The MiniMac-13 input
 
-- **Text.** A short text of the facts in the row:
-  - every field of the moment's frame that the raw row holds, in the recording's order;
-  - for the nearest bodies, only those present;
-  - speed and pace for the three earlier seconds.
+- **Two texts.** MiniMac reads each moment twice, as two separate inputs.
+  - **The long text holds the whole frame:**
+    - every field of the moment's frame that the raw row holds;
+    - the nearest bodies, only those present, nearest first;
+    - speed and pace for the three earlier seconds.
 
-  Distances and speeds are rounded to 0.1, and charge to a whole percent. The template and one worked example go into the code and its test before any MiniMac run.
-- **Token count first.** A digit costs a token, and MiniMac-13 was trained on at most 64 tokens. The template's tokens are counted with MiniMac's own tokenizer before anything else is done with this input.
-  - **If the whole frame does not fit in 64 tokens,** the text holds only the facts that fit. They are chosen by what they are and named here before any result.
-  - Those facts also become a further input, "raw, the same facts only", as numbers. It is MiniMac's opponent; otherwise MiniMac's result would say nothing about its latent.
-  - The full raw row stays beside them.
-- **The count (2026-12-16, before any MiniMac run).** On 1,000 training rows, the whole frame as text takes 393 to about 410 tokens, so it does not fit.
-  - **The facts kept,** chosen by what they are: the stage, speed, pace, distance to the next crossing and whether it is open, the free distance straight ahead, people near, cars near, and the nearest body's kind with its distance ahead and to the side.
-  - **Rounding.** Speeds and the nearest body's distances to 0.1; the crossing and the free distance to whole metres. The earlier seconds are left out.
-  - **Example.** "Rover to pickup. Speed 1.8, pace 1. No crossing. Free 10 m ahead. People 1, cars 0. Nearest machine -12.1 ahead, side -0.9." That is 54 tokens.
-  - **Length.** Median 52 tokens, at most 62, and none over 64 on those rows. Any text over 64 tokens in the MiniMac rows is cut to its first 64, and the number cut is reported.
-  - **The opponent,** "raw, the same facts only", is these eleven facts as numbers from the moment's frame, with the stage and the body's kind as one-hot columns.
+    Speeds and the bodies' distances and speeds are rounded to 0.1. The route, goal, crossing and free distances, and charge, are rounded to whole numbers. It is at most 256 tokens.
+  - **The short text** holds eleven facts. It is what a page could afford at 16.5 ms per token.
+  - **Each text has its own opponent,** "raw, exactly the same facts", as numbers. The full raw row stays beside both.
+  - Comparing the two texts shows whether the rest of the frame helps.
+- **Correction (2026-12-16).** An earlier version of this plan cut the text to 64 tokens, because MiniMac-13 was said to be trained on at most 64. That figure came from the coordinator and was wrong.
+  - MiniMac-13 was trained on rows of 256 tokens: `data/stream-07/batches.pt` has the shape (3072, 8, 257), and the 24 steps after growth were 2 rows of 256 each.
+  - 64 was only the limit per call in the browser code, now 128.
+- **Long text, counted on 1,000 training rows.**
+  - Median 170 tokens, 99th percentile 312, at most 338.
+  - 50 of the 1,000 rows (5%) go over 256, all of them crowded moments with many bodies. Bodies come last, nearest first.
+  - **Proposed rule:** a text over 256 tokens is cut to its first 256, which drops only the farthest bodies. In those rows, "raw, exactly the same facts" marks the same bodies as absent, so the facts stay identical. The number of rows cut is reported.
+  - A more compact wording still had 3% over 256, so wording alone does not solve it.
+  - **Example:** "Rover to pickup. Speed 1.8, accel 0, turn 0, pace 1. Before: 1.8 at 1, 1.8 at 1, 1.8 at 1. Charge 82, load 0. Goal 20 ahead, 32 side, 86 left. Path 2 0, 5 0, 10 0, 20 1. No crossing. Free 10 10 10 10 10 10 10 10. People 1, cars 0, machines 3. Machine -12.1 ahead, side -0.9, moving 0 0. Machine -13.9 ahead, side -0.9, moving 0 0. Machine -15.7 ahead, side -0.9, moving 0 0. Person 19.7 ahead, side 1, moving 0 0."
+- **Short text, counted on the same rows.**
+  - **The facts,** chosen by what they are, before any result: the stage, speed, pace, the distance to the next crossing and whether it is open, the free distance straight ahead, people near, cars near, and the nearest body's kind with its distance ahead and to the side.
+  - **Rounding:** speeds and the nearest body's distances to 0.1; the crossing and the free distance to whole metres. The earlier seconds are left out.
+  - **Example:** "Rover to pickup. Speed 1.8, pace 1. No crossing. Free 10 m ahead. People 1, cars 0. Nearest machine -12.1 ahead, side -0.9." That is 54 tokens.
+  - **Length:** median 52 tokens, at most 62.
+  - **Its opponent** is these eleven facts as numbers, with the stage and the body's kind as one-hot columns.
 - **State.** The mean of the last hidden layer over the text's tokens, chosen now. The checkpoint is `checkpoints/minimac-13`: 1.0 billion weights, 190 million active per token, 4 GB, read only.
 - **Rows.**
   - The labels at N ≤ 300 for the 20 starts: at most 6,000 per city.
@@ -170,7 +181,7 @@ They show what a head from 20 labels is up against.
   - 1,000 and 10,000 labels are left out for this input.
 - **Timing first, at the end of the queue.** One shard of 256 texts is timed after everything else in this test.
   - First, memory pressure and swap are checked. If free memory is under 30%, the shard waits.
-  - If the rest would take more than eight chunks, the evaluation rows are cut to 1,000 per city, and the doc says so.
+  - If the rest would take more than eight chunks, evaluation rows are cut before any fact is: first to 1,000 per city, then fewer, and the doc says so.
 - **What it is.** A reference only: it cannot run in a worker, and it needs about 4 GB while loading.
 
 ## Labels counted in deliveries (secondary)
@@ -227,9 +238,67 @@ These were agreed with the coordinator on 2026-12-16, before anything ran:
 - **One main question** in place of the rule that allowed 48 chances.
 - **PCA and the untrained encoder** must also be beaten before "what it learned by watching helps" can be said.
 - **The deliveries stream.**
-- **MiniMac's token limit,** and its facts-only opponent.
+- **MiniMac's two texts,** each with a raw opponent holding exactly the same facts. A 64-token limit was first given and then withdrawn as wrong; see the correction under "The MiniMac-13 input".
 - **MiniMac's timing shard** moved to the end of the queue, with the memory check.
 
 ## Changes after a run
 
 None yet.
+
+## Result of the encoder settings (2026-12-16)
+
+**No setting is healthy, so the test stops here, as the plan says.**
+- No head was fitted.
+- Seeds 2 and 3, the PCA control and the 8-bit check were not run.
+- Code: `scripts/latent_few_labels.py`; results in `data/latent-01/health/`.
+
+**Rows.** 20,000 held-back rows from the 29 training cities: episodes with seed % 7 = 3. Probes were fitted on 20,000 other training rows. The raw row's present is 0.799, so a setting needs 0.719.
+
+| Context, width, latent, λ | Rank | Present | Share of raw | Untrained, same size |
+|---|---|---|---|---|
+| 4, 256, 64, 0.05 | 61.1 | 0.397 | 0.50 | 0.362 |
+| 4, 256, 64, 0.2 | 63.4 | 0.431 | 0.54 | 0.362 |
+| 4, 256, 64, 0.5 | 63.6 | 0.431 | 0.54 | 0.362 |
+| 4, 256, 128, 0.5 | 114.9 | 0.487 | 0.61 | 0.483 |
+| 4, 512, 128, 0.5 | 118.3 | 0.473 | 0.59 | 0.497 |
+| 2, 256, 64, 0.5 | 63.2 | 0.483 | 0.60 | 0.449 |
+| 1, 256, 64, 0.5 | 62.3 | 0.542 | 0.68 | 0.481 |
+| 1, 256, 128, 0.5 | 102.1 | 0.581 | 0.73 | 0.605 |
+
+**How the settings were picked.**
+- λ = 0.5 was carried forward because it had the highest present of the first three, but only by 0.0001 over λ = 0.2.
+- The last setting joined latent 128 (0.487 against 0.473 for width 512) with context 1 (0.542 against 0.483 for context 2).
+
+**What the numbers show.**
+- **Rank is not the problem.** Every setting has a rank far above 16, spreads close to 1, and a rollout that beats copying at 1 s. SIGReg keeps the latent from collapsing.
+- **Present is the problem.** The best setting keeps 0.73 of what the raw row holds about the surroundings 1 s ahead. Shorter context and the wider latent helped; width 512 and λ did not.
+- **Watching adds little over a random map.**
+  - At latent 64, the trained encoder beats the untrained one of the same size by 0.03 to 0.07.
+  - At latent 128 it is level with the untrained one, or below it: 0.487 against 0.483, 0.473 against 0.497, and 0.581 against 0.605.
+- **Fact by fact.** In the best setting, training loses some facts that an untrained map keeps, and gains a little on the nearest body's position.
+
+  | Fact | Trained | Untrained | Raw row |
+  |---|---|---|---|
+  | People near | 0.72 | 0.79 | 0.97 |
+  | Cars near | 0.77 | 0.81 | 0.92 |
+  | Nearest body ahead | 0.45 | 0.38 | 0.56 |
+  | Nearest body to the side | 0.52 | 0.46 | 0.67 |
+  | Free distance ahead | 0.29 | 0.49 | 0.67 |
+  | Crossing open | 0.61 | 0.60 | 0.85 |
+  | Distance to the crossing | 0.70 | 0.71 | 0.95 |
+
+  The free distance ahead suffers most.
+- **Every run stopped at the 4,000-step cap.** In each one, the held-back loss had improved at the last check or the one before. One heavy chunk runs 4,000 steps in about 130 s, so the cap was reached in one piece, not the two the plan expected. The plan fixed the cap and did not allow length to be chosen, so no longer run was made.
+
+**Possible reasons, not tested.**
+- The objective keeps what helps it predict its own next latent. Free distance and counts change quickly with little warning, so they may be what it drops first.
+- The scaled inputs are heavy-tailed: the largest scaled value seen is 87. Such columns may take up the latent's spread.
+- The runs are short: 4,000 steps of 512 rows is about 2.4 passes over the training rows.
+- The probe is linear. A latent can hold a fact that a linear probe cannot read.
+
+**What the coordinator decides next.** Some of the reasons above can be told apart cheaply, on training episodes only:
+- the same eight settings with a longer cap (each extra 4,000 steps is one chunk);
+- a probe on the route facts, to see where the spread went;
+- a nonlinear probe beside the linear one.
+
+None of these was run. The plan allowed eight settings, and they have been used.
