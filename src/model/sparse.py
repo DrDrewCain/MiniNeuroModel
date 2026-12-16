@@ -1,18 +1,37 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import copy
 from dataclasses import dataclass, field
 import math
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 import torch
 from torch import nn
 
 from .feedforward import SwiGLU
 
-if TYPE_CHECKING:
-    from .llm import ContinualLLM
+
+class GrowthConfig(Protocol):
+    d_model: int
+    d_ff: int
+    ff_type: str
+    bias: bool
+    dropout: float
+    expert_counts: tuple[int, ...]
+
+
+class GrowableModel(Protocol):
+    @property
+    def config(self) -> GrowthConfig: ...
+
+    @property
+    def layers(self) -> nn.ModuleList: ...
+
+    @property
+    def training(self) -> bool: ...
+
+    def parameters(self, recurse: bool = True) -> Iterator[nn.Parameter]: ...
 
 
 class RoutedSwiGLU(nn.Module):
@@ -60,7 +79,7 @@ class RoutedSwiGLU(nn.Module):
         return result.view_as(x)
 
 
-def capacity(model: ContinualLLM) -> dict[str, int]:
+def capacity(model: GrowableModel) -> dict[str, int]:
     total = sum(p.numel() for p in model.parameters())
     routed = [block.feed_forward for block in model.layers if isinstance(block.feed_forward, RoutedSwiGLU)]
     per_expert = 3 * model.config.d_model * model.config.d_ff
@@ -130,7 +149,7 @@ def divide(router: torch.Tensor, donor: int, expert: int, inputs: torch.Tensor, 
     return True
 
 
-def layout(model: ContinualLLM) -> list[int]:
+def layout(model: GrowableModel) -> list[int]:
     return list(model.config.expert_counts or [1] * len(model.layers))
 
 
@@ -138,7 +157,7 @@ def ranking(counts: list[int]) -> list[int]:
     return sorted(range(len(counts)), key=lambda i: (counts[i], i))
 
 
-def allocation(model: ContinualLLM, additions: int, offset: int = 0) -> list[int]:
+def allocation(model: GrowableModel, additions: int, offset: int = 0) -> list[int]:
     if type(additions) is not int or additions < 1:
         raise ValueError("Growth adds a positive whole number of experts")
     if type(offset) is not int or offset < 0:
@@ -151,7 +170,7 @@ def allocation(model: ContinualLLM, additions: int, offset: int = 0) -> list[int
 
 
 @torch.no_grad()
-def expand(model: ContinualLLM, additions: int = 1, offset: int = 0, kind: str = "copy",
+def expand(model: GrowableModel, additions: int = 1, offset: int = 0, kind: str = "copy",
            inputs: Mapping[int, torch.Tensor] | None = None) -> list[Split]:
     config = model.config
     if config.ff_type != "swiglu" or config.bias or config.dropout:

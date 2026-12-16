@@ -343,6 +343,7 @@ def main() -> None:
         val, pool, source = held_out(data, args.validation_rows)
     except ValueError as error:
         cli.error(str(error))
+        return
     if args.offset + args.steps * args.rows > len(stream) or args.trial_rows > len(pool):
         cli.error(f"The stream holds {len(stream)} rows and the held-out pool {len(pool)}")
     if row_set(pool) & row_set(stream[args.offset:args.offset + args.steps * args.rows]):

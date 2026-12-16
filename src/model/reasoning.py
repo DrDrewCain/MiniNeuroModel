@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 import torch
 from torch.nn import functional as F
@@ -11,8 +11,21 @@ from torch.nn import functional as F
 from src.model.attention import AttentionCache
 from src.model.world import MotionWorld
 
-if TYPE_CHECKING:
-    from src.model.llm import ContinualLLM
+
+class ContextWindow(Protocol):
+    max_seq_len: int
+
+
+class TextModel(Protocol):
+    @property
+    def config(self) -> ContextWindow: ...
+
+    def eval(self) -> torch.nn.Module: ...
+
+    def __call__(self, input_ids: torch.Tensor, attention_mask: torch.Tensor | None = None,
+                 past_key_values: list[AttentionCache] | None = None, use_cache: bool = False,
+                 output_hidden_states: bool = False,
+                 ) -> tuple[torch.Tensor, list[AttentionCache] | None, list[torch.Tensor] | None]: ...
 
 
 @dataclass(frozen=True)
@@ -66,14 +79,14 @@ def search(start: torch.Tensor, expand: Callable[[torch.Tensor, torch.Tensor], t
 
 
 @torch.no_grad()
-def plan_text(model: ContinualLLM, prompt: torch.Tensor, width: int, horizon: int,
+def plan_text(model: TextModel, prompt: torch.Tensor, width: int, horizon: int,
               eos: int | None, repeat_cost: float) -> Plan:
     """Score actual model continuations. Penalize repeated generated four-grams."""
     if (prompt.ndim != 2 or not prompt.numel() or prompt.size(1) + horizon - 1 > model.config.max_seq_len
             or not 0 <= repeat_cost <= 100):
         raise ValueError("Invalid text planning context or repetition cost")
     model.eval()
-    cache = None
+    cache: list[AttentionCache] | None = None
 
     def expand(paths: torch.Tensor, parents: torch.Tensor) -> torch.Tensor:
         nonlocal cache

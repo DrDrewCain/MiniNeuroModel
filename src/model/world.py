@@ -50,12 +50,13 @@ class MotionWorld(nn.Module):
                 or context.shape[:2] != (plan.size(0), plan.size(2))):
             raise ValueError("Plans must match the batch and observed axes")
         position, velocity = initial.chunk(2, dim=-1)
-        if self.local_fit:
-            context, coefficients = context[..., :-3], context[..., -3:]
+        coefficients = context[..., -3:] if self.local_fit else None
+        if coefficients is not None:
+            context = context[..., :-3]
         predictions = []
         for action in plan.unbind(dim=1):
             free = velocity
-            if self.local_fit:
+            if coefficients is not None:
                 free = (velocity + coefficients[..., 0] * velocity + coefficients[..., 1] * action
                         + coefficients[..., 2]).clamp(-1, 1)
             features = torch.stack((position, free, action, torch.relu(free - (1 - position) * 10),

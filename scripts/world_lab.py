@@ -152,7 +152,14 @@ def script_module(scripts: Path, request: str) -> bytes | None:
     if not request.startswith("/") or not MODULE.fullmatch(name) or name in FIXED_MODULES:
         return None
     folder = scripts.resolve()
-    target = (folder / name).resolve()
+    try:
+        listed = {entry.name: entry for entry in folder.iterdir()}
+    except OSError:
+        return None
+    entry = listed.get(name)
+    if entry is None:
+        return None
+    target = entry.resolve()
     if target.parent != folder or not target.is_file():
         return None
     try:
@@ -161,13 +168,24 @@ def script_module(scripts: Path, request: str) -> bytes | None:
         return None
 
 
+QUALITY_DIGITS = {"0": frozenset("0123456789"), "1": frozenset("0")}
+
+
+def positive_quality(params: str) -> bool:
+    name, equals, value = params.strip().partition("=")
+    whole, _, fraction = value.partition(".")
+    digits = QUALITY_DIGITS.get(whole)
+    if name != "q" or not equals or digits is None or len(fraction) > 3 or not digits.issuperset(fraction):
+        return False
+    return float(value) > 0
+
+
 def accepts_gzip(header: str) -> bool:
     for offer in header.lower().split(","):
         coding, _, params = offer.partition(";")
         if coding.strip() not in ("gzip", "*"):
             continue
-        quality = re.fullmatch(r"\s*q=(0(\.[0-9]{0,3})?|1(\.0{0,3})?)\s*", params)
-        return not params.strip() or (quality is not None and float(quality[1]) > 0)
+        return not params.strip() or positive_quality(params)
     return False
 
 
@@ -669,6 +687,7 @@ def main() -> None:
         lab = Lab(args.three.read_bytes(), Library(), camera=load_camera(), snapshots=args.snapshots)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+        return
     with serve(lab, args.port) as server:
         print(f"MiniMac living world lab at http://127.0.0.1:{server.server_port}/", flush=True)
         try:

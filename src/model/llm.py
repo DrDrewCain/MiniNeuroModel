@@ -87,7 +87,7 @@ class ModelConfig:
     bias: bool = False
     rope_base: float = 10000.0
     tie_embeddings: bool = True
-    expert_counts: tuple[int, ...] = ()
+    expert_counts: Tuple[int, ...] = ()
 
     def __post_init__(self):
         """Validate configuration."""

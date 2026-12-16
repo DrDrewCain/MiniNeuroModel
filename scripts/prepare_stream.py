@@ -71,11 +71,13 @@ def main() -> None:
     groups["new_prose"] = prose_test(root, tok)
     protected = protected_windows(rows for group in groups.values() for rows in group.values())
     seen: set[bytes] = set()
+    parent_stream: str | None = None
     if args.follow_up:
         prior_path = args.follow_up / "batches.pt"
         previous = json.loads((args.follow_up / "manifest.json").read_text())
         if previous.get("parent_stream") or previous["sha256"] != sha256(prior_path):
             parser.error("Expected the original verified stream")
+        parent_stream = previous["sha256"]
         prior = torch.load(prior_path, weights_only=True, map_location="cpu")["stream"]
         seen.update(row.tobytes() for row in prior.int().reshape(-1, LENGTH + 1).numpy())
     args.output.mkdir(parents=True, exist_ok=False)
@@ -107,8 +109,8 @@ def main() -> None:
     torch.save({"stream": stream, "validation": groups["validation"]}, destination)
     manifest = {"seed": 196, "sources": audit, "books": BOOKS, "reserved_books": UNSEEN,
                 "targets": args.steps * 8 * LENGTH, "sha256": sha256(destination)}
-    if args.follow_up:
-        manifest["parent_stream"] = previous["sha256"]
+    if parent_stream is not None:
+        manifest["parent_stream"] = parent_stream
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print("Training targets", manifest["targets"], flush=True)
 

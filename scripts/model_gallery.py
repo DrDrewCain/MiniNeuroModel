@@ -194,6 +194,7 @@ def main() -> None:
         table = live(args.three.read_bytes())
     except (OSError, ValueError) as error:
         parser.error(str(error))
+        return
     with serve(table, args.port) as server:
         print(f"MiniMac model gallery at http://127.0.0.1:{server.server_port}/", flush=True)
         try:
