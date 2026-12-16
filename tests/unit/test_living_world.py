@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -10,11 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from scripts.world_lab import CHECKS, ENGINE, REPORTS, THREE, Lab, Library, handler, serve
+from scripts.world_lab import CHECKS, ENGINE, PAGE, REPORTS, THREE, Lab, Library, handler, serve
 from src.continual.robot_vision import FRAME_BYTES, HEIGHT, WIDTH
 
 NODE = shutil.which("node")
 MARKER = (255, 41, 219)
+LINK = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+POSTING = frozenset(("check", "snap", "patrol", "vehicle"))
 
 
 @pytest.fixture
@@ -103,6 +106,53 @@ def test_foreign_hosts_origins_and_paths_are_refused(lab: tuple[Lab, int]) -> No
     for path in ("/../scripts/world_lab.py", "/scripts/living_world.js", "/models/../../README.md", "/models/x/y/z.json",
                  "/etc/passwd", "/?kind=<script>", "/site.json?kind=racking&seed=1&size=../x", "/report/vision_gate"):
         assert request(port, "GET", path)[0] in (400, 404), path
+
+
+@pytest.mark.parametrize("path", ["/", "/?place=Chicago", "/?place=Chicago&weather=live", "/?place=Kyiv&cam=fleet&rate=2&fleet=3",
+                                  "/?kind=racking&size=x60&mode=drift", "/?place=Chicago&weather=sim"])
+def test_a_link_from_another_site_opens_the_page_with_its_query(lab: tuple[Lab, int], path: str) -> None:
+    status, page = request(lab[1], "GET", path, headers=LINK)
+    assert status == 200 and b"Drone simulator" in page
+
+
+def test_a_bare_root_from_another_site_opens_as_before(lab: tuple[Lab, int]) -> None:
+    assert request(lab[1], "GET", "/", headers={"Sec-Fetch-Site": "cross-site"})[0] == 200
+    assert request(lab[1], "GET", "/", headers={**LINK, "Sec-Fetch-Dest": "iframe"})[0] == 200
+
+
+@pytest.mark.parametrize(("path", "headers"), [
+    ("/living_world.js", LINK), ("/three.js", LINK), ("/places.json", LINK), ("/models/manifest.json", LINK),
+    ("/weather.json?place=chicago-downtown", LINK), ("/site.json?kind=racking&seed=1&size=x60", LINK),
+    ("/?place=Chicago", {**LINK, "Sec-Fetch-Dest": "iframe"}), ("/?place=Chicago", {**LINK, "Sec-Fetch-Dest": "frame"}),
+    ("/?place=Chicago", {**LINK, "Sec-Fetch-Dest": "embed"}), ("/?place=Chicago", {**LINK, "Sec-Fetch-Dest": "object"}),
+    ("/?place=Chicago", {**LINK, "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}),
+    ("/?place=Chicago", {**LINK, "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}),
+    ("/?place=Chicago", {"Sec-Fetch-Site": "cross-site"}),
+    ("/?check=gate", LINK), ("/?place=Chicago&snap=2,4", LINK), ("/?patrol=1", LINK), ("/?vehicle=rover", LINK),
+    ("/?place=Chicago&check", LINK), ("/?ch%65ck=gate", LINK), ("/?place=Chicago&unheard=1", LINK),
+])
+def test_another_site_reaches_only_the_page_by_a_plain_link_that_posts_nothing(lab: tuple[Lab, int], path: str,
+                                                                                 headers: dict[str, str]) -> None:
+    assert request(lab[1], "GET", path, headers=headers)[0] == 403
+
+
+def test_no_post_from_another_site_writes_anything(lab: tuple[Lab, int]) -> None:
+    state, port = lab
+    body = b'{"pass": true}'
+    sent = {"X-MiniMac": "1", "Content-Type": "application/json", "Content-Length": str(len(body))}
+    for headers in (LINK, {**LINK, "Origin": "http://evil.example"}, {"Sec-Fetch-Site": "cross-site"}):
+        assert request(port, "POST", "/report/vision_gate", body, {**sent, **headers})[0] in (400, 403)
+        assert request(port, "POST", "/?place=Chicago", body, {**sent, **headers})[0] in (403, 404)
+    assert not (state.reports / "vision_gate.json").exists()
+    assert request(port, "POST", "/report/vision_gate", body, sent)[0] == 200
+
+
+def test_the_page_reads_parameters_only_from_its_query_and_links_carry_none_that_post(lab: tuple[Lab, int]) -> None:
+    page = PAGE.read_text()
+    read = set(re.findall(r'params\.(?:get|has)\("([A-Za-z]+)"\)', page + ENGINE.with_name("sky.js").read_text()))
+    linkable = handler(lab[0]).linkable
+    assert "location.hash" not in page and "const params = new URLSearchParams(location.search);" in page
+    assert read == linkable | POSTING and not linkable & POSTING
 
 
 def test_detect_validates_exactly_like_vision(lab: tuple[Lab, int]) -> None:

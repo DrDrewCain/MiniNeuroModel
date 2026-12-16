@@ -38,7 +38,7 @@ test("a delivery counts only after its order, assignment and pickup, in that ord
   assert.equal(row.energyPerDelivery, 5);
   assert.equal(row.distance, 150);
   assert.deepEqual(row.last, {order: "o1", to: where("Union Station"), at: 1_800_000_000_000});
-  assert.deepEqual(ledger.orders(1)[0], {id: "o1", kind: "deliver", from: where("Lou Malnati's"), to: where("Union Station"), placedAt: 1_800_000_000_000, vehicle: "D1", status: "delivered", seconds: 70, reason: null});
+  assert.deepEqual(ledger.orders(1)[0], {id: "o1", kind: "deliver", from: where("Lou Malnati's"), to: where("Union Station"), placedAt: 1_800_000_000_000, vehicle: "D1", status: "delivered", seconds: 70, reason: null, tier: null});
 });
 
 test("out-of-order, repeated or mismatched events change nothing and are reported", () => {

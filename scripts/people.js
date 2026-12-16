@@ -65,8 +65,8 @@ function kindOf(T,{kit,assets,person,members,scale}){
   return {person,members,parts,room,far,scale,states:members.map(w=>({last:w.stride,amount:0}))};
 }
 
-export function peopleLayer(T,{kit,assets,walkers,scale=1,near=NEAR_M}){
-  const kinds=PEOPLE_KINDS.map((person,k)=>kindOf(T,{kit,assets,person,members:walkers.filter(w=>(w.build??0)===k),scale})).filter(k=>k.members.length);
+export function peopleLayer(T,{kit,assets,walkers,scale=1,near=NEAR_M,kinds:rows=PEOPLE_KINDS,clothes=PEOPLE_CLOTHES}){
+  const kinds=rows.map((person,k)=>kindOf(T,{kit,assets,person,members:walkers.filter(w=>(w.build??0)===k),scale})).filter(k=>k.members.length);
   const local=new T.Matrix4(),turn=new T.Matrix4(),place=new T.Matrix4(),worlds=PEOPLE_PARTS.map(()=>new T.Matrix4());
   const swing=(mesh,slot,phase,amount)=>{mesh.geometry.getAttribute("stride").array[slot]=Math.asin(amount*Math.sin(phase));};
   const whole=(mesh,slot,w,phase,amount)=>{
@@ -102,7 +102,7 @@ export function peopleLayer(T,{kit,assets,walkers,scale=1,near=NEAR_M}){
         state.amount=Math.min(1,Math.max(0,state.amount+(moved?dt:-dt)/EASE_S));
         if(!w.way)return;
         const phase=phaseOf(w.stride/scale,kind.person);
-        kit.color.setHex(PEOPLE_CLOTHES[w.paint%PEOPLE_CLOTHES.length]);
+        kit.color.setHex(clothes[w.paint%clothes.length]);
         const distant=!eye||Math.hypot(w.pose.x-eye.x,eye.y??0,w.pose.z-eye.z)>near*scale;
         if(distant&&kind.far){whole(kind.far,away++,w,phase,state.amount);return;}
         if(kind.parts){jointed(kind,close++,w,phase,state.amount);return;}

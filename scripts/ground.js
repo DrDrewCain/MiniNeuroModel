@@ -1,14 +1,25 @@
 import {drawnSolids,streetGraph,railPillars,insideRings} from "./city_layer.js";
-import {cityLife,signalLight} from "./city_life.js";
+import {cityLife,signalLight,LIFE_CLASSES} from "./city_life.js";
 import {cityMotion,motionLayer,stationRiders} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
-import {PEOPLE_KINDS,peopleLayer} from "./people.js";
+import {PEOPLE_KINDS,PEOPLE_PARTS,peopleLayer} from "./people.js";
+
+export const GROUND_WALKERS=Object.freeze({
+  g1_courier:Object.freeze({model:"g1_courier",A:18,K:55,B:0,hip:.6896,Lt:.3366,Ls:.300,a:.053,heel:-.0666,toe:.1426,stride:.79,pace:.7,walk:Object.freeze([.62,1.084,.25])}),
+  unitree_g1:Object.freeze({model:"unitree_g1",A:18,K:55,B:12,hip:.6896,Lt:.3366,Ls:.300,a:.053,heel:-.0666,toe:.1426,stride:.79,pace:.7,walk:Object.freeze([.62,1.084,.19])})
+});
 
 export const GROUND_KINDS=Object.freeze({
-  rover:Object.freeze({kind:"rover",prefix:"R",model:"delivery_rover",lid:"delivery_rover_lid",dock:"delivery_rover_dock",
+  rover:Object.freeze({kind:"rover",title:"Delivery rover",noun:"rover",prefix:"R",model:"delivery_rover",lid:"delivery_rover_lid",dock:"delivery_rover_dock",ways:null,
     speed:1.8,payload:10,range:6000,whPerKm:25,load:6,unload:6,reserve:12,eye:.62,half:.4,inset:.6,gait:"wheels",turn:2.6,
-    avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])})
+    avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])}),
+  walker:Object.freeze({kind:"walker",title:"Walker courier",noun:"walker courier",prefix:"W",model:"g1_courier",person:GROUND_WALKERS.g1_courier,lid:null,dock:"delivery_rover_dock",ways:LIFE_CLASSES.walk,
+    speed:.7,payload:5,range:4000,whPerKm:75,load:5.4,unload:5.4,reserve:12,eye:1.2,half:.28,inset:.6,gait:"legs",turn:2.6,
+    parcels:Object.freeze(["delivery_carton_small","delivery_food_bag"]),avoid:Object.freeze(["steps"])})
 });
+
+const modelsOf=kind=>[kind.model,kind.lid,kind.dock,...(kind.person?PEOPLE_PARTS.map(part=>kind.model+"_"+part):[])].filter(Boolean);
+export const GROUND_MODELS=Object.freeze([...new Set(Object.values(GROUND_KINDS).flatMap(kind=>[...modelsOf(kind),...(kind.parcels??[])]))]);
 
 const SAMPLE=.25,CLEAR_AHEAD=.5,HAIRPIN_M=4,HAIRPIN_COS=-.5,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
 const CYCLE=36,WALK=14;
@@ -232,14 +243,13 @@ function slicePoints(points,s0,s1){
   return out.filter((p,i)=>i===0||Math.hypot(p[0]-out[i-1][0],p[1]-out[i-1][1])>1e-9);
 }
 
-export function groundNetwork(graph,{obstacles,scale=1,kind="rover"}={}){
-  const spec=GROUND_KINDS[kind];
+export function groundNetwork(graph,{obstacles,scale=1,kind="rover",spec=GROUND_KINDS[kind]}={}){
   if(!spec)throw Error("Unknown ground kind "+kind);
   const avoid=new Set(spec.avoid),clear=spec.half*scale;
   const nodes=graph.nodes.map(n=>({x:n.x,z:n.z,source:n.id}));
   const edges=[];
   for(const e of graph.edges){
-    if(e.tunnel||avoid.has(e.class)||e.points.length<2)continue;
+    if(e.tunnel||avoid.has(e.class)||e.points.length<2||spec.ways&&!spec.ways.has(e.class))continue;
     const edge=makeEdge(e,e.points,e.from,e.to,e.kind,obstacles,spec,scale);
     if(edge.valid[0]||edge.valid[1])edges.push(edge);
   }
@@ -517,9 +527,32 @@ function dockSpots(net,home,count){
   return [];
 }
 
-function bayFor(net,dock,side){
+export function homeDock(net,home,{away=DOCK_SIDE_M,fits=()=>true,reaches=[20,40,80]}={}){
+  const scale=net.scale,spacing=DOCK_SPACING_M*scale,found=[];
+  for(const reach of reaches)if(!found.length)for(const k of net.near(home[0],home[1],reach*scale)){
+    const e=net.edges[k];
+    if(e.road||e.class==="crossing"||e.class==="link"||!e.valid[0]||!e.valid[1]||e.length<2*spacing||net.component[e.from]!==net.main)continue;
+    const p=project(e.points,home[0],home[1]);
+    if(p.d<=reach*scale)found.push({edge:k,d:p.d,s:p.s});
+  }
+  found.sort((a,b)=>a.d-b.d||a.edge-b.edge);
+  for(const best of found){
+    const e=net.edges[best.edge];
+    for(const shift of [0,1,-1,2,-2,3,-3,4,-4]){
+      const s=Math.max(spacing,Math.min(e.length-spacing,best.s+shift*spacing)),p=project(e.points,...pointAt(e.points,s));
+      const dock={edge:best.edge,s,x:p.x,z:p.z,d:0,yaw:tangentAt(e.points,s)};
+      for(const way of [1,-1]){
+        const bay=bayFor(net,dock,way,away);
+        if(bay&&fits(bay,dock.yaw))return {...dock,bay};
+      }
+    }
+  }
+  return null;
+}
+
+function bayFor(net,dock,side,away=DOCK_SIDE_M){
   const scale=net.scale,clear=net.spec.half*scale,c=Math.cos(dock.yaw),s=Math.sin(dock.yaw);
-  const x=dock.x-s*side*DOCK_SIDE_M*scale,z=dock.z+c*side*DOCK_SIDE_M*scale,reach=BAY_LENGTH_M*scale;
+  const x=dock.x-s*side*away*scale,z=dock.z+c*side*away*scale,reach=BAY_LENGTH_M*scale;
   const hop=[[dock.x,dock.z],[x,z]],body=[[x-c*reach,z-s*reach],[x+c*reach,z+s*reach]];
   return laneClear(hop,net.obstacles,clear,false)&&laneClear(body,net.obstacles,clear,false)?{x,z}:null;
 }
@@ -574,11 +607,11 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
   };
   const drop=()=>{report=SILENT;onward=null;order=null;active=false;aboard=false;planned=null;tally=null;};
   const opened=()=>({from:travelled,charge:battery,seconds:0,waits:{signal:0,giveWay:0,start:0,handling:0}});
-  const closed=leg=>({distance:travelled-leg.from,energy:leg.charge-battery,seconds:leg.seconds,waits:{...leg.waits}});
+  const closed=leg=>({distance:(travelled-leg.from)/scale,energy:leg.charge-battery,seconds:leg.seconds,waits:{...leg.waits}});
   const waited=(cause,dt)=>{if(tally)tally.open.waits[cause]+=dt;};
   const measured=outcome=>{
     const legs=[...tally.legs,closed(tally.open)];
-    return {id,kind:spec.kind,outcome,distance:travelled,energy:spentFrom-battery,seconds:legs.reduce((t,l)=>t+l.seconds,0),legs,quoted:tally.quoted,job:tally.job};
+    return {id,kind:spec.kind,outcome,distance:travelled/scale,energy:spentFrom-battery,seconds:legs.reduce((t,l)=>t+l.seconds,0),legs,quoted:tally.quoted,job:tally.job};
   };
   const leave=()=>{
     const span=mode==="out"&&route?.holds.find(h=>along>h.s+1e-9&&along<h.s+h.span-1e-9);
@@ -596,10 +629,11 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
   const signalSeconds=r=>r.holds.reduce((t,h)=>t+waitAt(h.node,h.span/(spec.speed*scale)),0);
   const seconds=(r,start,handling)=>r.length*(1/(spec.speed*scale)+lost())+start+handling+signalSeconds(r);
   const metresOn=(r,on)=>(r.steps??[]).reduce((t,step)=>on(net.edges[step.edge])?t+Math.abs(step.b-step.a):t,0)/scale;
-  const numbersOf=job=>({length:job.legs.reduce((t,l)=>t+l.route.length,0),seconds:job.seconds,climb:0,energy:job.energy,spare:job.spare,giveWay:1000*scale*lost(),charge:battery,
-    legs:job.legs.map(l=>({length:l.route.length,seconds:l.seconds,energy:energyOf(l.route)+drain*l.seconds,
+  const numbersOf=job=>({length:job.legs.reduce((t,l)=>t+l.route.length,0)/scale,seconds:job.seconds,climb:0,energy:job.energy,spare:job.spare,giveWay:1000*scale*lost(),charge:battery,
+    legs:job.legs.map(l=>({length:l.route.length/scale,seconds:l.seconds,energy:energyOf(l.route)+drain*l.seconds,
       crossings:l.route.holds.length,signalSeconds:signalSeconds(l.route),roadMetres:metresOn(l.route,e=>e.road),bridgeMetres:metresOn(l.route,e=>e.bridge)}))});
   const jobOf=next=>({id:next?.id??null,kind:next?.kind??null,at:next?.at??null,due:next?.due??null,offer:next?.offer??null,placed:next?.placed??null});
+  const fits=next=>(next?.payload??0)<=spec.payload&&(!next?.parcel||vehicle.carries.includes(next.parcel.name));
   const planJob=next=>{
     const from=here(),first=next?.from??next?.to;
     const lead=from&&first&&plan(from,first);
@@ -667,7 +701,7 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
     return along>=cum[cum.length-1]-1e-9;
   };
   const vehicle={
-    id,kind:spec.kind,air:false,speed:spec.speed*scale,payload:spec.payload,range:spec.range*scale,model:spec.model,gait:spec.gait,dock,
+    id,kind:spec.kind,net,air:false,speed:spec.speed*scale,payload:spec.payload,range:spec.range*scale,model:spec.model,gait:spec.gait,dock,
     whPerKm:spec.whPerKm,reserve:spec.reserve,loadSeconds:spec.load,unloadSeconds:spec.unload,carries:Object.freeze([...(source?.carries??[])]),
     record:()=>({id,kind:spec.kind,air:false,speed:spec.speed,payload:spec.payload,range:spec.range}),
     pose:()=>({x:live.x,y:live.y,z:live.z,yaw:live.yaw}),
@@ -682,7 +716,7 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
       return {...summary,spare:back?battery-summary.energy-energyOf(back)-spec.reserve:-Infinity};
     },
     quote(next){
-      if(mode==="out"||mode==="load"||mode==="drop"||mode==="stuck")return null;
+      if(mode==="out"||mode==="load"||mode==="drop"||mode==="stuck"||!fits(next))return null;
       const job=planJob(next);
       if(!job)return null;
       const routes=[job.out,job.rest].filter(Boolean);
@@ -691,8 +725,7 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
     },
     assign(next,told=SILENT){
       if(mode==="out"||mode==="load"||mode==="drop"||mode==="stuck")return false;
-      if((next?.payload??0)>spec.payload)return false;
-      if(next?.parcel&&!vehicle.carries.includes(next.parcel.name))return false;
+      if(!fits(next))return false;
       const job=planJob(next);
       if(!job||job.spare<0)return false;
       order={...next,stop:job.stop,pickup:job.pickup};
@@ -721,6 +754,7 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
     get order(){return order;},
     get charge(){return battery;},
     get lid(){return lid;},
+    get aboard(){return aboard;},
     step(dt,time){
       clock=time;
       if(mode==="docked"){battery=Math.min(100,battery+CHARGE_PER_S*dt);lid=Math.max(0,lid-dt/LID_S);return;}
@@ -771,8 +805,8 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,dr
   return vehicle;
 }
 
-export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time),wait=signalWait,clear=()=>true,charge=null,source=null,drain=0}={}){
-  const docks=dockSpots(net,home,count),random=seededRandom("fleet:"+seed);
+export function createGroundFleet(net,{home,count=3,seed=1,docks:given=null,crossing=(node,time)=>crossingOpen(net,node,time),wait=signalWait,clear=()=>true,charge=null,source=null,drain=0}={}){
+  const docks=given??dockSpots(net,home,count),random=seededRandom("fleet:"+seed);
   let clock=0;
   const vehicles=docks.map((dock,i)=>{
     const drawn=70+Math.floor(random()*30);
@@ -837,7 +871,7 @@ export function chaseView(view,pose,blocked,dt=0){
     target:{x:pose.x,y:pose.y+CHASE.lift,z:pose.z}};
 }
 
-const LID_HINGE=[-.44,.70,0],LID_OPEN=100*Math.PI/180,DOCK_SEAT=.201,LABEL_LIFT_M=2.2;
+const LID_HINGE=[-.44,.70,0],LID_OPEN=100*Math.PI/180,DOCK_SEAT=.201,LABEL_LIFT_M=2.2,HOME_SIDE_M=2.2,LEFT_S=40;
 
 const LABEL_STYLE="position:absolute;left:0;top:0;pointer-events:auto;background:#0a2026e6;color:#edfff9;padding:2px 6px 4px;"+
   "border:1px solid #ffd166;box-shadow:0 2px 6px #0b1a2355;font:600 11px ui-monospace,monospace;"+
@@ -878,9 +912,18 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
     transform.updateMatrix();
     mesh.setMatrixAt(i,transform.matrix);
   };
-  const bodies=batch("Delivery rovers",spec.model,count),lids=batch("Delivery rover lids",spec.lid,count);
+  const kit=spec.person?actorKit(T,assets):null;
+  if(kit){kit.group.name=spec.title+"s";group.add(kit.group);}
+  const crowd=fleet.vehicles.map(v=>({build:0,paint:0,way:true,stride:0,pose:v.live,x:v.live.x,z:v.live.z}));
+  const walking=kit?peopleLayer(T,{kit,assets,walkers:crowd,scale,kinds:[spec.person],clothes:[0xffffff]}):null;
+  const bodies=kit?null:batch(spec.title+"s",spec.model,count),lids=spec.lid?batch(spec.title+" lids",spec.lid,count):null;
+  const seat=kit?assets.get(spec.model)?.source?.seat?.split(",").map(Number)??null:null;
+  const boxOf=asset=>{if(!asset.geometry.boundingBox)asset.geometry.computeBoundingBox();return asset.geometry.boundingBox;};
+  const parcels=(seat?spec.parcels??[]:[]).map(name=>({name,mesh:batch(spec.title+" parcels",name,2*count)})).filter(p=>p.mesh)
+    .map(p=>({...p,ahead:boxOf(assets.get(spec.model)).max.x-boxOf(assets.get(p.name)).min.x}));
+  const left=fleet.vehicles.map(()=>null);
   const proxies=fleet.vehicles.map(v=>{const proxy=new T.Object3D();proxy.name=v.id;return proxy;});
-  const docks=batch("Delivery rover docks",spec.dock,fleet.docks.length);
+  const docks=batch(spec.title+" docks",spec.dock,fleet.docks.length);
   fleet.docks.forEach((d,i)=>docks&&put(docks,i,d.bay.x-Math.cos(d.yaw)*DOCK_SEAT*scale,0,d.bay.z-Math.sin(d.yaw)*DOCK_SEAT*scale,d.yaw));
   if(docks)docks.instanceMatrix.needsUpdate=true;
   const box=globalThis.document?.createElement("div")??null,buttons=[];
@@ -900,12 +943,30 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
   function follow(i){
     focus=i>=0&&i<count?fleet.vehicles[i].live:null;
   }
-  function draw(){
+  const walk=(i,shown)=>{
+    const w=crowd[i],p=w.pose;
+    w.stride+=Math.hypot(p.x-w.x,p.z-w.z);w.x=p.x;w.z=p.z;w.way=shown;
+  };
+  const carry=(v,i,dt,shown)=>{
+    const p=v.live,c=Math.cos(p.yaw),n=Math.sin(p.yaw),name=v.order?.parcel?.name;
+    const kind=parcels.find(k=>k.name===name);
+    if(v.state==="drop"&&kind)left[i]={kind,x:p.x+c*kind.ahead*scale,y:p.y,z:p.z+n*kind.ahead*scale,yaw:p.yaw,age:0};
+    else if(left[i]&&(!v.order||left[i].age>LEFT_S))left[i]=null;
+    else if(left[i])left[i].age+=dt;
+    for(const k of parcels){
+      const held=k===kind&&v.aboard&&v.state!=="drop",down=left[i]?.kind===k?left[i]:null;
+      put(k.mesh,i,p.x+(c*seat[0]-n*seat[2])*scale,p.y+seat[1]*scale,p.z+(n*seat[0]+c*seat[2])*scale,p.yaw,0,held&&shown);
+      put(k.mesh,count+i,down?.x??p.x,down?.y??p.y,down?.z??p.z,down?.yaw??p.yaw,0,Boolean(down));
+    }
+  };
+  function draw(dt=0){
     const width=host.clientWidth,height=host.clientHeight,hide=hidden();
     fleet.vehicles.forEach((v,i)=>{
       const p=v.live;
       const shown=proxies[i].visible;
       if(bodies)put(bodies,i,p.x,p.y,p.z,p.yaw,0,shown);
+      if(walking)walk(i,shown);
+      if(parcels.length)carry(v,i,dt,shown);
       if(lids){
         offset.set(LID_HINGE[0],LID_HINGE[1],LID_HINGE[2]).multiplyScalar(scale).applyAxisAngle(up,-p.yaw);
         put(lids,i,p.x+offset.x,p.y+offset.y,p.z+offset.z,p.yaw,v.lid*LID_OPEN,shown);
@@ -929,6 +990,8 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
     });
     if(bodies)bodies.instanceMatrix.needsUpdate=true;
     if(lids)lids.instanceMatrix.needsUpdate=true;
+    walking?.draw([camera.position],dt);
+    for(const k of parcels)k.mesh.instanceMatrix.needsUpdate=true;
   }
   function eye(cam){
     const p=focus;
@@ -964,48 +1027,82 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
     dispose(){
       parent.remove(group);
       for(const r of release)r();
+      kit?.dispose();
       box?.remove();
     }
   };
 }
 
-export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow,hidden,watch=()=>null,count=3,motion=false}){
+export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow=()=>{},hidden,watch=()=>null,count=3,walkerCount=2,kinds=[[GROUND_KINDS.rover,count],[GROUND_KINDS.walker,walkerCount]],motion=false}){
   const area=site.city,graph=area.streets?.()??streetGraph(area);
   const shapes=groundShapes(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
   const obstacles=groundObstacles({...shapes,buildings:shapes.buildings.concat(boxes)});
-  const net=groundNetwork(graph,{obstacles,scale:area.scale});
+  const homes=pickupDocks(graph,{scale:area.scale,start:site.start,pickups:(site.points??[]).filter(p=>p.role==="pickup")});
+  const stops=(site.points??[]).filter(p=>p.role==="pickup"||p.role==="drop");
   let life=null;
-  const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed,source:assets.get(net.spec.model)?.source});
+  const made=kinds.filter(([spec,n])=>n>0&&modelsOf(spec).every(name=>assets.has(name))).map(([spec,n])=>{
+    const net=groundNetwork(graph,{obstacles,scale:area.scale,spec});
+    const docks=homes(net,n).filter(dock=>!stops.length||servesOrders(net,dock,stops));
+    const fleet=docks.length?streetFleet(net,()=>life,{home:site.start,count:docks.length,seed:site.seed,source:assets.get(spec.model)?.source,docks}):null;
+    return {spec,net,fleet,targets:fleet?deliveryTargets(net,area.places,fleet,{seed:site.seed,count:n*8}):[]};
+  }).filter(k=>k.fleet&&(stops.length||k.targets.length));
   const spot=new T.Vector3();
   const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
   const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
-  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:dockApron(fleet),unseen,stations:moving?.trains?.stations??[],builds:PEOPLE_KINDS.map(p=>p.pace)});
+  life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:made.flatMap(k=>dockApron(k.fleet)),unseen,stations:moving?.trains?.stations??[],builds:PEOPLE_KINDS.map(p=>p.pace)});
   const riders=moving?.trains?stationRiders(moving.trains,life,{seed:site.seed}):null;
-  const targets=deliveryTargets(net,area.places,fleet,{seed:site.seed,count:count*8});
-  const demo=roverDispatch(fleet,targets);
+  const demos=made.map(k=>roverDispatch(k.fleet,k.targets));
   let watched=watch();
-  const layer=groundLayer(T,{parent,fleet,assets,host,labelHost,camera,onFollow,hidden});
+  const layers=[];
+  const followFrom=k=>i=>{layers.forEach((l,j)=>j!==k&&l.follow(-1));onFollow(i);};
+  made.forEach((k,j)=>layers.push(groundLayer(T,{parent,fleet:k.fleet,assets,host,labelHost,camera,onFollow:followFrom(j),hidden})));
+  const followed=()=>layers.find(l=>l.focus)??null;
   const street=streetLayer(T,{parent,life,assets,solid:obstacles.solid,scale:area.scale});
   const movingLayer=moving?motionLayer(T,{parent,fleets:moving.fleets,assets,scale:area.scale}):null;
   const near=[],look={x:0,z:0},facing=new T.Vector3();
-  return {...layer,fleet,net,targets,life,street,motion:moving,motionLayer:movingLayer,riders,
-    join:side=>demo.join(side),
-    get focus(){return layer.focus;},
-    get poses(){return fleet.poses;},
+  const machines=made.flatMap(k=>k.fleet.vehicles),poses=made.flatMap(k=>k.fleet.poses);
+  const locate=target=>{
+    let i=typeof target==="string"?machines.findIndex(v=>v.id===target):target;
+    if(!Number.isInteger(i)||i<0||i>=machines.length)return null;
+    let layer=0;
+    while(i>=made[layer].fleet.vehicles.length){i-=made[layer].fleet.vehicles.length;layer++;}
+    return {layer,index:i};
+  };
+  const of=kind=>made.find(k=>k.spec.kind===kind)??null;
+  const rovers=of("rover");
+  return {fleet:rovers?.fleet??null,net:rovers?.net??null,targets:rovers?.targets??[],kinds:made,machines,of,life,street,motion:moving,motionLayer:movingLayer,riders,
+    join:side=>demos.flatMap(demo=>demo.join(side)),
+    has:id=>typeof id==="string"&&machines.some(v=>v.id===id),
+    follow(target){
+      const at=locate(target);
+      layers.forEach((l,j)=>l.follow(at&&j===at.layer?at.index:-1));
+      return Boolean(at);
+    },
+    tally:entries=>made.map(k=>[k.spec,entries.filter(e=>e.kind===k.spec.kind).length]).filter(([,n])=>n>0)
+      .map(([spec,n])=>n+" "+spec.noun+(n===1?"":"s")).join(" · "),
+    camera:cam=>followed()?.camera(cam)??false,
+    chase:(cam,target,dt)=>followed()?.chase(cam,target,dt)??false,
+    followed:()=>followed()?.followed()??null,
+    get focus(){return followed()?.focus??null;},
+    get poses(){return poses;},
     tick(dt){
       const other=watch();
-      if(other!==watched){watched=other;layer.follow(-1);}
+      if(other!==watched){watched=other;layers.forEach(l=>l.follow(-1));}
       near.length=0;
       near.push(camera.position,groundAhead(camera,facing,look));
-      const drone=watch();
-      if(layer.focus)near.push(layer.focus);
+      const drone=watch(),focus=followed()?.focus;
+      if(focus)near.push(focus);
       else if(drone)near.push(drone);
       life.focusOn(near);
-      life.share(fleet.poses);
-      if(dt>0){life.step(dt);fleet.step(dt);demo.step();}
-      layer.draw();
+      life.share(poses);
+      if(dt>0){
+        life.step(dt);
+        for(const k of made)k.fleet.step(dt);
+        for(const demo of demos)demo.step();
+      }
+      for(const layer of layers)layer.draw(dt);
       street.draw(near,dt);
       if(!moving)return;
       moving.focusOn(near);
@@ -1013,10 +1110,51 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       movingLayer.draw();
     },
     dispose(){
-      layer.dispose();
+      for(const layer of layers)layer.dispose();
       street.dispose();
       movingLayer?.dispose();
     }
+  };
+}
+
+function servesOrders(net,dock,stops){
+  const component=net.component[net.edges[dock.edge].from];
+  const spots=role=>stops.filter(p=>p.role===role).map(p=>spotFor(net,p,component)).filter(Boolean);
+  const from=spots("pickup").filter(spot=>groundRoute(net,dock,spot)),to=spots("drop").filter(spot=>groundRoute(net,spot,dock));
+  return from.some(a=>to.some(b=>groundRoute(net,a,b)));
+}
+
+function dockRoom(graph,scale){
+  const ways=graph.edges.filter(e=>!e.tunnel&&e.points.length>1&&(LIFE_CLASSES.walk.has(e.class)||e.kind==="road"&&LIFE_CLASSES.car.has(e.class)));
+  const near=edgeBucket(ways),walk=STREET.walkHalf*scale,widest=Math.max(0,...ways.map(e=>e.width??0))/2;
+  return (x,z,r)=>{
+    for(const k of near(x,z,r+Math.max(walk,widest))){
+      const e=ways[k],gap=project(e.points,x,z).d;
+      const keep=Math.max(LIFE_CLASSES.walk.has(e.class)?walk:0,e.kind==="road"&&LIFE_CLASSES.car.has(e.class)?(e.width??0)/2:0);
+      if(gap<r+keep)return false;
+    }
+    return true;
+  };
+}
+
+export function pickupDocks(graph,{scale,start,pickups}){
+  const room=dockRoom(graph,scale),taken=[],apron=STREET.apron*scale,seat=DOCK_SEAT*scale;
+  let next=0;
+  const fits=(bay,yaw)=>{
+    const circles=[[bay.x,bay.z],[bay.x-Math.cos(yaw)*seat,bay.z-Math.sin(yaw)*seat]];
+    return circles.every(([x,z])=>room(x,z,apron)&&!taken.some(t=>Math.hypot(t[0]-x,t[1]-z)<3*apron));
+  };
+  const one=(net,home,reaches)=>homeDock(net,home,{away:HOME_SIDE_M,fits,reaches});
+  return (net,count)=>{
+    const docks=[];
+    for(let i=0;i<count;i++){
+      const pickup=pickups.length?pickups[next++%pickups.length]:null;
+      const dock=(pickup&&one(net,[pickup.x,pickup.z]))??one(net,start,[40,160,640])??dockSpots(net,start,count)[i];
+      if(!dock)continue;
+      taken.push([dock.bay.x,dock.bay.z],[dock.bay.x-Math.cos(dock.yaw)*seat,dock.bay.z-Math.sin(dock.yaw)*seat]);
+      docks.push(dock);
+    }
+    return docks;
   };
 }
 
@@ -1030,7 +1168,8 @@ export function roverDispatch(fleet,targets){
         if(joined.has(v.id)||v.busy||v.charge<DEMO_CHARGE||!targets.length)continue;
         for(let tries=0;tries<targets.length;tries++){
           const t=targets[next++%targets.length];
-          if(v.assign({id:null,kind:"deliver",from:null,to:{name:t.name,x:t.x,z:t.z},at:null,due:null}))break;
+          const parcel=v.carries.length?{name:v.carries[next%v.carries.length]}:null;
+          if(v.assign({id:null,kind:"deliver",from:null,to:{name:t.name,x:t.x,z:t.z},parcel,at:null,due:null}))break;
         }
       }
     },
@@ -1038,7 +1177,7 @@ export function roverDispatch(fleet,targets){
       return fleet.vehicles.map(v=>{
         const enrolled=side.join(v)??{accepted:true};
         if(enrolled.accepted!==false)joined.add(v.id);
-        return {id:v.id,accepted:enrolled.accepted!==false};
+        return {id:v.id,kind:v.kind,accepted:enrolled.accepted!==false};
       });
     }
   };
@@ -1066,8 +1205,8 @@ export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.rad
     }});
 }
 
-export function streetFleet(net,lifeOf,{home,count,seed,source=null}){
-  return createGroundFleet(net,{home,count,seed,source,
+export function streetFleet(net,lifeOf,{home,count,seed,source=null,docks=null}){
+  return createGroundFleet(net,{home,count,seed,source,docks,
     crossing:(node,time,need,point)=>lifeOf().mayCross(node,time,need,point),
     wait:(node,need)=>lifeOf().crossingWait(node,need),
     clear:(x0,z0,x,z,r)=>!lifeOf().bodyAt(x,z,r)&&!lifeOf().personNearer(x0,z0,x,z,r)});

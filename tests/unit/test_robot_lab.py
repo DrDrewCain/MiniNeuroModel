@@ -74,6 +74,13 @@ def test_recent_steps_reject_malformed_queries(lab: tuple[Room, int], query: str
     assert get(lab[1], "/steps.json" + query)[0] == 400
 
 
+def test_a_link_from_another_site_opens_only_the_bare_page(lab: tuple[Room, int]) -> None:
+    link = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+    assert get(lab[1], "/", link)[0] == 200
+    for path in ("/?x=1", "/?", "/state.json", "/steps.json?after=0", "/three.js"):
+        assert get(lab[1], path, link)[0] == 403, path
+
+
 @pytest.mark.parametrize("headers", [{"Host": "localhost"}, {"Origin": "http://evil.example"},
                                      {"Sec-Fetch-Site": "cross-site"}])
 def test_recent_steps_stay_loopback_only(lab: tuple[Room, int], headers: dict[str, str]) -> None:

@@ -55,7 +55,7 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       assert.equal(q.legs.length,2);
       near(q.length,q.legs[0].length+q.legs[1].length,1e-9,"length against the legs");
       near(q.seconds,q.legs[0].seconds+q.legs[1].seconds,1e-9,"seconds against the legs");
-      assert.ok(q.seconds>=q.length/guest.speed+guest.loadSeconds+guest.unloadSeconds-1e-9,"seconds "+q.seconds+" leave out driving, loading or unloading");
+      assert.ok(q.seconds>=q.length*scale/guest.speed+guest.loadSeconds+guest.unloadSeconds-1e-9,"seconds "+q.seconds+" leave out driving, loading or unloading");
       assert.ok(q.energy>q.legs[0].energy+q.legs[1].energy+1e-9,"energy "+q.energy+" leaves out the way home");
       assert.ok(guest.reserve>0&&guest.reserve<100,"reserve "+guest.reserve);
       assert.ok(guest.whPerKm>0&&guest.range>0,"consumption "+guest.whPerKm+" Wh/km over a range of "+guest.range);
@@ -75,7 +75,7 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       const q=guest.quote(one);
       assert.equal(q.legs.length,1);
       assert.equal(q.stops.pickup,null);
-      assert.ok(q.seconds>=q.length/guest.speed+guest.unloadSeconds-1e-9);
+      assert.ok(q.seconds>=q.length*scale/guest.speed+guest.unloadSeconds-1e-9);
     }},
     {name:"assign refuses a job over its payload, a parcel it does not carry, a job with no route and a job whose charge for both legs, the way home and the reserve is more than it has; a refusal reports nothing and leaves it free",run(){
       const need=100-make({charge:100}).guest.quote(two).spare,log=[];
@@ -93,6 +93,15 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       assert.deepEqual([...full.guest.carries],[...carries]);
       assert.equal(enough.guest.assign({...two,payload:enough.guest.payload,parcel:{name:carries[0],label:carries[0],kg:enough.guest.payload,h:.1}},told),true);
       assert.equal(enough.guest.busy,true);
+    }},
+    {name:"quote refuses outright the jobs assign refuses for weight or parcel, a job over its payload and a parcel it does not carry, and quotes the same job at its payload with each parcel it carries",run(){
+      const {guest}=make(),fits=carries.map(name=>({...two,payload:guest.payload,parcel:{name,label:name,kg:guest.payload,h:.1}}));
+      assert.ok(carries.length>0);
+      assert.equal(guest.quote({...two,payload:guest.payload+.01}),null);
+      assert.equal(guest.quote({...two,parcel:{name:"not_a_parcel",label:"Not a parcel",kg:1,h:.1}}),null);
+      assert.equal(guest.quote({...fits[0],payload:guest.payload+.01}),null);
+      for(const job of fits)assert.deepEqual(guest.quote(job),guest.quote(two));
+      assert.equal(guest.busy,false);
     }},
     {name:"events come in order, each once: arrived pickup, pickup, arrived drop, delivered with distance and energy, then nothing; loading and unloading take the kind's seconds and busy lasts until it docks",run(){
       for(const [job,want] of [[two,["arrived:pickup","pickup","arrived:drop","delivered"]],[one,["arrived:drop","delivered"]]]){
@@ -185,7 +194,7 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       assert.deepEqual(q.legs.map(l=>l.crossings),[0,1]);
       for(const leg of q.legs){
         assert.ok(leg.signalSeconds>=0&&(leg.crossings>0)===(leg.signalSeconds>0),"signal seconds "+leg.signalSeconds+" for "+leg.crossings+" crossings");
-        assert.ok(leg.seconds>=leg.length/guest.speed+leg.signalSeconds-1e-9,"leg seconds "+leg.seconds+" leave out its signal waits");
+        assert.ok(leg.seconds>=leg.length*scale/guest.speed+leg.signalSeconds-1e-9,"leg seconds "+leg.seconds+" leave out its signal waits");
         assert.deepEqual([leg.roadMetres,leg.bridgeMetres],[0,0]);
       }
     }},
@@ -204,7 +213,7 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
         near(done.legs.reduce((s,l)=>s+l.seconds,0),done.seconds,1e-9,"leg seconds");
         if(job===two)near(done.legs[0].waits.handling,guest.loadSeconds,dt+1e-9,"loading");
         near(done.legs.at(-1).waits.handling,guest.unloadSeconds,dt+1e-9,"unloading");
-        for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance/guest.speed,3*dt,"driving seconds against the distance driven");
+        for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance*scale/guest.speed,3*dt,"driving seconds against the distance driven");
         assert.deepEqual(done.quoted,accepted);
       }
     }},
@@ -218,7 +227,7 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       near(out.waits.giveWay,20,dt+1e-9,"seconds blocked on the way out");
       near(on.waits.signal,30,dt+1e-9,"seconds held at the closed crossing");
       assert.deepEqual([out.waits.signal,on.waits.giveWay,out.waits.start,on.waits.start],[0,0,0,0]);
-      for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance/guest.speed,3*dt,"driving seconds against the distance driven");
+      for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance*scale/guest.speed,3*dt,"driving seconds against the distance driven");
     }},
     {name:"a job that ends early still reports what was measured, marked as such: release reports released and a give-up reports failed with its reason, each with the seconds, distance and energy so far, and the job's id, kind, placing time, due, offer and placing ride along so a learner can leave such jobs out",run(){
       const made=make(),{guest}=made,log=[],r=rig(made,dt);

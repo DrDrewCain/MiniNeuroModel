@@ -1,6 +1,6 @@
 import {airspace,packagesFor,parcels,labelCells,readLabel,createFleet,formation} from "./flight.js";
 import {createEnergy} from "./energy.js";
-import {createOrderStream} from "./delivery.js";
+import {createOrderStream,createStandardStream} from "./delivery.js";
 export {valley,expedition,regions,worldRequest,vehicleCommand} from "./flight.js";
 export {placeChargers} from "./energy.js";
 export {placeName} from "./dispatch.js";
@@ -179,8 +179,8 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   const poses=agents.map(a=>a.pose);
   const energy=createEnergy(space,count);
   let handle=null;
-  const fleet=createFleet(space,poses,record,report,{energy,ledger:{record:event=>handle?.ledger?.record(event)}});
-  const stream=createOrderStream(site,{seed:Number.isFinite(site.seed)?site.seed:1});
+  const fleet=createFleet(space,poses,record,report,{energy,ledger:{record:event=>handle?.ledger?.record(event),enrol:vehicle=>handle?.ledger?.enrol(vehicle)}});
+  const stream=createOrderStream(site,{seed:Number.isFinite(site.seed)?site.seed:1}),standard=createStandardStream(site,{seed:Number.isFinite(site.seed)?site.seed:1});
   const carriage=createParcels(T,root,chargerAsset,count);
   const lamps=chargerLamps(T,root,site,chargerAsset);
   const markers=homes.map((_,i)=>errandMarker(T,root,i));
@@ -220,11 +220,13 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     fleet.tick(dt);
     const placed=stream.next(fleet.clock,fleet.openDeliveries);
     if(placed)fleet.deliver(placed);
+    const slower=standard.next(fleet.clock,fleet.standardRoom,order=>fleet.ableFor(order));
+    if(slower)fleet.deliver(slower);
     showLamps(dt);
     showErrands();
     const jobs=new Map(fleet.errands.map(errand=>[errand.index,errand]));
     poses.forEach((pose,i)=>carriage.hang(i,pose,jobs.get(i)));
-    carriage.settle(fleet.dropped,fleet.clock);
+    carriage.settle([...fleet.dropped,...fleet.standing],fleet.clock);
     for(const current of currentLines){
       current.phase=(current.phase+dt*current.rate)%streamLength;
       const z=current.phase-streamLength/2,x=current.offset+1.65*Math.sin(-z*.39)+.8*Math.cos(z*.55);
