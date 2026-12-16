@@ -1,8 +1,8 @@
 import {existsSync,mkdirSync,readFileSync,readdirSync,renameSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
-import {gunzipSync} from "node:zlib";
 import {cityGround,roverWorld,replayTrip} from "./trip_record.js";
+import {readCity} from "./city_file.js";
 import {parcelKinds} from "./delivery.js";
 
 const root=new URL("../",import.meta.url);
@@ -47,7 +47,7 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
     const names=Array.from({length:count},(_,k)=>join(out,city+"-"+(k+1)+".json"));
     if(names.every(existsSync))continue;
     if((performance.now()-began)/1000>budget)break;
-    const ground=cityGround({layer:JSON.parse(gunzipSync(readFileSync(new URL("assets/cities/"+city+".json.gz",root)))),manifest});
+    const ground=cityGround({layer:readCity(city),manifest});
     for(const [k,order] of ceilingOrders(ground.site,count).entries()){
       if(existsSync(names[k]))continue;
       if((performance.now()-began)/1000>budget)break;

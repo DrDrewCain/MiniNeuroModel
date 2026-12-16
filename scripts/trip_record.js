@@ -9,6 +9,7 @@ import {chooseVehicle,bid} from "./dispatch.js";
 import {skyState,TICK_SECONDS} from "./sky.js";
 import * as LW from "./living_world.js";
 import {createSensor,weatherRow,SENSE_FIELDS,SENSE_PRIVILEGED,WEATHER_FIELDS} from "./rover_sense.js";
+import {moveExplorer} from "./move_explorer.js";
 
 export {SENSE_FIELDS,SENSE_PRIVILEGED,SENSE_NEIGHBOURS,SENSE_RADIUS_M,SENSE_RAY_M} from "./rover_sense.js";
 
@@ -259,12 +260,26 @@ export function cityGround({layer,manifest}){
   return {city:layer.slug??null,site,area,graph,obstacles,net};
 }
 
-export function roverWorld({layer=null,manifest=null,seed,rovers=3,source=null,trafficSeed=seed,ground=null}){
+export const KERB_M=8,CROWD_PEOPLE=3;
+
+function moveChooser(seed,moves){
+  if(!(moves>0))return null;
+  const explorer=moveExplorer({seed,p:moves}),seen=new Map(),ids=new Set();
+  const kerb=id=>(seen.get(id)?.crossing_m??Infinity)<=KERB_M,crowd=id=>(seen.get(id)?.people_near??0)>=CROWD_PEOPLE;
+  return {
+    steer:question=>{ids.add(question.id);return explorer.steer({...question,kerb:kerb(question.id),crowd:crowd(question.id)});},
+    routes:question=>{ids.add(question.id);return explorer.routes(question);},
+    saw:(id,row)=>seen.set(id,{crossing_m:row[SENSE_FIELDS.indexOf("crossing_m")],people_near:row[SENSE_FIELDS.indexOf("people_near")]}),
+    logs:()=>({holds:Object.fromEntries([...ids].sort().map(id=>[id,explorer.log(id)])),routes:Object.fromEntries([...ids].sort().map(id=>[id,explorer.routeLog(id)]))})
+  };
+}
+
+export function roverWorld({layer=null,manifest=null,seed,rovers=3,source=null,trafficSeed=seed,ground=null,moves=0}){
   const {city,site,area,graph,obstacles,net}=ground??cityGround({layer,manifest});
-  const holder={life:null};
-  const fleet=streetFleet(net,()=>holder.life,{home:site.start,count:rovers,seed,source});
+  const holder={life:null},chooser=moveChooser(seed,moves);
+  const fleet=streetFleet(net,()=>holder.life,{home:site.start,count:rovers,seed,source,steer:chooser?.steer??null,routes:chooser?.routes??null});
   holder.life=streetLife(graph,obstacles,{scale:area.scale,seed:trafficSeed,keep:dockApron(fleet),builds:PEOPLE_KINDS.map(p=>p.pace)});
-  return {kind:"city",city,site,net,fleet,life:holder.life};
+  return {kind:"city",city,site,net,fleet,life:holder.life,moves,chooser};
 }
 
 function stepStreets(world,dt){
@@ -325,7 +340,12 @@ function roverQuote(quote,scale){
 function reportedLeg(leg){
   const w=leg.waits;
   return {distance:round(leg.distance),energy:round(leg.energy),seconds:round(leg.seconds),
-    waits:{start:round(w.start),signal:round(w.signal),giveWay:round(w.giveWay),handling:round(w.handling)}};
+    waits:{start:round(w.start),signal:round(w.signal),giveWay:round(w.giveWay),handling:round(w.handling),chosen:round(w.chosen??0)}};
+}
+
+function routeChoice(done){
+  const alternatives=done?.quoted?.alternatives??[];
+  return {chosen:done?.chosen??0,alternatives:alternatives.map(a=>({length:round(a.length),crossings:a.crossings,seconds:round(a.seconds),energy:round(a.energy),spare:round(a.spare)}))};
 }
 
 function roverOutcome(trip,done,packWh){
@@ -374,6 +394,7 @@ export function recordRovers(world,{seed,seconds,place,every=30,explore=0,sense=
     active.delete(vehicle.id);
     const decision=byId.get(trip.id);
     decision.outcome=roverOutcome(trip,done,packWh);
+    decision.route=routeChoice(done);
     decision.status=done.outcome;
     if(done.outcome!=="delivered"&&done.outcome!=="failed")excluded[trip.id]??=done.outcome;
   }
@@ -398,7 +419,7 @@ export function recordRovers(world,{seed,seconds,place,every=30,explore=0,sense=
     const decision={id:order.id,at:round(fleet.clock),site:{...siteOf(world,seed),scale:net.scale},
       machine:{id:vehicle.id,kind:vehicle.kind,index:vehicles.indexOf(vehicle),pose:metresPose(vehicle.pose(),net.scale),charge:round(vehicle.charge),recalled:false},
       fleet:roverFleet(fleet),order:metresOrder(orderOf(order,order.placedAt,pending.length+active.size),net.scale),air:air(fleet.clock),traffic:trafficOf(life,quote.path,net.scale),
-      candidates:choice.bids.map(offer=>offerRow(offer,vehicle)),choice:{p:explore,explored:choice.explored},action:{vehicle:vehicle.id,route:[quote.path.map(p=>xyz({x:p.x/net.scale,y:p.y,z:p.z/net.scale}))]},quote:roverQuote(quote,net.scale),outcome:null,status:"open"};
+      candidates:choice.bids.map(offer=>offerRow(offer,vehicle)),choice:{p:explore,explored:choice.explored},action:{vehicle:vehicle.id,route:[quote.path.map(p=>xyz({x:p.x/net.scale,y:p.y,z:p.z/net.scale}))]},quote:roverQuote(quote,net.scale),outcome:null,route:null,status:"open"};
     const trip={id:order.id,stamps:[fleet.clock]};
     if(!vehicle.assign(job,reporter(vehicle,trip))){excluded[order.id]="refused";return true;}
     decisions.push(decision);
@@ -414,7 +435,11 @@ export function recordRovers(world,{seed,seconds,place,every=30,explore=0,sense=
     for(const v of vehicles){
       const p=v.pose();
       tracks[v.id].push([round(fleet.clock),round(p.x/net.scale),round(p.z/net.scale),round(p.yaw),round(v.charge),roverStage(v,active.get(v.id)),round(v.along/net.scale)]);
-      if(sensor)motion[v.id].push(sensor.sense(v,roverStage(v,active.get(v.id)),fleet.clock));
+      if(sensor){
+        const row=sensor.sense(v,roverStage(v,active.get(v.id)),fleet.clock);
+        motion[v.id].push(row);
+        world.chooser?.saw(v.id,row);
+      }
     }
     sensor?.remember(fleet.clock);
     if(sensor&&fleet.clock+1e-9>=nextWeather){weather.push(weatherRow(fleet.clock,air(fleet.clock)));nextWeather+=WEATHER_S;}
@@ -435,10 +460,10 @@ export function recordRovers(world,{seed,seconds,place,every=30,explore=0,sense=
   finishDecisions(decisions,excluded);
   for(const order of pending)excluded[order.id]??="never dispatched";
   return {schema:TRIP_SCHEMA,
-    meta:{machine:"rover",kind:world.kind,city:world.city,seed,scale:net.scale,units:"metres",seconds,drain,drained:round(drained),machines:vehicles.length,openOrders:vehicles.length,dt:ROVER_DT,every,explore,simulator,packWh:round(packWh),
+    meta:{machine:"rover",kind:world.kind,city:world.city,seed,scale:net.scale,units:"metres",seconds,drain,drained:round(drained),machines:vehicles.length,openOrders:vehicles.length,dt:ROVER_DT,every,explore,moves:world.moves??0,kerbM:KERB_M,crowdPeople:CROWD_PEOPLE,simulator,packWh:round(packWh),
       energyUnit:"percent of pack",whPerKm:vehicles[0].whPerKm,trackFields:ROVER_TRACK,sample:SAMPLE_S,
       ...(sensor?{senseFields:SENSE_FIELDS,sensePrivileged:SENSE_PRIVILEGED,weatherFields:WEATHER_FIELDS,weather}:{})},
-    decisions,excluded,tracks,...(sensor?{motion}:{})};
+    decisions,excluded,tracks,moves:world.chooser?.logs()??{holds:{},routes:{}},...(sensor?{motion}:{})};
 }
 
 export function trainingRows(episode){

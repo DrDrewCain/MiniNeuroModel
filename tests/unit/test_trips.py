@@ -39,8 +39,8 @@ def with_order(row: JsonObject, identifier: str, **changes: object) -> JsonObjec
     return {**row, "id": identifier, "order": {**as_object(row["order"]), **changes}}
 
 
-def write_episode(path: Path, seed: int, rows: list[JsonObject], place: str = "camp", simulator: str = "a" * 64, explore: float = 0.0) -> None:
-    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": place, "city": None, "seed": seed, "simulator": simulator, "explore": explore,
+def write_episode(path: Path, seed: int, rows: list[JsonObject], place: str = "camp", simulator: str = "a" * 64, explore: float = 0.0, moves: float = 0.0) -> None:
+    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": place, "city": None, "seed": seed, "simulator": simulator, "explore": explore, "moves": moves,
                                                      "scale": 1.0, "units": "metres"},
                "decisions": rows, "excluded": {}, "tracks": {}}
     with gzip.open(path, "wt") as handle:
@@ -115,6 +115,10 @@ def test_a_shard_that_mixes_simulator_versions_or_exploration_shares_is_refused(
     (tmp_path / "drone-camp-2.json.gz").unlink()
     write_episode(tmp_path / "drone-camp-3.json.gz", 3, [drone_row("S1", 30.0, 24.0)], explore=0.3)
     with pytest.raises(ValueError, match="explore"):
+        load_trips(tmp_path.glob("*.json.gz"))
+    (tmp_path / "drone-camp-3.json.gz").unlink()
+    write_episode(tmp_path / "drone-camp-4.json.gz", 4, [drone_row("S1", 30.0, 24.0)], moves=0.3)
+    with pytest.raises(ValueError, match="moves"):
         load_trips(tmp_path.glob("*.json.gz"))
 
 

@@ -2,7 +2,7 @@ export const SENSE_NEIGHBOURS=8,SENSE_RADIUS_M=20,SENSE_RAY_M=10,SENSE_RAYS=8;
 const RAY_STEP_M=.5,AHEAD_M=[2,5,10,20],CROSSING_REACH_M=60,NO_CROSSING_M=99,SIGNAL_LOOK_S=90,SIGNAL_STEP_S=.5,TOP_SPEED_M_S=30;
 const KIND=Object.freeze({none:0,person:1,car:2,machine:3});
 
-export const SENSE_FIELDS=Object.freeze(["t","speed","accel","heading","turn","charge","load","stage",
+export const SENSE_FIELDS=Object.freeze(["t","speed","accel","heading","turn","charge","load","stage","pace",
   "goal_f","goal_s","goal_left",
   ...AHEAD_M.flatMap(m=>["ahead"+m+"_f","ahead"+m+"_s"]),
   "crossing_m","crossing_signal","crossing_open","crossing_change",
@@ -127,7 +127,7 @@ export function createSensor({fleet,life,obstacles,scale,stages}){
         return [b.kind,b.f,b.s,...frame.vector(...velocityOf(b.body,b.pose,dt))];
       }).flat();
       const load=stage===stages.toDrop||stage===stages.atDrop?vehicle.order?.payload??0:0;
-      return [clock,speed,accel,pose.yaw,turn,vehicle.charge,load,stage,...goalAt,facts.left,...facts.ahead,...crossing,...rays,
+      return [clock,speed,accel,pose.yaw,turn,vehicle.charge,load,stage,vehicle.pace??1,...goalAt,facts.left,...facts.ahead,...crossing,...rays,
         count(KIND.person),count(KIND.car),count(KIND.machine),...slots].map(round);
     },
     remember(clock){

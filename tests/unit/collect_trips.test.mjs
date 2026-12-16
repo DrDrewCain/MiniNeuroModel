@@ -34,9 +34,17 @@ test("collecting writes one gzip file per episode, skips what exists and stops s
 });
 
 test("an overnight rover plan takes every city before the next seed, and records motion and drains its trips",()=>{
-  const plan=episodePlan({machine:"rover",cities:["boston","berlin"],seeds:[1,2],seconds:60,explore:.3,sense:true,drain:900,bySeed:true});
+  const plan=episodePlan({machine:"rover",cities:["boston","berlin"],seeds:[1,2],seconds:60,explore:.3,sense:true,drain:900,bySeed:true,moves:.3});
   assert.deepEqual(plan.map(episodeName),["rover-boston-1","rover-berlin-1","rover-boston-2","rover-berlin-2"]);
-  assert.ok(plan.every(e=>e.sense===true&&e.drain===900&&e.explore===.3));
+  assert.ok(plan.every(e=>e.sense===true&&e.drain===900&&e.explore===.3&&e.moves===.3));
+  const out=mkdtempSync(join(tmpdir(),"trips-"));
+  try{
+    const result=collect({out,plan:plan.slice(0,1),budgetSeconds:1e9});
+    assert.deepEqual(result.written,["rover-boston-1"]);
+    const episode=JSON.parse(gunzipSync(readFileSync(join(out,"rover-boston-1.json.gz"))));
+    assert.equal(episode.meta.moves,.3);
+    assert.throws(()=>collect({out,plan:plan.slice(1,2).map(e=>({...e,moves:0})),budgetSeconds:1e9}),/moves/);
+  }finally{rmSync(out,{recursive:true,force:true});}
 });
 
 test("collecting stops starting episodes at the wall-clock deadline, and refuses a folder that holds another simulator or exploration share",()=>{

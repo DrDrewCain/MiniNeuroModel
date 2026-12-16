@@ -218,14 +218,14 @@ def trip_of(row: JsonObject, place: str, seed: int) -> Trip:
                 targets=targets_of(row), quote=quote_of(row), conditions=conditions_of(row), row=row)
 
 
-MUST_AGREE = ("simulator", "explore")
+MUST_AGREE = ("simulator", "explore", "moves")
 
 
 def check_agreement(seen: dict[str, object], meta: JsonObject, path: Path) -> None:
     if meta.get("units") != "metres" or not isinstance(meta.get("scale"), (int, float)):
         raise ValueError(f"{path.name} does not say in its header that it is in metres and at what scale; record it again")
     for key in MUST_AGREE:
-        value = meta.get(key, 0.0 if key == "explore" else None)
+        value = meta.get(key, 0.0 if key in ("explore", "moves") else None)
         if key in seen and seen[key] != value:
             raise ValueError(f"{path.name} has {key} {value!r} where earlier episodes have {seen[key]!r}; keep shards apart")
         seen[key] = value

@@ -10,7 +10,7 @@ test("a rover decision row is chosen by the simulator's dispatch among free rove
   const rows=trainingRows(roverTrips);
   assert.ok(rows.length>=1,"no rover rows: "+JSON.stringify(roverTrips.excluded));
   for(const row of rows){
-    assert.deepEqual(Object.keys(row),["id","at","site","machine","fleet","order","air","traffic","candidates","choice","action","quote","outcome","status"]);
+    assert.deepEqual(Object.keys(row),["id","at","site","machine","fleet","order","air","traffic","candidates","choice","action","quote","outcome","route","status"]);
     assert.equal(row.machine.kind,"rover");
     assert.equal(row.action.vehicle,row.machine.id);
     assert.deepEqual(Object.keys(row.traffic).sort(),["cars","people"]);
@@ -23,7 +23,7 @@ test("a rover decision row is chosen by the simulator's dispatch among free rove
     assert.ok(Math.abs(row.outcome.legs[0].seconds+row.outcome.legs[1].seconds-row.outcome.seconds)<=.005);
     assert.ok(Math.abs(row.outcome.seconds-(t4-t0))<=.25,"the machine's own seconds "+row.outcome.seconds+" against the stamps "+(t4-t0));
     for(const leg of row.outcome.legs){
-      assert.deepEqual(Object.keys(leg.waits),["start","signal","giveWay","handling"]);
+      assert.deepEqual(Object.keys(leg.waits),["start","signal","giveWay","handling","chosen"]);
       assert.ok(leg.waits.signal+leg.waits.giveWay+leg.waits.start+leg.waits.handling<=leg.seconds+1e-6);
     }
     assert.ok(row.outcome.energyWh>0&&Math.abs(row.outcome.energyWh-row.outcome.energy*roverTrips.meta.packWh/100)<=.005);
