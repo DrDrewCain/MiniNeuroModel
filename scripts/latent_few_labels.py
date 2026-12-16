@@ -362,6 +362,8 @@ def plan_step(out: Path) -> dict[str, object]:
     results = health_records(out, 1)
     upcoming = next_settings(results)
     chosen = None if upcoming else chosen_setting(results)
+    lines = [f"{s.context} {s.width} {s.latent} {s.weight:g}" for s in upcoming] if upcoming else ([] if chosen is None else [f"chosen {chosen.context} {chosen.width} {chosen.latent} {chosen.weight:g}"])
+    (out / "next.txt").write_text("".join(line + "\n" for line in lines) or "none\n")
     return {"tried": [setting_name(r.setting) for r in results], "next": [asdict(s) for s in upcoming], "chosen": asdict(chosen) if chosen else None,
             "settings_left_after_this": max(0, 8 - len(results) - len(upcoming))}
 
