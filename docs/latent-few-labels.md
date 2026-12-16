@@ -156,6 +156,12 @@ They show what a head from 20 labels is up against.
   - **If the whole frame does not fit in 64 tokens,** the text holds only the facts that fit. They are chosen by what they are and named here before any result.
   - Those facts also become a further input, "raw, the same facts only", as numbers. It is MiniMac's opponent; otherwise MiniMac's result would say nothing about its latent.
   - The full raw row stays beside them.
+- **The count (2026-12-16, before any MiniMac run).** On 1,000 training rows, the whole frame as text takes 393 to about 410 tokens, so it does not fit.
+  - **The facts kept,** chosen by what they are: the stage, speed, pace, distance to the next crossing and whether it is open, the free distance straight ahead, people near, cars near, and the nearest body's kind with its distance ahead and to the side.
+  - **Rounding.** Speeds and the nearest body's distances to 0.1; the crossing and the free distance to whole metres. The earlier seconds are left out.
+  - **Example.** "Rover to pickup. Speed 1.8, pace 1. No crossing. Free 10 m ahead. People 1, cars 0. Nearest machine -12.1 ahead, side -0.9." That is 54 tokens.
+  - **Length.** Median 52 tokens, at most 62, and none over 64 on those rows. Any text over 64 tokens in the MiniMac rows is cut to its first 64, and the number cut is reported.
+  - **The opponent,** "raw, the same facts only", is these eleven facts as numbers from the moment's frame, with the stage and the body's kind as one-hot columns.
 - **State.** The mean of the last hidden layer over the text's tokens, chosen now. The checkpoint is `checkpoints/minimac-13`: 1.0 billion weights, 190 million active per token, 4 GB, read only.
 - **Rows.**
   - The labels at N ≤ 300 for the 20 starts: at most 6,000 per city.
