@@ -114,6 +114,7 @@ const habits = words => {
 };
 
 export function modelSummary(row) {
+  if (typeof row.model?.state === "string" && Array.isArray(row.model.lines)) return {state: row.model.state, lines: row.model.lines.map(String)};
   const model = row.model, trained = Number.isInteger(model?.updates) && model.updates > 0;
   const reward = Number.isFinite(row.reward) && (row.reward !== 0 || trained) ? ["Reward so far " + row.reward.toFixed(1)] : [];
   if (!trained) return {state: UNTRAINED, lines: reward};
