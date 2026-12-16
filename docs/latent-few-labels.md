@@ -248,6 +248,14 @@ These were agreed with the coordinator on 2026-12-16, before anything ran:
 
 Written after the encoder runs, and independent of their result:
 - **MiniMac's two texts:** the coordinator's correction of the 64-token limit, the token counts, and the proposed rule for texts over 256 tokens.
+- **Track A's timing shard and the cuts it set off** (2026-12-16):
+  - **Speed.** MiniMac-13 loads in 11 to 15 s, at most 4.5 GB resident, with free memory at 45 to 51% before each run. On the short texts it reads 41 a second in length-sorted batches of 64; on the long texts, 8.8 a second in batches of 16. Batches of 64 did not help the long texts.
+  - **Time.** At those speeds the whole delivery stream would have taken about 20 pieces on its own. So, in the order the plan gives:
+    - the evaluation rows for the long text are cut to every second row, about 930 per city; the short text keeps all of about 1,900;
+    - the delivery stream's moments are thinned to every fourth moment of each trip, one every 20 s, the same for every input.
+  - **What it still costs.** About 66,000 short texts, about 9 pieces, and about 30,000 long texts, about 18 pieces. The long text is still over the eight pieces once rows are cut, because the 6,000 labelled moments per city cannot be cut without changing the design. It runs after the short text, which carries the main question.
+  - **Long texts over 256 tokens.** 22 of the first 256 long texts had bodies dropped to fit. The count over all rows is reported with the result.
+  - **The long text against the short.** Compared on the long text's evaluation rows.
 - **Two corrections to the plan's own text:** the length of a setting was one heavy piece, not two; and the check loss was the whole loss, not the prediction loss alone.
 
 ## Result of the encoder settings (2026-12-16)
