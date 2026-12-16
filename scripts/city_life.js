@@ -340,7 +340,7 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   const random=randomFrom(seed);
   const fleet=[];
   for(const [kind,count,length,half] of cars)for(let i=0;i<count;i++)fleet.push({kind,length:length*scale,half:half*scale,paint:Math.floor(random()*8),way:null,prev:null,s:0,plan:[],claims:[],odo:0,stopped:false,stuck:0,pose:{x:0,z:0,yaw:0,hint:1}});
-  const walkers=Array.from({length:people},(_,i)=>({build:i%builds.length,paint:Math.floor(random()*8),pace:WALK_SPEED_M*scale*builds[i%builds.length]*(.8+random()*.4),side:(random()<.5?-1:1)*WALK_SIDE_M*scale*(.4+random()*.6),way:null,s:0,waiting:false,blocked:0,dodging:0,tried:false,lateral:0,aim:0,stride:0,bound:null,route:[],standing:false,waited:0,kerb:false,queueWay:null,stopS:0,stopX:0,stopZ:0,pose:{x:0,z:0,yaw:0,hint:1}}));
+  const walkers=Array.from({length:people},(_,i)=>({build:i%builds.length,paint:Math.floor(random()*8),pace:WALK_SPEED_M*scale*builds[i%builds.length]*(.8+random()*.4),side:(random()<.5?-1:1)*WALK_SIDE_M*scale*(.4+random()*.6),way:null,s:0,waiting:false,blocked:0,dodging:0,tried:false,lateral:0,aim:0,stride:0,bound:null,route:[],standing:false,waited:0,kerb:false,heldByCar:0,queueWay:null,stopS:0,stopX:0,stopZ:0,pose:{x:0,z:0,yaw:0,hint:1}}));
   let time=0,focus=[],guests=[],filled=false;
   const onWay=new Map(),holders=new Map(),spans=new Map();
   const nearFocus=(x,z,margin=0)=>focus.some(p=>Math.hypot(p.x-x,p.z-z)<=radius+margin);
@@ -603,7 +603,11 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
     const kerbward=w.next&&w.next.edge.class==="crossing"&&w.way.edge.class!=="crossing"&&w.s+move+KERB_REACH_M*scale>w.way.length;
     const queued=w.next&&w.way.edge.class!=="crossing"&&walkers.some(o=>o!==w&&o.kerb&&(o.way===w.way&&o.next===w.next&&o.s>w.s&&o.stopS-w.s<KERB_REACH_M*scale||o.way===w.next&&o.stopS<PERSON_M*scale&&w.s+move+KERB_REACH_M*scale>w.way.length));
     w.kerb=false;
-    if(queued||kerbward&&(!mayCross(w.way.to,time,crossingSpan(w.next)/w.pace)||carOnLine(w.next.points,(WALKER_M+WALK_SIDE_M)*scale))){
+    const open=kerbward&&mayCross(w.way.to,time,crossingSpan(w.next)/w.pace);
+    const held=open&&!queued&&carOnLine(w.next.points,(WALKER_M+WALK_SIDE_M)*scale);
+    w.heldByCar=held?w.heldByCar+dt:kerbward&&!queued&&!open?w.heldByCar:0;
+    if(w.heldByCar>TURN_S){w.heldByCar=0;turnBack(w,null);return;}
+    if(queued||kerbward&&(!open||held)){
       const stop=kerbStop(w,dt),full=move;
       if(stop===null){turnBack(w,null);move=0;}
       else{
