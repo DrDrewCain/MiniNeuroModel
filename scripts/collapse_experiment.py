@@ -32,13 +32,15 @@ class Prepared:
     actions: Scaler
     facts: list[int]
     privileged: int
+    fields: tuple[str, ...]
 
 
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description="Compare EMA, stop-gradient, SIGReg and VISReg on rover motion, and measure how far ahead the predictor helps")
     cli.add_argument("--data", type=Path, default=Path("data/motion-smoke-01"))
     cli.add_argument("--held", default="boston,kyiv,mexico-city")
-    cli.add_argument("--variant", choices=VARIANTS, required=True)
+    cli.add_argument("--variant", choices=VARIANTS)
+    cli.add_argument("--summarise", action="store_true")
     cli.add_argument("--steps", type=int, default=600)
     cli.add_argument("--budget", type=float, default=150.0)
     cli.add_argument("--batch", type=int, default=256)
@@ -56,7 +58,7 @@ def prepare(data: Path, held: set[str]) -> Prepared:
     inputs = fit_scaler(w.stack(w.anchors[train]))
     actions = fit_scaler(w.actions(w.anchors[train])[:, 0])
     facts = [motion.fields.index(name) for name in SURROUNDINGS]
-    return Prepared(w=w, train=train, test=test, inputs=inputs, actions=actions, facts=facts, privileged=motion.fields.index("crossing_change"))
+    return Prepared(w=w, train=train, test=test, inputs=inputs, actions=actions, facts=facts, privileged=motion.fields.index("crossing_change"), fields=motion.fields)
 
 
 def tensor(values: Matrix) -> torch.Tensor:
@@ -162,6 +164,55 @@ def train(variant: str, prep: Prepared, run: Run, steps: int, batch: int, budget
     return True
 
 
+ENCODER = "small network on the sensed numbers (two hidden layers of 256, 64 latent values); not MiniMac's trunk"
+SLOTS = 8
+RADIUS_M = 20.0
+AHEAD_M = (2, 5, 10, 20)
+
+
+def along_route(rows: Matrix, fields: tuple[str, ...], travelled: np.ndarray) -> tuple[Matrix, np.ndarray]:
+    ahead = np.stack([np.zeros((len(rows), 2))] + [rows[:, [fields.index(f"ahead{m}_f"), fields.index(f"ahead{m}_s")]] for m in AHEAD_M], axis=1)
+    pieces = np.diff(ahead, axis=1)
+    lengths = np.linalg.norm(pieces, axis=2)
+    ends = np.cumsum(lengths, axis=1)
+    piece = np.minimum((ends < travelled[:, None]).sum(1), len(AHEAD_M) - 1)
+    index = np.arange(len(rows))
+    start = ends[index, piece] - lengths[index, piece]
+    direction = pieces[index, piece] / np.maximum(lengths[index, piece], 1e-9)[:, None]
+    still = ends[:, -1] < 1e-6
+    direction[still] = np.array([1.0, 0.0])
+    position = ahead[index, piece] + direction * (travelled - start)[:, None]
+    position[still] = travelled[still, None] * np.array([1.0, 0.0])
+    return position, np.arctan2(direction[:, 1], direction[:, 0])
+
+
+def constant_velocity(prep: Prepared, rows: np.ndarray, k: int) -> Matrix:
+    fields, raw = prep.fields, prep.w.raw[prep.w.anchors[rows]]
+    travelled = prep.w.actions(prep.w.anchors[rows])[:, :k, 0].sum(1)
+    position, heading = along_route(raw, fields, travelled)
+    c, s = np.cos(heading)[:, None], np.sin(heading)[:, None]
+    kinds = raw[:, [fields.index(f"n{j}_kind") for j in range(SLOTS)]]
+    f = raw[:, [fields.index(f"n{j}_f") for j in range(SLOTS)]] + k * raw[:, [fields.index(f"n{j}_vf") for j in range(SLOTS)]] - position[:, [0]]
+    side = raw[:, [fields.index(f"n{j}_s") for j in range(SLOTS)]] + k * raw[:, [fields.index(f"n{j}_vs") for j in range(SLOTS)]] - position[:, [1]]
+    forward, left = c * f + s * side, -s * f + c * side
+    distance = np.where(kinds > 0, np.hypot(forward, left), np.inf)
+    inside = distance <= RADIUS_M
+
+    def count(kind: int, name: str) -> np.ndarray:
+        listed = (kinds == kind).sum(1)
+        counted: np.ndarray = (inside & (kinds == kind)).sum(1) + np.maximum(0, raw[:, fields.index(name)] - listed)
+        return counted
+
+    nearest = np.argmin(distance, axis=1)
+    index = np.arange(len(rows))
+    anyone = inside[index, nearest]
+    crossing = raw[:, fields.index("crossing_m")]
+    left_to_crossing = np.where(crossing < 99, crossing - travelled, 99.0)
+    out: Matrix = np.stack([count(1, "people_near"), count(2, "cars_near"), np.where(anyone, forward[index, nearest], 0.0), np.where(anyone, left[index, nearest], 0.0),
+                            raw[:, fields.index("free_0")], raw[:, fields.index("crossing_open")], np.where(left_to_crossing >= 0, left_to_crossing, 99.0)], axis=1)
+    return out
+
+
 def r2(predicted: Matrix, measured: Matrix) -> float:
     spread = ((measured - measured.mean(0)) ** 2).sum(0)
     keep = spread > 1e-9
@@ -185,7 +236,10 @@ def evaluate(encoder: Encoder, target: nn.Module, predictor: Predictor, prep: Pr
     train = picker.choice(prep.train, size=min(sample, len(prep.train)), replace=False)
     test = picker.choice(prep.test, size=min(sample, len(prep.test)), replace=False)
     z_test = encoder(context_at(prep, test))
-    out: dict[str, object] = {"std": float(z_test.std(0).mean()), "rank": effective_rank(z_test), "test_rows": len(test), "train_rows": len(train)}
+    raw_stack = prep.inputs.apply(prep.w.stack(prep.w.anchors[test]))
+    frame_width = prep.w.frames.shape[1]
+    out: dict[str, object] = {"encoder": ENCODER, "std": float(z_test.std(0).mean()), "rank": effective_rank(z_test), "test_rows": len(test), "train_rows": len(train),
+                              "raw_rank": effective_rank(torch.tensor(raw_stack)), "raw_frame_rank": effective_rank(torch.tensor(raw_stack[:, -frame_width:]))}
     groups = [int(g) for g in prep.w.seeds[train]]
     now_train, now_test = latents(encoder, prep, train), z_test.double().numpy()
     raw_train, raw_test = prep.inputs.apply(prep.w.stack(prep.w.anchors[train])), prep.inputs.apply(prep.w.stack(prep.w.anchors[test]))
@@ -207,6 +261,7 @@ def evaluate(encoder: Encoder, target: nn.Module, predictor: Predictor, prep: Pr
             "surroundings_r2_from_now": r2(fit_ridge(now_train, facts_train, groups).predict(now_test), facts_test),
             "surroundings_r2_raw_now": r2(fit_ridge(raw_train, facts_train, groups).predict(raw_test), facts_test),
             "surroundings_r2_persist": r2(facts_at(prep, test, 0), facts_test),
+            "surroundings_r2_constant_velocity": r2(constant_velocity(prep, test, k), facts_test),
         }
     countdown = prep.w.raw[prep.w.anchors][:, [prep.privileged]]
     signal = prep.w.raw[prep.w.anchors][:, [prep.facts[SURROUNDINGS.index("crossing_m")]]] < 99
@@ -216,6 +271,63 @@ def evaluate(encoder: Encoder, target: nn.Module, predictor: Predictor, prep: Pr
         out["privileged_countdown_r2"] = r2(probe.predict(latents(encoder, prep, near_test)), countdown[near_test])
     out["horizons"] = horizons
     return out
+
+
+Result = dict[str, object]
+
+
+def number(result: Result, *path: str) -> float:
+    value: object = result
+    for key in path:
+        if not isinstance(value, dict):
+            raise ValueError(f"Missing {'.'.join(path)}")
+        value = value[key]
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"{'.'.join(path)} is not a number")
+    return float(value)
+
+
+def stds(result: Result) -> list[float]:
+    history = result.get("history")
+    return [float(h["std"]) for h in history if isinstance(h, dict)] if isinstance(history, list) else []
+
+
+def horizon(result: Result) -> int:
+    best = 0
+    for k in HORIZONS:
+        h = ("horizons", str(k))
+        beats_latent = number(result, *h, "latent_error_rollout") < number(result, *h, "latent_error_copy")
+        beats_surroundings = number(result, *h, "surroundings_r2_rollout") > max(number(result, *h, "surroundings_r2_persist"), number(result, *h, "surroundings_r2_constant_velocity"))
+        if beats_latent and beats_surroundings:
+            best = k
+    return best
+
+
+def verdict(result: Result, untrained: Result) -> dict[str, object]:
+    raw = number(result, "raw_rank")
+    healthy_rank, collapsed_rank = min(16.0, 0.5 * raw), min(4.0, 0.125 * raw)
+    rank, spread, history = number(result, "rank"), number(result, "std"), stds(result)
+    peak, last = (max(history), history[-1]) if history else (spread, spread)
+    now, floor = number(result, "horizons", "1", "surroundings_r2_from_now"), number(untrained, "horizons", "1", "surroundings_r2_from_now")
+    raw_now = number(result, "horizons", "1", "surroundings_r2_raw_now")
+    rolls = number(result, "horizons", "1", "latent_error_rollout") < number(result, "horizons", "1", "latent_error_copy")
+    collapsed = rank < collapsed_rank or spread < 1e-3 or last < 0.1 * peak or now < floor
+    healthy = rank >= healthy_rank and last >= 0.5 * peak and now >= floor and now >= 0.9 * raw_now and rolls
+    return {"verdict": "collapse" if collapsed else "healthy" if healthy else "partial collapse", "rank": rank, "rank_needed_for_healthy": healthy_rank,
+            "rank_below_is_collapse": collapsed_rank, "raw_rank": raw, "std_last_over_peak": last / peak if peak > 0 else 0.0,
+            "r2_now_1s": now, "untrained_r2_now_1s": floor, "raw_r2_now_1s": raw_now, "rollout_beats_copy_1s": rolls, "horizon_s": horizon(result),
+            "r2_rollout_3s": number(result, "horizons", "3", "surroundings_r2_rollout")}
+
+
+def summarise(folder: Path) -> None:
+    results = {path.stem: json.loads(path.read_text()) for path in sorted(folder.glob("*-s*.json"))}
+    for name, result in results.items():
+        seed = name.rsplit("-s", 1)[1]
+        untrained = results.get(f"untrained-s{seed}")
+        if untrained is None or name.startswith("untrained"):
+            print(json.dumps({"run": name, "rank": result.get("rank"), "raw_rank": result.get("raw_rank"), "raw_frame_rank": result.get("raw_frame_rank"), "horizon_s": horizon(result)}))
+            continue
+        print(json.dumps({"run": name, **verdict(result, untrained)}))
 
 
 THREAD_VARIABLES = ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS")
@@ -235,9 +347,14 @@ def limit_threads() -> None:
 def main() -> None:
     limit_threads()
     args = parser().parse_args()
+    if args.summarise:
+        summarise(args.out)
+        return
+    if args.variant is None:
+        sys.exit("Name a --variant or ask to --summarise")
     began = time.monotonic()
     args.out.mkdir(parents=True, exist_ok=True)
-    result_path, checkpoint = args.out / f"{args.variant}.json", args.out / f"{args.variant}.pt"
+    result_path, checkpoint = args.out / f"{args.variant}-s{args.seed}.json", args.out / f"{args.variant}-s{args.seed}.pt"
     if result_path.exists():
         print(json.dumps({"variant": args.variant, "done": True}))
         return
