@@ -1,6 +1,6 @@
 # Latent inputs when labels are few
 
-**Status: the encoder settings have run, and none is healthy; no head has been fitted. Two tracks follow, fixed on 2026-12-16 before either runs: A, MiniMac's hidden state; then B, the small encoder's ceilings and one second round.** See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
+**Status: the encoder settings have run, and none is healthy. Two tracks follow, fixed on 2026-12-16 before either runs: A, MiniMac's hidden state; then B, the small encoder's ceilings only. The second round for a frozen encoder is dropped: the encoder now learns live, planned in `live-latent.md`.** See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
 ## The question
 
@@ -392,15 +392,10 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 - So the part that predicts is what throws the facts away: with only the present pace, most of what the bodies do next cannot be predicted.
 - And 64 numbers are fewer than the 96 of one frame.
 
-**One second round, and no third.**
-- At most four settings. They are named with their reasons after the ceilings and before the first run.
-- Candidates:
-  - a latent of 256;
-  - stopping on the prediction loss, with a longer cap;
-  - an encoder that reads the bodies as a set, not as slots whose order changes.
-- The health mark stays at 0.9 of raw.
-- If none is healthy, the finding is that this kind of watching does not keep enough of the scene. We then turn to imagined actions and to the camera, where nobody has prepared the numbers.
+**No second round.** Struck on 2026-12-16, before any of it ran, on the owner's direction: an encoder should learn from what it has never seen and go on learning, so a frozen encoder is the wrong thing to tune. The ceilings stay, because they are cheap and say what to expect. What replaces the second round is `live-latent.md`, where the encoder, predictor and readout all learn during the stream.
+
+**Not labels.** Blocked, close and progress are what the machine itself senses in the next seconds; nobody gives them. This document calls them labels, and that was wrong: "labels" here means the moments whose future the head was allowed to see. The words are kept so the plan reads as it was fixed.
 
 **Before B.**
 - Tests are added for the step functions and `probe_for`, the parts a result rests on.
-- `data/latent-01/train-frames.npy` stays for B. I remove it when B is done; it rebuilds in seconds.
+- `data/latent-01/train-frames.npy` stays after B: the warm learner of `live-latent.md` with the second objective needs a pretraining run on it. It is removed when that run is done or is not ordered; it rebuilds in seconds.

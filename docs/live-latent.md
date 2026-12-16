@@ -1,0 +1,241 @@
+# Learning the latent live
+
+**Status: plan only, fixed on 2026-12-16 before any run.** The only thing measured so far is the cost of one learning step in Node, on random weights and random numbers. That is plan evidence, like the timing shard in `latent-few-labels.md`. Results will go at the end of this file, with any change after a run listed and its reason given.
+
+## Why this replaces the frozen encoder
+
+- **The owner's direction, in substance:**
+  - The purpose of JEPA is to learn from observations it has never seen.
+  - It should be able to start without ever having been exposed to anything.
+  - Earlier training only helps it learn and adapt better.
+- **The few-labels plan did the opposite.** It froze the encoder after 29 cities. That was the coordinator's design.
+- **What this means for the earlier work:**
+  - Track B's second round of settings for a frozen encoder is dropped.
+  - Its ceilings (PCA to 64, 128 and 256, and the raw anchor frame) stay. They are cheap, and they tell us what to expect.
+  - Track A, MiniMac's hidden state, goes on as ordered.
+
+## These are not labels
+
+Blocked, close and progress are what the machine itself senses in the next seconds. Nobody gives them. The earlier documents wrongly called them labels.
+
+| Measure | What the machine senses in the next k seconds |
+|---|---|
+| Blocked | in at least one second, its own speed is under 0.2 m/s while its own pace asks it to move |
+| Close | in at least one second, a body it senses is within 1.0 m |
+| Progress | the distance its own speed covers |
+
+- **Hidden state.** None of the three uses any of the simulator's hidden state. The one privileged field, `crossing_change`, is not read.
+- **Each is known k seconds later,** so the stream is its own teacher. Arrival, the seconds until the next stop, is the same: it is known when the stop is reached.
+- **What is ours** is only the definition of the question: 0.2 m/s, 1.0 m and k. It does not give the answer, which is learned.
+
+## The stream
+
+- **Source.** The recordings in `data/motion-02` have one row a second for each machine. The readouts cache keeps only an anchor every 5 s, so it cannot be used for this.
+- **Starts.** Episodes 1 to 20 of each held city are the 20 starts: Boston, Kyiv, Mexico City and Sydney.
+  - The shortest of these 80 episodes has exactly 3,600 rows, in Kyiv and Mexico City; the longest has 4,796.
+  - So 60 minutes fit inside one episode for every start, and no two starts share an episode.
+- **Order.** The four machines are interleaved by second, as in `live_stream`. At watched second t, each machine's frame for t arrives. One learner serves all four machines.
+- **End.** The stream stops at second 3,600. A moment whose future runs past that second is neither scored nor learned from.
+- **Moments.**
+  - The encoder and predictor learn from every second.
+  - The readout learns, and is scored, only on moments in the moving stages (1, 3 and 7), as in the readouts test.
+- **Blocked is rare.** The base rate at 3 s, over the moving moments in the readouts cache: Boston 0.22, Kyiv 0.077, Mexico City 0.145, Sydney 0.066. A ten-minute window of one start holds a few hundred blocked moments.
+
+## The timing rule
+
+1. At second t, each machine's moment at t is encoded. Its forecast is made with the weights as they stand before the step of second t.
+2. A forecast for k seconds is scored at t + k, once its future has been sensed.
+3. A moment joins the learning pool at t + 8, once every horizon up to 8 s has been sensed. The same rule holds for every part and every learner.
+4. **The batch for second t** comes only from the pool:
+   - the four newest entries, one per machine, which are the moments of t − 8;
+   - 28 drawn evenly from the older entries of the same stream. This is the machines' own past. Nothing later than t is ever read.
+5. **One Adam step per watched second** for every part that learns, with a batch of 32.
+
+## The learner
+
+- **Encoder:** c frames of 96 numbers → 256 → 256 → latent 128. The context c is chosen on the tuning streams, from 1 and 4.
+- **Predictor:** the latent and the pace now → 256 → 256 → 128. It is rolled from 1 to 8 s with the pace now, as in the encoder settings.
+- **Readout:** latent → 64 → 6 outputs, for blocked, progress and close at 3 and 5 s.
+  - The four chances go through a sigmoid. Everything is trained on squared error, which for the chances is the Brier score.
+  - The readout reads the latent with its gradient stopped, so the encoder learns only by watching. Otherwise the comparison with the raw readout would set a bigger supervised network against a smaller one.
+- **Scaling.**
+  - The cold learner, the raw readout and the untrained encoder use a running mean and spread of what that learner has seen so far.
+  - The warm learner keeps the 29-city scaling it was trained with, because its weights assume it.
+- **λ stays 0.5,** and the sizes stay at width 256 and latent 128. These were the best for keeping the scene among the frozen settings. There is no size search.
+
+## Two objectives, side by side
+
+The frozen result suggests that predicting only in the latent lets facts go. On the best setting, free space ahead was kept at R² 0.29 against 0.67 for raw. So both objectives run:
+
+- **(i) Latent only:** (1 − λ) × prediction + λ × SIGReg, as in the encoder settings.
+- **(ii) Latent and sensed:** (i), plus μ × the squared error of a decoder, latent → 256 → 96. The decoder reads each predicted latent and predicts the frame that will be sensed at that horizon, scaled as the input is. μ is chosen on the tuning streams, from 0.1 and 0.5.
+
+**The main cells use (ii),** because of that result. (i) is reported beside every cell, marked secondary.
+
+## Three starts
+
+| Start | Encoder and predictor at minute 0 | During the stream |
+|---|---|---|
+| Cold | random weights from the start's seed; nothing seen before | learn |
+| Warm | trained by watching on the 29 training cities | go on learning by the same rule |
+| Warm, frozen | the same trained weights | never change |
+
+- **Every readout starts from random weights,** from a seed fixed for each start and shared by every learner. "Warm" means the encoder and predictor only; a readout trained on 29 cities would be a different question.
+- **What warm needs:**
+  - **Objective (i):** the encoder trained earlier, if the tuning picks context 1 or 4 at width 256 and latent 128. Both exist, at λ 0.5: `c1-w256-l128-r0.5` and `c4-w256-l128-r0.5`.
+  - **Objective (ii):** no such encoder exists. It needs a pretraining run on the 29 cities, with the decoder, in pieces with the same 4,000-step cap. That run is for the coordinator to order.
+  - So `data/latent-01/train-frames.npy` stays until it has run.
+
+## Opponents on the same stream, by the same rule
+
+- **Raw, learning live:** the same readout on the raw numbers of the same context, c × 96 plus the pace, with running scaling. Its learning rate is chosen separately on the tuning streams, so each input gets its own best rate.
+- **Untrained, frozen:** an encoder with random weights from the start's seed, never updated. The same readout learns on top of it.
+- **Constant velocity,** which does not learn:
+  - blocked: the share of the last 4 s in which the machine was blocked (the readouts test's baseline);
+  - close: the closest approach if the machine and every body keep their velocity;
+  - progress: speed × k.
+- **Plain rate, learning live:** the mean of each measure over the pool so far. This is for context only, and nothing is claimed for it.
+
+## The questions, with each cell named now
+
+**Common to all four:**
+- blocked at 3 s, scored by the Brier score of each forecast as it was made;
+- the four new cities, with 20 starts each, paired by start;
+- a 95% stratified bootstrap over starts within each city, with 10,000 draws, pooled as the mean of the four city means;
+- every learner on objective (ii).
+
+**Windows.**
+- "At 60 minutes" means the Brier over moments anchored in watched seconds 3,000 to 3,591.
+- "Over the first 30 minutes" means the Brier over moments anchored in seconds 0 to 1,799, each moment weighted equally.
+
+**"Worse"** means the whole 95% interval lies on the worse side.
+
+1. **Does it learn from nothing?** Cold at 60 minutes, against constant velocity and against the untrained frozen encoder. It must beat both.
+2. **Does earlier training help it learn?** Warm against cold over the first 30 minutes, which warm must win. And warm must not be worse at 60 minutes.
+3. **Does going on learning matter?** Warm against warm frozen, at 60 minutes.
+4. **Is the latent worth having?** Warm, named now, against raw learning live, at 60 minutes. It is named because it has watched 29 cities: if the latent is ever worth having, it should be worth it there.
+
+**Secondary, where a win needs 99.4%:**
+- (ii) against (i), for cold and for warm, at 60 minutes;
+- the other five measures;
+- each ten-minute window.
+
+**Health, watched during the stream.**
+- Every watched minute, the effective rank and the spread (the mean standard deviation per dimension) are taken over the latents of the last 1,024 pool moments, under the current weights.
+- A collapse is reported at the first minute the rank falls below 16, with the spread beside it.
+
+## The world changes half way
+
+- **The stream.** A second stream for each start: minutes 0 to 30 come from city A's episode with that start's number, and minutes 30 to 60 from city B's. The learner is not told.
+  - The pairs are Boston → Kyiv, Kyiv → Mexico City, Mexico City → Sydney and Sydney → Boston.
+  - The pool keeps A's moments, because they are its own past.
+- **Recovery** is the number of minutes after the switch until the learner's Brier over the last 5 minutes is at or below its reference.
+  - **Reference:** the same learner's Brier in minutes 20 to 30 of the unswitched stream in city B, for the same start. This is the error it reaches after the same time watching that city.
+  - **The error before the switch** is reported beside it, but it is not the reference. The cities differ too much: uninformative Brier is about 0.17 in Boston and 0.06 in Sydney. Against it, Boston → Kyiv would recover at once and Sydney → Boston never.
+  - **Censoring.** A start not back within 30 minutes is recorded as "not back".
+  - **Reported** for each learner: the median minutes with a 95% bootstrap interval, and the share not back. This is descriptive; it is not one of the four questions.
+
+## Choices: on the tuning streams, never on the four new cities
+
+- **Tuning streams:** episode 3, which is held back from the encoder's training because 3 mod 7 = 3, from each of the first 12 training cities in alphabetical order. These are Amsterdam, Bangkok, Barcelona, Beijing, Berlin, Cairo, Chicago downtown, Hong Kong, Las Vegas, Los Angeles, Miami and Moscow.
+- **The criterion** is the Brier of blocked at 3 s over minutes 30 to 60.
+- **Choices,** made in this order, each fixed before the next:
+  1. learning rate and context for the cold learner on objective (i): rate from 3e-4, 1e-3 and 3e-3, and context from 1 and 4;
+  2. μ for (ii), from 0.1 and 0.5, at that rate and context;
+  3. the learning rate for warm, for the raw readout and for the untrained frozen readout, each from the same three rates.
+- **No stopping anywhere.** Every run goes the full 60 minutes.
+
+## Size of the runs
+
+- **Learners on each stream:** cold, warm and warm frozen, each on both objectives, is six. The raw and untrained frozen readouts make eight. Constant velocity and the plain rate cost nothing.
+- **Batching.** The 20 starts of a city run as one batched model, with each start keeping its own weights. A test must show that one batched step equals 20 separate steps before anything runs.
+- **Count:** for each of the four cities, 8 learners × 3,600 batched steps; the switched streams the same again; the tuning about 14 runs of 3,600 batched steps; and the pretraining for warm (ii).
+- **Time.** This is likely two to three hours of the heavy lane, in pieces of four minutes. The first piece measures a batched step, and the plan is resized if the estimate is wrong. The browser engineer's page work keeps first place in the lanes.
+
+## Cost on the page
+
+The page needs one learning step a second, in a browser worker. `scripts/live_latent.js` is a plain JavaScript learner: encoder, predictor rolled to 8 s, the five future encodings, SIGReg, decoder and readout, forward and backward, with Adam.
+- Its gradients match finite differences.
+- The readout moves no weight of the encoder.
+- `scripts/live_latent_cost.mjs` times it.
+
+**Multiplies per step, one learner, counted from the layer sizes:**
+
+| Context | Objective | Batch 8 | Batch 16 | Batch 32 |
+|---|---|---|---|---|
+| 1 | latent only | 44 M | 88 M | 176 M |
+| 1 | latent and sensed | 51 M | 102 M | 203 M |
+| 4 | latent only | 55 M | 109 M | 218 M |
+| 4 | latent and sensed | 61 M | 123 M | 246 M |
+
+SIGReg adds 279,000 cosines and sines per step at batch 32.
+
+**Median milliseconds per step,** measured in Node v24.13.0 on one thread, on this Mac, with Float64Array:
+
+| Context | Objective | Batch 8 | Batch 16 | Batch 32 |
+|---|---|---|---|---|
+| 1 | latent only | 36 | 69 | 128 |
+| 1 | latent and sensed | 41 | 77 | 146 |
+| 4 | latent only | 42 | 78 | 159 |
+| 4 | latent and sensed | 48 | 90 | 176 |
+
+- **Speed.** That is about 1.3 to 1.4 billion multiplies a second. The largest setting at batch 32 uses 176 ms of each second here. A machine three times slower would still fit batch 16.
+- **Memory.**
+  - Weights, with Adam's two moments, for context 4 and the decoder: about 396,000 numbers × 3 × 8 bytes, which is 9.5 MB.
+  - An hour of the four machines' frames: 4 × 3,600 × 96 × 8 bytes, which is 11 MB.
+- **WebAssembly.** The kernel, `scripts/minimac_kernel.rs` in the main tree, exports one function, `project`: an 8-bit matrix times a float vector, forward only. Learning needs float matrix products both ways. That would be a new export, so plain JavaScript comes first, as timed.
+- **The JavaScript is not used in the experiment.** It uses the tanh form of GELU, while the trained encoders use the exact form. Before warm weights move to the page, a check on the same moments must show they give the same latents.
+
+## What could go wrong
+
+- **A cold learner's scaling jumps in the first minutes,** so the latent targets move. The health watch is there for this.
+- **Early replay is thin.** In the first minutes the 28 old moments repeat a few moments many times. This is scored as it happens, so it shows in the first windows.
+- **One window, one episode.** Minutes 50 to 60 depend on that episode's late traffic. All learners see the same moments, and the pairing by start removes most of it.
+- **Warm differs from cold in two ways,** its weights and its scaling, and the questions cannot separate them.
+- **One learner serves four machines,** and any difference between machines is ignored.
+- **The event definitions are ours.** Only the answers are learned. The safety limits are not touched.
+
+## Second page: MiniMac-13 as the eye (no run yet)
+
+**What it is.**
+- MiniMac-13's weights stay as they are. Each second, it reads one machine's moment as the short text (at most 62 tokens) and gives a hidden state h of width 896.
+- Only a small predictor learns live: h at t + 4 from h at t and the action at t, go or wait. In other words, "what will my state be if I go, and if I wait".
+- **Its target cannot collapse.** The target is MiniMac's own state of the later moment, and it does not move as the predictor learns.
+
+**Timing.**
+- One look takes about a second on the page, so one machine is read each second, in turn. Each machine is then read every 4 s.
+- So the horizon is 4 s, the next look at the same machine, not 3 s. If the page reads a single chosen machine every second instead, the horizon can be 3 s.
+
+**The action.** It is what the machine did: go if its pace at t is above zero, otherwise wait.
+- The recordings explore, so both actions occur in similar moments. The share of each is to be counted before anything is built.
+
+**The predictor.**
+- It is residual, so copying is where it starts: h(t+4) = h(t) + f(h(t), action), with f of width 897 → 256 → 896.
+- It uses replay and Adam, one step per look. That is about 0.46 M multiplies forward per look, which is small next to the look itself.
+
+**How it would be judged,** in the four held cities over 20 starts, prequentially, with 95% paired intervals:
+- **The state.** The action-conditioned predictor must beat copying, h(t+4) ≈ h(t), and an action-blind predictor of the same size. It is scored by squared error on scaled states.
+- **What the state carries.** A readout learns live from h to blocked within the next 3 s. Applied to the imagined state for the action taken, it must do as well as the same readout on the real later state.
+- **The action not taken** cannot be scored from recordings. Only its consistency is checked: for instance, whether imagined "wait" states forecast less progress.
+- **Choosing go or wait** from imagined states is later work. It needs a value of a state, which this page does not build.
+
+**What it would take.**
+- **The pooled state.**
+  - The page's `forward` in `minimac_web.js` returns the last token's state after the final norm, and refuses more than 64 tokens in one call.
+  - Track A measures the mean over all tokens of the same final-normed layer, in fp16, from the full checkpoint.
+  - So the page must return the mean (it already computes every position), or Track A must be repeated on the last token's state.
+  - The page's 8-bit states must also be compared with fp16's on the same texts before A's result is trusted on the page.
+- **The text.**
+  - The short text builder in `src/world/row_text.py` must be ported to JavaScript, with a test that the two give the same string on 1,000 rows.
+  - The short text fits the 64-token limit; the long text does not.
+- **Learning.** The predictor and its learning step must be written in JavaScript, on the same core as `live_latent.js`.
+- **Memory.** MiniMac-13 must stay within the page's 1.1 GB limit, with the learner beside it.
+
+**What could go wrong.**
+- **A's result may not transfer to the page.** Three things differ: the mean against the last token, fp16 against 8-bit, and a fixed head against a live one. And if MiniMac's short-text state loses to the raw facts in A, the eye starts with less than the numbers.
+- **Copying may be very hard to beat.**
+  - The texts of nearby moments are close, so their states are too, and the learning signal is small.
+  - The text rounds to tenths and whole metres. So over 4 s the text, and with it h, is often exactly the same.
+- **Few looks.** An hour holds about 900 looks per machine, for an output of 896 numbers. The residual form, the small width and weight decay are the defences against overfitting.
+- **The go/wait threshold is ours,** while the pace itself is continuous.
+- **Latency.** A look takes about a second, so the state is a second old when it is ready. At a 4 s horizon, this is tolerable.
