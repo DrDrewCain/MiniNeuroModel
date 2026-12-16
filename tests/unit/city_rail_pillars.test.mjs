@@ -8,7 +8,7 @@ import {loadCitySite} from "../../scripts/city_scene.js";
 
 const layer=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 const area=citySite(layer,{area:0}).city;
-const pillars=railPillars(area);
+const pillars=railPillars(area).filter(p=>p.kind==="deck");
 
 const lineGap=([x,z],[ax,az],[bx,bz])=>{
   const dx=bx-ax,dz=bz-az,span=dx*dx+dz*dz,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/span));
@@ -22,7 +22,8 @@ test("every elevated-rail pillar is a square post a metre beside the deck, in pa
     assert.equal(p.hx,.09);assert.equal(p.hz,.09);assert.equal(p.turn,0);
     const rail=rails[p.rail],[a,b]=[rail.line[p.segment],rail.line[p.segment+1]];
     assert.ok(Math.abs(lineGap([p.x,p.z],a,b)-1)<1e-9);
-    assert.ok(Math.abs(p.top-(rail.y-.32))<1e-9);
+    const ex=b[0]-a[0],ez=b[1]-a[1],t=((p.x-a[0])*ex+(p.z-a[1])*ez)/(ex*ex+ez*ez);
+    assert.ok(Math.abs(p.top-(rail.ys[p.segment]+(rail.ys[p.segment+1]-rail.ys[p.segment])*t-.32))<1e-9);
   }
   const bents=Map.groupBy(pillars,p=>p.bent);
   assert.ok([...bents.values()].every(pair=>pair.length===2));

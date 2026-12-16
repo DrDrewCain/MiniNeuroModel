@@ -1,4 +1,4 @@
-import {WORLD_SCALE,gridMax,drawnSolids,insideRings,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,streetLevelOf,pathRuns,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
+import {WORLD_SCALE,gridMax,drawnSolids,insideRings,elevatedRail,groundRail,railBanks,railDecks,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,streetLevelOf,pathRuns,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,WOOD_TREE,HEDGE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
@@ -6,6 +6,8 @@ import {materialSlots} from "./city_materials.js";
 import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,channelCarving,DECK_DEPTH_METRES} from "./city_water.js";
 import {RISER_M} from "./city_levels.js";
 import {landmarksFor} from "./city_landmarks.js";
+import {BANK_HALF} from "./city_decks.js";
+import {BANK_SLOPE,BANK_FLAT_M} from "./city_banks.js";
 import {geometry as modelGeometry} from "./model_loader.js";
 import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
@@ -196,6 +198,22 @@ function box(s,x0,x1,y0,y1,z0,z1,color){
   for(const [[nx,ny,nz],[a,b,c,d]] of faces){
     for(const p of [a,b,c,a,c,d])vertex(s,p[0],p[1],p[2],nx,ny,nz,color);
   }
+}
+
+function rampBeam(s,[px,pz],[qx,qz],half,[p0,p1],[q0,q1],color){
+  const length=Math.hypot(qx-px,qz-pz);
+  if(length<1e-6)return;
+  const ux=(qx-px)/length,uz=(qz-pz)/length,nx=-uz*half,nz=ux*half;
+  const a=[px+nx,pz+nz,p0,p1],b=[qx+nx,qz+nz,q0,q1],c=[qx-nx,qz-nz,q0,q1],d=[px-nx,pz-nz,p0,p1];
+  const side=(p,q,n)=>{
+    for(const [x,y,z] of [[p[0],p[2],p[1]],[q[0],q[2],q[1]],[q[0],q[3],q[1]],[p[0],p[2],p[1]],[q[0],q[3],q[1]],[p[0],p[3],p[1]]])vertex(s,x,y,z,n[0],0,n[1],color);
+  };
+  side(d,c,[-nx/half,-nz/half]);
+  side(b,a,[nx/half,nz/half]);
+  side(c,b,[ux,uz]);
+  side(a,d,[-ux,-uz]);
+  for(const p of [a,b,c,a,c,d])vertex(s,p[0],p[3],p[1],0,1,0,color);
+  for(const p of [a,c,b,a,d,c])vertex(s,p[0],p[2],p[1],0,-1,0,color);
 }
 
 function beam(s,[px,pz],[qx,qz],half,y0,y1,color,lid=true){
@@ -766,8 +784,7 @@ function groundLayers(T,group,area,materials){
     }
   }
   for(const p of area.paths)if(!p.t)pathInto(s.path,decks,banks,p,shade(T,LOOSE[p.s]??PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete,stone,offDeck);
-  for(const r of area.rail){
-    if(r.t||r.e)continue;
+  for(const r of [...gradeRuns(groundRail(area),BANK_FLAT_M*scale),...gradeRuns(elevatedRail(area),0)]){
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);
     for(const side of [-.36,.36])ribbon(s.rail,offsetLine(r.line,side),.05,0,new T.Color(RAILS),scale);
     wetDecks(decks,r,.62,concrete,scale,river);
@@ -783,6 +800,81 @@ function groundLayers(T,group,area,materials){
   return meanTone([s.land,s.green,s.surface,s.road,s.path]);
 }
 
+function gradeRuns(ways,flat){
+  const runs=[];
+  for(const r of ways){
+    let run=null;
+    for(let i=1;i<r.line.length;i++){
+      if(r.open?.[i-1]||Math.max(r.ys[i-1],r.ys[i])>flat){run=null;continue;}
+      if(!run){run={id:r.id,b:r.b,line:[r.line[i-1]]};runs.push(run);}
+      run.line.push(r.line[i]);
+    }
+  }
+  return runs;
+}
+
+const EARTH=0x6d6a4c,BANK_SKIRT=.05,RAIL_SIDES=[-.36,.36];
+
+function bankLeft(line,i){
+  const [mx,mz]=mitre(line,i);
+  return [-mx,-mz];
+}
+
+function bankQuad(s,a,b,c,d,n,color){
+  for(const v of [a,b,c,a,c,d])vertex(s,v[0],v[1],v[2],n[0],n[1],n[2],color);
+}
+
+function bankSide(s,b,i,side,kind,colors){
+  const p=b.line[i-1],q=b.line[i],hp=b.ys[i-1],hq=b.ys[i],lp=bankLeft(b.line,i-1),lq=bankLeft(b.line,i);
+  const at=(o,l,off,y)=>[o[0]+l[0]*off*side,y,o[1]+l[1]*off*side];
+  const [nx,nz]=bankLeft([p,q],0),out=[nx*side,0,nz*side];
+  const ep=at(p,lp,BANK_HALF,hp),eq=at(q,lq,BANK_HALF,hq);
+  if(kind==="wall"){
+    bankQuad(s,ep,eq,at(q,lq,BANK_HALF,-BANK_SKIRT),at(p,lp,BANK_HALF,-BANK_SKIRT),out,colors.wall);
+    return;
+  }
+  const tilt=Math.hypot(1,BANK_SLOPE),n=[out[0]/tilt,BANK_SLOPE/tilt,out[2]/tilt];
+  bankQuad(s,ep,eq,at(q,lq,BANK_HALF+BANK_SLOPE*(hq+BANK_SKIRT),-BANK_SKIRT),at(p,lp,BANK_HALF+BANK_SLOPE*(hp+BANK_SKIRT),-BANK_SKIRT),n,colors.earth);
+}
+
+function bankEnd(s,b,i,forward,colors){
+  const o=b.line[i],h=b.ys[i],l=bankLeft(b.line,i),j=forward?Math.min(i+1,b.line.length-1):Math.max(i-1,0);
+  const dx=b.line[j][0]-o[0],dz=b.line[j][1]-o[1],len=Math.hypot(dx,dz)||1,n=[-dx/len,0,-dz/len];
+  const at=(off,y)=>[o[0]+l[0]*off,y,o[1]+l[1]*off];
+  bankQuad(s,at(BANK_HALF,h),at(-BANK_HALF,h),at(-BANK_HALF,-BANK_SKIRT),at(BANK_HALF,-BANK_SKIRT),n,colors.wall);
+  const seg=forward?0:b.sides.length-1;
+  b.sides[seg].forEach((kind,k)=>{
+    if(kind!=="slope")return;
+    const side=k===0?1:-1,edge=at(BANK_HALF*side,h),toe=at((BANK_HALF+BANK_SLOPE*(h+BANK_SKIRT))*side,-BANK_SKIRT);
+    for(const v of [edge,toe,at(BANK_HALF*side,-BANK_SKIRT)])vertex(s,v[0],v[1],v[2],n[0],n[1],n[2],colors.earth);
+  });
+}
+
+function bankInto(s,b,flat,colors){
+  for(let i=1;i<b.line.length;i++){
+    const p=b.line[i-1],q=b.line[i],hp=b.ys[i-1],hq=b.ys[i],lp=bankLeft(b.line,i-1),lq=bankLeft(b.line,i);
+    const top=(o,l,off,y)=>[o[0]+l[0]*off,y,o[1]+l[1]*off];
+    bankQuad(s,top(p,lp,-BANK_HALF,hp),top(q,lq,-BANK_HALF,hq),top(q,lq,BANK_HALF,hq),top(p,lp,BANK_HALF,hp),[0,1,0],colors.top);
+    for(const side of RAIL_SIDES)rampBeam(s,top(p,lp,side,0).filter((_,k)=>k!==1),top(q,lq,side,0).filter((_,k)=>k!==1),.04,[hp,hp+.06],[hq,hq+.06],colors.dark);
+    b.sides[i-1].forEach((kind,k)=>bankSide(s,b,i,k===0?1:-1,kind,colors));
+  }
+  if(b.ys[0]>flat)bankEnd(s,b,0,true,colors);
+  if(b.ys.at(-1)>flat)bankEnd(s,b,b.line.length-1,false,colors);
+}
+
+function embankments(T,group,area,material){
+  const banks=railBanks(area);
+  if(!banks.length)return null;
+  const s=sink(),colors={top:new T.Color(BALLAST),earth:new T.Color(EARTH),wall:new T.Color(QUAY),dark:new T.Color(RAILS)};
+  for(const b of banks)bankInto(s,b,BANK_FLAT_M*area.scale,colors);
+  const mesh=new T.Mesh(geometryOf(T,s),material);
+  mesh.name="City embankments";
+  mesh.receiveShadow=true;
+  mesh.userData.role="wall";
+  group.add(mesh);
+  return mesh;
+}
+
 function pillarsInto(s,area,color){
   for(const pair of Map.groupBy(railPillars(area),p=>p.bent).values()){
     for(const p of pair)box(s,p.x-p.hx,p.x+p.hx,0,p.top,p.z-p.hz,p.z+p.hz,color);
@@ -792,11 +884,13 @@ function pillarsInto(s,area,color){
 }
 function elevated(T,group,area,material){
   const s=sink(),steel=new T.Color(STEEL),dark=new T.Color(RAILS),half=1.2;
-  for(const r of elevatedRail(area)){
+  for(const r of railDecks(area)){
     for(let i=1;i<r.line.length;i++){
       const p=r.line[i-1],q=r.line[i],[nx,nz]=segmentNormal(p,q);
-      beam(s,p,q,half,r.y-.32,r.y,steel);
-      for(const side of [-.36,.36])beam(s,[p[0]+nx*side,p[1]+nz*side],[q[0]+nx*side,q[1]+nz*side],.04,r.y,r.y+.06,dark);
+      const [a,b]=[r.ys[i-1],r.ys[i]];
+      if(Math.max(a,b)<=0)continue;
+      rampBeam(s,p,q,half,[a-.32,a],[b-.32,b],steel);
+      for(const side of [-.36,.36])rampBeam(s,[p[0]+nx*side,p[1]+nz*side],[q[0]+nx*side,q[1]+nz*side],.04,[a,a+.06],[b,b+.06],dark);
     }
   }
   pillarsInto(s,area,steel);
@@ -1189,7 +1283,7 @@ function cityMaterials(T,readiness,scale){
   return {land:layerMaterial(T,LAYER.land,{},"paving"),green:layerMaterial(T,LAYER.green,{roughness:.96},"grass"),
     water:waterMaterial(T,clock),surface:layerMaterial(T,LAYER.surface,{},"paving"),ballast:layerMaterial(T,LAYER.ballast,{},"gravel"),
     road:layerMaterial(T,LAYER.road,{roughness:.88},"asphalt"),path:layerMaterial(T,LAYER.path,{},"walk"),rail:layerMaterial(T,LAYER.rail,{roughness:.5,metalness:.4}),
-    solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),quay:quayMaterial(T),
+    solid:solid(),under,steel:new T.MeshStandardMaterial({vertexColors:true,roughness:.62,metalness:.35}),earth:new T.MeshStandardMaterial({vertexColors:true,roughness:.95,metalness:0,side:T.DoubleSide}),quay:quayMaterial(T),
     treeFar:treeMaterial(T,false,readiness,textures),treeNear:treeMaterial(T,true,readiness,textures),
     hedgeFar:treeMaterial(T,false,readiness,textures,{swap:HEDGE_SWAP_M*scale,grouped:true}),hedgeNear:treeMaterial(T,true,readiness,textures,{swap:HEDGE_SWAP_M*scale,grouped:true})};
 }
@@ -1255,6 +1349,7 @@ export function buildCity(T,root,site){
   const triangles=buildingMeshes(T,group,area,area.hidden,materials,(f,x,z)=>lookupOf(site).card(f,x,z));
   const landmarks=drawLandmarks(T,group,site);
   elevated(T,group,area,materials.steel);
+  embankments(T,group,area,materials.earth);
   const farTree=farTreeGeometry(T),farWood=farTreeGeometry(T,FAR_WOOD);
   farTrees(T,group,area.trees,farTree,materials.treeFar,"City trees far");
   farTrees(T,group,area.world.woods,farWood,materials.treeFar,"City woods far");
