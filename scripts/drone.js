@@ -268,7 +268,7 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
     get scanning(){return fleet.scanning;},get cameraIndex(){return fleet.cameraIndex;},
     get energy(){return energy.snapshot(poses);},describeCharger,
     get errands(){return fleet.errands;},
-    deliver:fleet.deliver,get dropped(){return fleet.dropped;},get vehicles(){return fleet.vehicles;},join:fleet.join
+    deliver:fleet.deliver,get dropped(){return fleet.dropped;},get vehicles(){return fleet.vehicles;},join:fleet.join,onTrip:fleet.onTrip
   };
   return handle;
 }

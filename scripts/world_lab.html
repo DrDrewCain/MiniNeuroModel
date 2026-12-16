@@ -1269,6 +1269,7 @@ function initVehicle(){
   drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
   drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
+  machines.follow(drone);
   $("instruction").value="";
 
   drone.poses.forEach((_,i)=>{

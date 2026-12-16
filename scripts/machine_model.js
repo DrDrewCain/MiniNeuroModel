@@ -1,4 +1,5 @@
 // @ts-check
+import {teaches} from "./policy.js";
 export const modelName="MiniMac-13";
 export const modelSize="1.01B MoE";
 
@@ -55,11 +56,10 @@ const isRecord=value=>typeof value==="object"&&value!==null;
 /** @param {unknown} value @returns {value is number} */
 const isNumber=value=>typeof value==="number"&&Number.isFinite(value);
 
-/** @param {unknown} report @returns {Trip|null} */
-export function teachable(report){
-  if(!isRecord(report)||report.outcome!=="delivered"||!isRecord(report.job))return null;
+/** @param {Record<string,unknown>} report @returns {Trip|null} */
+function tripOf(report){
   const {id,seconds,energy,job}=report;
-  if(job.offer!==1||job.placed!=="auto"||typeof id!=="string"||typeof job.id!=="string"||!isNumber(seconds)||!isNumber(energy))return null;
+  if(typeof id!=="string"||!isRecord(job)||typeof job.id!=="string"||!isNumber(seconds)||!isNumber(energy))return null;
   return {vehicle:id,order:job.id,took:seconds,spent:energy};
 }
 
@@ -86,11 +86,15 @@ export function createMachines(status,{learner=null}={}){
   }
   /** @param {unknown} done */
   function report(done){
-    if(!isRecord(done)||typeof done.id!=="string")return false;
-    const measured=comparison(done);
-    if(measured)last.set(done.id,measured);
-    const trip=teachable(done);
-    return trip!==null&&learner!==null&&learner(done.id,trip);
+    try{
+      if(!isRecord(done)||typeof done.id!=="string")return false;
+      const measured=comparison(done);
+      if(measured)last.set(done.id,measured);
+      const trip=teaches(done)?tripOf(done):null;
+      return trip!==null&&learner!==null&&learner(done.id,trip)===true;
+    }catch{return false;}
   }
-  return {of,report};
+  /** @param {{onTrip:(listener:(trip:unknown)=>void)=>()=>void}} fleet */
+  const follow=fleet=>fleet.onTrip(trip=>{report(trip);});
+  return {of,report,follow};
 }

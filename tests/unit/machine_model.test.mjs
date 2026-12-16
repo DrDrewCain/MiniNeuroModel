@@ -8,6 +8,7 @@ import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
 import {createLedger} from "../../scripts/ledger.js";
 import * as LW from "../../scripts/living_world.js";
 import {startModel} from "../../scripts/fleet_inference.js";
+import {createDrone} from "../../scripts/drone.js";
 import {vehicleRecord} from "../../scripts/observatory.js";
 
 const address=query=>new URLSearchParams(query);
@@ -201,4 +202,43 @@ test("predictions are asked of the worker only once a trained world package is l
   trained.onerror();
   assert.deepEqual([await a,await b],[null,null]);
   assert.equal(client.status().state,"failed");
+});
+
+test("on the page's drone, a real delivery reaches the learner and a released order does not, judged by the dispatch log",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const unit=new T.BoxGeometry(1,1,1);
+  const paint=color=>color instanceof T.Material?color:new T.MeshBasicMaterial({color});
+  const block=(parent,x,y,z,w,h,d,color)=>{const m=new T.Mesh(unit,paint(color));m.position.set(x,y,z);m.scale.set(w,h,d);parent.add(m);return m;};
+  const cyl=(parent,x,y,z,r,h,color)=>{const m=new T.Mesh(new T.CylinderGeometry(r,r,h,8),paint(color));m.position.set(x,y,z);parent.add(m);return m;};
+  const seed=11,site=placeDeliveryPoints(placeChargers(expedition("camp",seed,"medium",LW.rng(seed),manifest,{})));
+  const rows=[],taught=[];
+  globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({fillStyle:"",fillRect(){}})})};
+  const drone=createDrone({T,block,cyl,scene:new T.Scene(),site,pose:{x:site.start[0],y:0,z:site.start[1],yaw:0},random:LW.rng(LW.hash(site.seed,"parcels")),
+    record:row=>rows.push(row),report:()=>{},asset:null,chargerAsset:()=>null,count:6});
+  delete globalThis.document;
+  const books=[],values=new Map();
+  const ledger=createLedger({place:"camp:11",vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:{get:k=>values.get(k)??null,set:(k,v)=>values.set(k,v)},now:()=>0});
+  drone.ledger={record:event=>{books.push(event);return ledger.record(event);},enrol:vehicle=>ledger.enrol(vehicle)};
+  const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push({id,...trip});if(taught.length===1)throw Error("a learner that fails");return true;}});
+  const trips=[];
+  drone.onTrip(trip=>trips.push(trip));
+  machines.follow(drone);
+  const run=seconds=>{for(let n=0;n<seconds*60;n++)drone.tick(1/60);};
+  run(120);
+  for(let k=0;k<4;k++){
+    for(const errand of drone.errands.filter(e=>e.kind==="deliver"&&!e.carrying))drone.sendTo([errand.index],drone.space.home.x+2,drone.space.home.z+2,"the gate");
+    run(90);
+  }
+  run(600);
+  const offers=new Map(),delivered=new Map();
+  for(const row of rows)if(row.event==="dispatch"&&typeof row.id==="string")offers.set(row.id,(offers.get(row.id)??0)+1);
+  for(const book of books)if(book.type==="delivered")delivered.set(book.id,book.vehicle);
+  const released=[...offers].filter(([,count])=>count>1).map(([id])=>id);
+  const expected=[...delivered.keys()].filter(id=>offers.get(id)===1).sort();
+  assert.ok(released.length>=1,"the run must release and re-offer an order");
+  assert.ok(expected.length>=5,"only "+expected.length+" first-offer deliveries");
+  assert.deepEqual(taught.map(t=>t.order).sort(),expected);
+  assert.ok(released.every(id=>!taught.some(t=>t.order===id)));
+  assert.ok(trips.some(trip=>trip.outcome==="released"),"a released trip was reported and not taught");
+  assert.ok(taught.every(t=>t.id===delivered.get(t.order)&&t.vehicle===t.id&&Number.isFinite(t.took)&&Number.isFinite(t.spent)&&Object.keys(t).length===5));
 });

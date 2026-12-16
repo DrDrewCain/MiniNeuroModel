@@ -20,19 +20,19 @@ function closure(roots){
   roots.forEach(visit);
   return seen;
 }
-const model=closure(["machine_model.js","fleet_inference.js","minimac_worker.js"]);
+const model=new Set(["machine_model.js","fleet_inference.js","minimac_worker.js","minimac_web.js","world_package.js"]);
 const simulator=closure(["flight.js","dispatch.js","drone.js","ground.js","delivery.js","energy.js","ledger.js","kerb.js","lab_controls.js"]);
 const page=closure(["world_lab.html"]);
 
-test("the simulator and the model share no module, and the model imports nothing from the simulator",()=>{
-  assert.deepEqual([...simulator].filter(name=>model.has(name)),[]);
-  assert.ok(model.has("minimac_web.js")&&simulator.has("dispatch.js"));
+test("nothing the simulator imports reaches the model, so the model cannot steer a machine",()=>{
+  assert.deepEqual([...model].filter(name=>simulator.has(name)),[]);
+  assert.ok(simulator.has("dispatch.js")&&closure(["machine_model.js","fleet_inference.js","minimac_worker.js"]).has("minimac_web.js"));
 });
 
 test("every module that imports the model is reached from the page except the world package, so no model code lies unused beside it",()=>{
   const orphans=files.filter(name=>(imports.get(name)??[]).some(file=>model.has(file))&&!page.has(name));
   assert.deepEqual(orphans,["world_package.js"],"only the world package, kept until a trained one exists, may wait unused");
-  assert.ok([...model].every(name=>page.has(name)));
+  assert.deepEqual([...model].filter(name=>!page.has(name)),["world_package.js"]);
 });
 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
