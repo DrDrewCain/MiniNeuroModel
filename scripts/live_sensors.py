@@ -9,6 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import parse_qsl, urlsplit
 
 from scripts.robot_data import ARCHIVES, ROOT, load, recording
 from scripts.sensor_audit import Monitor, frame_from, restore, snapshot
@@ -134,8 +135,15 @@ class Session:
 
 class LocalHandler(BaseHTTPRequestHandler):
     local_fonts = False
+    linkable: frozenset[str] = frozenset()
+
     def log_message(self, format: str, *args: object) -> None:
         pass
+
+    def linked(self) -> bool:
+        return (bool(self.linkable) and self.command == "GET" and self.path.startswith("/?")
+                and self.headers.get("Sec-Fetch-Mode") == "navigate" and self.headers.get("Sec-Fetch-Dest") == "document"
+                and {key for key, _ in parse_qsl(urlsplit(self.path).query, keep_blank_values=True)} <= self.linkable)
 
     def allowed(self) -> bool:
         if not isinstance(self.server, ThreadingHTTPServer):
@@ -143,7 +151,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         host = f"127.0.0.1:{self.server.server_port}"
         return (self.headers.get("Host") == host
                 and self.headers.get("Origin", "http://" + host) == "http://" + host
-                and (self.path == "/" or self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")))
+                and (self.path == "/" or self.linked() or self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")))
 
     def send(self, data: bytes, mime: str, filename: str = "", *, encoding: str = "") -> None:
         self.send_response(200)

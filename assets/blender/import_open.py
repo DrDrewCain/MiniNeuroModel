@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SOURCES = ROOT / "assets" / "open_sources.json"
 NOTICE = ROOT / "assets" / "NOTICE.open-models.md"
+LICENCES = ROOT / "assets" / "licences"
 RAW = ROOT / "data" / "assets"
 UNITS = {"m": 1., "cm": .01, "mm": .001, "in": .0254}
 AXES: Dict[str, Vec3] = {"+x": (1., 0., 0.), "-x": (-1., 0., 0.), "+y": (0., 1., 0.), "-y": (0., -1., 0.),
@@ -29,6 +30,10 @@ MESHES = (".obj", ".stl")
 READABLE = MESHES + (".mtl", ".png", ".jpg", ".jpeg")
 LIMIT = 256 * 1024 * 1024
 NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+NESTED = re.compile(r"[a-z][a-z0-9_]{0,31}(/[a-z][a-z0-9_]{0,31})?")
+MODEL_FILE = re.compile(r"[a-z][a-z0-9_]{0,31}\.xml")
+LICENCE_FILE = re.compile(r"[a-z][a-z0-9_]{0,31}\.txt")
+SOURCE_KINDS = ("mesh", "mjcf")
 CATEGORIES = ("robot", "dock", "obstacle", "dressing")
 KINDS = ("paint", "metal", "galvanised", "plastic", "rubber", "fabric", "glass", "label")
 MAP_KINDS = ("colour", "normal", "orm")
@@ -60,6 +65,9 @@ class Source:
     parents: Tuple[Tuple[str, str], ...] = ()
     maps: Tuple[Tuple[str, str], ...] = ()
     attribution: str = ""
+    kind: str = "mesh"
+    model: str = ""
+    licence_text: str = ""
 
 
 @dataclass
@@ -117,15 +125,47 @@ def safe_name(raw: str) -> str:
     return cleaned[:24].rstrip("_")
 
 
+def source_kind(raw: Dict[str, object]) -> str:
+    kind = text(raw, "kind", "mesh")
+    if kind not in SOURCE_KINDS:
+        raise ValueError(f"source kind must be one of {SOURCE_KINDS}")
+    return kind
+
+
+def source_folder(raw: Dict[str, object], kind: str) -> str:
+    folder = text(raw, "folder")
+    pattern = NESTED if kind == "mjcf" else NAME
+    if not pattern.fullmatch(folder):
+        raise ValueError(f"bad folder {folder}")
+    return folder
+
+
+def model_file(raw: Dict[str, object], kind: str) -> str:
+    if kind != "mjcf":
+        return ""
+    model = text(raw, "model")
+    if not MODEL_FILE.fullmatch(model):
+        raise ValueError(f"model must be a plain .xml file name, not {model}")
+    return model
+
+
+def licence_file(raw: Dict[str, object], kind: str) -> str:
+    if kind != "mjcf" and "licence_text" not in raw:
+        return ""
+    file = text(raw, "licence_text")
+    if not LICENCE_FILE.fullmatch(file):
+        raise ValueError(f"licence_text must be a plain .txt file name, not {file}")
+    return file
+
+
 def parse_source(raw: object) -> Source:
     if not isinstance(raw, dict):
         raise ValueError("each source must be an object")
     name = text(raw, "name")
     if not NAME.fullmatch(name):
         raise ValueError(f"bad source name {name}")
-    folder = text(raw, "folder")
-    if not NAME.fullmatch(folder):
-        raise ValueError(f"bad folder {folder}")
+    source_type = source_kind(raw)
+    folder = source_folder(raw, source_type)
     category = text(raw, "category")
     if category not in CATEGORIES:
         raise ValueError(f"{name}: category must be one of {CATEGORIES}")
@@ -155,7 +195,8 @@ def parse_source(raw: object) -> Source:
                   copyright=text(raw, "copyright"), url=text(raw, "url"), category=category, up=up, front=front,
                   unit=unit, height=None if height is None else float(height), kinds=kinds, default_kind=default_kind,
                   colour=colour, split=bool(raw.get("split", False)), pivots=pivots, parents=parents, maps=maps,
-                  attribution=str(raw.get("attribution", "")))
+                  attribution=str(raw.get("attribution", "")), kind=source_type,
+                  model=model_file(raw, source_type), licence_text=licence_file(raw, source_type))
 
 
 def parse_sources(raw: object) -> List[Source]:
@@ -220,10 +261,23 @@ def safe_files(folder: Path, suffixes: Sequence[str] = READABLE) -> List[Path]:
     return found
 
 
-def notice(sources: Sequence[Source]) -> str:
+def mesh_sources(sources: Sequence[Source]) -> List[Source]:
+    return [s for s in sources if s.kind == "mesh"]
+
+
+def licence_lines(source: Source, licences: Path) -> List[str]:
+    if not source.licence_text:
+        return []
+    body = (licences / source.licence_text).read_text().rstrip().splitlines()
+    return ["", f"Licence text ({source.licence}):", ""] + [f"    {line}" if line else "" for line in body]
+
+
+def notice(sources: Sequence[Source], licences: Path = LICENCES) -> str:
     lines = ["# Open model sources", "",
-             "Third-party meshes imported by `assets/blender/import_open.py`. The raw files live in the git-ignored",
-             "`data/assets/<folder>/` and are converted at build time; none of them is committed.", ""]
+             "Third-party models. Mesh sources are imported by `assets/blender/import_open.py`; MJCF robot",
+             "descriptions are built by their own family module. The raw files live in the git-ignored",
+             "`data/assets/<folder>/` and are converted at build time; none of them is committed except the licence",
+             "texts, copied unchanged into `assets/licences/`.", ""]
     if not sources:
         lines.append("No sources are listed yet.")
     for s in sources:
@@ -231,6 +285,7 @@ def notice(sources: Sequence[Source]) -> str:
                   f"- Copyright: {s.copyright}"]
         if s.attribution:
             lines.append(f"- Attribution: {s.attribution}")
+        lines += licence_lines(s, licences)
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -480,6 +535,13 @@ def specs(imported: Imported, budget: Dict[str, int], cap: int) -> List["Spec"]:
     return found
 
 
+def downloaded(source: Source, raw_root: Path = RAW) -> bool:
+    folder = raw_root / source.folder
+    if source.kind == "mjcf":
+        return (folder / source.model).is_file()
+    return bool(safe_files(folder, MESHES))
+
+
 def read_sources(path: Path = SOURCES) -> List[Source]:
     if not path.exists():
         return []
@@ -494,7 +556,7 @@ def main(argv: Sequence[str]) -> int:
     found = read_sources(args.sources)
     args.notice.write_text(notice(found))
     for s in found:
-        present = bool(safe_files(RAW / s.folder, MESHES))
+        present = downloaded(s)
         print(f"{s.name}: {'ready' if present else 'not downloaded'} ({RAW / s.folder})")
     return 0
 

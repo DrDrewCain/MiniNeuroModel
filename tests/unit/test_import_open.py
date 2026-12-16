@@ -14,6 +14,10 @@ import import_open
 GOOD = {"name": "real_quad", "folder": "real_quad", "title": "A quadcopter", "licence": "Apache-2.0",
         "copyright": "Copyright 2020 Someone", "url": "https://example.org/quad", "category": "robot",
         "up": "+y", "front": "+x", "unit": "mm", "kinds": {"prop": "plastic", "motor": "metal"}}
+MJCF = {"name": "real_humanoid", "kind": "mjcf", "folder": "menagerie/real_humanoid", "model": "humanoid.xml",
+        "title": "A humanoid", "licence": "BSD-3-Clause", "licence_text": "real_humanoid.txt",
+        "copyright": "Copyright (c) 2020 Someone", "url": "https://example.org/humanoid", "category": "robot",
+        "up": "+z", "front": "+x", "attribution": "Base model theirs; the tote is ours."}
 
 
 def det(m: import_open.Matrix3) -> float:
@@ -53,6 +57,62 @@ def test_a_complete_source_parses() -> None:
 def test_bad_sources_are_refused(change: dict) -> None:
     with pytest.raises(ValueError):
         import_open.parse_source({**GOOD, **change})
+
+
+def test_an_mjcf_source_parses() -> None:
+    s = import_open.parse_source(MJCF)
+    assert (s.kind, s.folder, s.model, s.licence_text) == ("mjcf", "menagerie/real_humanoid", "humanoid.xml",
+                                                          "real_humanoid.txt")
+    assert import_open.parse_source(GOOD).kind == "mesh"
+
+
+@pytest.mark.parametrize("change", [
+    {"kind": "urdf"}, {"model": "../humanoid.xml"}, {"model": "sub/humanoid.xml"}, {"model": "humanoid.txt"},
+    {"model": ""}, {"folder": "a/b/c"}, {"folder": "a/../b"}, {"folder": "/menagerie/x"}, {"folder": "a//b"},
+    {"licence_text": ""}, {"licence_text": "../licence.txt"}, {"licence_text": "licence.md"},
+])
+def test_bad_mjcf_sources_are_refused(change: dict) -> None:
+    with pytest.raises(ValueError):
+        import_open.parse_source({**MJCF, **change})
+
+
+def test_mjcf_sources_need_their_licence_text() -> None:
+    with pytest.raises(ValueError):
+        import_open.parse_source({k: v for k, v in MJCF.items() if k != "licence_text"})
+
+
+def test_mesh_sources_keep_a_single_folder() -> None:
+    with pytest.raises(ValueError):
+        import_open.parse_source({**GOOD, "folder": "menagerie/real_quad"})
+
+
+def test_mjcf_sources_are_left_to_their_own_family() -> None:
+    sources = [import_open.parse_source(GOOD), import_open.parse_source(MJCF)]
+    assert [s.name for s in import_open.mesh_sources(sources)] == ["real_quad"]
+
+
+def test_notice_carries_the_whole_licence_text(tmp_path: Path) -> None:
+    lines = ["Copyright (c) 2020 Someone", "All rights reserved.", "", "THIS SOFTWARE IS PROVIDED \"AS IS\""]
+    (tmp_path / "real_humanoid.txt").write_text("\n".join(lines) + "\n")
+    text = import_open.notice([import_open.parse_source(MJCF)], tmp_path)
+    assert "\n".join(f"    {line}" if line else "" for line in lines) + "\n" in text
+    assert "Base model theirs; the tote is ours." in text and "BSD-3-Clause" in text
+
+
+def test_mjcf_sources_count_as_downloaded_when_their_model_file_is_there(tmp_path: Path) -> None:
+    source = import_open.parse_source(MJCF)
+    assert not import_open.downloaded(source, tmp_path)
+    (tmp_path / "menagerie" / "real_humanoid").mkdir(parents=True)
+    (tmp_path / "menagerie" / "real_humanoid" / "humanoid.xml").write_text("<mujoco/>")
+    assert import_open.downloaded(source, tmp_path)
+
+
+def test_committed_licence_texts_start_with_their_copyright() -> None:
+    for source in import_open.read_sources(ROOT / "assets" / "open_sources.json"):
+        if not source.licence_text:
+            continue
+        lines = (ROOT / "assets" / "licences" / source.licence_text).read_text().splitlines()
+        assert lines[0] == source.copyright
 
 
 def test_duplicate_sources_are_refused() -> None:

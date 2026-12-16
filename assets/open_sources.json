@@ -1,1 +1,19 @@
-{"sources": []}
+{
+  "sources": [
+    {
+      "name": "unitree_g1",
+      "kind": "mjcf",
+      "folder": "mujoco_menagerie/unitree_g1",
+      "model": "g1.xml",
+      "title": "Unitree G1 humanoid (MuJoCo Menagerie, g1.xml)",
+      "licence": "BSD-3-Clause",
+      "licence_text": "unitree_g1.txt",
+      "copyright": "Copyright (c) 2016-2023 HangZhou YuShu TECHNOLOGY CO.,LTD. (\"Unitree Robotics\")",
+      "url": "https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1",
+      "category": "robot",
+      "up": "+z",
+      "front": "+x",
+      "attribution": "The base model is Unitree's: the G1 meshes and joints from MuJoCo Menagerie at commit c78175e, decimated for the room and far tiers. The tote, runners, lamps and livery on g1_courier are ours, and the courier does not carry the Unitree logo."
+    }
+  ]
+}
