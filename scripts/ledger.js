@@ -216,7 +216,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
 
   function apply(event) {
     if (event.type === "order") {
-      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, assignedAt: null, by: typeof event.by === "string" ? event.by : null});
+      orders.set(event.id, {id: event.id, kind: event.kind, from: event.from ?? null, to: event.to, at: event.at, due: Number.isFinite(event.due) ? event.due : null, placedAt: now(), vehicle: null, status: "waiting", seconds: null, reason: null, features: null, assignedAt: null, by: typeof event.by === "string" ? event.by : null, tier: typeof event.tier === "string" ? event.tier : null});
       prune();
       return;
     }
@@ -253,7 +253,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
   }
 
   function listOrders(limit = 20) {
-    return [...orders.values()].reverse().slice(0, limit).map(({id, kind, from, to, placedAt, vehicle, status, seconds, reason}) => ({id, kind, from, to, placedAt, vehicle, status, seconds, reason}));
+    return [...orders.values()].reverse().slice(0, limit).map(({id, kind, from, to, placedAt, vehicle, status, seconds, reason, tier}) => ({id, kind, from, to, placedAt, vehicle, status, seconds, reason, tier}));
   }
 
   function totals() {
