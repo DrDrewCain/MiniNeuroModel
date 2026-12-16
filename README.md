@@ -91,7 +91,7 @@ In progress: training MiniMac as a JEPA-style world model on trips from the simu
 
 ## Training and growth
 
-The commands below were checked against each script's argument parser. Nothing here was run. The training text is not in the repository, so each command needs data you supply. Output directories must be new.
+The commands below were checked against each script's argument parser. They were not re-run for this document. The training text is not in the repository, so each command needs data you supply. Output directories must be new.
 
 ### Train a small model from your own text
 
@@ -111,6 +111,10 @@ python scripts/generate.py --model checkpoints/continual/default_final/model.pt 
 ```
 
 `pretrain.py` writes `final/model.pt` under `--save_dir`. `continual_learn.py` writes `<adapter_name>_final/` under `--checkpoint_dir` (default `checkpoints/continual`, adapter name `default`). It trains the LoRA adapters with the replay buffer and, with `--use_ewc`, the EWC penalty. The medium config is large for a first run, so `configs/small.yaml` is the cheaper choice. `scripts/generate.py` detects a LoRA checkpoint and loads it with the adapter wrapper.
+
+### The tokenizer
+
+`src/tokenization/bpe_tokenizer.py` is a byte-level BPE tokenizer. It starts from the 256 byte values, so any Unicode text encodes without an unknown token. It supports batch encoding (`batch_encode_plus`) with padding (`longest`, `max_length` or none) and truncation (`longest_first`, `only_first`, `only_second` or none), and it can return character offsets for each token. The code describes those offsets as approximate, because byte-level tokens do not always line up with characters. It keeps an in-memory cache of up to 50,000 encoded words with least-recently-used eviction, and a cached table that maps bytes to characters. `src/tokenization/vocab_trainer.py` trains the vocabulary and `scripts/train_tokenizer.py` runs it.
 
 ### Python API
 
@@ -321,7 +325,7 @@ logits by about 2.5e-5. A token that is alone in its expert takes that path.
 
 ## Real-time learning
 
-This is measured. The record is `checkpoints/online-language-07/metrics.json`, and the "Measured results" section of [EDGE.md](EDGE.md) reports it with the language and motion-question tables.
+The record is `checkpoints/online-language-07/metrics.json`, and the "Measured results" section of [EDGE.md](EDGE.md) reports it with the language and motion-question tables.
 
 - 320 online updates, one after each observed simulated movement.
 - Median 12.3 ms per update (95th percentile 15.4 ms). From feedback to the next decision the median was 18.2 ms and the 95th percentile 87.4 ms.
@@ -334,6 +338,8 @@ What this is not: it ran on the dense 190.7M parent, on a simulated two-axis mov
 ## Continual learning and brain-inspired modules
 
 This is the project's original code. The measured result is the real-time learning above, which used a different, local-update path (`src/continual/online_world.py`). The separate LoRA, EWC and replay trainer (`ContinualLearner`) adapts a model to new text with low-rank adapters, an experience buffer and an EWC penalty. Forgetting has not been measured for it: the integration tests check that it runs, that the EWC loss is reported and that the replay buffer keeps its items, and `docs/continual_learning_demo.md` lists measuring forgetting as a next step. It has no baseline comparison here, so no result is claimed for the modules below either. The MiniMac runs do not use any of it. `ContinualLearningConfig` turns most of it on by default.
+
+One adapter per domain: each `ContinualLearner` wraps the base model in one named LoRA adapter (`adapter_name`, set with `--adapter_name` in `scripts/continual_learn.py`) and trains only that adapter, with the base weights frozen. A second domain is a second run with a different adapter name over the same base. Each adapter is saved on its own as `adapter.pt`. The `domain` label passed to `learn_from_text` tags replay items. `MultiAdapterLoRAModel` in `src/lora/lora_model.py` can hold several adapters on one base and switch between them, and it is used in `tests/unit/test_lora.py` but not by `ContinualLearner`. For `configs/medium.yaml` at the default rank of 16, applied to the query, key, value and output projections and the three feed-forward matrices, one adapter has 4,882,432 trainable parameters (counted by building the model on the meta device), against 190,698,368 in the base.
 
 | Module | What it does |
 | --- | --- |
@@ -387,9 +393,15 @@ python -m pytest
 
 The Python tests need PyTorch and pytest, and some read the built models. `requirements-dev.txt` lists the test and tooling packages.
 
-## Dependencies
+## Installation
 
-Python 3.12 is the version the project's documents use. `requirements.txt` is a long list written for the original language-model work and is heavier than the simulator needs. `requirements-mlx.txt` pins MLX for the Apple Silicon training runs, and `requirements-edge.txt` pins the CPU kit used by [EDGE.md](EDGE.md).
+```sh
+git clone https://github.com/DrDrewCain/MiniNeuroModel.git
+cd MiniNeuroModel
+pip install -r requirements.txt
+```
+
+Python 3.12 is the version the project uses. `requirements.txt` is a long list written for the original language-model work and is heavier than the simulator needs, which uses only Python 3 and NumPy. `requirements-mlx.txt` pins MLX for the Apple Silicon training runs, `requirements-edge.txt` pins the CPU kit used by [EDGE.md](EDGE.md), and `requirements-dev.txt` lists the test and tooling packages. The simulator also needs the files described under "What a fresh clone needs".
 
 More detail: [CITIES.md](CITIES.md) for city layers, [assets/MODELS.md](assets/MODELS.md) for the 3D models and [STREAM.md](STREAM.md) for the MLX training runs.
 
