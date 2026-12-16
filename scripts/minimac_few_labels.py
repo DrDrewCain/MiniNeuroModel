@@ -203,10 +203,11 @@ def states_step(cache: Path, out: Path, data_folder: Path, checkpoint: Path, kin
     if not jobs:
         return {"kind": kind, "finished": True}
     layout, reader = layout_of(*frame_fields(data_folder)), load_reader(checkpoint)
-    written, cut = 0, 0
+    written, cut, longest = 0, 0, 0.0
     for place, index in jobs:
-        if time.monotonic() - began > budget:
+        if time.monotonic() - began + longest > budget:
             break
+        shard_began = time.monotonic()
         rows = wanted_rows(out, kind, place)[index * SHARD: (index + 1) * SHARD]
         windows = place_windows(cache, out, place, rows)
         texts, kept = texts_for(windows, layout, kind, lambda t: len(reader.encode(t)))
@@ -217,6 +218,7 @@ def states_step(cache: Path, out: Path, data_folder: Path, checkpoint: Path, kin
         torch.save({"rows": torch.tensor(rows), "states": states, "tokens": tokens, "kept": kept, "dropped": dropped}, path.with_suffix(".tmp"))
         path.with_suffix(".tmp").replace(path)
         written += 1
+        longest = max(longest, time.monotonic() - shard_began)
     return {"kind": kind, "finished": not pending(out, kind), "written": written, "left": len(pending(out, kind)), "rows_with_bodies_dropped": cut}
 
 
