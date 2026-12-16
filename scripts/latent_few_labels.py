@@ -16,7 +16,7 @@ from scripts.collapse_experiment import SURROUNDINGS
 from scripts.readouts_experiment import HELD, TEST_EVERY, city_of, limit_threads
 from src.world.heads import fit_ridge
 from src.world.jepa import Encoder, Predictor, effective_rank, sigreg, unit_directions
-from src.world.latent_health import (FIRST_SETTINGS, FRAME, Health, Setting, chosen_setting, fit_pca, last_setting, mean_r2, rounded_rows,
+from src.world.latent_health import (FIRST_SETTINGS, FRAME, Health, Setting, chosen_setting, fact_r2, fit_pca, last_setting, mean_r2, rounded_rows,
                                      second_settings)
 from src.world.live_stream import Moments, sequence_moments
 from src.world.motion import input_columns, load_motion
@@ -262,6 +262,10 @@ class Probe:
     def present(self, fit: Matrix, check: Matrix) -> float:
         return mean_r2(fit_ridge(fit, self.fit_facts, self.groups).predict(check), self.check_facts)
 
+    def by_fact(self, fit: Matrix, check: Matrix) -> dict[str, float | None]:
+        found = fact_r2(fit_ridge(fit, self.fit_facts, self.groups).predict(check), self.check_facts)
+        return dict(zip(SURROUNDINGS, found, strict=True))
+
 
 def probe_for(data: TrainSet, columns: list[int]) -> Probe:
     train, check = split_rows(data.seeds, CHECK_ROWS)
@@ -270,9 +274,9 @@ def probe_for(data: TrainSet, columns: list[int]) -> Probe:
     return Probe(fit_rows=fit, check_rows=check, fit_facts=facts[0], check_facts=facts[1], groups=[int(s) for s in data.seeds[fit]])
 
 
-def encoder_health(encoder: nn.Module, data: TrainSet, probe: Probe, context: int) -> dict[str, float]:
+def encoder_health(encoder: nn.Module, data: TrainSet, probe: Probe, context: int) -> dict[str, object]:
     fit, check = latents(encoder, data, probe.fit_rows, context), latents(encoder, data, probe.check_rows, context)
-    return {"rank": effective_rank(torch.tensor(check)), "present": probe.present(fit, check), "std": float(check.std(0).mean())}
+    return {"rank": effective_rank(torch.tensor(check)), "present": probe.present(fit, check), "std": float(check.std(0).mean()), "by_fact": probe.by_fact(fit, check)}
 
 
 def rounded_encoder(encoder: nn.Module) -> nn.Module:
@@ -314,6 +318,7 @@ def health_step(out: Path, data_folder: Path, setting: Setting, seed: int, contr
     stds = [h["std"] for h in run.history]
     result: dict[str, object] = {"setting": asdict(setting), "seed": seed, "steps": run.step, "ended": "patience" if run.since >= PATIENCE else "cap",
                                  "raw_present": probe.present(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows)),
+                                 "raw_by_fact": probe.by_fact(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows)),
                                  "trained": encoder_health(run.model.encoder, data, probe, setting.context),
                                  "untrained": encoder_health(fresh_watch(setting, seed).model.encoder, data, probe, setting.context),
                                  "std_last_over_peak": stds[-1] / max(stds) if stds and max(stds) > 0 else 0.0,

@@ -105,3 +105,9 @@ def fit_pca(rows: Matrix, width: int) -> Pca:
     mean = rows.mean(axis=0)
     _, _, directions = np.linalg.svd(rows - mean, full_matrices=False)
     return Pca(mean=mean, components=directions[:width])
+
+
+def fact_r2(predicted: Matrix, measured: Matrix) -> list[float | None]:
+    spread = ((measured - measured.mean(0)) ** 2).sum(0)
+    error = ((predicted - measured) ** 2).sum(0)
+    return [float(1 - e / v) if v > 1e-9 else None for e, v in zip(error, spread, strict=True)]

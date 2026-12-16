@@ -79,3 +79,13 @@ def test_pca_finds_the_planted_directions_and_cuts_to_the_width_asked() -> None:
     projected = pca.apply(rows)
     assert projected.shape == (2000, 2)
     assert mean_r2(projected @ np.linalg.lstsq(projected, hidden, rcond=None)[0], hidden) > 0.999
+
+
+def test_each_fact_gets_its_own_r2_and_a_constant_fact_gets_none() -> None:
+    from src.world.latent_health import fact_r2
+
+    measured = np.stack([np.arange(10.0), np.full(10, 3.0), np.arange(10.0) ** 2], axis=1)
+    predicted = measured.copy()
+    predicted[:, 2] = measured[:, 2].mean()
+    found = fact_r2(predicted, measured)
+    assert found[0] == 1.0 and found[1] is None and found[2] == 0.0
