@@ -13,7 +13,12 @@ The question: an encoder trained only by watching, with no labels, predicts its 
 - **Source.** `data/motion-02`, read through the readouts-01 cache. There are no new recordings.
 - **Training cities.** The 29 that are not held out: 1,001,506 rows, one every 10 s of a moving machine.
 - **New cities.** Boston, Kyiv, Mexico City and Sydney, 30 episodes each. There is one row every 5 s, which gives 64,606 to 88,293 rows per city.
-- **One change to the cache.** The 120 held-out episodes are read again to store each row's machine and second, so that moments can be put in the order they happened. Nothing else in the cache changes.
+- **One addition to the cache.** The 120 held-out episodes are read again, and a file beside the cache stores four things for each row:
+  - its machine and second, so that moments can be put in the order they happened;
+  - the delivered trip it belongs to, if any;
+  - the second that trip was delivered.
+
+  Nothing already in the cache changes.
 
 ## Encoder, trained without labels
 
@@ -55,7 +60,8 @@ The question: an encoder trained only by watching, with no labels, predicts its 
 - **Controls at the chosen size,** with rank and present reported for both:
   - the untrained encoder with the same seed;
   - a PCA of the raw row to the latent's width, fitted on the training cities without labels.
-- **If no setting is healthy,** that is the finding. No head is fitted, and we look at why.
+- **If no setting is healthy,** that is the finding. The test stops there and is reported. No head is fitted, and we look at why.
+- **Report point.** After the encoder settings, the result goes to the coordinator before any head is fitted.
 
 ## What one forward costs in a worker
 
@@ -88,12 +94,13 @@ The encoder reads 96 values per frame. The weights include biases.
 | Input | Width | Role |
 |---|---|---|
 | Raw row | 392: four frames of 96, plus the 8 pace columns | the opponent |
-| Latent | 64 or 128: the encoder's output now, no rollouts | judged |
-| Raw and latent | 456 or 520 | judged |
-| Untrained encoder | the latent's width | reported against raw |
-| Raw and untrained encoder | 456 or 520 | reported against raw |
-| PCA of the raw row | the latent's width | reported against raw |
-| MiniMac-13 hidden state | MiniMac's width | reported against raw, on its own subsample (see below) |
+| Latent | 64 or 128: the encoder's output now, no rollouts | the main question |
+| Raw and latent | 456 or 520 | secondary |
+| Untrained encoder | the latent's width | the latent must beat it in the main cell; secondary against raw |
+| Raw and untrained encoder | 456 or 520 | secondary |
+| PCA of the raw row | the latent's width | the latent must beat it in the main cell; secondary against raw |
+| MiniMac-13 hidden state | MiniMac's width | secondary, on its own subsample (see below) |
+| Raw, MiniMac's facts only | the facts in MiniMac's text | MiniMac's opponent, if its text cannot hold the whole frame (see below) |
 
 ## Labels as they would come in live
 
@@ -120,14 +127,13 @@ The encoder reads 96 values per frame. The weights include biases.
   - Per-city means are reported, with how many of the four cities favour each side.
 - **What the interval covers.** Label streams in four cities, on fixed evaluation episodes. It does not stand for a fifth city.
 - **Overlap at large N.** At 1,000 and 10,000 labels, the streams of different starts overlap, so those intervals are too narrow. They are reported, not judged. At 300 labels or fewer, a stream stays inside its first episode, since the shortest first episode has 764 rows, so different starts share no labelled moment.
-- **The rule, as the coordinator gave it.** The latent earns its place if, at 300 labels or fewer, latent alone or together with raw beats raw on at least one judged measure, with a paired 95% interval that excludes zero, and is worse on none.
-  - **Read this way:** the win and "worse on none" are judged within the same input and the same N.
-  - **Worse** means an interval that excludes zero against the latent.
-  - That makes eight cells (two inputs and four label counts) of six measures each: 48 intervals.
-- **Chance of a false pass: needs a decision before the run.** With no real effect, a cell has up to six chances for an interval to exclude zero in the latent's favour. That is up to about 15% per cell, less because the measures move together. The eight cells are not independent either, since the streams are nested in N. The chance of a pass with no effect could be a fifth or more.
-  - Proposed: the winning interval is widened to 99.4% (0.05 split over the eight cells), and "worse" stays at 95%.
-  - The coordinator decides before the run; until then, the rule stands as given.
-- **Every other input** is reported against raw in the same way, MiniMac-13 included.
+- **The main question, named before any run.** Latent alone against raw, on blocked at 3 s (stop Brier), at 300 labels, with a 95% interval pooled as above.
+  - **The latent earns its place** if that interval excludes zero in its favour, and if at 300 labels it is worse on none of the six measures. Worse means a 95% interval that excludes zero against it.
+  - **Why one question.** This replaces the rule first given, which allowed a win in any of eight cells: two inputs, four label counts and six measures each, 48 intervals in all. With no real effect, a cell has up to six chances of an interval that excludes zero in the latent's favour, up to about 15%. The cells are not independent, because the streams are nested in N. So the chance of passing with no effect could be a fifth or more.
+- **"What it learned by watching helps."** A win over raw alone can mean only that 64 numbers are easier to fit from few labels than 392. For this sentence, the latent must also beat both PCA and the untrained encoder of the same width on the same cell, each with a 95% interval that excludes zero.
+  - If it beats raw but not PCA, the finding is "fewer numbers help", and we say that.
+  - If it beats raw and PCA but not the untrained encoder, the finding is that a random nonlinear map of the row helps, not watching.
+- **Secondary results.** Everything else is reported as secondary: every other input, label count and measure, and MiniMac-13. A secondary win needs a 99.4% interval that excludes zero; a secondary "worse" uses 95%.
 
 ## Reference lines, with no new labels and not judged
 
@@ -146,21 +152,41 @@ They show what a head from 20 labels is up against.
   - speed and pace for the three earlier seconds.
 
   Distances and speeds are rounded to 0.1, and charge to a whole percent. The template and one worked example go into the code and its test before any MiniMac run.
+- **Token count first.** A digit costs a token, and MiniMac-13 was trained on at most 64 tokens. The template's tokens are counted with MiniMac's own tokenizer before anything else is done with this input.
+  - **If the whole frame does not fit in 64 tokens,** the text holds only the facts that fit. They are chosen by what they are and named here before any result.
+  - Those facts also become a further input, "raw, the same facts only", as numbers. It is MiniMac's opponent; otherwise MiniMac's result would say nothing about its latent.
+  - The full raw row stays beside them.
 - **State.** The mean of the last hidden layer over the text's tokens, chosen now. The checkpoint is `checkpoints/minimac-13`: 1.0 billion weights, 190 million active per token, 4 GB, read only.
 - **Rows.**
   - The labels at N ≤ 300 for the 20 starts: at most 6,000 per city.
   - Every k-th evaluation row in stream order, about 2,000 per city.
   - Raw, and every other input, is scored on this same subsample for the comparison with MiniMac.
   - 1,000 and 10,000 labels are left out for this input.
-- **Timing first.** One shard of 256 texts is timed first. If the rest would take more than eight chunks, the evaluation rows are cut to 1,000 per city, and the doc says so.
+- **Timing first, at the end of the queue.** One shard of 256 texts is timed after everything else in this test.
+  - First, memory pressure and swap are checked. If free memory is under 30%, the shard waits.
+  - If the rest would take more than eight chunks, the evaluation rows are cut to 1,000 per city, and the doc says so.
 - **What it is.** A reference only: it cannot run in a worker, and it needs about 4 GB while loading.
+
+## Labels counted in deliveries (secondary)
+
+- **Why.** The six judged labels are sensed futures. In live learning they arrive 5 s after every second watched, so after an hour a machine has thousands of them. The answers the live learner really lacks come once per delivery.
+- **Count first.** Deliveries are counted per new city in episodes 1 to 25. A delivery is a run of "to the drop" that reaches "at the drop".
+  - **If any city has fewer than 50,** the count is reported and this stream is left out.
+  - **Otherwise the stream is added:**
+    - **The trip.** A delivered trip is its "to the pickup" run, if it reached the pickup, together with its "to the drop" run.
+    - **The label.** Every moment of the trip carries the readouts' arrival target: the seconds until that run reaches its goal.
+    - **When it arrives.** All of a trip's labels arrive together, at the delivery.
+    - **The starts.** The same as above. A start's first D deliveries, in the order they are completed, give the labels, for D = 5, 10, 20 and 50.
+    - **Evaluation.** Every moment of the delivered trips in episodes 26 to 30.
+    - **Folds and bootstrap go by delivery, not by moment.**
+      - The penalty is chosen by leaving out one fifth of the labelled deliveries at a time.
+      - Each bootstrap draw resamples the 20 starts and the city's evaluation deliveries, both within the city.
+    - **Reported.** The error in seconds; each input against raw; and raw itself against the plain mean of the labelled moments, which shows whether there is anything to win.
+  - This stream is secondary throughout. Nothing has improved on arrival time before.
 
 ## What this test cannot show
 
-- **The judged labels are sensed futures.** In live learning they arrive 5 s after every second watched, so a machine has thousands after an hour. The answers that come once per delivery are arrival time, energy and misses.
-  - Arrival time is reported for every input, with labels counted in moments.
-  - Counting labels in deliveries would need another stream. That is a question for the coordinator, not part of this plan.
-- **The encoder is frozen** after the 29 cities. Going on learning from the new city's unlabelled seconds is not tested here.
+- **The encoder is frozen** after the 29 cities, which is right for this test. Going on learning from what it watches in the new city is what the owner really wants. The second page will say what that would take.
 
 ## Cost in the heavy lane
 
@@ -182,7 +208,17 @@ Others go first, and each chunk is under four minutes.
 
 A second page, after the result and not a run: what a latent could do that no direct head can. It covers:
 - imagining the same moment under another action (start, wait, or another street), checked against our paired replays;
-- the drones' camera, where no hand-made row exists.
+- the drones' camera, where no hand-made row exists;
+- going on learning, in the new city, from what the encoder watches there.
+
+## Changes before the first run
+
+These were agreed with the coordinator on 2026-12-16, before anything ran:
+- **One main question** in place of the rule that allowed 48 chances.
+- **PCA and the untrained encoder** must also be beaten before "what it learned by watching helps" can be said.
+- **The deliveries stream.**
+- **MiniMac's token limit,** and its facts-only opponent.
+- **MiniMac's timing shard** moved to the end of the queue, with the memory check.
 
 ## Changes after a run
 
