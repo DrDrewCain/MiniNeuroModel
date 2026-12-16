@@ -72,3 +72,8 @@ The data is 970 episodes of motion-02. The test set is 317,198 rows from Boston,
 - **R1 against the opponents.** R1 still beats the ridge, constant velocity and R0abs on blocked, progress and close at 3 s. That holds pooled, in each of the four cities, and on a third of the episodes.
 - **Longer training of R1.** Against 4,000 steps it improved a little: stops at 1 s .0152 to .0147, progress at 8 s 1.66 to 1.63 m, close at 3 s .0100 to .0096.
 - **Crowded and clear.** Against constant velocity, R1 removes 47 to 74% of the error where a body is within 20 m, and 46 to 65% where none is. Close is the exception on clear pavements: there it is level, because almost nothing comes within 1 m.
+
+**How the resumed runs ended.**
+- Seven runs resumed with part of their patience already used, so they had fewer than six checks left.
+- Three runs on a third of the episodes stopped without improving after the resume: R1 seed 1, R2 seed 1 and R2 seed 3.
+- Every run on all of the episodes, the share the verdict is taken on, improved after resuming and then had six checks without improvement.
