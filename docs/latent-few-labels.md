@@ -183,6 +183,10 @@ They show what a head from 20 labels is up against.
       - Each bootstrap draw resamples the 20 starts and the city's evaluation deliveries, both within the city.
     - **Reported.** The error in seconds; each input against raw; and raw itself against the plain mean of the labelled moments, which shows whether there is anything to win.
   - This stream is secondary throughout. Nothing has improved on arrival time before.
+- **The count (2026-12-16, before any head).** Deliveries in episodes 1 to 25: Boston 269, Kyiv 240, Mexico City 150 and Sydney 275. Every city has at least 50, so the stream is added.
+  - Every moment of a delivered trip has a known arrival time.
+  - The evaluation episodes 26 to 30 hold 57, 46, 33 and 56 deliveries.
+  - In Mexico City, four starts (17 to 20) reach fewer than 50 deliveries by the end of episode 25, the fewest being 33. At D = 50 those four starts are left out for Mexico City, and the table says so. No start anywhere falls short at D = 20 or below.
 
 ## What this test cannot show
 
