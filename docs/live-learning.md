@@ -19,7 +19,7 @@ Each head comes in two sets of facts, always reported side by side:
 - **Set A, without the planner.** Straight-line metres to the pickup and from the pickup to the drop. Parcel kg. Charge. Wind speed, with its part against the way to the drop and its part across it. Temperature. Rain. Seconds until the order is due.
 - **Set B, with the planner's route.** Everything in A, plus the route metres to the pickup and to the drop, the metres climbed and the crossings on the route the planner found.
 
-Neither set holds the quote's seconds or energy, or anything divided by a speed. MiniMac's text holds the same numbers as the raw head, rounded the same way (template version 1). Metres and seconds keep three significant figures, so 640 stays 640 and 1213 becomes 1210. Kilograms and rain keep one decimal. Charge, wind, temperature and crossings are whole numbers.
+Neither set holds the quote's seconds or energy, or anything divided by a speed. MiniMac's text holds the same numbers as the raw head, rounded the same way (template version 1). Metres and seconds keep three significant figures, so 640 stays 640 and 1213 becomes 1210. Kilograms and rain keep one decimal. Charge, wind, temperature and crossings are whole numbers. Wind is in metres per second at the reading's height. "Head" is the part of the wind blowing against the way from the pickup to the drop, so a negative head is wind from behind. "Across" is the part at right angles to that way, given without a side.
 
 **Which head decides, fixed before any curve:** MiniMac's hidden state with set A. Raw A, hidden B and raw B are reported beside it and decide nothing. Set B uses the route the planner found, so only set A may be described as working without the planner. If only a set B head beats the quote, that goes to the coordinator and needs a new rule, judged on deliveries after that point.
 
@@ -33,6 +33,7 @@ Neither set holds the quote's seconds or energy, or anything divided by a speed.
 - Three memories run side by side: the last 300, 100 and 30 lessons. Within each, the penalty, 0.01, 1 or 100 times the number of varying inputs, is chosen by its leave-one-out error on that memory's lessons. The memories are weighted by their own error over the last 40 lessons, each error scored before the memory learned.
 - Before the first lesson of its kind, a head says nothing. Nothing is shown or scored for it.
 - At most 300 lessons are kept per kind. When the cap bites, the oldest lesson leaves.
+- A head's own score is the error it made at the offer, before it learned from that delivery. Leave-one-out errors only choose a penalty inside one memory; they are never shown on the card and never used by the switch.
 
 ## What teaches
 
@@ -54,6 +55,8 @@ The lessons stay on the machine in the browser's IndexedDB, under the place, kin
 - `no_hand_formula.test.mjs` is changed openly in that landing, to say that the model changes only the ranking among feasible bids and that a run with the switch off is unchanged. Until then it says the model changes nothing.
 
 ## On the card
+
+The first landing shows set A only: what MiniMac expected, what the planner quoted and what happened. Set B waits until the offer's record carries the planner's legs. The raw head on set A is reported here and kept in the memory, but it is not shown on the card.
 
 What the card says is plain and true, and every claim has a number behind it. For example:
 
