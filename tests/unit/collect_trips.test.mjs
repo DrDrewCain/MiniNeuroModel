@@ -4,7 +4,7 @@ import {mkdtempSync,readdirSync,readFileSync,statSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {gunzipSync} from "node:zlib";
-import {episodePlan,collect,episodeName} from "../../scripts/collect_trips.js";
+import {episodePlan,collect,episodeName,deadline} from "../../scripts/collect_trips.js";
 
 test("the plan names every episode once, drones over kinds and cities, rovers over cities only",()=>{
   const plan=episodePlan({machine:"drone",kinds:["camp","coast"],cities:["boston"],seeds:[1,2],seconds:60});
@@ -31,4 +31,30 @@ test("collecting writes one gzip file per episode, skips what exists and stops s
     assert.match(episode.meta.simulator,/^[0-9a-f]{64}$/);
     assert.deepEqual(readdirSync(out).filter(name=>name.endsWith(".tmp")),[]);
   }finally{rmSync(out,{recursive:true,force:true});}
+});
+
+test("an overnight rover plan takes every city before the next seed, and records motion and drains its trips",()=>{
+  const plan=episodePlan({machine:"rover",cities:["boston","berlin"],seeds:[1,2],seconds:60,explore:.3,sense:true,drain:900,bySeed:true});
+  assert.deepEqual(plan.map(episodeName),["rover-boston-1","rover-berlin-1","rover-boston-2","rover-berlin-2"]);
+  assert.ok(plan.every(e=>e.sense===true&&e.drain===900&&e.explore===.3));
+});
+
+test("collecting stops starting episodes at the wall-clock deadline, and refuses a folder that holds another simulator or exploration share",()=>{
+  const out=mkdtempSync(join(tmpdir(),"trips-"));
+  try{
+    const plan=episodePlan({machine:"drone",kinds:["camp"],cities:[],seeds:[1,2],seconds:20});
+    let wall=1000;
+    const first=collect({out,plan,budgetSeconds:1e9,until:1500,wall:()=>wall,after:()=>{wall+=600;}});
+    assert.deepEqual(first.written,["drone-camp-1"]);
+    assert.deepEqual(first.remaining,["drone-camp-2"]);
+    const other=episodePlan({machine:"drone",kinds:["camp"],cities:[],seeds:[2],seconds:20,explore:.3});
+    assert.throws(()=>collect({out,plan:other,budgetSeconds:1e9}),/explore/);
+    assert.throws(()=>collect({out,plan,budgetSeconds:1e9,simulator:"0".repeat(64)}),/simulator/);
+  }finally{rmSync(out,{recursive:true,force:true});}
+});
+
+test("a deadline given as a clock time is the next time the clock shows it",()=>{
+  const evening=new Date(2026,11,15,21,30);
+  assert.equal(deadline("07:00",evening),new Date(2026,11,16,7,0).getTime());
+  assert.equal(deadline("23:00",evening),new Date(2026,11,15,23,0).getTime());
 });

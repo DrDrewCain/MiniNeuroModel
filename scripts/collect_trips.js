@@ -7,7 +7,7 @@ import {droneWorld,recordDrones,roverWorld,recordRovers,trainingRows} from "./tr
 import {placeFor} from "./sky.js";
 
 const root=new URL("../",import.meta.url);
-const SIMULATOR_FILES=["flight.js","dispatch.js","delivery.js","energy.js","ground.js","city_life.js","city_layer.js","sky.js","living_world.js","trip_record.js"];
+const SIMULATOR_FILES=["flight.js","dispatch.js","delivery.js","energy.js","ground.js","city_life.js","city_layer.js","sky.js","living_world.js","trip_record.js","rover_sense.js"];
 
 const readJson=path=>JSON.parse(readFileSync(new URL(path,root)));
 const cityLayer=slug=>JSON.parse(gunzipSync(readFileSync(new URL("assets/cities/"+slug+".json.gz",root))));
@@ -18,9 +18,10 @@ export function simulatorDigest(){
   return hash.digest("hex");
 }
 
-export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3,explore=0}){
+export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3,explore=0,sense=false,drain=0,bySeed=false}){
   const places=machine==="drone"?[...kinds.map(kind=>({kind,city:null})),...cities.map(city=>({kind:"city",city}))]:cities.map(city=>({kind:"city",city}));
-  return places.flatMap(place=>seeds.map(seed=>({machine,...place,seed,seconds,machines,explore})));
+  const episode=(place,seed)=>({machine,...place,seed,seconds,machines,explore,sense,drain});
+  return bySeed?seeds.flatMap(seed=>places.map(place=>episode(place,seed))):places.flatMap(place=>seeds.map(seed=>episode(place,seed)));
 }
 
 export function episodeName({machine,kind,city,seed}){
@@ -41,7 +42,7 @@ export function runEpisode(episode,{manifest,index,roverSource,simulator}){
     return recordDrones(world,{seed:episode.seed,seconds:episode.seconds,place,simulator});
   }
   const world=roverWorld({layer,manifest,seed:episode.seed,rovers:episode.machines,source:roverSource});
-  return recordRovers(world,{seed:episode.seed,seconds:episode.seconds,place,explore:episode.explore??0,simulator});
+  return recordRovers(world,{seed:episode.seed,seconds:episode.seconds,place,explore:episode.explore??0,sense:episode.sense??false,drain:episode.drain??0,simulator});
 }
 
 function write(out,name,episode){
@@ -50,15 +51,29 @@ function write(out,name,episode){
   renameSync(tmp,path);
 }
 
-export function collect({out,plan,budgetSeconds,now=()=>performance.now()/1000,after=()=>{}}){
+function settingsOf(plan,simulator){
+  const first=plan[0]??{};
+  return {simulator,machine:first.machine??null,seconds:first.seconds??null,machines:first.machines??null,explore:first.explore??0,sense:first.sense??false,drain:first.drain??0};
+}
+
+function claimFolder(out,settings){
+  const path=join(out,"collection.json");
+  if(!existsSync(path)){writeFileSync(path,JSON.stringify(settings,null,1));return;}
+  const held=JSON.parse(readFileSync(path));
+  const differ=Object.keys(settings).filter(key=>JSON.stringify(held[key])!==JSON.stringify(settings[key]));
+  if(differ.length)throw new Error(out+" holds a collection with another "+differ.join(", ")+"; write to a new folder");
+}
+
+export function collect({out,plan,budgetSeconds,now=()=>performance.now()/1000,after=()=>{},until=Infinity,wall=()=>Date.now(),simulator=simulatorDigest()}){
   mkdirSync(out,{recursive:true});
+  claimFolder(out,settingsOf(plan,simulator));
   const context={manifest:readJson("assets/models/manifest.json"),index:readJson("assets/cities/index.json"),
-    roverSource:readJson("assets/models/delivery_rover.json").source,simulator:simulatorDigest()};
+    roverSource:readJson("assets/models/delivery_rover.json").source,simulator};
   const began=now(),written=[],skipped=[],remaining=[],rows={};
   for(const episode of plan){
     const name=episodeName(episode);
     if(existsSync(join(out,name+".json.gz"))){skipped.push(name);continue;}
-    if(now()-began>=budgetSeconds){remaining.push(name);continue;}
+    if(now()-began>=budgetSeconds||wall()>=until){remaining.push(name);continue;}
     const result=runEpisode(episode,context);
     write(out,name,result);
     written.push(name);
@@ -80,12 +95,20 @@ function seedsOf(text){
 function options(argv){
   const flags=Object.fromEntries(argv.map((arg,k)=>arg.startsWith("--")?[arg.slice(2),argv[k+1]]:null).filter(Boolean));
   return {out:flags.out??"data/trips-01",machine:flags.machine??"drone",kinds:listOf(flags.kinds),cities:listOf(flags.cities),seeds:seedsOf(flags.seeds??"1:4"),
-    seconds:Number(flags.seconds??600),budget:Number(flags.budget??200),machines:flags.machines?Number(flags.machines):undefined,explore:Number(flags.explore??0)};
+    seconds:Number(flags.seconds??600),budget:Number(flags.budget??200),machines:flags.machines?Number(flags.machines):undefined,explore:Number(flags.explore??0),
+    sense:flags.sense==="1",drain:Number(flags.drain??0),bySeed:flags["by-seed"]==="1",until:flags.until?deadline(flags.until):Infinity};
+}
+
+export function deadline(clock,from=new Date()){
+  const [hours,minutes]=clock.split(":").map(Number),at=new Date(from);
+  at.setHours(hours,minutes,0,0);
+  if(at<=from)at.setDate(at.getDate()+1);
+  return at.getTime();
 }
 
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const o=options(process.argv.slice(2));
-  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,explore:o.explore,...(o.machines?{machines:o.machines}:{})});
-  const report=collect({out:o.out,plan,budgetSeconds:o.budget,after:name=>process.stdout.write(name+"\n")});
+  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,explore:o.explore,sense:o.sense,drain:o.drain,bySeed:o.bySeed,...(o.machines?{machines:o.machines}:{})});
+  const report=collect({out:o.out,plan,budgetSeconds:o.budget,until:o.until,after:name=>process.stdout.write(name+"\n")});
   process.stdout.write(JSON.stringify({written:report.written.length,skipped:report.skipped.length,remaining:report.remaining.length,rows:report.rows})+"\n");
 }
