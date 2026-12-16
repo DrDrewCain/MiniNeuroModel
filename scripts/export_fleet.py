@@ -9,8 +9,8 @@ from typing import cast
 from hashlib import sha256
 from pathlib import Path
 
-from scripts.world_lab import (CITIES, MODELS, MOTION, PAGE, ROOT, SCRIPTS, THREE, WEB_MODEL,
-                               WEB_SHARD, Cities, catalogue, site)
+from scripts.world_lab import (CITIES, MODELS, PAGE, ROOT, SCRIPTS, THREE, WEB_MODEL, Cities, brain_table,
+                               catalogue, site)
 
 ASSET = re.compile(r"""["'](?:\.?/)([a-z][a-z0-9_]*\.js)["']""")
 
@@ -74,16 +74,14 @@ def export(output: Path) -> None:
     if sha256(manifest).hexdigest() not in (SCRIPTS / "minimac_web.js").read_text():
         raise ValueError("Model manifest mismatch")
     (directory / "manifest.json").write_bytes(manifest)
+    served = brain_table(WEB_MODEL)
     for name, digest in json.loads(manifest)["files"].items():
-        if not WEB_SHARD.fullmatch(name) and name not in ("bpe.json", "dot.wasm"):
+        if name not in served:
             raise ValueError(name)
         data = (WEB_MODEL / name).read_bytes()
         if sha256(data).hexdigest() != digest:
             raise ValueError(name)
         (directory / name).write_bytes(data)
-    if sha256(MOTION.read_bytes()).hexdigest() not in (SCRIPTS / "motion.js").read_text():
-        raise ValueError("Motion package mismatch")
-    shutil.copyfile(MOTION, directory / "motion.bin")
 
 
 if __name__ == "__main__":
