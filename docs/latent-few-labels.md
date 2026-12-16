@@ -288,11 +288,11 @@ None yet.
   | Distance to the crossing | 0.70 | 0.71 | 0.95 |
 
   The free distance ahead suffers most.
-- **Every run stopped at the 4,000-step cap.** In each one, the held-back loss had improved at the last check or the one before. One heavy chunk runs 4,000 steps in about 130 s, so the cap was reached in one piece, not the two the plan expected. The plan fixed the cap and did not allow length to be chosen, so no longer run was made.
+- **Every run stopped at the 4,000-step cap.** In each one, the held-back loss had improved at the last check or the one before. One heavy chunk ran 4,000 steps in about 130 s, so seven settings reached the cap in one piece, not the two the plan expected; width 512 needed two. The plan fixed the cap and did not allow length to be chosen, so no longer run was made.
 
 **Possible reasons, not tested.**
 - The objective keeps what helps it predict its own next latent. Free distance and counts change quickly with little warning, so they may be what it drops first.
-- The scaled inputs are heavy-tailed: the largest scaled value seen is 87. Such columns may take up the latent's spread.
+- The scaled inputs are heavy-tailed: in a sample of 50,000 training rows, the largest scaled value is 87. Such columns may take up the latent's spread.
 - The runs are short: 4,000 steps of 512 rows is about 2.4 passes over the training rows.
 - The probe is linear. A latent can hold a fact that a linear probe cannot read.
 
