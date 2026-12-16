@@ -13,6 +13,7 @@ test("sensing records each rover once a second as it could sense itself and its 
   assert.deepEqual(sensed.meta.senseFields,SENSE_FIELDS);
   assert.equal(sensed.meta.scale,.25);
   assert.equal(sensed.meta.units,"metres");
+  assert.deepEqual(sensed.meta.sensePrivileged,["crossing_change"]);
   for(const rows of Object.values(sensed.motion)){
     assert.ok(rows.length>=1500);
     rows.forEach((row,k)=>{

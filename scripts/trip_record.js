@@ -8,9 +8,9 @@ import {PEOPLE_KINDS} from "./people.js";
 import {chooseVehicle,bid} from "./dispatch.js";
 import {skyState,TICK_SECONDS} from "./sky.js";
 import * as LW from "./living_world.js";
-import {createSensor,weatherRow,SENSE_FIELDS,WEATHER_FIELDS} from "./rover_sense.js";
+import {createSensor,weatherRow,SENSE_FIELDS,SENSE_PRIVILEGED,WEATHER_FIELDS} from "./rover_sense.js";
 
-export {SENSE_FIELDS,SENSE_NEIGHBOURS,SENSE_RADIUS_M,SENSE_RAY_M} from "./rover_sense.js";
+export {SENSE_FIELDS,SENSE_PRIVILEGED,SENSE_NEIGHBOURS,SENSE_RADIUS_M,SENSE_RAY_M} from "./rover_sense.js";
 
 export const TRIP_SCHEMA="minimac.trips.v1";
 export const DRONE_TRACK=["t","x","y","z","yaw","vx","vy","vz","charge","stage","tx","ty","tz"];
@@ -437,7 +437,7 @@ export function recordRovers(world,{seed,seconds,place,every=30,explore=0,sense=
   return {schema:TRIP_SCHEMA,
     meta:{machine:"rover",kind:world.kind,city:world.city,seed,scale:net.scale,units:"metres",seconds,drain,drained:round(drained),machines:vehicles.length,dt:ROVER_DT,every,explore,simulator,packWh:round(packWh),
       energyUnit:"percent of pack",whPerKm:vehicles[0].whPerKm,trackFields:ROVER_TRACK,sample:SAMPLE_S,
-      ...(sensor?{senseFields:SENSE_FIELDS,weatherFields:WEATHER_FIELDS,weather}:{})},
+      ...(sensor?{senseFields:SENSE_FIELDS,sensePrivileged:SENSE_PRIVILEGED,weatherFields:WEATHER_FIELDS,weather}:{})},
     decisions,excluded,tracks,...(sensor?{motion}:{})};
 }
 

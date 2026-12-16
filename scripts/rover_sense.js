@@ -10,6 +10,8 @@ export const SENSE_FIELDS=Object.freeze(["t","speed","accel","heading","turn","c
   "people_near","cars_near","machines_near",
   ...Array.from({length:SENSE_NEIGHBOURS},(_,k)=>["n"+k+"_kind","n"+k+"_f","n"+k+"_s","n"+k+"_vf","n"+k+"_vs"]).flat()]);
 
+export const SENSE_PRIVILEGED=Object.freeze(["crossing_change"]);
+
 export const WEATHER_FIELDS=Object.freeze(["t","temperature","windSpeed","windGust","rain","snow","visibility","daylight","wet","snowCover"]);
 
 const round=value=>Number.isFinite(value)?Math.round(value*1000)/1000:0;
@@ -55,6 +57,15 @@ function freeDistance(obstacles,pose,bearing,scale){
   return SENSE_RAY_M;
 }
 
+function inSight(obstacles,from,to,scale){
+  const metres=Math.hypot(to.x-from.x,to.z-from.z)/scale,steps=Math.floor(metres/RAY_STEP_M);
+  for(let k=1;k<steps;k++){
+    const t=k/steps,x=from.x+(to.x-from.x)*t,z=from.z+(to.z-from.z)*t;
+    if(obstacles.solid(x,z))return false;
+  }
+  return true;
+}
+
 function signalChange(life,node,clock,point){
   const now=life.mayCross(node,clock,0,point);
   for(let t=SIGNAL_STEP_S;t<=SIGNAL_LOOK_S;t+=SIGNAL_STEP_S)if(life.mayCross(node,clock+t,0,point)!==now)return t;
@@ -80,10 +91,11 @@ function routeFacts(vehicle,cache,frame,scale){
 
 export function createSensor({fleet,life,obstacles,scale,stages}){
   const last=new Map(),speeds=new Map(),cumulatives=new WeakMap();
+  let visible=new Set(),seenBefore=new Set();
   let lastClock=null;
   const velocityOf=(body,pose,dt)=>{
     const before=last.get(body);
-    if(!before||!(dt>0))return [0,0];
+    if(!before||!(dt>0)||!seenBefore.has(body))return [0,0];
     const vx=(pose.x-before.x)/dt,vz=(pose.z-before.z)/dt;
     return Math.hypot(vx,vz)/scale>TOP_SPEED_M_S?[0,0]:[vx,vz];
   };
@@ -106,7 +118,8 @@ export function createSensor({fleet,life,obstacles,scale,stages}){
       const near=bodies().filter(b=>b.body!==vehicle).map(b=>{
         const [f,s]=frame.point(b.pose.x,b.pose.z);
         return {...b,f,s,d:Math.hypot(f,s)};
-      }).filter(b=>b.d<=SENSE_RADIUS_M).sort((a,b)=>a.d-b.d||a.kind-b.kind||a.f-b.f);
+      }).filter(b=>b.d<=SENSE_RADIUS_M&&(b.kind===KIND.machine||inSight(obstacles,pose,b.pose,scale))).sort((a,b)=>a.d-b.d||a.kind-b.kind||a.f-b.f);
+      for(const b of near)visible.add(b.body);
       const count=kind=>near.filter(b=>b.kind===kind).length;
       const slots=Array.from({length:SENSE_NEIGHBOURS},(_,k)=>{
         const b=near[k];
@@ -119,6 +132,7 @@ export function createSensor({fleet,life,obstacles,scale,stages}){
     },
     remember(clock){
       for(const {body,pose} of bodies())last.set(body,{x:pose.x,z:pose.z,yaw:pose.yaw});
+      seenBefore=visible;visible=new Set(fleet.vehicles);
       lastClock=clock;
     }
   };
