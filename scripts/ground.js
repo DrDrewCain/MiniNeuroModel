@@ -1,4 +1,4 @@
-import {drawnSolids,streetGraph,railPillars} from "./city_layer.js";
+import {drawnSolids,streetGraph,railPillars,insideRings} from "./city_layer.js";
 import {cityLife,signalLight} from "./city_life.js";
 import {cityMotion,motionLayer,stationRiders} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
@@ -69,6 +69,15 @@ function shapeIndex(shapes){
     }
     return false;
   };
+}
+
+export const GROUND_CLEARANCE=Object.freeze({kerb:.3,headroom:2.2});
+
+export function groundShapes(area){
+  const hidden=area.hidden??new Set(),{outlines,parts}=drawnSolids(area,hidden),s=area.scale??1;
+  const onDeck=(p,{rings:[ring]})=>Boolean(p.deck)&&insideRings([p.deck.ring],ring.reduce((t,q)=>t+q[0],0)/ring.length,ring.reduce((t,q)=>t+q[1],0)/ring.length);
+  const standing=(area.placed??[]).flatMap(p=>p.solids.filter(o=>o.mh<GROUND_CLEARANCE.headroom*s&&o.h>GROUND_CLEARANCE.kerb*s&&!onDeck(p,o)));
+  return {buildings:[...outlines,...parts].map(b=>b.rings).concat(standing.map(o=>o.rings)),water:area.water.map(w=>w.rings),posts:railPillars(area)};
 }
 
 export function groundObstacles({buildings=[],water=[],posts=[]}={}){
@@ -945,10 +954,9 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
 
 export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow,hidden,watch=()=>null,count=3,motion=false}){
   const area=site.city,graph=area.streets?.()??streetGraph(area);
-  const {outlines,parts}=drawnSolids(area);
+  const shapes=groundShapes(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
-  const obstacles=groundObstacles({buildings:[...outlines,...parts].map(b=>b.rings).concat(boxes),water:area.water.map(w=>w.rings),
-    posts:railPillars(area)});
+  const obstacles=groundObstacles({...shapes,buildings:shapes.buildings.concat(boxes)});
   const net=groundNetwork(graph,{obstacles,scale:area.scale});
   let life=null;
   const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed,source:assets.get(net.spec.model)?.source});
