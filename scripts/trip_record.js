@@ -5,7 +5,7 @@ import {placeDeliveryPoints,createOrderStream,hoverOver} from "./delivery.js";
 import {citySite,streetGraph} from "./city_layer.js";
 import {groundObstacles,groundNetwork,groundShapes,streetLife,streetFleet,dockApron} from "./ground.js";
 import {PEOPLE_KINDS} from "./people.js";
-import {chooseVehicle} from "./dispatch.js";
+import {chooseVehicle,bid} from "./dispatch.js";
 import {skyState,TICK_SECONDS} from "./sky.js";
 import * as LW from "./living_world.js";
 
@@ -189,7 +189,7 @@ export function recordDrones(world,{seed,seconds,place,every=30,capture=true,scr
     const decision={id:event.id,at:round(fleet.clock),site:siteOf(world,seed),
       machine:{id:vehicle.id,kind:vehicle.kind,index:vehicle.index,pose:[...xyz(vehicle.pose()),round(vehicle.pose().yaw??0)],charge:round(vehicle.charge),recalled:Boolean(event.recalled)},
       fleet:droneFleet(fleet,energy,poses),order:orderOf(order,placedAt,fleet.openDeliveries),air:air(fleet.clock),candidates:candidatesOf(event),
-      action:{vehicle:vehicle.id,route:route?.paths??[]},quote:route?quoteOf(route.legs):null,outcome:null,status:route?"open":"unrouted"};
+      choice:{p:0,explored:false},action:{vehicle:vehicle.id,route:route?.paths??[]},quote:route?quoteOf(route.legs):null,outcome:null,status:route?"open":"unrouted"};
     decisions.push(decision);
     byId.set(event.id,decision);
     if(!route){excluded[event.id]="unrouted";return;}
@@ -247,16 +247,41 @@ export function recordDrones(world,{seed,seconds,place,every=30,capture=true,scr
     decisions,excluded,tracks:capture?tracker.tracks:{}};
 }
 
-export function roverWorld({layer,manifest,seed,rovers=3,source=null}){
+export function cityGround({layer,manifest}){
   const site=placeDeliveryPoints(placeChargers(citySite(layer,{manifest})));
   const area=site.city,graph=area.streets?.()??streetGraph(area),shapes=groundShapes(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
   const obstacles=groundObstacles({...shapes,buildings:shapes.buildings.concat(boxes)});
   const net=groundNetwork(graph,{obstacles,scale:area.scale});
+  return {city:layer.slug??null,site,area,graph,obstacles,net};
+}
+
+export function roverWorld({layer=null,manifest=null,seed,rovers=3,source=null,trafficSeed=seed,ground=null}){
+  const {city,site,area,graph,obstacles,net}=ground??cityGround({layer,manifest});
   const holder={life:null};
   const fleet=streetFleet(net,()=>holder.life,{home:site.start,count:rovers,seed,source});
-  holder.life=streetLife(graph,obstacles,{scale:area.scale,seed,keep:dockApron(fleet),builds:PEOPLE_KINDS.map(p=>p.pace)});
-  return {kind:"city",city:layer.slug??null,site,net,fleet,life:holder.life};
+  holder.life=streetLife(graph,obstacles,{scale:area.scale,seed:trafficSeed,keep:dockApron(fleet),builds:PEOPLE_KINDS.map(p=>p.pace)});
+  return {kind:"city",city,site,net,fleet,life:holder.life};
+}
+
+function stepStreets(world,dt){
+  const {life,fleet}=world;
+  life.focusOn(fleet.vehicles.map(v=>v.pose()));
+  life.share(fleet.poses);
+  life.step(dt);
+  fleet.step(dt);
+}
+
+export function replayTrip(world,{rover,order,warmup=60,limit=3600}){
+  for(let t=0;t<warmup;t+=ROVER_DT)stepStreets(world,ROVER_DT);
+  const vehicle=world.fleet.vehicles[rover],job=groundOrder(order,world.fleet.clock),quote=vehicle.quote(job);
+  const traffic=quote?trafficOf(world.life,quote.path,world.net.scale):null;
+  let done=null,reason=null;
+  const told={arrived(){},pickup(){},delivered(report){done=report;},failed(why,report){reason=why;done=report;},released(report){done=report;}};
+  if(!vehicle.assign(job,told))return {outcome:"refused",traffic,seconds:null,legs:[]};
+  for(let t=0;t<limit&&!done;t+=ROVER_DT)stepStreets(world,ROVER_DT);
+  if(!done)return {outcome:"unfinished",traffic,seconds:null,legs:[]};
+  return {outcome:done.outcome,reason,traffic,quoted:round(quote.seconds),seconds:round(done.seconds),energy:round(done.energy),legs:done.legs.map(reportedLeg)};
 }
 
 function groundOrder(order,clock){
@@ -304,7 +329,25 @@ function roverStage(vehicle,trip){
   return vehicle.state==="back"?STAGES.home:STAGES.free;
 }
 
-export function recordRovers(world,{seed,seconds,place,every=30,simulator=null}){
+function roundedFeatures(offer){
+  return Object.fromEntries(Object.entries(offer.features).map(([k,v])=>[k,round(v)]));
+}
+
+function offerRow(offer,chosen){
+  return {vehicle:offer.vehicle,value:Number.isFinite(offer.value)?round(offer.value):null,reason:offer.reason??null,...(offer.vehicle===chosen.id?{features:roundedFeatures(offer)}:{})};
+}
+
+function explorer(seed,p){
+  const random=LW.rng(LW.hash(seed,"explore"));
+  return (offered,job,pick)=>{
+    if(!(p>0)||random()>=p)return {vehicle:pick.vehicle,bids:pick.bids,explored:false};
+    const priced=offered.filter(v=>!v.busy).map(v=>({vehicle:v,offer:bid(v,job)})).filter(entry=>Number.isFinite(entry.offer.value));
+    const taken=priced[Math.floor(random()*priced.length)];
+    return {vehicle:taken.vehicle,bids:priced.map(entry=>entry.offer),explored:true};
+  };
+}
+
+export function recordRovers(world,{seed,seconds,place,every=30,explore=0,simulator=null}){
   const {fleet,life,net}=world,air=airClock(place,seed),vehicles=fleet.vehicles;
   const packWh=vehicles[0].whPerKm*(vehicles[0].range/net.scale)/1000;
   const decisions=[],byId=new Map(),active=new Map(),pending=[],excluded={};
@@ -329,21 +372,18 @@ export function recordRovers(world,{seed,seconds,place,every=30,simulator=null})
     };
   }
   const carries=(vehicle,order)=>!order.parcel||vehicle.carries.includes(order.parcel.name);
-  function candidatesOfPick(pick,chosen){
-    const features=offer=>Object.fromEntries(Object.entries(offer.features).map(([k,v])=>[k,round(v)]));
-    return pick.bids.map(b=>({vehicle:b.vehicle,value:Number.isFinite(b.value)?round(b.value):null,reason:b.reason??null,...(b.vehicle===chosen.id?{features:features(b)}:{})}));
-  }
+  const choose=explorer(seed,explore);
   function offer(order){
     const job=groundOrder(order,fleet.clock),offered=vehicles.filter(v=>carries(v,order));
     if(!offered.length){excluded[order.id]="no rover carries it";return true;}
     const pick=chooseVehicle(offered,job);
     if(!pick.vehicle)return false;
-    const vehicle=pick.vehicle,quote=vehicle.quote(job);
+    const choice=choose(offered,job,pick),vehicle=choice.vehicle,quote=vehicle.quote(job);
     if(!quote){excluded[order.id]="unquoted";return true;}
     const decision={id:order.id,at:round(fleet.clock),site:{...siteOf(world,seed),scale:net.scale},
       machine:{id:vehicle.id,kind:vehicle.kind,index:vehicles.indexOf(vehicle),pose:[round(vehicle.pose().x),0,round(vehicle.pose().z),round(vehicle.pose().yaw)],charge:round(vehicle.charge),recalled:false},
       fleet:roverFleet(fleet),order:orderOf(order,order.placedAt,pending.length+active.size),air:air(fleet.clock),traffic:trafficOf(life,quote.path,net.scale),
-      candidates:candidatesOfPick(pick,vehicle),action:{vehicle:vehicle.id,route:[quote.path.map(xyz)]},quote:roverQuote(quote),outcome:null,status:"open"};
+      candidates:choice.bids.map(offer=>offerRow(offer,vehicle)),choice:{p:explore,explored:choice.explored},action:{vehicle:vehicle.id,route:[quote.path.map(xyz)]},quote:roverQuote(quote),outcome:null,status:"open"};
     const trip={id:order.id,stamps:[fleet.clock]};
     if(!vehicle.assign(job,reporter(vehicle,trip))){excluded[order.id]="refused";return true;}
     decisions.push(decision);
@@ -360,10 +400,7 @@ export function recordRovers(world,{seed,seconds,place,every=30,simulator=null})
     }
   }
   for(let n=0;n<Math.round(seconds/ROVER_DT);n++){
-    life.focusOn(vehicles.map(v=>v.pose()));
-    life.share(fleet.poses);
-    life.step(ROVER_DT);
-    fleet.step(ROVER_DT);
+    stepStreets(world,ROVER_DT);
     const order=stream.next(fleet.clock,pending.length+active.size);
     if(order)pending.push({...order,placedAt:fleet.clock});
     for(const waiting of [...pending])if(offer(waiting))pending.splice(pending.indexOf(waiting),1);
@@ -372,7 +409,7 @@ export function recordRovers(world,{seed,seconds,place,every=30,simulator=null})
   finishDecisions(decisions,excluded);
   for(const order of pending)excluded[order.id]??="never dispatched";
   return {schema:TRIP_SCHEMA,
-    meta:{machine:"rover",kind:world.kind,city:world.city,seed,seconds,machines:vehicles.length,dt:ROVER_DT,every,simulator,packWh:round(packWh),
+    meta:{machine:"rover",kind:world.kind,city:world.city,seed,seconds,machines:vehicles.length,dt:ROVER_DT,every,explore,simulator,packWh:round(packWh),
       energyUnit:"percent of pack",whPerKm:vehicles[0].whPerKm,trackFields:ROVER_TRACK,sample:SAMPLE_S},
     decisions,excluded,tracks};
 }

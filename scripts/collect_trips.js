@@ -18,9 +18,9 @@ export function simulatorDigest(){
   return hash.digest("hex");
 }
 
-export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3}){
+export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3,explore=0}){
   const places=machine==="drone"?[...kinds.map(kind=>({kind,city:null})),...cities.map(city=>({kind:"city",city}))]:cities.map(city=>({kind:"city",city}));
-  return places.flatMap(place=>seeds.map(seed=>({machine,...place,seed,seconds,machines})));
+  return places.flatMap(place=>seeds.map(seed=>({machine,...place,seed,seconds,machines,explore})));
 }
 
 export function episodeName({machine,kind,city,seed}){
@@ -41,7 +41,7 @@ export function runEpisode(episode,{manifest,index,roverSource,simulator}){
     return recordDrones(world,{seed:episode.seed,seconds:episode.seconds,place,simulator});
   }
   const world=roverWorld({layer,manifest,seed:episode.seed,rovers:episode.machines,source:roverSource});
-  return recordRovers(world,{seed:episode.seed,seconds:episode.seconds,place,simulator});
+  return recordRovers(world,{seed:episode.seed,seconds:episode.seconds,place,explore:episode.explore??0,simulator});
 }
 
 function write(out,name,episode){
@@ -80,12 +80,12 @@ function seedsOf(text){
 function options(argv){
   const flags=Object.fromEntries(argv.map((arg,k)=>arg.startsWith("--")?[arg.slice(2),argv[k+1]]:null).filter(Boolean));
   return {out:flags.out??"data/trips-01",machine:flags.machine??"drone",kinds:listOf(flags.kinds),cities:listOf(flags.cities),seeds:seedsOf(flags.seeds??"1:4"),
-    seconds:Number(flags.seconds??600),budget:Number(flags.budget??200),machines:flags.machines?Number(flags.machines):undefined};
+    seconds:Number(flags.seconds??600),budget:Number(flags.budget??200),machines:flags.machines?Number(flags.machines):undefined,explore:Number(flags.explore??0)};
 }
 
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const o=options(process.argv.slice(2));
-  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,...(o.machines?{machines:o.machines}:{})});
+  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,explore:o.explore,...(o.machines?{machines:o.machines}:{})});
   const report=collect({out:o.out,plan,budgetSeconds:o.budget,after:name=>process.stdout.write(name+"\n")});
   process.stdout.write(JSON.stringify({written:report.written.length,skipped:report.skipped.length,remaining:report.remaining.length,rows:report.rows})+"\n");
 }

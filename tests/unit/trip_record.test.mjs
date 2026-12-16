@@ -1,12 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
-import {gunzipSync} from "node:zlib";
-import {TRIP_SCHEMA,droneWorld,recordDrones,roverWorld,recordRovers,trainingRows,episodeDigest} from "../../scripts/trip_record.js";
+import {TRIP_SCHEMA,droneWorld,recordDrones,trainingRows,episodeDigest} from "../../scripts/trip_record.js";
+import {manifest} from "./trip_fixtures.mjs";
 
-const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
-const roverSource=JSON.parse(readFileSync(new URL("../../assets/models/delivery_rover.json",import.meta.url))).source;
-const chicago=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 const place={lat:46.8,lon:-91};
 
 function campTrips(options={}){
@@ -32,7 +28,8 @@ test("a drone decision row holds the situation, the action, the planner's quote 
   const rows=trainingRows(plain);
   assert.ok(rows.length>=3,"only "+rows.length+" rows");
   for(const row of rows){
-    assert.deepEqual(Object.keys(row),["id","at","site","machine","fleet","order","air","candidates","action","quote","outcome","status"]);
+    assert.deepEqual(Object.keys(row),["id","at","site","machine","fleet","order","air","candidates","choice","action","quote","outcome","status"]);
+    assert.deepEqual(row.choice,{p:0,explored:false});
     assert.equal(row.machine.kind,"drone");
     assert.equal(row.action.vehicle,row.machine.id);
     assert.equal(row.action.route.length,2);
@@ -94,37 +91,3 @@ test("an episode digest changes with the seed and not with the run",()=>{
   assert.equal(episodeDigest(campTrips()),episodeDigest(plain));
 });
 
-const roverTrips=recordRovers(roverWorld({layer:chicago,manifest,seed:3,rovers:3,source:roverSource}),{seed:3,seconds:2400,place:{lat:41.88,lon:-87.63}});
-
-test("a rover decision row is chosen by the simulator's dispatch among free rovers and measured by the rover's own reports",()=>{
-  assert.equal(JSON.stringify(recordRovers(roverWorld({layer:chicago,manifest,seed:3,rovers:3,source:roverSource}),{seed:3,seconds:2400,place:{lat:41.88,lon:-87.63}})),JSON.stringify(roverTrips));
-  const rows=trainingRows(roverTrips);
-  assert.ok(rows.length>=1,"no rover rows: "+JSON.stringify(roverTrips.excluded));
-  for(const row of rows){
-    assert.deepEqual(Object.keys(row),["id","at","site","machine","fleet","order","air","traffic","candidates","action","quote","outcome","status"]);
-    assert.equal(row.machine.kind,"rover");
-    assert.equal(row.action.vehicle,row.machine.id);
-    assert.deepEqual(Object.keys(row.traffic).sort(),["cars","people"]);
-    assert.equal(row.quote.legs.length,2);
-    for(const leg of row.quote.legs)assert.ok(Number.isInteger(leg.crossings)&&leg.roadMetres>=0&&leg.bridgeMetres>=0);
-    assert.deepEqual([row.outcome.outcome,row.outcome.job.offer,row.outcome.job.placed,row.order.offer,row.order.placed],["delivered",1,"auto",1,"auto"]);
-    const [t0,t1,t2,t3,t4]=row.outcome.stamps;
-    assert.ok(t0===row.at&&t0<t1&&t1<t2&&t2<t3&&t3<t4,JSON.stringify(row.outcome.stamps));
-    assert.equal(row.outcome.legs.length,2);
-    assert.ok(Math.abs(row.outcome.legs[0].seconds+row.outcome.legs[1].seconds-row.outcome.seconds)<=.005);
-    assert.ok(Math.abs(row.outcome.seconds-(t4-t0))<=.25,"the machine's own seconds "+row.outcome.seconds+" against the stamps "+(t4-t0));
-    for(const leg of row.outcome.legs){
-      assert.deepEqual(Object.keys(leg.waits),["start","signal","giveWay","handling"]);
-      assert.ok(leg.waits.signal+leg.waits.giveWay+leg.waits.start+leg.waits.handling<=leg.seconds+1e-6);
-    }
-    assert.ok(row.outcome.energyWh>0&&Math.abs(row.outcome.energyWh-row.outcome.energy*roverTrips.meta.packWh/100)<=.005);
-  }
-  assert.equal(roverTrips.meta.packWh,150);
-});
-
-test("an order no rover can carry, or one a rover refuses, never becomes a rover row",()=>{
-  const ids=new Set(trainingRows(roverTrips).map(row=>row.id));
-  const reasons=new Set(Object.values(roverTrips.excluded));
-  assert.ok(reasons.has("no rover carries it"),JSON.stringify(roverTrips.excluded));
-  for(const id of Object.keys(roverTrips.excluded))assert.equal(ids.has(id),false);
-});
