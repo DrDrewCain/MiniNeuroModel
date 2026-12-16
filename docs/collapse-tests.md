@@ -32,3 +32,32 @@ Rank counts as collapse below 4 and as healthy from 16. "Present" is the R² of 
 No variant was healthy: none reached 0.9 of the raw inputs' present R². The horizons in collapse-02 (8 s for SIGReg in 3 of 3 seeds and EMA seed 9) are among the results that are not clean.
 
 The clean follow-up is readouts-01 (`scripts/readouts_experiment.py`). By default every arm gets only the pace known at the anchor. One run with future paces sits in a separate folder, labelled leaky, to show how large the leak is.
+
+## Readouts-01 at 4,000 steps
+
+The data is 970 episodes of motion-02. The test set is 317,198 rows from Boston, Kyiv, Mexico City and Sydney, which no arm learned from. Every learned arm was run with three seeds.
+
+- **R1 against R0, constant velocity and R0abs.** R1 is the direct head: a linear readout plus an MLP. It beats all three opponents on blocked, progress and close at 3 s, and is worse on none. That holds pooled, in each of the four cities, and at a tenth, a third and all of the training episodes.
+- **R2 against R1.** R2 adds the latent encoder and predictor. It beats R1 on nothing. Pooled, it is worse on blocked at 3 s, blocked at 5 s and progress at 5 s.
+- **Not settled.** Every R1 and R2 run on a third and on all of the episodes stopped at the 4,000-step cap, not by patience.
+- **The leak.** Future paces cut R1's error by about half on progress at 3 s (0.41 to 0.21) and by a quarter on stops at 1 s. The clean default was needed.
+
+## Readouts-01, longer runs: what counts, fixed before they run
+
+- **Runs.**
+  - Arms and seeds: R1 and R2, on a third and on all of the episodes, seeds 1, 2 and 3.
+  - Length: the cap is 16,000 steps. Patience is unchanged at 6 checks, one check every 250 steps.
+  - Resuming: each run continues from its saved state at 4,000 steps (weights, optimiser, sampler and generator).
+  - Where the best check came before step 4,000, the run continues from those best weights with the optimiser state of step 4,000. Each such run is listed.
+  - The runs go in pieces in the heavy lane, the same as before.
+- **Judged measures.** Blocked, progress and close, at 3 s and at 5 s, pooled over the four held-out cities. The verdict is taken on all of the episodes. The third is reported beside it but not judged.
+- **What counts.**
+  - R2 earns its place only if it beats R1 on at least one judged measure and is worse on none.
+  - Beating or being worse means a gap in the means larger than the seed spread, which is the larger range of the two arms' three seeds.
+  - If R2 does not earn its place, the direct head is what we build on, and the latent stays a research arm.
+- **No third try.** No run with other settings is made after these results have been seen. A run that still reaches 16,000 steps is reported as stopped at the cap.
+- **Crowded and clear moments.** The same test rows are split by what the rover senses at the anchor:
+  - crowded: a body (person, car or machine) within 20 m;
+  - clear: none.
+
+  R1 is compared with constant velocity on each part. This table is reported, and it is not a verdict.
