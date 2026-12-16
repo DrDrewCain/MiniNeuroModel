@@ -1133,7 +1133,7 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
   };
 }
 
-export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow=()=>{},hidden,watch=()=>null,count=3,walkerCount=2,kinds=[[GROUND_KINDS.rover,count],[GROUND_KINDS.walker,walkerCount]],motion=false}){
+export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow=()=>{},hidden,watch=()=>null,count=3,walkerCount=2,kinds=[[GROUND_KINDS.rover,count],[GROUND_KINDS.walker,walkerCount]],motion=false,unseen:hiddenAt=null,focus:focusPoints=null}){
   const area=site.city,graph=area.streets?.()??streetGraph(area);
   const shapes=groundShapes(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
@@ -1148,7 +1148,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
     return {spec,net,fleet,targets:fleet?deliveryTargets(net,area.places,fleet,{seed:site.seed,count:n*8}):[]};
   }).filter(k=>k.fleet&&(stops.length||k.targets.length));
   const spot=new T.Vector3();
-  const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
+  const unseenAt=hiddenAt??((x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);});
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
   const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
   life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:made.flatMap(k=>dockApron(k.fleet)),unseen,stations:moving?.trains?.stations??[],builds:PEOPLE_KINDS.map(p=>p.pace)});
@@ -1195,7 +1195,8 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       const drone=watch(),focus=followed()?.focus;
       if(focus)near.push(focus);
       else if(drone)near.push(drone);
-      life.focusOn(near);
+      const centres=focusPoints?focusPoints():near;
+      life.focusOn(centres);
       life.share(poses);
       if(dt>0){
         life.step(dt);
@@ -1205,7 +1206,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       for(const layer of layers)layer.draw(dt);
       street.draw(near,dt);
       if(!moving)return;
-      moving.focusOn(near);
+      moving.focusOn(centres);
       if(dt>0){moving.step(dt);riders?.step();}
       movingLayer.draw();
     },

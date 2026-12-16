@@ -781,6 +781,32 @@ test("on a map with pickups and drops, each kind of ground machine is made only 
   cut.dispose();
 });
 
+test("given its own unseen test and focus points, what the ground machines, cars, people and trains do no longer depends on where the camera looks, while without them it still does",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const assets=await groundModels(T),{createHash}=await import("node:crypto");
+  const trace=(offset,hooks)=>{
+    const camera=new T.PerspectiveCamera(50,4/3,.1,4000);
+    camera.position.set(home[0]+offset[0],offset[1],home[1]+offset[2]);camera.lookAt(home[0],0,home[1]);camera.updateMatrixWorld();
+    let ground=null;
+    const extra=hooks?{unseen:()=>true,focus:()=>ground.poses.map(p=>({x:p.x,z:p.z}))}:{};
+    ground=cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent:new T.Group(),assets,host:{clientWidth:800,clientHeight:600},camera,motion:true,...extra});
+    const hash=createHash("sha256"),r=v=>Math.round(v*1e6);
+    for(let i=0;i<900;i++){
+      ground.tick(1/60);
+      hash.update(JSON.stringify([ground.machines.map(v=>{const p=v.pose();return [v.state,r(p.x),r(p.z),r(p.yaw)];}),ground.life.cars.map(c=>c.way?[r(c.pose.x),r(c.pose.z)]:0),
+        ground.life.walkers.map(w=>w.way?[r(w.pose.x),r(w.pose.z)]:0),ground.motion.fleets.flatMap(f=>f.vehicles.map(v=>v.active?[r(v.poses[0].x),r(v.poses[0].z)]:0))]));
+    }
+    const cars=ground.life.cars.filter(c=>c.way).length;
+    ground.dispose();
+    return {hash:hash.digest("hex"),cars};
+  };
+  const near=[0,60*loop.scale,120*loop.scale],far=[900,300,-700].map(v=>v*loop.scale);
+  const free=[trace(near,true),trace(far,true)];
+  assert.ok(free[0].cars>0,"no street life around the machines");
+  assert.equal(free[0].hash,free[1].hash);
+  assert.notEqual(trace(near,false).hash,trace(far,false).hash);
+});
+
 test("a made-up third kind of ground machine is made, joined with a kerb finder on its own network, counted and followed by its id through the calls the page makes, and the index form of follow still works",async()=>{
   const T=await import("../../data/robots-10/three.module.min.js");
   const trike=Object.freeze({...GROUND_KINDS.rover,kind:"trike",title:"Cargo trike",noun:"cargo trike",prefix:"T",speed:1.4});

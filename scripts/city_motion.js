@@ -851,6 +851,7 @@ export function motionLayer(T,{parent,fleets,assets,scale}){
 
 export function stationRiders(trains,life,{seed=1,perCar=TRAIN.ridersPerCar}={}){
   const random=seeded(textSeed("riders:"+seed)),state=new Map();
+  life.followTrains?.(trains);
   const capacity=v=>perCar*v.spec.cars.length;
   const stateOf=v=>{
     const known=state.get(v);
