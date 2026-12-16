@@ -49,6 +49,26 @@ At decisions, not once a second: an order is offered, a route has to be chosen o
 - **Which option was right** can be measured in the simulator by replaying the moment with each option. A single delivery is mostly luck: for the choice of a rover, luck was about 37 times as large as the real difference. So one good trip never proves a thought right. On real machines there is no second draw of the same moment, and the averaging has to come from many trips.
 - **Its own words.** After a delivery the facts are known, so there is a true sentence about it. Whether MiniMac can learn to write it live, from such sentences alone, is open. Nobody has measured it.
 
+## Where the reasoning is kept
+
+Every thought is stored, not only shown. A card shows the latest one; the store keeps them all, so that a decision can be looked up, replayed and learned from later.
+
+**One record per decision,** written at the moment of the decision:
+
+- the place, the machine, the order and the time in the world;
+- what MiniMac read: the text as it was given, and the version of its template;
+- the steps in their order: each option, what was expected of it, and how far off such expectations had been lately;
+- the choice, who made it (MiniMac or the planner), and why the planner did when it did: not earned yet, out of time, or the model not ready;
+- what produced it: the hash of the model package, the number of lessons so far, the versions of the learner, the physics and the planner, and the seed where one was used.
+
+**A second record when the trip ends:** the time and energy it really took, the error of the expectation, and whether the trip taught. The first record is never changed afterwards, so nobody can make a thought look better than it was.
+
+**Where.** In the browser's own database, beside the lessons. The simulator's local server also appends each record as one line to a file per day under `data/thoughts/`, which Git ignores. That copy survives a cleared browser and can be read by the training and test code. Nothing is sent anywhere else. The server takes these records from its own page only, checks their shape and size, and treats the text in them as text.
+
+**What it is used for.** Looking back at a decision in the Flight Record; the tests below, which need the thought exactly as it was; and later MiniMac's own words, learned from thoughts whose outcome is known. A thought is never proof of itself: only the measured outcome says whether it was right.
+
+**From the first day.** The first version on the page has one step only: what MiniMac expects of the order its machine was given. It is stored in the same form, so nothing is lost before the longer chain exists.
+
 ## Pass marks
 
 Fixed on 2026-12-16, before any row of data exists, after a review by the model engineer. Nobody moves them. All on cities and seeds never trained on, with 95% bootstrap intervals over episodes. For "at least" the lower end of the interval has to reach the mark.
@@ -86,7 +106,7 @@ Nothing called thinking appears on a card before "does the thought decide" and "
 2. **The switch.** MiniMac's expectations rank the machines for an order once they are better than the planner's quote on the last 40 scored deliveries, and give the choice back when they are not.
 3. **The chain.** Steps put back into the text, one option after another, with the limit on time. Compared with the live learner asked once per option.
 4. **The tests** above, all of them, reported whichever way they fall.
-5. **On the page:** the thought on the machine's card in the Observatory, with the choice and later the result beside it. No new panel and no new control.
+5. **On the page:** the thought on the machine's card in the Observatory, with the choice and later the result beside it, and earlier thoughts in the Flight Record. No new panel and no new control.
 6. **Imagined outcomes** in place of single numbers, if the latent tests carry it.
 7. **Its own words,** learned live from true sentences about finished deliveries. First a measurement of how far that gets.
 
