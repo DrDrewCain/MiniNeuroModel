@@ -1961,11 +1961,12 @@ def cbot(m: Model, w: float, d: float, h: float) -> None:
 
 
 BRIDGE_HALF_W, BRIDGE_PIER, BRIDGE_GAP, BRIDGE_DECK, BRIDGE_LOWER = 13.8, 19., 36.3, 8.6, 4.6
-BRIDGE_TRUNNION_Y, BRIDGE_TRUNNION_Z, LEAF_LEN, LEAF_TAIL, LEAF_DEPTH, LEAF_TIP_DEPTH = 39.3, 1.6, 39.25, 9., 7.0, 3.6
+BRIDGE_TRUNNION_Y, BRIDGE_TRUNNION_Z, LEAF_LEN, LEAF_TAIL, LEAF_DEPTH = 39.3, 1.6, 39.25, 9., 7.0
 BRIDGEHOUSE_AT = (17.85, 43.0)
 BRIDGE_STONE, BRIDGE_STONE_DARK, BRIDGE_STEEL, BRIDGE_RAIL = "#cbc3b2", "#a9a090", "#5d6662", "#3e4643"
 BRIDGE_ASPHALT, BRIDGE_WALK = "#3b3d40", "#a8a69f"
 BRIDGEHOUSE = 5.5
+CITY_RIVER_DROP, LEAF_CROWN, SHOULDER_AIR, SPRING_AIR, SHOULDER_SPAN = 6.5, .85, 5.5, .9, .6
 
 
 def balustrade(m: Model, x: float, y0: float, y1: float, z: float, height: float) -> None:
@@ -2012,6 +2013,30 @@ def rivets(m: Model, x_out: float, x_in: float, sign: float, bottom: Callable[[f
         v += .42
 
 
+def river_level() -> float:
+    return BRIDGE_DECK - CITY_RIVER_DROP
+
+
+def leaf_underside(span: float) -> float:
+    shoulder_y = SHOULDER_SPAN * BRIDGE_GAP
+    crown = BRIDGE_DECK - LEAF_CROWN
+    shoulder = river_level() + SHOULDER_AIR
+    if span <= shoulder_y:
+        return crown - (crown - shoulder) * (span / shoulder_y) ** 2
+    spring = river_level() + SPRING_AIR
+    t = min(1., (span - shoulder_y) / (BRIDGE_GAP - shoulder_y))
+    return spring + (shoulder - spring) * math.sqrt(1. - t * t)
+
+
+def leaf_stations(m: Model) -> list[float]:
+    haunch, crown = (4, 2) if m.far else ((12, 8) if m.hero else (6, 3))
+    shoulder_v = BRIDGE_TRUNNION_Y - SHOULDER_SPAN * BRIDGE_GAP
+    arc_depth = (1. - SHOULDER_SPAN) * BRIDGE_GAP
+    arc = [shoulder_v - arc_depth * math.cos(math.pi / 2 * k / haunch) for k in range(haunch)]
+    flat = [shoulder_v + (LEAF_LEN - shoulder_v) * k / crown for k in range(crown + 1)]
+    return [-LEAF_TAIL] + arc + flat
+
+
 def bascule_leaf(m: Model, w: float, d: float, h: float, north: bool = False) -> None:
     sign = -1. if north else 1.
 
@@ -2019,14 +2044,11 @@ def bascule_leaf(m: Model, w: float, d: float, h: float, north: bool = False) ->
         return v * sign
 
     def bottom(v: float) -> float:
-        if v <= 0:
-            return 0.
-        return (LEAF_DEPTH - LEAF_TIP_DEPTH) * math.pow(v / LEAF_LEN, 1.6)
+        return leaf_underside(BRIDGE_TRUNNION_Y - v) - BRIDGE_TRUNNION_Z
 
-    steps = m.seg(24, 10)
-    ys = [-LEAF_TAIL + (LEAF_LEN + LEAF_TAIL) * k / steps for k in range(steps + 1)]
+    ys = leaf_stations(m)
     top = LEAF_DEPTH
-    for gx, thick, color in ((BRIDGE_HALF_W - .35, .7, BRIDGE_STEEL), (BRIDGE_HALF_W - 4.6, .9, shade(BRIDGE_STEEL, .9))):
+    for gx, thick, color in ((BRIDGE_HALF_W - .5, .7, BRIDGE_STEEL), (BRIDGE_HALF_W - 4.6, .9, shade(BRIDGE_STEEL, .9))):
         for s2 in (-1, 1):
             x0, x1 = s2 * gx - thick / 2, s2 * gx + thick / 2
             outer = [(x1 if s2 > 0 else x0, y(v), bottom(v)) for v in ys]
@@ -2044,16 +2066,13 @@ def bascule_leaf(m: Model, w: float, d: float, h: float, north: bool = False) ->
                               "metal")
                 rivets(m, x1 + .02, x0 - .02, sign, bottom, top - .4, color)
     deck_surface_leaf(m, y(-1.), y(LEAF_LEN), top)
-    lower_z = 3.9
-    y0, y1 = sorted((y(-1.), y(LEAF_LEN * .9)))
-    m.box((-(BRIDGE_HALF_W - 5.1), y0, lower_z - .4), (BRIDGE_HALF_W - 5.1, y1, lower_z), BRIDGE_ASPHALT, "concrete")
     cy0, cy1 = sorted((y(-LEAF_TAIL), y(-3.)))
     m.box((-BRIDGE_HALF_W + .8, cy0, 0.), (BRIDGE_HALF_W - .8, cy1, 6.2), "#8d8b85", "concrete")
     for k in range(m.seg(14, 7)):
         v = 1.5 + (LEAF_LEN - 3.) * k / max(1, m.seg(14, 7) - 1)
         yy = y(v)
-        m.box((-(BRIDGE_HALF_W - .7), yy - .25, top - 1.3), (BRIDGE_HALF_W - .7, yy + .25, top - .4), shade(BRIDGE_STEEL, .85),
-              "metal")
+        m.box((-(BRIDGE_HALF_W - .7), yy - .25, max(top - 1.3, bottom(v) + .05)), (BRIDGE_HALF_W - .7, yy + .25, top - .4),
+              shade(BRIDGE_STEEL, .85), "metal")
     for s2 in (-1, 1):
         a, b = sorted((y(-1.), y(LEAF_LEN)))
         balustrade(m, s2 * (BRIDGE_HALF_W - .15), a, b, top + .18, 1.15)
@@ -2068,7 +2087,7 @@ def bascule_leaf(m: Model, w: float, d: float, h: float, north: bool = False) ->
 
 def deck_surface_leaf(m: Model, ya: float, yb: float, top: float) -> None:
     y0, y1 = sorted((ya, yb))
-    m.box((-BRIDGE_HALF_W, y0, top - .4), (BRIDGE_HALF_W, y1, top - .3), shade(BRIDGE_STEEL, .8), "metal")
+    m.box((-BRIDGE_HALF_W + .03, y0, top - .4), (BRIDGE_HALF_W - .03, y1, top - .3), shade(BRIDGE_STEEL, .8), "metal")
     deck_surface(m, y0, y1, top)
 
 
@@ -2079,7 +2098,7 @@ def bascule_leaf_north(m: Model, w: float, d: float, h: float) -> None:
 def bascule_bridge(m: Model, w: float, d: float, h: float) -> None:
     for sign in (-1, 1):
         y0, y1 = sorted((sign * BRIDGE_GAP, sign * (BRIDGE_GAP + BRIDGE_PIER)))
-        cut0, cut1 = sorted((sign * BRIDGE_GAP, sign * (BRIDGE_TRUNNION_Y + 1.)))
+        cut0, cut1 = sorted((sign * (BRIDGE_GAP - .04), sign * (BRIDGE_TRUNNION_Y + 1.)))
         if m.hero:
             levels = [0., 1.2] + [1.2 + .55 * k for k in range(1, 14)] + [BRIDGE_DECK - .35]
         else:
@@ -2099,7 +2118,7 @@ def bascule_bridge(m: Model, w: float, d: float, h: float) -> None:
                cell=pier_look)
         far0, far1 = sorted((sign * (BRIDGE_TRUNNION_Y + 1.), sign * (BRIDGE_GAP + BRIDGE_PIER)))
         deck_surface(m, far0, far1, BRIDGE_DECK)
-        m.box((-BRIDGE_HALF_W, cut0, BRIDGE_DECK - .9), (BRIDGE_HALF_W, cut1, BRIDGE_DECK - .5), "#4a4c4f", "metal")
+        m.box((-BRIDGE_HALF_W + .05, cut0, BRIDGE_DECK - .9), (BRIDGE_HALF_W - .05, cut1, BRIDGE_DECK - .5), "#4a4c4f", "metal")
         for s2 in (-1, 1):
             balustrade(m, s2 * (BRIDGE_HALF_W - .15), far0, far1, BRIDGE_DECK + .18, 1.15)
             bridgehouse(m, s2 * BRIDGEHOUSE_AT[0], sign * BRIDGEHOUSE_AT[1], sign)
@@ -2113,23 +2132,23 @@ def bascule_bridge(m: Model, w: float, d: float, h: float) -> None:
 def bridgehouse(m: Model, cx: float, cy: float, river: int) -> None:
     half = BRIDGEHOUSE / 2
     top = BRIDGE_DECK + 12.
+    eave = top - .3
     ring = rect(cx - half, cy - half, cx + half, cy + half)
     if m.far:
         m.box((cx - half - .35, cy - half - .35, 0.), (cx + half + .35, cy + half + .35, top), BRIDGE_STONE, "masonry")
-        m.box((cx - half + .4, cy - half + .4, top), (cx + half - .4, cy + half - .4, top + 1.6), BRIDGE_STONE, "masonry")
+        m.box((cx - half + .4, cy - half + .4, top - .1), (cx + half - .4, cy + half - .4, top + 1.6), BRIDGE_STONE, "masonry")
     else:
-        levels = [0., BRIDGE_DECK, BRIDGE_DECK + 1.2, top - 2.6, top - 1.6, top]
+        levels = [0., BRIDGE_DECK, BRIDGE_DECK + 1.2, top - 2.6, top - 1.6, eave]
         looks = ((BRIDGE_STONE_DARK, "masonry"), (BRIDGE_STONE_DARK, "masonry"), (BRIDGE_STONE, "masonry"),
                  (BRIDGE_STONE_DARK, "masonry"), (BRIDGE_STONE, "masonry"))
         if m.hero:
-            courses = [0.] + [.5 * k for k in range(1, int((top - 2.6) / .5))] + [top - 2.6, top - 1.6, top]
-            banded(m, ring, courses, [], top=("#8d887d", "concrete"), cols=lambda span: 18,
+            courses = [0.] + [.5 * k for k in range(1, int((top - 2.6) / .5))] + [top - 2.6, top - 1.6, eave]
+            banded(m, ring, courses, [], cols=lambda span: 18,
                    cell=lambda e, i, k: ("#2f3438", "glass") if e % 2 == 0 and 6 <= i <= 11 and
                    BRIDGE_DECK + 2.5 <= courses[k] < BRIDGE_DECK + 6. else
                    ((BRIDGE_STONE, "masonry") if (i + k) % 2 == 0 else (shade(BRIDGE_STONE, .93), "masonry")))
         else:
-            banded(m, ring, levels, looks, top=("#8d887d", "concrete"),
-                   cols=lambda span: 3,
+            banded(m, ring, levels, looks, cols=lambda span: 3,
                    cell=lambda e, i, k: ("#2f3438", "glass") if k == 2 and i == 1 and e % 2 == 0 else looks[k])
         m.box((cx - half - .35, cy - half - .35, top - .5), (cx + half + .35, cy + half + .35, top), BRIDGE_STONE, "masonry")
         face_y = cy - river * (half + .02)
@@ -2140,8 +2159,8 @@ def bridgehouse(m: Model, cx: float, cy: float, river: int) -> None:
                 fx = cx - 1.5 + .6 * k
                 m.box((fx - .22, min(face_y, face_y - river * .5), BRIDGE_DECK + 3. + (k % 2) * .6),
                       (fx + .22, max(face_y, face_y - river * .5), top - 4.2 - (k % 3) * .5), "#b3aa96", "masonry")
-        m.box((cx - half + .4, cy - half + .4, top), (cx + half - .4, cy + half - .4, top + 1.6), BRIDGE_STONE, "masonry")
-    m.cylinder((cx, cy, top + 2.1), "Z", .5, 1., "#7c8580", "metal", m.seg(10, 6))
+        m.box((cx - half + .4, cy - half + .4, top - .1), (cx + half - .4, cy + half - .4, top + 1.6), BRIDGE_STONE, "masonry")
+    m.cylinder((cx, cy, top + 2.08), "Z", .5, 1., "#7c8580", "metal", m.seg(10, 6))
 
 
 L_BAY, L_COL_X, L_BENT_Z, L_GIRDER_Z, L_RAIL_TOP, L_TRACK = 15., 4.0, 4.4, (5.0, 6.55), 6.9, 1.85
