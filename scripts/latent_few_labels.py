@@ -5,7 +5,7 @@ import copy
 import json
 import math
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -308,6 +308,41 @@ def pca_health(data: TrainSet, probe: Probe, width: int) -> dict[str, float]:
     return {"rank": effective_rank(torch.tensor(check)), "present": probe.present(fit, check)}
 
 
+@dataclass(frozen=True)
+class Ceiling:
+    rank: float
+    present: float
+    by_fact: dict[str, float | None]
+
+
+def anchor_health(data: TrainSet, probe: Probe) -> Ceiling:
+    fit, check = (np.asarray(data.frames[rows, CONTEXT - 1], dtype=np.float64) for rows in (probe.fit_rows, probe.check_rows))
+    return Ceiling(rank=effective_rank(torch.tensor(check)), present=probe.present(fit, check), by_fact=probe.by_fact(fit, check))
+
+
+@torch.no_grad()
+def prediction_loss(run: WatchRun, data: TrainSet, check: np.ndarray) -> float:
+    run.model.eval()
+    frames, pace = scaled_frames(data, check)
+    alone = replace(run.setting, weight=0.0)
+    return float(watch_loss(run.model, frames, pace, alone, fixed_directions(run.setting)))
+
+
+BEST = Setting(context=1, width=256, latent=128, weight=0.5)
+
+
+def ceilings_step(out: Path, data_folder: Path) -> dict[str, object]:
+    data = load_train_set(out)
+    probe = probe_for(data, fact_columns(*frame_fields(data_folder)))
+    run = load_watch(BEST, 1, out / "encoders" / f"{setting_name(BEST)}-s1.pt")
+    result: dict[str, object] = {"raw_present": probe.present(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows)),
+                                 "pca": {str(width): pca_health(data, probe, width) for width in (64, 128, 256)}, "anchor_frame": asdict(anchor_health(data, probe)),
+                                 "prediction_loss": {"trained": prediction_loss(run, data, probe.check_rows[:4096]),
+                                                     "untrained": prediction_loss(fresh_watch(BEST, 1), data, probe.check_rows[:4096])}}
+    (out / "health" / "ceilings.json").write_text(json.dumps(result, indent=1) + "\n")
+    return result
+
+
 def health_step(out: Path, data_folder: Path, setting: Setting, seed: int, controls: bool) -> dict[str, object]:
     data = load_train_set(out)
     probe = probe_for(data, fact_columns(*frame_fields(data_folder)))
@@ -419,7 +454,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--data", type=Path, default=Path("data/motion-02"))
     cli.add_argument("--cache", type=Path, default=Path("data/readouts-01/cache"))
     cli.add_argument("--out", type=Path, default=Path("data/latent-01"))
-    cli.add_argument("--step", choices=("moments", "frames", "encoder", "health", "plan"), required=True)
+    cli.add_argument("--step", choices=("moments", "frames", "encoder", "health", "plan", "ceilings"), required=True)
     cli.add_argument("--context", type=int, default=4)
     cli.add_argument("--width", type=int, default=256)
     cli.add_argument("--latent", type=int, default=64)
@@ -443,6 +478,8 @@ def main() -> None:
         result = encoder_step(args.out, setting_from(args), args.seed, args.budget, began, args.steps)
     elif args.step == "health":
         result = health_step(args.out, args.data, setting_from(args), args.seed, args.controls)
+    elif args.step == "ceilings":
+        result = ceilings_step(args.out, args.data)
     else:
         result = plan_step(args.out)
     print(json.dumps(result, indent=1), flush=True)

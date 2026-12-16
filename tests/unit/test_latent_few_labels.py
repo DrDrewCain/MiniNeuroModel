@@ -106,3 +106,44 @@ def test_the_settings_come_in_three_groups_and_end_after_eight() -> None:
     last = next_settings(tried)
     assert len(last) == 1
     assert next_settings(tried + [Health(setting=last[0], rank=30.0, present=0.6, raw_present=0.8)]) == []
+
+
+def still_set(tmp_path: Path) -> TrainSet:
+    cache = tmp_path / "still"
+    cache.mkdir()
+    for seed in range(1, 15):
+        rng = np.random.default_rng(seed)
+        frames = np.repeat(rng.normal(size=(40, 1, 96)), 12, axis=1).astype(np.float16)
+        np.savez_compressed(cache / f"rover-alpha-{seed}.npz", frames=frames, paces=np.zeros((40, 8)), targets=np.zeros((40, 21)), baselines=np.zeros((40, 6)),
+                            city=np.array("alpha"), seed=np.array(seed), speed_column=np.array(0), pace_column=np.array(1))
+    build_frames(cache, tmp_path / "still-out", budget=60.0)
+    return load_train_set(tmp_path / "still-out")
+
+
+def test_the_probe_reads_facts_one_second_ahead_fitted_on_training_rows_and_checked_on_held_back_rows(tmp_path: Path) -> None:
+    from scripts.latent_few_labels import probe_for
+
+    data = still_set(tmp_path)
+    probe = probe_for(data, [0, 5, 9])
+    assert np.all(data.seeds[probe.fit_rows] % 7 != 3) and np.all(data.seeds[probe.check_rows] % 7 == 3)
+    assert np.array_equal(probe.check_facts, np.asarray(data.frames[probe.check_rows, 4][:, [0, 5, 9]], dtype=np.float64))
+
+
+def test_the_anchor_frame_alone_reaches_the_facts_when_the_scene_stands_still(tmp_path: Path) -> None:
+    from scripts.latent_few_labels import anchor_health, probe_for
+
+    data = still_set(tmp_path)
+    found = anchor_health(data, probe_for(data, [0, 5, 9, 11, 20, 30, 40]))
+    assert found.present > 0.99
+
+
+def test_the_prediction_part_of_the_loss_is_measured_without_the_regulariser(tmp_path: Path) -> None:
+    from scripts.latent_few_labels import prediction_loss
+
+    data = still_set(tmp_path)
+    _, check = split_rows(data.seeds, check_size=40)
+    run = fresh_watch(SMALL, seed=2)
+    with torch.no_grad():
+        for parameter in run.model.predictor.net[-1].parameters():
+            parameter.zero_()
+    assert prediction_loss(run, data, check) < 1e-6
