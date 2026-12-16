@@ -39,12 +39,12 @@ const isTexts=texts=>Array.isArray(texts)&&texts.length>0&&texts.length<=textLim
 /** @typedef {{encode:(text:string)=>number[],embed:(id:number)=>Float32Array,forward:(sequences:Float32Array[][])=>Promise<{hidden:Float32Array[]}>}} Net */
 /** @param {Net} net @param {unknown} key @param {unknown} texts */
 async function hidden(net,key,texts){
-  if(!isTexts(texts)){self.postMessage({type:"hidden",key,error:"give one to "+textLimit+" texts of 1 to 256 characters"});return;}
+  if(!isTexts(texts)){self.postMessage({type:"hidden",key,refused:true,error:"give one to "+textLimit+" texts of 1 to 256 characters"});return;}
   try{
     const began=performance.now();
     const ids=texts.map(text=>net.encode(text));
     const tokens=ids.reduce((n,row)=>n+row.length,0);
-    if(tokens>tokenLimit){self.postMessage({type:"hidden",key,error:"the texts are "+tokens+" tokens, over the "+tokenLimit+" a call may carry"});return;}
+    if(tokens>tokenLimit){self.postMessage({type:"hidden",key,refused:true,error:"the texts are "+tokens+" tokens, over the "+tokenLimit+" a call may carry"});return;}
     const sequences=ids.map(row=>row.map(id=>net.embed(id)));
     const encoded=performance.now();
     const {hidden}=await net.forward(sequences);

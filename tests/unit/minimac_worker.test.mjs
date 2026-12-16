@@ -55,5 +55,6 @@ test("the warm worker gives back MiniMac's hidden state for texts of plain facts
   assert.deepEqual(two.tokens,[one.tokens[0],one.tokens[0]]);
   const long=await reply(3,[Array.from({length:128},(_,i)=>String(i%10)).join(" ")]);
   assert.match(long.error,/over the 128 a call may carry/);
+  assert.equal(long.refused,true);
   assert.match((await reply(4,["ok",7])).error,/texts of 1 to 256 characters/);
 });
