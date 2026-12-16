@@ -18,10 +18,11 @@ export function simulatorDigest(){
   return hash.digest("hex");
 }
 
-export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3,explore=0,sense=false,drain=0,bySeed=false}){
+export function episodePlan({machine,kinds=[],cities=[],seeds,seconds,machines=machine==="drone"?6:3,explore=0,sense=false,drain=0,bySeed=false,caps={}}){
   const places=machine==="drone"?[...kinds.map(kind=>({kind,city:null})),...cities.map(city=>({kind:"city",city}))]:cities.map(city=>({kind:"city",city}));
   const episode=(place,seed)=>({machine,...place,seed,seconds,machines,explore,sense,drain});
-  return bySeed?seeds.flatMap(seed=>places.map(place=>episode(place,seed))):places.flatMap(place=>seeds.map(seed=>episode(place,seed)));
+  const planned=bySeed?seeds.flatMap(seed=>places.map(place=>episode(place,seed))):places.flatMap(place=>seeds.map(seed=>episode(place,seed)));
+  return planned.filter(e=>!(e.city in caps)||e.seed<=caps[e.city]);
 }
 
 export function episodeName({machine,kind,city,seed}){
@@ -96,7 +97,8 @@ function options(argv){
   const flags=Object.fromEntries(argv.map((arg,k)=>arg.startsWith("--")?[arg.slice(2),argv[k+1]]:null).filter(Boolean));
   return {out:flags.out??"data/trips-01",machine:flags.machine??"drone",kinds:listOf(flags.kinds),cities:listOf(flags.cities),seeds:seedsOf(flags.seeds??"1:4"),
     seconds:Number(flags.seconds??600),budget:Number(flags.budget??200),machines:flags.machines?Number(flags.machines):undefined,explore:Number(flags.explore??0),
-    sense:flags.sense==="1",drain:Number(flags.drain??0),bySeed:flags["by-seed"]==="1",until:flags.until?deadline(flags.until):Infinity};
+    sense:flags.sense==="1",drain:Number(flags.drain??0),bySeed:flags["by-seed"]==="1",until:flags.until?deadline(flags.until):Infinity,
+    caps:Object.fromEntries(listOf(flags.cap).map(entry=>{const [city,most]=entry.split(":");return [city,Number(most)];}))};
 }
 
 export function deadline(clock,from=new Date()){
@@ -108,7 +110,7 @@ export function deadline(clock,from=new Date()){
 
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const o=options(process.argv.slice(2));
-  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,explore:o.explore,sense:o.sense,drain:o.drain,bySeed:o.bySeed,...(o.machines?{machines:o.machines}:{})});
+  const plan=episodePlan({machine:o.machine,kinds:o.kinds,cities:o.cities,seeds:o.seeds,seconds:o.seconds,explore:o.explore,sense:o.sense,drain:o.drain,bySeed:o.bySeed,caps:o.caps,...(o.machines?{machines:o.machines}:{})});
   const report=collect({out:o.out,plan,budgetSeconds:o.budget,until:o.until,after:name=>process.stdout.write(name+"\n")});
   process.stdout.write(JSON.stringify({written:report.written.length,skipped:report.skipped.length,remaining:report.remaining.length,rows:report.rows})+"\n");
 }

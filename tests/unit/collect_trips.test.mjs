@@ -58,3 +58,8 @@ test("a deadline given as a clock time is the next time the clock shows it",()=>
   assert.equal(deadline("07:00",evening),new Date(2026,11,16,7,0).getTime());
   assert.equal(deadline("23:00",evening),new Date(2026,11,15,23,0).getTime());
 });
+
+test("a slow city can be given fewer seeds than the rest",()=>{
+  const plan=episodePlan({machine:"rover",cities:["boston","cairo"],seeds:[1,2,3],seconds:60,bySeed:true,caps:{cairo:1}});
+  assert.deepEqual(plan.map(episodeName),["rover-boston-1","rover-cairo-1","rover-boston-2","rover-boston-3"]);
+});
