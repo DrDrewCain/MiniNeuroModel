@@ -82,6 +82,8 @@ function sweep(){
   const [rover]=fleet.vehicles;
   const routes=[];
   for(const target of deliveryTargets(net,loop.places,fleet,{seed:11,count:40})){
+    const want=rover.charge-rover.quote({to:target}).spare;
+    drive(fleet,()=>rover.charge>=want);
     assert.equal(rover.assign({to:target}),true);
     routes.push(rover.route.points);
     drive(fleet,()=>rover.state!=="out");
@@ -238,6 +240,7 @@ test("along a run of road edges a rover keeps to the kerb through each junction 
   const inset=.6*loop.scale,joints=[];
   for(const seed of [3,7,19,23])for(const target of deliveryTargets(net,loop.places,createGroundFleet(net,{home,count:1,seed}),{seed,count:40})){
     const [rover]=createGroundFleet(net,{home,count:1,seed}).vehicles;
+    if(rover.quote({to:target}).spare<0)continue;
     assert.equal(rover.assign({to:target}),true);
     const {steps,points}=rover.route;
     for(let i=1;i<steps.length;i++){

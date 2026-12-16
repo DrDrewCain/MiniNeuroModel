@@ -6,7 +6,7 @@ import {PEOPLE_KINDS,peopleLayer} from "./people.js";
 
 export const GROUND_KINDS=Object.freeze({
   rover:Object.freeze({kind:"rover",prefix:"R",model:"delivery_rover",lid:"delivery_rover_lid",dock:"delivery_rover_dock",
-    speed:1.8,payload:10,range:6000,eye:.62,half:.4,inset:.6,gait:"wheels",turn:2.6,
+    speed:1.8,payload:10,range:6000,whPerKm:25,load:6,unload:6,reserve:12,eye:.62,half:.4,inset:.6,gait:"wheels",turn:2.6,
     avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])})
 });
 
@@ -467,8 +467,12 @@ export function routeSummary(net,route){
   return {length:route.length,seconds:metres/spec.speed+route.holds.length*(CYCLE-WALK)/2,climb:0,energy:100*metres/spec.range};
 }
 
-const TARGET_M=48,NEAR_M=120,FAR_M=600,DROP_S=6,LOAD_S=6,LID_S=1.2,CHARGE_PER_S=.12,STAGGER_S=2.5,RESERVE=12,STALL_S=90,DEMO_CHARGE=30;
-const SILENT=Object.freeze({pickup(){},delivered(){},failed(){}});
+const TARGET_M=48,NEAR_M=120,FAR_M=600,LID_S=1.2,CHARGE_PER_S=.12,STAGGER_S=2.5,STALL_S=90,RETRY_S=15,LEARN_M=3000,LEARN_FLOOR_M=200,DEMO_CHARGE=30;
+const SILENT=Object.freeze({arrived(){},pickup(){},delivered(){},failed(){}});
+
+function signalWait(){
+  return (CYCLE-WALK)**2/(2*CYCLE);
+}
 
 function tangentAt(points,s){
   let along=0;
@@ -541,28 +545,60 @@ function turnToward(yaw,target,limit){
   return yaw+Math.max(-limit,Math.min(limit,d));
 }
 
-function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
+function groundVehicle(net,{id,dock,charge,delay,crossing,clear,waitAt,source,drain}){
   const spec=net.spec,scale=net.scale,component=net.component[net.edges[dock.edge].from];
   const live={x:dock.bay.x,y:0,z:dock.bay.z,yaw:dock.yaw};
   let mode="docked",route=null,cum=null,along=0,index=1,wait=0,hold=0,order=null,lid=0,battery=charge,clock=0,since=0;
   let report=SILENT,onward=null,travelled=0,spentFrom=0,still=0;
+  let active=false,aboard=false,planned=null,safeAt=null,stuckReason=null,retry=0,gaveWay=0,drove=0,blocking=0;
   const plan=(from,point)=>{
     const to=spotFor(net,point,component);
     return to?{to,route:groundRoute(net,from,to)}:null;
   };
   const energyOf=r=>100*r.length/scale/spec.range;
   const homeFrom=stop=>groundRoute(net,stop,dock);
+  const stuck=reason=>{mode="stuck";stuckReason=reason;retry=RETRY_S;};
   const goHome=from=>{
     const back=from&&homeFrom(from);
-    if(!back){mode="stuck";return;}
-    start(withBay(back,dock.bay,false));since=delay;mode="back";
+    if(!back){stuck(id+" has no way home from here");return;}
+    start(withBay(back,dock.bay,false));since=delay;still=0;stuckReason=null;mode="back";
   };
-  const giveUp=reason=>{
-    const told=report;
-    report=SILENT;onward=null;order=null;
-    told.failed(reason);
+  const drop=()=>{report=SILENT;onward=null;order=null;active=false;aboard=false;planned=null;};
+  const leave=()=>{
+    const span=mode==="out"&&route?.holds.find(h=>along>h.s+1e-9&&along<h.s+h.span-1e-9);
+    if(span){safeAt=span.s+span.span;return;}
     goHome(here());
   };
+  const giveUp=(reason,safely)=>{
+    const told=report;
+    drop();
+    if(safely)leave();
+    else goHome(here());
+    told.failed(reason);
+  };
+  const lost=()=>gaveWay/Math.max(drove,LEARN_FLOOR_M*scale);
+  const seconds=(r,start,handling)=>r.length*(1/(spec.speed*scale)+lost())+start+handling+r.holds.reduce((t,h)=>t+waitAt(h.node,h.span/(spec.speed*scale)),0);
+  const planJob=next=>{
+    const from=here(),first=next?.from??next?.to;
+    const lead=from&&first&&plan(from,first);
+    if(!lead?.route)return null;
+    const rest=next.from?plan(lead.to,next.to):null;
+    if(next.from&&!rest?.route)return null;
+    const stop=(rest??lead).to,back=homeFrom(stop);
+    if(!back)return null;
+    const out=mode==="docked"?withBay(lead.route,dock.bay,true):lead.route,home=withBay(back,dock.bay,false);
+    const legs=[{route:out,seconds:seconds(out,mode==="docked"?delay:0,rest?spec.load:spec.unload)}];
+    if(rest)legs.push({route:rest.route,seconds:seconds(rest.route,delay,spec.unload)});
+    const homeSeconds=seconds(home,0,0),homeEnergy=energyOf(home)+drain*homeSeconds;
+    const total=legs.reduce((t,l)=>t+l.seconds,0),energy=legs.reduce((t,l)=>t+energyOf(l.route)+drain*l.seconds,0)+homeEnergy;
+    return {out,rest:rest?.route??null,pickup:rest?lead.to:null,stop,legs,seconds:total,energy,homeEnergy,spare:battery-energy-spec.reserve};
+  };
+  const short=()=>{
+    const left=(mode==="out"?cum[cum.length-1]-along:0)+(onward?.length??0);
+    const handling=mode==="out"?(onward?spec.load:0)+spec.unload:mode==="load"?wait+spec.unload:wait;
+    return battery<energyOf({length:left})+drain*(left*(1/(spec.speed*scale)+lost())+handling)+planned.homeEnergy+spec.reserve-1e-9;
+  };
+  const spotOf=s=>({x:s.x,z:s.z,metres:(s.d??0)/scale});
   const here=()=>mode==="docked"?dock:nearestSpot(net,live.x,live.z,{component});
   const start=next=>{
     route=next;along=0;index=1;hold=0;since=0;
@@ -591,22 +627,26 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
   };
   const drive=dt=>{
     if(since<delay){since+=dt;return false;}
+    if(cum[cum.length-1]<=1e-9)return true;
     let move=spec.speed*scale*dt;
     while(hold<route.holds.length&&route.holds[hold].s<along-1e-9)hold++;
     const next=route.holds[hold];
     if(next&&along+move>=next.s-1e-9&&!crossing(next.node,clock,next.span/(spec.speed*scale),{x:live.x,z:live.z})){move=Math.max(0,next.s-along);if(move<1e-9)return false;}
-    if(!pathClear(move))return false;
-    if(move>1e-9)still=0;
+    if(!pathClear(move)){gaveWay+=dt;blocking+=dt;return false;}
+    if(move>1e-9){still=0;blocking=0;}
     const was=along;
     along=Math.min(cum[cum.length-1],along+move);
     battery=Math.max(0,battery-100*(along-was)/(spec.range*scale));
     travelled+=along-was;
+    const fade=Math.exp(-(along-was)/(LEARN_M*scale));
+    gaveWay*=fade;drove=drove*fade+along-was;
     const heading=place();
     live.yaw=turnToward(live.yaw,heading,spec.turn*dt);
     return along>=cum[cum.length-1]-1e-9;
   };
   const vehicle={
     id,kind:spec.kind,air:false,speed:spec.speed*scale,payload:spec.payload,range:spec.range*scale,model:spec.model,gait:spec.gait,dock,
+    whPerKm:spec.whPerKm,reserve:spec.reserve,loadSeconds:spec.load,unloadSeconds:spec.unload,carries:Object.freeze([...(source?.carries??[])]),
     record:()=>({id,kind:spec.kind,air:false,speed:spec.speed,payload:spec.payload,range:spec.range}),
     pose:()=>({x:live.x,y:live.y,z:live.z,yaw:live.yaw}),
     live,
@@ -617,25 +657,42 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
       if(!found?.route)return null;
       const back=homeFrom(found.to);
       const summary=routeSummary(net,own&&mode==="docked"?withBay(found.route,dock.bay,true):found.route);
-      return {...summary,spare:back?battery-summary.energy-energyOf(back)-RESERVE:-Infinity};
+      return {...summary,spare:back?battery-summary.energy-energyOf(back)-spec.reserve:-Infinity};
+    },
+    quote(next){
+      if(mode==="out"||mode==="load"||mode==="drop"||mode==="stuck")return null;
+      const job=planJob(next);
+      if(!job)return null;
+      const routes=[job.out,job.rest].filter(Boolean);
+      return {length:routes.reduce((t,r)=>t+r.length,0),seconds:job.seconds,climb:0,energy:job.energy,spare:job.spare,
+        path:routes.flatMap(r=>r.points.map(([x,z])=>({x,y:0,z}))),
+        legs:job.legs.map(l=>({length:l.route.length,seconds:l.seconds,energy:energyOf(l.route)+drain*l.seconds})),
+        stops:{pickup:job.pickup?spotOf(job.pickup):null,drop:spotOf(job.stop)}};
     },
     assign(next,told=SILENT){
-      if(mode==="out"||mode==="load"||mode==="drop")return false;
-      const from=here(),first=next?.from??next?.to;
-      const lead=from&&first&&plan(from,first);
-      if(!lead?.route)return false;
-      const rest=next.from?plan(lead.to,next.to):null;
-      if(next.from&&!rest?.route)return false;
-      if(!homeFrom((rest??lead).to))return false;
-      order={...next,stop:(rest??lead).to,pickup:next.from?lead.to:null};
-      report=told;onward=rest?.route??null;travelled=0;spentFrom=battery;still=0;
-      start(mode==="docked"?withBay(lead.route,dock.bay,true):lead.route);
+      if(mode==="out"||mode==="load"||mode==="drop"||mode==="stuck")return false;
+      if((next?.payload??0)>spec.payload)return false;
+      if(next?.parcel&&!vehicle.carries.includes(next.parcel.name))return false;
+      const job=planJob(next);
+      if(!job||job.spare<0)return false;
+      order={...next,stop:job.stop,pickup:job.pickup};
+      report=told;onward=job.rest;travelled=0;spentFrom=battery;still=0;active=true;aboard=!job.rest;planned=job;safeAt=null;
+      start(job.out);
       if(mode!=="docked")since=delay;
       mode="out";
       return true;
     },
+    release(){
+      if(!active)return true;
+      if(aboard)return false;
+      drop();
+      leave();
+      return true;
+    },
     get busy(){return mode!=="docked";},
     get state(){return mode;},
+    get stuckReason(){return mode==="stuck"?stuckReason:null;},
+    get giveWay(){return 1000*scale*lost();},
     get along(){return along;},
     get route(){return route;},
     get order(){return order;},
@@ -644,6 +701,14 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
     step(dt,time){
       clock=time;
       if(mode==="docked"){battery=Math.min(100,battery+CHARGE_PER_S*dt);lid=Math.max(0,lid-dt/LID_S);return;}
+      battery=Math.max(0,battery-drain*dt);
+      if(mode==="stuck"){
+        lid=Math.max(0,lid-dt/LID_S);
+        retry-=dt;
+        if(retry<=0)goHome(here());
+        return;
+      }
+      if(active&&short()){giveUp(id+" is too low on charge to finish",true);return;}
       if(mode==="load"||mode==="drop"){
         wait-=dt;
         lid=wait>LID_S?Math.min(1,lid+dt/LID_S):Math.max(0,lid-dt/LID_S);
@@ -654,32 +719,38 @@ function groundVehicle(net,{id,dock,charge,delay,crossing,clear}){
           return;
         }
         const told=report,done={distance:travelled,energy:spentFrom-battery};
-        report=SILENT;
-        told.delivered(done);
+        report=SILENT;active=false;aboard=false;planned=null;
         goHome(order.stop);
+        told.delivered(done);
         return;
       }
-      if(mode!=="out"&&mode!=="back")return;
       lid=Math.max(0,lid-dt/LID_S);
       still+=dt;
-      if(!drive(dt)){
-        if(mode==="out"&&still>STALL_S)giveUp(id+" was blocked for "+Math.round(still)+" s");
+      const done=drive(dt);
+      if(!active&&safeAt!==null&&(done||along>=safeAt-1e-9)){safeAt=null;goHome(here());return;}
+      if(!done){
+        if(still>STALL_S){
+          gaveWay=Math.max(0,gaveWay-blocking);blocking=0;
+          const blocked=id+" was blocked for "+Math.round(still)+" s";
+          if(active)giveUp(blocked,false);
+          else stuck(blocked+" on its way home");
+        }
         return;
       }
-      if(mode==="out"&&onward){mode="load";wait=LOAD_S;return;}
-      if(mode==="out"){mode="drop";wait=DROP_S;return;}
+      if(mode==="out"&&onward){mode="load";wait=spec.load;aboard=true;report.arrived?.("pickup");return;}
+      if(mode==="out"){mode="drop";wait=spec.unload;report.arrived?.("drop");return;}
       mode="docked";order=null;live.x=dock.bay.x;live.z=dock.bay.z;
     }
   };
   return vehicle;
 }
 
-export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time),clear=()=>true,charge=null}={}){
+export function createGroundFleet(net,{home,count=3,seed=1,crossing=(node,time)=>crossingOpen(net,node,time),wait=signalWait,clear=()=>true,charge=null,source=null,drain=0}={}){
   const docks=dockSpots(net,home,count),random=seededRandom("fleet:"+seed);
   let clock=0;
   const vehicles=docks.map((dock,i)=>{
     const drawn=70+Math.floor(random()*30);
-    return groundVehicle(net,{id:net.spec.prefix+(i+1),dock,charge:charge??drawn,delay:i*STAGGER_S,crossing,clear});
+    return groundVehicle(net,{id:net.spec.prefix+(i+1),dock,charge:charge??drawn,delay:i*STAGGER_S,crossing,clear,waitAt:wait,source,drain});
   });
   return {
     net,home,docks,vehicles,scale:net.scale,
@@ -880,7 +951,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
     posts:railPillars(area)});
   const net=groundNetwork(graph,{obstacles,scale:area.scale});
   let life=null;
-  const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed});
+  const fleet=streetFleet(net,()=>life,{home:site.start,count,seed:site.seed,source:assets.get(net.spec.model)?.source});
   const spot=new T.Vector3();
   const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
@@ -970,9 +1041,10 @@ export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.rad
     }});
 }
 
-export function streetFleet(net,lifeOf,{home,count,seed}){
-  return createGroundFleet(net,{home,count,seed,
+export function streetFleet(net,lifeOf,{home,count,seed,source=null}){
+  return createGroundFleet(net,{home,count,seed,source,
     crossing:(node,time,need,point)=>lifeOf().mayCross(node,time,need,point),
+    wait:(node,need)=>lifeOf().crossingWait(node,need),
     clear:(x0,z0,x,z,r)=>!lifeOf().bodyAt(x,z,r)&&!lifeOf().personNearer(x0,z0,x,z,r)});
 }
 

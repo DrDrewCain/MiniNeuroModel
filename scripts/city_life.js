@@ -764,6 +764,11 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   function carsNear(x,z,reach){
     return fleet.filter(c=>c.way&&Math.hypot(c.pose.x-x,c.pose.z-z)<=reach);
   }
+  function crossingWait(node,need=0){
+    if(!crossings.get(node)?.signal)return 0;
+    const open=GREEN-Math.min(need,GREEN-NEED_SPARE);
+    return (CYCLE-open)**2/(2*CYCLE);
+  }
   function mayCross(node,at=time,need=0,point=null){
     const crossing=crossings.get(node);
     if(crossing?.signal)return walkOpen(crossing.signal,crossing.crossed,at)&&walkOpen(crossing.signal,crossing.crossed,at+Math.min(need,GREEN-NEED_SPARE));
@@ -774,7 +779,7 @@ export function cityLife(graph,{scale=1,seed=1,cars=CARS,people=PEOPLE,radius=NE
   return {
     signals,crossings,cars:fleet,walkers,roads:roads.ways,paths:paths.ways,radius,
     get time(){return time;},
-    mayCross,carsNear,clearFor,stopLines,cuts,
+    mayCross,crossingWait,carsNear,clearFor,stopLines,cuts,
     bodyAt:(x,z,r)=>carAt(x,z,r),personAt,personNearer,
     stations:access,
     waitingAt:id=>walkers.filter(w=>w.standing&&w.bound.access.id===id).length,
