@@ -235,7 +235,7 @@ import {cityGround,GROUND_MODELS} from "/ground.js";
 import {kerbFinder} from "/kerb.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
-import {modelWanted,offStatus,createMachines,withTrips} from "/machine_model.js";
+import {modelWanted,offStatus,statusOf,createMachines,withTrips} from "/machine_model.js";
 import {createLedger,browserStore} from "/ledger.js";
 import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE,AIR_SCALE,nextLive,liveWeatherWanted,weatherCredit} from "/sky.js";
 installHeightFog(T);
@@ -2024,7 +2024,7 @@ const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get go
 window.lab = lab;
 const modelChoice=modelWanted(params,navigator.webdriver===true);
 let fleetModel=null;
-const machines=createMachines(()=>fleetModel?.status()??(modelChoice.on?{state:"loading",bytes:0,reason:"",readyMs:null}:offStatus(modelChoice.reason)));
+const machines=createMachines(()=>fleetModel?.status()??(modelChoice.on?statusOf("loading"):offStatus(modelChoice.reason)));
 lab.model=()=>fleetModel?.status()??null;
 lab.lighting = lighting;
 lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
@@ -2038,7 +2038,7 @@ await initialWorld();
 if (params.get("patrol")==="1") startPatrol();
 world.start();
 requestAnimationFrame(frame);
-if(modelChoice.on&&droneModule&&!startGround)import("/fleet_inference.js").then(m=>{fleetModel=m.startModel();},()=>{fleetModel={status:()=>({state:"failed",bytes:0,reason:"the model code did not load",readyMs:null})};});
+if(modelChoice.on&&droneModule&&!startGround)import("/fleet_inference.js").then(m=>{fleetModel=m.startModel();},()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};});
 if(!staticFleet)setTimeout(pollLibrary, 4000);
 if (!staticFleet&&params.get("check")) runCheck(params.get("check"))();
 if (!staticFleet&&params.get("snap")) {

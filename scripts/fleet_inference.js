@@ -2,13 +2,13 @@
 /** @typedef {import("./machine_model.js").ModelStatus} ModelStatus */
 /** @typedef {{latents:Float32Array[],outcomes:Float32Array[],routes:number[][][],ms:number}} Prediction */
 /** @typedef {{features:string[],outcomes:string[],latent:number}} WorldShape */
+import {statusOf} from "./machine_model.js";
 
-/** @param {{worker?:()=>Worker,clock?:()=>number,timer?:(fn:()=>void,ms:number)=>unknown,cancel?:(handle:unknown)=>void,deadline?:number,inFlight?:number}} [options] */
+/** @param {{worker?:()=>Worker,clock?:()=>number,timer?:(fn:()=>void,ms:number)=>unknown,cancel?:(handle:unknown)=>void,deadline?:number,inFlight?:number,warmAfter?:number}} [options] */
 export function startModel({worker=()=>new Worker("/minimac_worker.js",{type:"module"}),clock=()=>performance.now(),
-  timer=(fn,ms)=>setTimeout(fn,ms),cancel=handle=>clearTimeout(/** @type {number} */(handle)),deadline=10000,inFlight=2}={}){
+  timer=(fn,ms)=>setTimeout(fn,ms),cancel=handle=>clearTimeout(/** @type {number} */(handle)),deadline=10000,inFlight=2,warmAfter=2000}={}){
   const started=clock();
-  /** @type {ModelStatus} */
-  const status={state:"loading",bytes:0,reason:"",readyMs:null};
+  const status=statusOf("loading");
   /** @type {WorldShape|null} */
   let world=null;
   /** @type {Worker|null} */
@@ -29,7 +29,11 @@ export function startModel({worker=()=>new Worker("/minimac_worker.js",{type:"mo
     service.onmessage=({data})=>{
       if(status.state==="failed")return;
       if(Number.isFinite(data?.bytes))status.bytes=data.bytes;
-      if(data?.type==="ready"){status.state="ready";status.readyMs=clock()-started;world=data.world??null;}
+      if(Number.isInteger(data?.experts)&&Number.isInteger(data?.expertTotal)){status.experts=data.experts;status.expertTotal=data.expertTotal;}
+      if(data?.type==="ready"&&status.state==="loading"){
+        status.state="ready";status.readyMs=clock()-started;world=data.world??null;
+        timer(()=>service?.postMessage({type:"warm"}),warmAfter);
+      }
       if(data?.type==="error")fail(typeof data.message==="string"?data.message:"the package was refused");
       if(data?.type==="predicted")pending.get(data.key)?.(Array.isArray(data.outcomes)?{latents:data.latents,outcomes:data.outcomes,routes:data.routes,ms:data.ms}:null);
     };

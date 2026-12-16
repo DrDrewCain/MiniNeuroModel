@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {modelWanted,offStatus,modelCard,createMachines,modelName,modelSize,withTrips} from "../../scripts/machine_model.js";
+import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize,withTrips} from "../../scripts/machine_model.js";
 import {expedition,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
 import {placeChargers,createEnergy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
@@ -23,22 +23,25 @@ test("the model starts only when the page asks for it, never under automation or
   for(const query of ["model=off","model=off&place=Chicago","model=off&model=on"])assert.deepEqual(modelWanted(address(query),false),{on:false,reason:"turned off in the address"},query);
 });
 
-test("a machine's card names the model, says whether it is loaded and how much was read, that it is not yet trained here and that the route planner decides",()=>{
-  const status={state:"loading",bytes:0,reason:"",readyMs:null};
+test("a machine's card names the model, says whether it is loaded, how many experts are in memory and how much was read, that it is not yet trained here and that the route planner decides",()=>{
+  const status=statusOf("loading");
   const machines=createMachines(()=>status);
   const drone=machines.of("D1"),rover=machines.of("R1");
   assert.equal(machines.of("D1"),drone);
   assert.deepEqual(drone.status(),{state:modelName+" · "+modelSize,lines:["Loading · 0 MB read","Not yet trained on this world","The route planner decides its orders"]});
-  Object.assign(status,{bytes:118_400_000});
-  assert.equal(drone.status().lines[0],"Loading · 118 MB read");
-  Object.assign(status,{state:"ready",bytes:1_318_400_000,readyMs:5200});
-  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready · 1,318 MB read · experts load on first use","Not yet trained on this world","The route planner decides its orders"]});
+  Object.assign(status,{bytes:18_400_000});
+  assert.equal(drone.status().lines[0],"Loading · 18 MB read");
+  Object.assign(status,{state:"ready",bytes:37_300_000,readyMs:5200,experts:0,expertTotal:101});
+  assert.equal(drone.status().lines[0],"Ready · 0 of 101 experts · 37 MB read");
+  Object.assign(status,{bytes:1_013_600_000,experts:101});
+  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready · 101 of 101 experts · 1,014 MB read","Not yet trained on this world","The route planner decides its orders"]});
   assert.deepEqual(rover.status(),drone.status());
-  assert.deepEqual(modelCard({state:"failed",bytes:4096,reason:"MiniMac-13 shard mismatch layer-3.bin",readyMs:null}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
+  assert.deepEqual(modelCard({...statusOf("failed","MiniMac-13 shard mismatch layer-3.bin"),bytes:4096}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
   assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","Not yet trained on this world","The route planner decides its orders"]);
-  for(const card of [drone.status(),modelCard(offStatus("check run"))]){
+  for(const card of [drone.status(),modelCard({...status,experts:40,bytes:424_000_000}),modelCard(offStatus("check run"))]){
     const numbers=card.lines.join(" ").match(/\d[\d,.]*/g)??[];
-    assert.ok(numbers.every(n=>card.lines.some(line=>line.includes(n+" MB read"))),"only megabytes read may be a number: "+numbers);
+    const measured=line=>[...line.matchAll(/(\d[\d,]*) MB read|(\d+) of (\d+) experts/g)].flatMap(m=>m.slice(1).filter(Boolean));
+    assert.deepEqual(numbers,card.lines.flatMap(measured),"only experts in memory and megabytes read may be numbers: "+numbers);
   }
 });
 
@@ -59,22 +62,37 @@ function fakeWorker(){
   return worker;
 }
 
-test("the page's model client reports megabytes read, the time to ready and a refused package, and stops listening after a failure",()=>{
+test("the page's model client reports megabytes read, experts in memory and the time to ready, asks for warm-up once ready, and stops listening after a failure",()=>{
   let now=1000;
+  const timers=[];
   const worker=fakeWorker();
-  const model=startModel({worker:()=>worker,clock:()=>now});
-  assert.deepEqual(model.status(),{state:"loading",bytes:0,reason:"",readyMs:null});
-  worker.say({type:"progress",bytes:52_000_000});
-  assert.equal(model.status().bytes,52_000_000);
+  const model=startModel({worker:()=>worker,clock:()=>now,timer:(fn,ms)=>{timers.push({fn,ms});return timers.length-1;},cancel:()=>{},warmAfter:2000});
+  assert.deepEqual(model.status(),statusOf("loading"));
+  worker.say({type:"progress",bytes:7_300_000,experts:0,expertTotal:101});
+  assert.equal(model.status().bytes,7_300_000);
   now=6200;
-  worker.say({type:"ready",bytes:318_000_000,checkpoint:"5401ef50"});
-  assert.deepEqual(model.status(),{state:"ready",bytes:318_000_000,reason:"",readyMs:5200});
+  worker.say({type:"ready",bytes:37_300_000,experts:0,expertTotal:101,checkpoint:"5401ef50"});
+  assert.deepEqual(model.status(),{...statusOf("ready"),bytes:37_300_000,readyMs:5200,expertTotal:101});
+  assert.deepEqual(worker.sent,[]);
+  assert.deepEqual(timers.map(t=>t.ms),[2000]);
+  timers[0].fn();
+  assert.deepEqual(worker.sent,[{type:"warm"}]);
+  worker.say({type:"progress",bytes:47_000_000,experts:1,expertTotal:101});
+  assert.deepEqual([model.status().experts,model.status().bytes],[1,47_000_000]);
+  worker.say({type:"ready",bytes:9,experts:0,expertTotal:101});
+  assert.equal(timers.length,1,"a second ready changes nothing");
+  assert.equal(model.status().readyMs,5200);
+  worker.say({type:"error",message:"MiniMac-13 shard mismatch expert-4-2.bin",bytes:47_000_000,experts:1,expertTotal:101});
+  assert.equal(model.status().state,"failed");
+  assert.equal(modelCard(model.status()).lines[0],"Could not load · MiniMac-13 shard mismatch expert-4-2.bin");
+  assert.ok(worker.terminated);
 
   const refused=fakeWorker(),broken=startModel({worker:()=>refused,clock:()=>now});
-  refused.say({type:"progress",bytes:4096});
-  refused.say({type:"error",message:"MiniMac-13 manifest mismatch",bytes:4096});
+  refused.say({type:"progress",bytes:4096,experts:0,expertTotal:101});
+  refused.say({type:"error",message:"no room in memory for 1,013 MB of weights",bytes:4096,experts:0,expertTotal:101});
   refused.say({type:"ready",bytes:9});
-  assert.deepEqual(broken.status(),{state:"failed",bytes:4096,reason:"MiniMac-13 manifest mismatch",readyMs:null});
+  assert.deepEqual(broken.status(),{...statusOf("failed","no room in memory for 1,013 MB of weights"),bytes:4096,expertTotal:101});
+  assert.equal(modelCard(broken.status()).lines[0],"Could not load · no room in memory for 1,013 MB of weights");
   assert.ok(refused.terminated);
 
   const crashed=fakeWorker(),stopped=startModel({worker:()=>crashed});
@@ -83,7 +101,7 @@ test("the page's model client reports megabytes read, the time to ready and a re
   assert.equal(stopped.status().reason,"the model worker stopped");
 
   const none=startModel({worker:()=>{throw Error("no workers");}});
-  assert.deepEqual(none.status(),{state:"failed",bytes:0,reason:"this browser cannot start the model worker",readyMs:null});
+  assert.deepEqual(none.status(),statusOf("failed","this browser cannot start the model worker"));
 });
 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));

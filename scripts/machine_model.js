@@ -2,7 +2,7 @@
 export const modelName="MiniMac-13";
 export const modelSize="1.01B MoE";
 
-/** @typedef {{state:"loading"|"ready"|"failed"|"off",bytes:number,reason:string,readyMs:number|null}} ModelStatus */
+/** @typedef {{state:"loading"|"ready"|"failed"|"off",bytes:number,reason:string,readyMs:number|null,experts:number,expertTotal:number}} ModelStatus */
 /** @typedef {{state:string,lines:string[]}} Card */
 /** @typedef {{vehicle:string,order:string,took:number,spent:number,quote:Record<string,number>|null}} Trip */
 /** @typedef {(id:string,trip:Trip)=>boolean} Learner */
@@ -22,10 +22,13 @@ export function modelWanted(params,automated){
   return run?{on:false,reason:run[1]}:{on:true};
 }
 
-/** @param {string} reason @returns {ModelStatus} */
-export function offStatus(reason){
-  return {state:"off",bytes:0,reason,readyMs:null};
+/** @param {ModelStatus["state"]} state @param {string} [reason] @returns {ModelStatus} */
+export function statusOf(state,reason=""){
+  return {state,bytes:0,reason,readyMs:null,experts:0,expertTotal:0};
 }
+
+/** @param {string} reason */
+export const offStatus=reason=>statusOf("off",reason);
 
 /** @param {number} bytes */
 const megabytes=bytes=>Math.round(bytes/1e6).toLocaleString("en-US")+" MB read";
@@ -35,7 +38,7 @@ function loadLine(status){
   if(status.state==="off")return "Off on this page · "+status.reason;
   if(status.state==="failed")return "Could not load · "+status.reason;
   if(status.state==="loading")return "Loading · "+megabytes(status.bytes);
-  return "Ready · "+megabytes(status.bytes)+" · experts load on first use";
+  return "Ready · "+status.experts+" of "+status.expertTotal+" experts · "+megabytes(status.bytes);
 }
 
 /** @param {ModelStatus} status @returns {Card} */

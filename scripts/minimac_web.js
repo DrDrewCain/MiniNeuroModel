@@ -81,43 +81,95 @@ function attend(q,keys,values){
   return out;
 }
 
-/** @param {ArrayBuffer} binary */
-async function kernel(binary){
+const io=49152;
+const page=65536;
+export const memoryLimit=1_100_000_000;
+
+/** @param {number} rows @param {number} cols */
+const matrixBytes=(rows,cols)=>rows*(4+cols);
+/** @param {number} experts */
+const layerBytes=experts=>(2+experts)*width*4+matrixBytes(width,width)+2*matrixBytes(128,width)+matrixBytes(width,width);
+const expertBytes=2*matrixBytes(inner,width)+matrixBytes(width,inner);
+const vocabBytes=width*4+matrixBytes(vocab,width);
+
+/** @param {number[]} experts @returns {Map<string,{at:number,size:number}>} */
+function layout(experts){
+  const slots=new Map();
+  let at=0;
+  /** @param {string} name @param {number} size */
+  const slot=(name,size)=>{slots.set(name,{at,size});at+=size;};
+  slot("vocab.bin",vocabBytes);
+  experts.forEach((n,i)=>slot("layer-"+i+".bin",layerBytes(n)));
+  experts.forEach((n,i)=>{for(let j=0;j<n;j++)slot("expert-"+i+"-"+j+".bin",expertBytes);});
+  return slots;
+}
+
+/** @param {number} bytes */
+const megabytes=bytes=>Math.round(bytes/1e6).toLocaleString("en-US")+" MB";
+
+/** @param {ArrayBuffer} binary @param {Map<string,{at:number,size:number}>} slots @param {number} limit */
+async function kernel(binary,slots,limit){
   const {instance}=await WebAssembly.instantiate(binary);
   const memory=/** @type {WebAssembly.Memory} */(instance.exports.memory);
   const project=/** @type {(m:number,x:number,y:number,r:number,c:number)=>void} */(instance.exports.project);
   const base=memory.buffer.byteLength;
-  memory.grow(152);
-  const input=base, output=base+16384, weights=base+49152;
-  const raw=new Uint8Array(memory.buffer,weights);
-  /** @param {ArrayBuffer} shard */
-  return shard=>{
-    raw.set(new Uint8Array(shard));
+  const weights=[...slots.values()].reduce((sum,{size})=>sum+size,0);
+  const refusal=Error("no room in memory for "+megabytes(weights)+" of weights");
+  const pages=Math.ceil((io+weights)/page);
+  if(base+pages*page>limit)throw refusal;
+  try{memory.grow(pages);}catch{throw refusal;}
+  const input=base,output=base+16384,start=base+io;
+  /** @type {Set<string>} */
+  const placed=new Set();
+  /** @param {string} name */
+  function slotOf(name){
+    const slot=slots.get(name);
+    if(!slot)throw Error("MiniMac-13 has no slot for "+name);
+    return slot;
+  }
+  /** @param {string} name @param {ArrayBuffer} shard */
+  function place(name,shard){
+    const {at,size}=slotOf(name);
+    if(shard.byteLength!==size)throw Error("MiniMac-13 shard size mismatch "+name);
+    new Uint8Array(memory.buffer,start+at,size).set(new Uint8Array(shard));
+    placed.add(name);
+  }
+  /** @param {string} name */
+  function matrix(name){
+    const {at,size}=slotOf(name);
     /** @param {number} offset @param {number} rows @param {Vector} x */
     return (offset,rows,x)=>{
-      if(rows>vocab||x.length>inner||x.length%16||offset<0||offset+rows*(4+x.length)>shard.byteLength)throw Error("Invalid matrix dimensions");
+      if(!placed.has(name))throw Error("MiniMac-13 "+name+" is not in memory");
+      if(rows>vocab||x.length>inner||x.length%16||offset<0||offset+rows*(4+x.length)>size)throw Error("Invalid matrix dimensions");
       new Float32Array(memory.buffer,input,x.length).set(x);
-      project(weights+offset,input,output,rows,x.length);
+      project(start+at+offset,input,output,rows,x.length);
       return new Float32Array(memory.buffer,output,rows).slice();
     };
-  };
+  }
+  return {place,matrix,has:(/** @type {string} */name)=>placed.has(name)};
 }
 
-/** @param {Reader} read @param {(count:number,bytes:number)=>void} [progress] */
-export async function loadMiniMac(read,progress=()=>{}){
+/** @typedef {{bytes:number,experts:number,total:number}} Progress */
+
+/** @param {Reader} read @param {(progress:Progress)=>void} [progress] @param {{limit?:number}} [options] */
+export async function loadMiniMac(read,progress=()=>{},{limit=memoryLimit}={}){
   const manifest=await read("manifest.json");
   if(await digest(manifest)!==manifestHash)throw Error("MiniMac-13 manifest mismatch");
   const meta=/** @type {{files:Record<string,string>,experts:number[],checkpoint:string}} */(JSON.parse(new TextDecoder().decode(manifest)));
-  let bytes=0,count=0;
+  const names=meta.experts.flatMap((n,i)=>Array.from({length:n},(_,j)=>"expert-"+i+"-"+j+".bin"));
+  let bytes=0,experts=0;
+  const report=()=>progress({bytes,experts,total:names.length});
   /** @param {string} name */
   async function get(name){
     const data=await read(name);
     if(await digest(data)!==meta.files[name])throw Error("MiniMac-13 shard mismatch "+name);
-    progress(++count,bytes+=data.byteLength);
+    bytes+=data.byteLength;
     return data;
   }
   const [wasm,vectors,dictionary]=await Promise.all(["dot.wasm","vocab.bin","bpe.json"].map(get));
-  const mount=await kernel(wasm);
+  report();
+  const memory=await kernel(wasm,layout(meta.experts),limit);
+  memory.place("vocab.bin",vectors);
   const encode=tokenizer(JSON.parse(new TextDecoder().decode(dictionary)));
   const normWeight=new Float32Array(vectors,0,width);
   const scales=new Float32Array(vectors,width*4,vocab);
@@ -129,15 +181,29 @@ export async function loadMiniMac(read,progress=()=>{}){
     for(let i=0;i<width;i++)x[i]=entries[id*width+i]*scales[id];
     return x;
   }
-  const layers=await Promise.all(meta.experts.map((_,i)=>get("layer-"+i+".bin")));
-  /** @type {Map<string,ArrayBuffer>} */
-  const cache=new Map();
-  /** @param {string} name */
-  async function expert(name){
-    const shard=cache.get(name)??await get(name);
-    cache.delete(name);cache.set(name,shard);
-    if(cache.size>40)cache.delete(cache.keys().next().value??"");
-    return shard;
+  const layers=await Promise.all(meta.experts.map(async(n,i)=>{
+    const name="layer-"+i+".bin",shard=await get(name);
+    report();
+    memory.place(name,shard);
+    return {project:memory.matrix(name),attnNorm:new Float32Array(shard,0,width).slice(),ffNorm:new Float32Array(shard,width*4,width).slice(),
+      router:new Float32Array(shard,width*8,n*width).slice()};
+  }));
+  /** @type {Map<string,Promise<void>>} */
+  const loading=new Map();
+  /** @param {string} name @returns {Promise<void>} */
+  function expert(name){
+    if(memory.has(name))return Promise.resolve();
+    const known=loading.get(name);
+    if(known)return known;
+    const job=get(name).then(shard=>{memory.place(name,shard);experts++;report();}).finally(()=>loading.delete(name));
+    loading.set(name,job);
+    return job;
+  }
+  async function warm(){
+    const name=names.find(name=>!memory.has(name));
+    if(!name)return false;
+    await expert(name);
+    return true;
   }
   /** @param {Vector[][]} sequences */
   async function forward(sequences){
@@ -146,9 +212,7 @@ export async function loadMiniMac(read,progress=()=>{}){
     const runs=sequences.map(seq=>seq.map(x=>x.slice()));
     const routes=runs.map(seq=>seq.map(()=>/** @type {number[]} */([])));
     for(let i=0;i<layerCount;i++){
-      const layer=layers[i],n=meta.experts[i],project=mount(layer);
-      const attnNorm=new Float32Array(layer,0,width),ffNorm=new Float32Array(layer,width*4,width);
-      const router=new Float32Array(layer,width*8,n*width);
+      const {project,attnNorm,ffNorm,router}=layers[i],n=meta.experts[i];
       const start=width*(n+2)*4,step=width+4;
       /** @type {Map<number,{x:Vector,h:Vector}[]>} */
       const groups=new Map();
@@ -173,20 +237,22 @@ export async function loadMiniMac(read,progress=()=>{}){
           group.push({x,h:z});groups.set(id,group);
         }
       }
-      await Promise.all([...groups].map(async ([id,rows])=>{
-        const ff=mount(await expert("expert-"+i+"-"+id+".bin"));
+      await Promise.all([...groups.keys()].map(id=>expert("expert-"+i+"-"+id+".bin")));
+      for(const [id,rows] of groups){
+        const ff=memory.matrix("expert-"+i+"-"+id+".bin");
         for(const {x,h} of rows){
           const gate=ff(0,inner,h),up=ff(inner*step,inner,h);
           for(let j=0;j<inner;j++)gate[j]=gate[j]*up[j]/(1+Math.exp(-gate[j]));
           add(x,ff(2*inner*step,width,gate));
         }
-      }));
+      }
     }
     const hidden=runs.map(seq=>norm(seq[seq.length-1],normWeight));
     if(hidden.some(x=>!x.every(Number.isFinite)))throw Error("Invalid MiniMac-13 output");
     return {hidden,routes};
   }
+  const logit=memory.matrix("vocab.bin");
   /** @param {Vector} x */
-  function logits(x){return mount(vectors)(width*4,vocab,x);}
-  return {encode,embed,forward,logits,checkpoint:meta.checkpoint};
+  function logits(x){return logit(width*4,vocab,x);}
+  return {encode,embed,forward,logits,warm,experts:()=>({loaded:experts,total:names.length}),checkpoint:meta.checkpoint};
 }
