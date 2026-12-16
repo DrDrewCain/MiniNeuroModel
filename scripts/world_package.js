@@ -27,7 +27,7 @@ export function readWorldManifest(raw){
   const m=/** @type {Record<string,unknown>} */(raw);
   if(m.format!==worldFormat)throw Error("World package format "+String(m.format)+" is not "+worldFormat);
   if(typeof m.trunk!=="string"||!names(m.features)||!names(m.outcomes))throw Error("World package manifest is incomplete");
-  if(typeof m.activation!=="string"||!(m.activation in activations))throw Error("World package activation "+String(m.activation)+" is not supported");
+  if(typeof m.activation!=="string"||!Object.hasOwn(activations,m.activation))throw Error("World package activation "+String(m.activation)+" is not supported");
   if(typeof m.file!=="string"||!/^[a-z0-9][a-z0-9_-]{0,31}\.bin$/.test(m.file)||typeof m.sha256!=="string"||!/^[0-9a-f]{64}$/.test(m.sha256))throw Error("World package tensor file is not named safely");
   if(!m.tensors||typeof m.tensors!=="object")throw Error("World package lists no tensors");
   const tensors=/** @type {Record<string,TensorEntry>} */(m.tensors);

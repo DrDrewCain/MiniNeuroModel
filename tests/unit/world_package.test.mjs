@@ -72,6 +72,9 @@ test("a world package is refused unless its format, trunk, checksum, shapes, act
     [fakePackage({shapes:{"situation.weight":[width+1,features.length],"situation.bias":[width+1]}}),/do not chain/],
     [fakePackage({shapes:{"readout.bias":[3]}}),/mismatched shapes/],
     [fakePackage({activation:"tanh"}),/activation tanh is not supported/],
+    [fakePackage({activation:"constructor"}),/activation constructor is not supported/],
+    [fakePackage({activation:"toString"}),/activation toString is not supported/],
+    [fakePackage({activation:"__proto__"}),/activation __proto__ is not supported/],
     [fakePackage({poison:"predictor.in.weight"}),/not finite/]
   ];
   for(const [{read},pattern] of refusals)await assert.rejects(()=>loadWorldPackage(read,trunk,width),pattern);
