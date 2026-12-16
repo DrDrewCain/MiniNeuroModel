@@ -241,7 +241,8 @@ def fresh(arm: str, data: Data, ridge: Fitted, seed: int) -> Run:
     torch.manual_seed(seed)
     width = len(ridge.inputs.mean)
     model = Readout(width, CONTEXT * data.frames.shape[2], ridge.weights, latent=arm == "R2")
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+    trained = model.linear.parameters() if arm == "R0abs" else model.parameters()
+    optimizer = torch.optim.AdamW(trained, lr=1e-3, weight_decay=1e-4)
     return Run(arm=arm, model=model, optimizer=optimizer, inputs=ridge.inputs, targets=ridge.targets, step=0, best=float("inf"), since=0,
                best_state=copy.deepcopy(model.state_dict()), picker=np.random.default_rng(seed), generator=torch.Generator().manual_seed(seed), done=False)
 
@@ -526,7 +527,8 @@ def verdicts(results: list[Result], scope: str, share: str = "all") -> dict[str,
     out: dict[str, object] = {}
     arms = {str(r.get("arm")) for r in results if r.get("share") == share or r.get("arm") == "CV"}
     if {"R0", "CV", "R1"} <= arms:
-        out["R1_earns"] = judge(readout_table(results, scope, 3, share), "R1", ("R0", "CV"), need=2)
+        opponents = tuple(arm for arm in ("R0", "CV", "R0abs") if arm in arms)
+        out["R1_earns"] = judge(readout_table(results, scope, 3, share), "R1", opponents, need=2)
     if {"R1", "R2"} <= arms:
         out["latent_earns"] = judge(readout_table(results, scope, 3, share) | readout_table(results, scope, 5, share), "R2", ("R1",), need=1)
     return out
@@ -576,7 +578,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--cache", type=Path, default=Path("data/readouts-01/cache"))
     cli.add_argument("--out", type=Path, default=Path("data/readouts-01"))
     cli.add_argument("--step", choices=("cache", "ridge", "arm", "summary"), required=True)
-    cli.add_argument("--arm", choices=("R1", "R2"), default="R1")
+    cli.add_argument("--arm", choices=("R0abs", "R1", "R2"), default="R1")
     cli.add_argument("--share", choices=tuple(SHARES), default="all")
     cli.add_argument("--seed", type=int, default=1)
     cli.add_argument("--budget", type=float, default=200.0)

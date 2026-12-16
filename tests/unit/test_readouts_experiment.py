@@ -7,9 +7,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from scripts.readouts_experiment import (Data, cache_all, check_rows, chosen_episodes, cv_predictions, fit_chunked_ridge, load_data, load_or_fresh, measure, readout_table,
-                                        ridge_predictions, run_predictions, train_piece, verdicts)
+                                        ridge_predictions, run_predictions, step_once, train_piece, verdicts)
 from src.world.heads import fit_scaler, ridge_weights
 from src.world.readouts import HORIZONS, TARGETS, target_index
 
@@ -172,3 +173,24 @@ def test_the_rows_that_decide_early_stopping_come_from_every_training_city() -> 
     assert len(picked) == 200 and set(data.cities[picked].tolist()) == {"alpha", "beta"}
     assert np.all(data.seeds[picked] % 7 == 3)
     assert np.array_equal(picked, check_rows(data, ordered, size=200))
+
+
+def test_the_linear_arm_trained_on_the_same_loss_as_r1_moves_only_its_linear_path(tmp_path: Path) -> None:
+    data = synthetic(800, 9)
+    rows = np.arange(800)
+    ridge = fit_chunked_ridge(data, rows, chunk=200)
+    run = load_or_fresh("R0abs", data, rows, ridge, seed=3, checkpoint=tmp_path / "linear.pt")
+    for _ in range(20):
+        step_once(run, data, rows, 64)
+    x = torch.tensor(run.inputs.apply(data.inputs(rows[:50])), dtype=torch.float32)
+    with torch.no_grad():
+        assert float(run.model.mlp(x).abs().max()) == 0.0
+    assert not np.allclose(run.model.linear.weight.detach().numpy(), ridge.weights.T, atol=1e-4)
+
+
+def test_the_r1_verdict_also_faces_the_linear_arm_on_the_same_loss_when_it_was_run() -> None:
+    results = [result("R0", 0, 0.15, 1.35, 0.06), {**result("CV", 0, 0.20, 2.0, 0.08), "share": None}]
+    results += [result("R1", s, 0.10 + s / 100, 1.0 + s / 10, 0.06) for s in range(3)]
+    assert verdicts(results, "pooled")["R1_earns"] == {"beats": ["blocked_3", "progress_3"], "worse": [], "earns": True}
+    results += [result("R0abs", s, 0.15, 1.05 + s / 100, 0.06) for s in range(3)]
+    assert verdicts(results, "pooled")["R1_earns"] == {"beats": ["blocked_3"], "worse": [], "earns": False}
