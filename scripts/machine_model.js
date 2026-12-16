@@ -94,7 +94,12 @@ export function createMachines(status,{learner=null}={}){
       return trip!==null&&learner!==null&&learner(done.id,trip)===true;
     }catch{return false;}
   }
+  let leave=()=>{};
   /** @param {{onTrip:(listener:(trip:unknown)=>void)=>()=>void}} fleet */
-  const follow=fleet=>fleet.onTrip(trip=>{report(trip);});
+  function follow(fleet){
+    leave();
+    last.clear();
+    leave=fleet.onTrip(trip=>{report(trip);});
+  }
   return {of,report,follow};
 }

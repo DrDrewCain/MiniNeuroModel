@@ -204,6 +204,20 @@ test("predictions are asked of the worker only once a trained world package is l
   assert.equal(client.status().state,"failed");
 });
 
+test("following a new world's fleet forgets the last world's trips and stops hearing its old fleet",()=>{
+  const listeners=new Map(),taught=[];
+  const fleetOf=name=>({onTrip:listener=>{listeners.set(name,listener);return ()=>listeners.delete(name);}});
+  const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push(trip.order);return true;}});
+  machines.follow(fleetOf("old"));
+  listeners.get("old")(tripReport("delivered",jobOf(1,"auto")));
+  assert.equal(machines.of("R1").status().lines.length,4);
+  machines.follow(fleetOf("new"));
+  assert.equal(listeners.has("old"),false,"the old fleet's listener is removed");
+  assert.equal(machines.of("R1").status().lines.length,3,"the new world starts with no last delivery");
+  listeners.get("new")(tripReport("delivered",{...jobOf(1,"auto"),id:"O8"}));
+  assert.deepEqual(taught,["O7","O8"]);
+});
+
 test("on the page's drone, a real delivery reaches the learner and a released order does not, judged by the dispatch log",async()=>{
   const T=await import("../../data/robots-10/three.module.min.js");
   const unit=new T.BoxGeometry(1,1,1);
