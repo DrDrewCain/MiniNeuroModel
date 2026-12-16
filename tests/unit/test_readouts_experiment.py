@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from scripts.readouts_experiment import (Data, chosen_episodes, cv_predictions, fit_chunked_ridge, load_or_fresh, measure, readout_table, ridge_predictions, run_predictions,
+                                        train_piece, verdicts)
+from src.world.heads import fit_scaler, ridge_weights
+from src.world.readouts import HORIZONS, TARGETS, target_index
+
+
+def synthetic(n: int, seed: int, width: int = 6) -> Data:
+    rng = np.random.default_rng(seed)
+    frames = rng.normal(size=(n, 12, width)).astype(np.float16)
+    paces = rng.uniform(0, 1, size=(n, 8))
+    targets = np.zeros((n, len(TARGETS)))
+    signal = frames[:, 3, 0].astype(np.float64) + paces[:, 0]
+    for k in HORIZONS:
+        targets[:, target_index(f"progress_{k}")] = k * (1.5 + signal) + rng.normal(scale=0.1, size=n)
+        stop = (signal + rng.normal(scale=0.5, size=n) > 1.2).astype(np.float64)
+        targets[:, target_index(f"stop_{k}")] = stop
+        targets[:, target_index(f"blocked_{k}")] = stop * k / 2
+        targets[:, target_index(f"close_{k}")] = (rng.uniform(size=n) < 0.05).astype(np.float64)
+    targets[:, target_index("arrive")] = np.where(rng.uniform(size=n) < 0.9, 100 + 10 * signal, np.nan)
+    baselines = np.zeros((n, 1 + len(HORIZONS)))
+    baselines[:, 0] = rng.uniform(0, 0.2, size=n)
+    cities = np.array(["alpha" if i % 2 else "beta" for i in range(n)])
+    seeds = np.arange(n) % 10
+    return Data(frames=frames, paces=paces, targets=targets, baselines=baselines, cities=cities, seeds=seeds, episodes=np.array([f"e{i % 20}" for i in range(n)]), speed_column=0)
+
+
+def test_the_ridge_built_from_chunks_matches_the_ridge_solved_at_once() -> None:
+    data = synthetic(600, 1)
+    rows = np.arange(600)
+    fitted = fit_chunked_ridge(data, rows, chunk=97)
+    x = np.concatenate([data.frames[:, :4].reshape(600, -1).astype(np.float64), data.paces], axis=1)
+    y = data.targets[:, : len(TARGETS) - 1]
+    train = ~(data.seeds % 7 == 3)
+    sx, sy = fit_scaler(x[train]), fit_scaler(y[train])
+    direct = ridge_weights(sx.apply(x[train]), sy.apply(y[train]), fitted.penalty)
+    assert np.allclose(fitted.weights[:, : len(TARGETS) - 1], direct, atol=1e-6)
+    assert np.allclose(fitted.inputs.mean, sx.mean, atol=1e-6)
+
+
+def test_constant_velocity_carries_the_stop_rate_forward_and_moves_at_the_planned_paces() -> None:
+    data = synthetic(10, 2)
+    predicted = cv_predictions(data, np.arange(10), top_speed=2.0)
+    rate = data.baselines[:, 0]
+    assert np.allclose(predicted[:, target_index("stop_3")], 1 - (1 - rate) ** 3)
+    assert np.allclose(predicted[:, target_index("blocked_2")], rate * 2)
+    assert np.allclose(predicted[:, target_index("progress_5")], 2.0 * data.paces[:, :5].sum(1))
+    assert np.all(np.isnan(predicted[:, target_index("arrive")]))
+
+
+def test_measures_report_the_base_rate_and_score_blocked_seconds_only_where_a_stop_came() -> None:
+    data = synthetic(400, 3)
+    rows = np.arange(400)
+    perfect = measure(data.targets.copy(), data, rows)
+    assert perfect["pooled"]["stop_3"]["brier"] == 0.0
+    assert perfect["pooled"]["blocked_3"]["mae_when_stopped"] == 0.0
+    assert set(perfect["by_city"]) == {"alpha", "beta"}
+    base = perfect["pooled"]["stop_3"]["base_rate"]
+    assert 0 < base < 1
+    shifted = data.targets.copy()
+    shifted[data.targets[:, target_index("blocked_3")] == 0, target_index("blocked_3")] = 5.0
+    assert measure(shifted, data, rows)["pooled"]["blocked_3"]["mae_when_stopped"] == 0.0
+
+
+def test_the_shares_of_training_episodes_are_fixed_and_nested() -> None:
+    names = [f"rover-city-{i}" for i in range(30)]
+    tenth, third, everything = (set(chosen_episodes(names, share)) for share in (0.1, 1 / 3, 1.0))
+    assert len(tenth) == 3 and len(third) == 10 and len(everything) == 30
+    assert tenth <= third <= everything
+    assert chosen_episodes(names, 0.1) == chosen_episodes(list(reversed(names)), 0.1)
+
+
+def test_a_training_run_stops_inside_its_budget_and_resumes_where_it_left_off(tmp_path: Path) -> None:
+    data = synthetic(800, 4)
+    rows = np.arange(800)
+    ridge = fit_chunked_ridge(data, rows, chunk=200)
+    checkpoint = tmp_path / "run.pt"
+    run = load_or_fresh("R1", data, rows, ridge, seed=5, checkpoint=checkpoint)
+    finished = train_piece(run, data, rows, budget=0.0, checkpoint=checkpoint, max_steps=40, batch=64, every=10)
+    assert not finished
+    again = load_or_fresh("R1", data, rows, ridge, seed=5, checkpoint=checkpoint)
+    assert again.step == run.step
+    assert train_piece(again, data, rows, budget=60.0, checkpoint=checkpoint, max_steps=40, batch=64, every=10)
+    assert again.step == 40
+    latent = load_or_fresh("R2", data, rows, ridge, seed=5, checkpoint=tmp_path / "latent.pt")
+    assert train_piece(latent, data, rows, budget=60.0, checkpoint=tmp_path / "latent.pt", max_steps=20, batch=64, every=10)
+
+
+def result(arm: str, seed: int, stop: float, progress: float, close: float, city: str = "alpha") -> dict[str, object]:
+    scores = {f"stop_{k}": {"brier": stop, "rank": 0.7, "base_rate": 0.1} for k in HORIZONS}
+    scores |= {f"progress_{k}": {"mae": progress} for k in HORIZONS}
+    scores |= {f"close_{k}": {"brier": close, "rank": 0.6, "base_rate": 0.01} for k in HORIZONS}
+    return {"arm": arm, "share": "all", "seed": seed, "pooled": scores, "by_city": {city: scores}}
+
+
+def test_the_table_gathers_every_seed_of_an_arm_and_the_verdicts_follow_the_written_criteria() -> None:
+    results = [result("R0", 0, 0.15, 1.35, 0.06), {**result("CV", 0, 0.20, 2.0, 0.08), "share": None}]
+    results += [result("R1", s, 0.10 + s / 100, 1.0 + s / 10, 0.06) for s in range(3)]
+    results += [result("R2", s, 0.10 + s / 100, 0.6 + s / 10, 0.06) for s in range(3)]
+    table = readout_table(results, "pooled", 3)
+    assert np.allclose(table["blocked_3"]["R1"], [0.10, 0.11, 0.12])
+    assert table["progress_3"]["CV"] == [2.0]
+    verdict = verdicts(results, "pooled")
+    assert verdict["R1_earns"] == {"beats": ["blocked_3", "progress_3"], "worse": [], "earns": True}
+    assert verdict["latent_earns"] == {"beats": ["progress_3", "progress_5"], "worse": [], "earns": True}
+
+
+def test_a_run_starts_at_the_ridge_and_keeps_it_when_training_only_makes_validation_worse(tmp_path: Path) -> None:
+    data = synthetic(800, 6)
+    rows = np.arange(800)
+    ridge = fit_chunked_ridge(data, rows, chunk=200)
+    run = load_or_fresh("R1", data, rows, ridge, seed=7, checkpoint=tmp_path / "run.pt")
+    start = run_predictions(run, data, rows)
+    assert np.allclose(start, ridge_predictions(ridge, data, rows), atol=1e-4, equal_nan=True)
+    for group in run.optimizer.param_groups:
+        group["lr"] = 50.0
+    assert train_piece(run, data, rows, budget=60.0, checkpoint=tmp_path / "run.pt", max_steps=30, batch=64, every=10)
+    assert np.allclose(run_predictions(run, data, rows), start, atol=1e-6, equal_nan=True)
