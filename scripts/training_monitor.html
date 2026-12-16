@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniMac · Training monitor</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#0a1015;--panel:#11191f;--edge:#243139;--muted:#98acba;--mint:#69f2c9;--amber:#ffbd70;--blue:#93acf9;--rose:#ff8fb1;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}
+html{font-size:calc(100vw / 120)}
+body{margin:0;height:100vh;overflow:hidden;background:var(--bg);color:#edf3f6;font:1rem/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;padding:1.1rem 1.6rem .9rem;gap:.8rem}
+h1,h2,p{margin:0}
+header{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.brand{display:flex;align-items:center;gap:.8rem;font-weight:650;font-size:1.6rem;letter-spacing:-.04em}
+.brand svg{width:2.4rem;height:2.4rem}
+.brand span{font-weight:430;font-size:1.2rem;color:var(--muted);border-left:1px solid #33414c;padding-left:.9rem;letter-spacing:0}
+.meta{display:flex;align-items:center;gap:1.1rem;color:var(--muted);font:1rem var(--mono)}
+.meta b{color:#edf3f6;font-weight:560}
+.status{display:flex;align-items:center;gap:.5rem;color:var(--mint);font:.85rem var(--mono);text-transform:uppercase;letter-spacing:.08rem;background:#112b27;padding:.4rem .7rem;border-radius:.4rem}
+.status:before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;box-shadow:0 0 .6rem currentColor}
+.status.waiting,.status.interrupted,.status.stopped{background:#2e2a1d;color:var(--amber)}
+.status.completed{background:#17233b;color:var(--blue)}
+.track{height:.45rem;border-radius:.3rem;background:#23323b;overflow:hidden;flex:none}
+.track div{height:100%;width:0;background:var(--mint)}
+.tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.7rem;flex:none}
+article,section{background:var(--panel);border:1px solid var(--edge);border-radius:.8rem;min-width:0}
+article{padding:.7rem 1rem .6rem}
+article .label{color:#b3c3cb;font-size:.9rem;white-space:nowrap}
+.value{display:block;font-size:2.15rem;line-height:1.15;letter-spacing:-.05em;font-weight:560;padding:.1rem 0 0;white-space:nowrap}
+.sub{color:var(--muted);font:.8rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mint{color:var(--mint)}.amber{color:var(--amber)}.blue{color:var(--blue)}
+.charts{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:.7rem}
+section{padding:.65rem 1rem .5rem;display:flex;flex-direction:column;min-height:0}
+section .head{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}
+h2{font-size:1.1rem;font-weight:590;letter-spacing:-.02em}
+.now{font:1rem var(--mono);color:var(--mint)}
+.note{color:var(--muted);font-size:.78rem;line-height:1.3}
+canvas{display:block;width:100%;flex:1;min-height:0;margin-top:.3rem}
+footer{color:var(--muted);font-size:.85rem;display:flex;justify-content:space-between;gap:1rem;flex:none}
+#alert{padding:.45rem .9rem;background:#422619;color:#fec89b;border-radius:.5rem;flex:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" fill="#69f2c9" rx="10"/><path d="M6 19h5l4-10 5 18 4-11 2 3h4" fill="none" stroke="#093d31" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>MiniMac <span id="title">Training run</span></div>
+<div class="meta"><span id="model">—</span><span id="size">—</span><span class="status waiting" id="status">Connecting</span></div>
+</header>
+<p id="alert" role="alert" hidden></p>
+<div class="track"><div id="bar"></div></div>
+<div class="tiles">
+<article><div class="label">Step</div><span class="value" id="step">—</span><div class="sub" id="stepSub">—</div></article>
+<article><div class="label">Tokens seen</div><span class="value" id="tokens">—</span><div class="sub" id="tokensSub">—</div></article>
+<article><div class="label">Tokens per second</div><span class="value" id="rate">—</span><div class="sub" id="rateSub">—</div></article>
+<article><div class="label">Elapsed</div><span class="value" id="elapsed">—</span><div class="sub" id="elapsedSub">—</div></article>
+<article><div class="label">Remaining</div><span class="value" id="remaining">—</span><div class="sub" id="remainingSub">—</div></article>
+<article><div class="label">Validation loss</div><span class="value mint" id="valLoss">—</span><div class="sub" id="valLossSub">—</div></article>
+<article><div class="label">Validation accuracy</div><span class="value mint" id="valAcc">—</span><div class="sub" id="valAccSub">—</div></article>
+<article><div class="label">Best step</div><span class="value amber" id="best">—</span><div class="sub" id="bestSub">—</div></article>
+</div>
+<div class="charts">
+<section><div class="head"><h2>Learning rate</h2><span class="now" id="lrNow">—</span></div><canvas id="lrChart"></canvas><p class="note" id="lrNote">—</p></section>
+<section><div class="head"><h2>Training loss</h2><span class="now" id="trainNow">—</span></div><canvas id="trainChart"></canvas><p class="note">Mean over each 512-step window, with the running mean from the console log in grey.</p></section>
+<section><div class="head"><h2>Validation loss</h2><span class="now" id="valLossNow">—</span></div><canvas id="valLossChart"></canvas><p class="note" id="valLossNote">—</p></section>
+<section><div class="head"><h2>Validation accuracy</h2><span class="now" id="valAccNow">—</span></div><canvas id="valAccChart"></canvas><p class="note">Next-token accuracy on held-out rows: how often the top guess is the actual next token.</p></section>
+<section><div class="head"><h2>Wide-validation loss</h2><span class="now" id="wideLossNow">—</span></div><canvas id="wideLossChart"></canvas><p class="note">Held-out rows pooled across every source. Dashed line: the parent checkpoint.</p></section>
+<section><div class="head"><h2>Wide-validation accuracy</h2><span class="now" id="wideAccNow">—</span></div><canvas id="wideAccChart"></canvas><p class="note">Next-token accuracy on the wide held-out rows.</p></section>
+</div>
+<footer><span id="schedule">—</span><span id="freshness">—</span></footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const put=(id,value)=>{const node=$(id);if(node.textContent!==value)node.textContent=value};
+const dash="—";
+const int=n=>n==null?dash:Math.round(n).toLocaleString("en-US");
+const fixed=(n,d)=>n==null?dash:n.toFixed(d);
+const pct=(n,d=2)=>n==null?dash:(100*n).toFixed(d)+"%";
+const rate=n=>n==null?dash:n>=1e-3?n.toFixed(5):n.toExponential(2);
+const span=s=>{
+ if(s==null)return dash;
+ const t=Math.max(0,Math.round(s)),h=Math.floor(t/3600),m=Math.floor(t%3600/60),r=t%60;
+ return h?h+"h "+String(m).padStart(2,"0")+"m":m?m+"m "+String(r).padStart(2,"0")+"s":r+"s";
+};
+const clock=seconds=>seconds==null?dash:new Date(seconds*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+const colors={mint:"#69f2c9",amber:"#ffbd70",blue:"#93acf9",muted:"#90a6b6",grid:"#293640",grey:"#566673"};
+const labels={waiting:"Waiting for run",running:"Training",completed:"Complete",interrupted:"Interrupted",stopped:"Stopped"};
+
+function frame(canvas){
+ const ratio=Math.min(2,window.devicePixelRatio||1),box=canvas.getBoundingClientRect();
+ const width=Math.max(10,Math.round(box.width*ratio)),height=Math.max(10,Math.round(box.height*ratio));
+ if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+ const ctx=canvas.getContext("2d");
+ ctx.setTransform(ratio,0,0,ratio,0,0);
+ ctx.clearRect(0,0,box.width,box.height);
+ return {ctx,width:box.width,height:box.height};
+}
+
+function niceTicks(low,high,count){
+ const raw=(high-low)/count,magnitude=Math.pow(10,Math.floor(Math.log10(raw))),unit=[1,2,2.5,5,10].find(u=>u*magnitude>=raw)*magnitude;
+ const ticks=[];
+ for(let v=Math.ceil(low/unit)*unit;v<=high+unit*1e-6;v+=unit)ticks.push(v);
+ return ticks;
+}
+
+function drawChart(id,spec){
+ const {ctx,width,height}=frame($(id));
+ const font=Math.max(10,width/40);
+ ctx.font=font+"px "+getComputedStyle(document.body).getPropertyValue("--mono");
+ const values=[];
+ spec.lines.forEach(l=>l.points.forEach(p=>values.push(p[1])));
+ (spec.hlines||[]).forEach(h=>values.push(h.y));
+ const finite=values.filter(v=>v!=null);
+ const left=font*4.2,right=8,top=font*.8,bottom=font*1.6,w=width-left-right,h=height-top-bottom;
+ const xmax=spec.xmax||1;
+ const px=x=>left+w*Math.min(1,x/xmax),empty=!finite.length;
+ let low=empty?0:Math.min(...finite),high=empty?1:Math.max(...finite);
+ if(high-low<1e-9){high+=.5;low-=.5}
+ const pad=(high-low)*.08;low-=pad;high+=pad;
+ if(spec.floor!=null)low=Math.max(spec.floor,low);
+ else if((spec.hlines||[]).some(l=>l.below))low-=(high-low)*.1;
+ const py=y=>top+h*(1-(y-low)/(high-low));
+ ctx.textBaseline="middle";ctx.lineWidth=1;
+ ctx.textAlign="right";ctx.fillStyle=colors.muted;ctx.strokeStyle=colors.grid;
+ niceTicks(low,high,4).forEach(v=>{
+  const y=Math.round(py(v))+.5;
+  ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+w,y);ctx.stroke();
+  ctx.fillText(spec.tick(v),left-6,y);
+ });
+ ctx.textAlign="center";ctx.textBaseline="top";
+ niceTicks(0,xmax,4).forEach(v=>ctx.fillText(v===0?"0":Math.round(v/1000)+"k",px(v),top+h+4));
+ (spec.hlines||[]).forEach(line=>{
+  const y=py(line.y);
+  ctx.save();ctx.setLineDash([6,5]);ctx.strokeStyle=line.color;ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+w,y);ctx.stroke();ctx.restore();
+  ctx.fillStyle=line.color;ctx.textAlign="right";ctx.textBaseline=line.below?"top":"bottom";
+  ctx.fillText(line.label,left+w-4,y+(line.below?4:-4));
+ });
+ if(spec.marker!=null){
+  ctx.save();ctx.strokeStyle=colors.muted;ctx.setLineDash([3,4]);
+  ctx.beginPath();ctx.moveTo(px(spec.marker),top);ctx.lineTo(px(spec.marker),top+h);ctx.stroke();ctx.restore();
+ }
+ spec.lines.forEach(line=>{
+  const points=line.points.filter(p=>p[1]!=null);
+  if(!points.length)return;
+  ctx.strokeStyle=line.color;ctx.lineWidth=line.width||2.4;ctx.lineJoin="round";
+  ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(px(p[0]),py(p[1])):ctx.moveTo(px(p[0]),py(p[1])));ctx.stroke();
+  if(line.dots){
+   ctx.fillStyle=line.color;
+   points.forEach(p=>{ctx.beginPath();ctx.arc(px(p[0]),py(p[1]),line.saved&&line.saved.has(p[0])?4.2:2.2,0,7);ctx.fill()});
+  }
+ });
+ if(spec.dot){
+  const p=spec.dot,x=px(p[0]),y=py(p[1]);
+  ctx.fillStyle="#fff";ctx.strokeStyle=colors.mint;ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.arc(x,y,5.5,0,7);ctx.fill();ctx.stroke();
+ }
+ if(empty){ctx.fillStyle=colors.muted;ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("Waiting for the first interval",left+w/2,top+h/2)}
+}
+
+let lastData=null,lastSignature="",lastLayout="";
+
+function series(data,key,scale=1){
+ return data.intervals.map(r=>[r.step,r[key]==null?null:r[key]*scale]);
+}
+
+function renderCharts(data){
+ const total=data.run.steps||data.progress.total_steps||1;
+ const step=data.progress.step;
+ const savedSteps=new Set(data.intervals.filter(r=>r.saved).map(r=>r.step));
+ const base=data.baseline,last=data.intervals.at(-1);
+ const parentLine=(value,color,text,below)=>value==null?[]:[{y:value,color,label:text,below}];
+ drawChart("lrChart",{xmax:total,floor:0,lines:[{points:data.schedule.map(p=>[p[0],p[1]*1e4]),color:colors.blue,width:2.6}],
+  marker:step,dot:step!=null&&data.current_lr!=null?[step,data.current_lr*1e4]:null,tick:v=>v.toFixed(1)+"e-4"});
+ drawChart("trainChart",{xmax:total,lines:[
+  {points:data.trace.map(p=>[p.step,p.mean_loss]),color:colors.grey,width:1.6},
+  {points:series(data,"training_loss"),color:colors.amber,width:2.6,dots:true}],
+  marker:step,tick:v=>v.toFixed(2)});
+ drawChart("valLossChart",{xmax:total,lines:[{points:series(data,"validation_loss"),color:colors.mint,width:2.8,dots:true,saved:savedSteps}],
+  hlines:parentLine(base.validation_loss,colors.amber,"Parent "+fixed(base.validation_loss,4),true),marker:step,tick:v=>v.toFixed(3)});
+ drawChart("valAccChart",{xmax:total,lines:[{points:series(data,"validation_accuracy",100),color:colors.mint,width:2.8,dots:true,saved:savedSteps}],
+  hlines:parentLine(base.validation_accuracy==null?null:100*base.validation_accuracy,colors.amber,"Parent "+pct(base.validation_accuracy),false),marker:step,tick:v=>v.toFixed(1)+"%"});
+ drawChart("wideLossChart",{xmax:total,lines:[{points:series(data,"wide_loss"),color:colors.blue,width:2.8,dots:true}],
+  hlines:parentLine(base.wide_loss,colors.amber,"Parent "+fixed(base.wide_loss,4),true),marker:step,tick:v=>v.toFixed(3)});
+ drawChart("wideAccChart",{xmax:total,lines:[{points:series(data,"wide_accuracy",100),color:colors.blue,width:2.8,dots:true}],
+  hlines:parentLine(base.wide_accuracy==null?null:100*base.wide_accuracy,colors.amber,"Parent "+pct(base.wide_accuracy),false),marker:step,tick:v=>v.toFixed(1)+"%"});
+ return last;
+}
+
+function renderText(data){
+ const p=data.progress,r=data.run,last=data.intervals.at(-1),base=data.baseline;
+ const state=data.state;
+ put("title","Training run "+(r.name.match(/(\d+)$/)||[0,r.name])[1]);
+ put("model",r.name);
+ put("size",r.parameters==null?dash:int(r.parameters)+" parameters");
+ const badge=$("status");badge.className="status "+state;put("status",labels[state]||state);
+ $("bar").style.width=(p.percent==null?0:p.percent)+"%";
+ put("step",int(p.step));
+ put("stepSub",p.total_steps==null?dash:"of "+int(p.total_steps)+" · "+fixed(p.percent,1)+"%");
+ put("tokens",int(p.tokens_seen));
+ put("tokensSub",p.total_tokens==null?dash:"of "+int(p.total_tokens));
+ put("rate",int(p.tokens_per_second));
+ put("rateSub",p.wall_tokens_per_second==null?"compute only":"wall clock "+int(p.wall_tokens_per_second));
+ put("elapsed",span(p.elapsed_seconds));
+ put("elapsedSub",r.interval==null?dash:"validated every "+int(r.interval)+" steps");
+ put("remaining",data.state==="running"?span(p.remaining_seconds):dash);
+ put("remainingSub",data.state==="running"&&p.remaining_seconds!=null?"finish about "+clock(data.server_time+p.remaining_seconds):data.state==="completed"?"run finished":dash);
+ put("valLoss",fixed(last&&last.validation_loss,4));
+ put("valLossSub",base.validation_loss==null?dash:"parent "+fixed(base.validation_loss,4));
+ put("valAcc",pct(last&&last.validation_accuracy));
+ put("valAccSub",base.validation_accuracy==null?dash:"parent "+pct(base.validation_accuracy));
+ put("best",data.best_step==null?"None yet":int(data.best_step));
+ put("bestSub",data.best?"val loss "+fixed(data.best.validation_loss,4)+" · "+pct(data.best.validation_accuracy):"none beat the parent");
+ put("lrNow",rate(data.current_lr));
+ put("lrNote",r.peak_lr==null?dash:"Peak "+rate(r.peak_lr)+" · warmup "+int(r.warmup)+" steps, then cosine to 10%. Marker: current step.");
+ put("valLossNote",data.best?"Held-out rows. Lower is better. Dashed line: the parent checkpoint.":"No improvement over the parent yet. Dashed line: the parent checkpoint.");
+ put("trainNow",fixed(last&&last.training_loss,4));
+ put("valLossNow",fixed(last&&last.validation_loss,4));
+ put("valAccNow",pct(last&&last.validation_accuracy));
+ put("wideLossNow",fixed(last&&last.wide_loss,4));
+ put("wideAccNow",pct(last&&last.wide_accuracy));
+ put("schedule",r.schedule?"Schedule: "+r.schedule+" · "+(r.optimizer||dash)+" · "+int(r.rows)+" rows per step":dash);
+ const stalled=data.state==="running"&&data.log_age_seconds!=null&&data.log_age_seconds>900;
+ const ended=data.state==="interrupted"||data.state==="stopped";
+ const reason=stalled?"No new log line for "+span(data.log_age_seconds)+". The run may have stopped.":ended?(data.reason||data.notes.join(" · ")||null):null;
+ const alert=$("alert");alert.hidden=!reason;put("alert",reason||"");
+ put("freshness",data.log_age_seconds==null?dash:"Last log line "+span(data.log_age_seconds)+" ago");
+}
+
+function render(data){
+ const signature=JSON.stringify([data.intervals,data.trace,data.state,data.progress.step,data.schedule.length]);
+ renderText(data);
+ const layout=window.innerWidth+"x"+window.innerHeight;
+ if(signature===lastSignature&&layout===lastLayout)return;
+ lastSignature=signature;lastLayout=layout;
+ renderCharts(data);
+}
+
+async function poll(){
+ try{
+  const response=await fetch("/history.json",{cache:"no-store"});
+  if(!response.ok)throw new Error("HTTP "+response.status);
+  lastData=await response.json();
+  document.title="MiniMac · "+(lastData.progress.percent==null?"Training monitor":fixed(lastData.progress.percent,1)+"% trained");
+  render(lastData);
+  window.__monitorReady=true;
+ }catch(error){
+  window.__monitorReady=false;
+  put("status","Reconnecting");
+ }finally{
+  setTimeout(poll,3000);
+ }
+}
+window.addEventListener("resize",()=>{if(lastData)render(lastData)});
+poll();
+</script>
+</body>
+</html>

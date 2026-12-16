@@ -1,0 +1,63 @@
+// Local, accent-insensitive gazetteer. Explicit flight directives take priority.
+const normalize=s=>s.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"")
+  .replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const alias=new Map(Object.entries({
+  "chicago loop":"chicago","downtown chicago":"chicago",nyc:"new york city", "new york":"new york city", "la":"los angeles", "sf":"san francisco",
+  "saint louis":"st louis", kiev:"kyiv", "uk":"united kingdom", usa:"united states"
+}));
+const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
+export function placeIndex(data){
+  const locations=new Map(),nations=new Map();
+  for(const [code,[name,capital]] of Object.entries(data.countries)){
+    nations.set(normalize(name),[code,capital]);
+  }
+  for(const city of data.cities){
+    for(const key of new Set([normalize(city[0]),normalize(city[1])])){
+      if(!key)continue;
+      if(!locations.has(key))locations.set(key,[]);
+      locations.get(key).push(city);
+    }
+  }
+  function resolve(raw){
+    let text=normalize(raw);
+    if(/^(stop|resume|hold|go home|home|survey|patrol|inspect|find|search|monitor|move|return|check|look for)\b/.test(text))return null;
+    text=text.replace(/^please /,"").replace(/^(?:(?:i want|i would like|i d like)(?: to see| to go to)?|take me to|generate|build|show me|load|render|create|make|visit|fly to|go to|switch to|change (?:the )?(?:world|scene|environment) to) /,"")
+      .replace(/^(?:a |an |the )?(?:map of |model of |city of |scene of |world of )?/,"")
+      .replace(/ (?:map|world|biome|environment|scene)$/,"");
+    if(!text||industrial.test(text))return null;
+    text=alias.get(text)??text;
+    const country=nations.get(text);
+    if(country&&country[1])text=normalize(country[1]);
+    const words=text.split(" ");
+    let matches=[];
+    for(let n=words.length;n>0;n--){
+      const key=words.slice(0,n).join(" ");
+      const rows=locations.get(alias.get(key)??key);
+      if(!rows)continue;
+      const suffix=words.slice(n).join(" ");
+      matches=rows.filter(city=>{
+        const [cc,state]=city[2].split(".");
+        if(country)return cc===country[0];
+        if(!suffix)return true;
+        const region=normalize(data.regions[city[2]]??"");
+        const nation=normalize(data.countries[cc][0]);
+        return [cc.toLowerCase(),state.toLowerCase(),region,nation,region+" "+nation,region+" "+cc.toLowerCase()].includes(alias.get(suffix)??suffix);
+      });
+      if(matches.length)break;
+    }
+    if(!matches.length)return null;
+    const label=city=>{
+      const cc=city[2].split(".")[0];
+      return [city[0],data.regions[city[2]],cc].filter(Boolean).join(", ");
+    };
+    if(!country&&matches.length>1&&matches[0][3]<matches[1][3]*4){
+      const choices=[...new Set(matches.map(label))];
+      if(choices.length>1)return {choices:choices.slice(0,5)};
+    }
+    const city=matches[0], [name,,area,population,latitude,id]=city;
+    const cc=area.split(".")[0], countryName=data.countries[cc][0];
+    return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),
+      profile:{id,population,latitude,map:data.maps?.[id],continent:data.countries[cc][2],country:cc}};
+  }
+  return resolve;
+}

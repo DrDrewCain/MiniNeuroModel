@@ -1,0 +1,711 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniMac · Robot world</title>
+<style>
+*{box-sizing:border-box}body{--ink:#eef4f7;--muted:#97aab7;--line:#26353d;--sea:#68f2ca;--card:#121c23;--amber:#ffbc72;margin:0;color:var(--ink);background:#0a1015;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+main,header{width:min(1540px,95%);margin:auto}
+nav{border-bottom:1px solid var(--line);background:#10171d}
+header,.row,.between,.logo,button,a,.badge{display:flex;align-items:center;gap:10px}
+header,.between{justify-content:space-between}header{height:65px}.logo{font-weight:650;font-size:18px;letter-spacing:-.6px}.logo span{font-size:15px;font-weight:450;border-left:1px solid #35505b;color:var(--muted);padding-left:14px;letter-spacing:0}
+button,input,select,a{font:inherit;font-weight:540;font-size:13px;color:#e1ecf1;background:#19262e;border:1px solid #33464f;border-radius:8px;padding:9px 13px;cursor:pointer;text-decoration:none;justify-content:center;white-space:nowrap}
+button:hover,a:hover,select:hover{background:#24363f}button:disabled{cursor:default;opacity:.47}button[aria-pressed=true],.on{color:var(--sea);background:#11332f;border-color:#377a68}
+.primary{border-color:var(--sea);background:var(--sea);color:#0b352c;font-weight:650}.primary:hover{background:#a4ffe6}
+.danger{background:#361f26;color:#ff9d9e;border-color:#773d45}.danger:hover{background:#522630}
+code,.mono{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:0;color:var(--muted)}
+h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:-.8px;font-weight:600}h2{font-size:16px;letter-spacing:-.3px;font-weight:580}
+.muted,.tip{color:var(--muted);font-size:12px}.tip{margin:6px 0 12px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 355px;gap:16px;margin-top:18px;margin-bottom:28px}
+section,article,.stage{background:var(--card);border:1px solid var(--line);border-radius:14px;min-width:0}
+section{padding:17px 18px}.left,aside{display:flex;flex-direction:column;gap:15px;min-width:0}
+.stage{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 55%,#334650 0%,#17242d 58%,#111b22 87%);height:clamp(470px,59vh,800px);flex:1 1 auto}
+#scene{position:absolute;inset:0;touch-action:none;cursor:grab}
+#scene canvas{width:100%;height:100%;display:block}
+.hud,.toolbar,.stageFooter{position:absolute;left:18px;right:18px;pointer-events:none;z-index:2}
+.hud{top:17px;align-items:flex-start;text-shadow:0 2px 5px #10171d}.hud .mono{display:block;margin-top:3px}
+.hud select,.toolbar button,.stageFooter button{pointer-events:auto;background:#101a21eb}
+.toolbar{bottom:15px;display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}
+.toolbar button{font-size:12px}.toolbar button[aria-pressed=true]{background:#10332feb}
+.stageFooter{left:17px;bottom:17px;right:auto;background:#0a141cda;padding:8px 13px;border-radius:9px;max-width:46%}
+.badge{color:var(--sea);font-size:12px;font-weight:550;gap:7px}.badge:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 7px currentColor}
+#mission{position:absolute;z-index:2;left:18px;top:87px;background:#0c161feb;border:1px solid #4d5045;border-radius:10px;padding:12px 14px;min-width:175px;max-width:46%}
+#mission strong{font-size:14px;color:#ffca66}#mission.done strong{color:var(--sea)}
+#mission p{font-size:12px;color:#c3d1d8;margin-top:5px}
+#mission .track{height:4px;margin:9px 0 10px;overflow:hidden}
+#progress{background:#ffca66;height:100%;transition:width .25s}
+#mission.done #progress{background:var(--sea)}
+#target{font-size:12px;padding:5px 10px;width:100%}
+#auto{background:var(--sea);color:#11332d;font-weight:650;border-color:var(--sea)}
+#auto:hover{background:#affae5}
+#environments{padding:10px 13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#environments label{font-size:13px;font-weight:560}#environment{flex:1}
+#environments button{padding:9px 13px}#seed{max-width:104px;font-size:13px;padding:9px 7px}
+#cameraBox{position:absolute;top:74px;right:15px;background:#0d171feb;width:min(23%,224px);border-radius:11px;padding:7px;border:1px solid #40535d;z-index:2}
+#cameraBox summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:2px;gap:6px}#cameraBox summary::after{content:"+"}#cameraBox[open] summary::after{content:"−"}
+#cameraFrame{display:block;width:100%;border-radius:5px;margin-block:6px;aspect-ratio:5/3}
+#cameraStatus{font-size:11px;display:block;white-space:normal;line-height:1.45}
+@media(max-width:1000px){#cameraBox{width:151px;right:8px;top:64px}#environments label{display:none}}
+@media(max-width:600px){#cameraBox{width:120px}#environments{gap:5px}#environment{width:125px}#seed{width:65px}}
+@media(max-width:780px){#mission{left:12px;top:68px;min-width:135px;padding:6px 9px}#mission p{font-size:10px;margin:1px 0}#mission .track{margin:4px 0}#mission strong,#target{font-size:11px}#target{padding:3px}}
+#err{position:absolute;top:82px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:8px;background:#512f1b;color:#ffe2c9;z-index:3;max-width:90%}
+input{min-width:0;flex:1;background:#0c1319;color:#f4fcff;font-size:15px;padding:12px}
+input:focus{outline:1px solid var(--sea)}
+#send{font-size:14px;padding:13px 20px}
+form{display:flex;gap:9px;margin:12px 0}
+.keys{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.keys button{flex:1;font-size:13px}.keys .danger{font-weight:620}
+#teach{gap:8px;border:0;background:none;padding:2px 0;color:#ccdae0}
+#teach i{width:31px;height:18px;background:#4c6271;border-radius:12px;padding:3px}#teach i:before{content:"";display:block;border-radius:50%;width:12px;height:12px;background:white}
+#teach[aria-checked=true] i{background:var(--sea)}#teach[aria-checked=true] i:before{transform:translateX(13px);background:#15362e}
+.label{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:13px;color:#bccbd4}
+.track{background:#22313a;border-radius:6px;height:7px;position:relative;margin-top:5px}
+.bar{background:#557782;border-radius:5px;width:0;height:7px;transition:width .25s}
+.mark{position:absolute;top:-2px;width:2px;height:11px;border-radius:2px;background:var(--amber)}
+#scores{margin-bottom:15px}.legend{color:var(--muted);font-size:12px}.legend b{color:var(--amber)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:13px 10px;margin:15px 0}.stats span{font-size:12px;color:var(--muted);display:block}.stats b{font-size:19px;font-weight:550;letter-spacing:-.4px}
+.mint{color:var(--sea)}
+#feed{height:106px;overflow:auto;margin-top:10px;scrollbar-width:thin}
+.log{padding:9px 0;border-top:1px solid var(--line);display:flex;align-items:center;gap:11px;font-size:12px;overflow-wrap:anywhere}
+.log .mono{font-size:11px}.log span:nth-child(2){flex:1}
+#compare{height:88px;display:block;width:100%;margin:11px 0 7px}
+#ask{font-size:12px}.hint{border:0;background:none;color:var(--sea);font-size:12px;padding:0}
+#feedCard{flex:1}
+footer{color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+dialog{background:#15202a;color:white;border:1px solid #36505a;border-radius:14px;padding:22px;max-width:min(92%,460px)}dialog::backdrop{background:#06090ec9}dialog p{margin:12px 0 20px}
+@media(max-width:1150px){main{grid-template-columns:minmax(0,1fr) 310px}.stageFooter{bottom:65px}.keys button{padding-inline:9px}.stage{height:52vh}.row{gap:6px}}
+@media(max-width:880px){main{grid-template-columns:1fr}.stage{height:clamp(390px,56vh,650px)}aside{display:grid;grid-template-columns:1fr 1fr}#feedCard{grid-column:span 2}.logo span{display:none}header a{font-size:12px}header .row{gap:6px}}
+@media(max-width:590px){main{margin-top:10px}.logo{font-size:16px;gap:6px}.logo svg{width:26px}header a{padding:7px;font-size:11px}header{height:56px}aside{display:flex}.hud{left:12px;right:12px;top:12px}.hud h1{font-size:21px}.hud .mono{font-size:10px}.hud select{padding:6px;max-width:108px}.toolbar{bottom:10px;left:9px;right:9px;justify-content:center}.toolbar button{padding:8px}.stageFooter{left:10px;bottom:56px;max-width:95%}.stage{height:410px}section{padding:13px}#send{padding:10px}#teach{font-size:12px}.keys button{padding-inline:6px}.keys{gap:6px}.row{gap:5px}input{font-size:14px;padding:11px 8px}#err{width:92%}.badge{font-size:11px}}
+</style></head><body>
+<nav><header>
+<div class="logo"><svg viewBox="0 0 36 36" width="33" height="33" aria-hidden="true"><rect width="36" height="36" fill="#69f2c9" rx="10"/><path d="M6 19h5l4-10 5 18 4-11 2 3h4" fill="none" stroke="#093d31" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>MiniMac <span>Robot world</span></div>
+<div class="row"><a href="http://127.0.0.1:7449/">Telemetry</a><a href="/weights.json" download>Weights</a><a class="primary" href="/audit.json" download>Export run ↓</a></div>
+</header></nav>
+<main>
+<div class="left">
+<section id="environments">
+<label for="environment">Environment</label>
+<select id="environment" aria-label="Environment"><option value="maze">Blind alleys</option><option value="gates">Staggered gates</option><option value="cargo">Mixed cargo</option><option value="aisles">Tight aisles</option><option value="warehouse">Warehouse 01</option></select>
+<input type="number" id="seed" min="0" max="2147483647" placeholder="Seed" title="Optional seed for a repeatable layout" aria-label="Layout seed">
+<button id="drop">Drop robot</button>
+<button id="shuffle" title="Random layout and starting pose">Randomize</button>
+</section>
+<div class="stage">
+<details id="cameraBox" open><summary>Front RGB-D</summary><canvas id="cameraFrame" width="480" height="288"></canvas><span class="mono" id="cameraStatus">Initializing…</span></details>
+<div id="scene" aria-label="Three-dimensional warehouse simulation"></div>
+<div class="hud between"><div><h1 id="title">Warehouse 01</h1><span class="mono" id="pose">Connecting to simulator…</span></div><select id="view" aria-label="Camera"><option>Orbit</option><option>Follow</option><option>Robot view</option><option>Overhead</option></select></div>
+<div id="err" role="alert" hidden></div>
+<div id="mission" hidden><strong id="objective">Reach the gold dock</strong><p id="distance"></p><div class="track"><div id="progress"></div></div><button id="target" aria-pressed="false">Set goal</button></div>
+<div class="stageFooter"><span class="badge" id="status">Loading scene</span></div>
+<div class="toolbar"><button id="models" aria-pressed="true" title="Toggle fitted Blender geometry">Models</button><button id="rays" aria-pressed="true">Sonar</button><button id="edit" aria-pressed="false">Move crate</button><button id="home">Reposition</button><button id="reset">Reset model</button></div>
+</div>
+<section>
+<div class="between"><h2>Give an instruction</h2><button id="teach" role="switch" aria-checked="true"><i></i>Learn from steps</button></div>
+<form><input id="instruction" aria-label="Robot instruction" maxlength="240" value="Forward 4, turn left, forward 2" autocomplete="off"><button class="primary" id="send">Run route ↵</button></form>
+<div class="between"><span class="muted" id="help">Model drive uses MiniMac scores and route planning to reach the dock. Or type a route with 90° turns.</span><button id="example" class="hint">Try another</button></div>
+<div class="keys" style="margin-top:15px"><button data-step="left">← Left</button><button data-step="forward">↑ Forward</button><button data-step="right">Right →</button><button data-step="sharp right">Sharp right</button><button id="auto">Model drive</button><button id="stop" class="danger">■ Stop</button></div>
+</section>
+<footer><span>Drag to pan · Right-drag to orbit · Scroll to zoom · Arrow keys to step · Space to stop</span><span>Simulation only · No actuator connection</span></footer>
+</div>
+<aside>
+<section><div class="between"><h2>Predicted movement</h2><span class="badge" id="best"></span></div>
+<p class="tip">Current scan across 24 ultrasonic sensors</p>
+<div id="scores"></div><div class="legend"><span class="mint">━</span> Active model　<b>┃</b> Starting weights</div>
+</section>
+<section>
+<div class="between"><h2>Online learning</h2><span id="rev" class="mono">—</span></div>
+<div class="stats"><div><span>Steps taken</span><b id="steps">0</b></div><div><span>Weight updates</span><b id="changes" class="mint">0</b></div>
+<div><span>Last forecast MAE</span><b id="mae">—</b></div><div><span>Weight change · L2</span><b id="delta">—</b></div></div>
+<div class="between"><span class="legend"><span class="mint">━</span> Observed　<span style="color:var(--amber)">━</span> Forecast</span><span class="mono">0–6</span></div>
+<canvas id="compare" aria-label="Observed and forecast ranges on the last step"></canvas>
+<p class="muted" id="feedback">Your steering supplies labels. Model drive learns from sensor feedback only.</p>
+</section>
+<section id="feedCard"><div class="between"><h2>Activity</h2><span class="mono" id="pending"></span></div><div id="feed"></div></section>
+</aside>
+</main>
+<dialog id="confirm"><h2>Reset this session?</h2><p>Restore the trained sonar weights and the starting layout. Export this run first to keep your observations.</p><div class="row"><button id="cancel">Cancel</button><button class="danger" id="resetNow">Reset session</button></div></dialog>
+<script type="module">
+import * as T from "/three.js";
+const $=id=>document.getElementById(id), put=(id,text)=>$(id).textContent=text;
+const names=["Forward","Left","Right","Sharp right"], pretty=a=>a?.replace("Move-","").replace("Slight-","").replace("-Turn","").replace("-"," ");
+let data=null, busy=false, editing=false, targeting=false, selected=-1, failureTimer, ready=false;
+function error(msg){put("err",msg);$("err").hidden=false;clearTimeout(failureTimer);failureTimer=setTimeout(()=>$("err").hidden=true,4600)}
+function node(tag,cls,value){const e=document.createElement(tag);e.className=cls;if(value!=null)e.textContent=value;return e}
+const meters=names.map(name=>{
+ const label=node("div","label"),value=node("span","mono"),track=node("div","track"),bar=node("div","bar"),mark=node("div","mark");
+ label.append(node("span","",name),value);track.append(bar,mark);$("scores").append(label,track);return {value,bar,mark}
+});
+function chart(last){
+ const cv=$("compare"),ctx=cv.getContext("2d"),w=cv.clientWidth,h=cv.clientHeight;
+ cv.width=w*2;cv.height=h*2;ctx.scale(2,2);ctx.lineJoin="round";
+ ctx.fillStyle="#273740";for(let i=0;i<4;i++)ctx.fillRect(0,i*(h-1)/3,w,1);
+ if(!data)return;
+ for(const [values,color] of [[last?.forecast,"#ffbc72"],[data.rays,"#69f2c9"]]){
+    if(!values)continue;
+    ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;
+    values.forEach((value,i)=>ctx.lineTo(i*w/23,h-2-value*(h-4)/6));ctx.stroke()
+ }
+}
+function update(s){
+ if(data&&s.version<data.version)return;
+ if(data&&s.version===data.version)return;
+ const changed=!data||s.scenario!==data.scenario||s.seed!==data.seed;
+ data=s;const best=s.scores.indexOf(Math.max(...s.scores)),last=s.last;
+ if(changed){
+   const name=Array.from($("environment").options).find(o=>o.value===s.scenario)?.textContent||"Warehouse 01";
+   put("title",name+(s.scenario&&s.scenario!=="warehouse"?" · "+s.seed:""));
+   if(s.scenario&&s.scenario!=="warehouse"){$("seed").value=s.seed;$("environment").value=s.scenario}
+   if(ready){edit(false);$("view").selectedIndex=0;zoom=1;azimuth=.42;elevation=.82}
+ }
+ put("best",names[best]);put("pose","X "+s.pose[0].toFixed(2)+"   Z "+s.pose[1].toFixed(2)+"   "+((Math.round(s.pose[2]*180/Math.PI)%360+360)%360)+"° · Simulation");
+ const m=s.mission;
+ $("mission").hidden=!m;
+ if(m){
+    $("mission").classList.toggle("done",m.reached);
+    put("objective",m.reached?"✓ Centered on dock":m.distance<=m.radius?"Align with the dock":"Reach the gold dock");
+    put("distance",m.distance.toFixed(3)+" units · "+m.steps+" steps");
+    $("progress").style.width=(m.reached?100:Math.min(99,Math.max(0,100*(1-m.distance/Math.max(m.start_distance,.001)))))+"%";
+    put("target",m.reached?"Set next goal":"Set goal");
+    $("target").disabled=Boolean(s.remaining);
+ }
+ put("status",s.status==="Dock reached"&&!m?.reached?"Press Model drive to center":s.status);put("pending",s.remaining?s.remaining+" queued":"");
+ $("status").style.color=s.status.startsWith("Blocked")?"#ffc17e":"";
+ meters.forEach(({value,bar,mark},i)=>{
+   value.textContent=(s.scores[i]*100).toFixed(1)+"%";bar.style.width=(100*s.scores[i])+"%";bar.style.background=i===best?"#69f2c9":"#547986";mark.style.left=(100*s.fixed[i])+"%";
+ });
+ put("steps",s.steps);put("changes",s.revision-s.start_revision);put("rev","rev "+s.revision.toLocaleString());
+ put("mae",last?last.error.toFixed(4):"—");put("delta",last?last.delta.toFixed(5):"—");
+ $("teach").setAttribute("aria-checked",String(s.teach));
+ put("feedback",!s.teach?"Weights are frozen. Predictions and errors still update.":last?(last.manual?"Manual step · Predicted "+pretty(last.predicted)+" · Taught "+pretty(last.action):"Model drive · No self-generated movement labels."):"Your steering supplies labels. Model drive learns from sensor feedback only.");
+ chart(last);$("feed").replaceChildren();
+ if(!s.recent.length)$("feed").append(node("p","tip","Drive a step or run a route to see its predictions and updates here."));
+ for(const e of [...s.recent].reverse()){
+   const row=node("div","log");
+   let title=e.instruction||e.kind,info="";
+   if(e.kind==="step"&&e.after){title=(e.before[0]!==e.after[0]||e.before[1]!==e.after[1])&&e.before[2]!==e.after[2]?"Curve "+pretty(e.action).toLowerCase():pretty(e.action);info="Δ "+e.delta.toFixed(4)}
+   else if(e.kind==="blocked")title="Movement blocked";
+   else if(e.kind==="teach")title=e.value?"Learning enabled":"Weights frozen";
+   else if(e.kind==="crate")title="Moved crate "+(e.index+1);
+   else if(e.kind==="goal")title="Dock moved";
+   else if(e.kind==="drop")title=e.scenario+" · seed "+e.seed;
+   else if(e.kind==="home")title="Returned to start";
+   row.append(node("span","mono","#"+e.version),node("span","",title),node("span","mono",info));$("feed").append(row)
+ }
+ for(const el of document.querySelectorAll("[data-step],#send,#auto,#edit,#teach,#home,#drop,#shuffle"))el.disabled=s.remaining>0||Boolean(m?.reached&&el.matches("[data-step],#send,#auto"));
+ if(s.remaining&&(editing||targeting))edit(false);
+ put("auto",m?.route.length?"Driving…":m?.reached?"Docked":"Model drive");
+ if(ready)sync();
+}
+async function request(payload){
+ if(busy&&payload?.kind!=="stop")return;
+ if(payload){busy=true;if(payload.kind==="auto")put("status","Planning route…")}
+ if(payload?.kind==="step")tapUntil=performance.now()+2000;
+ const sent=performance.now();
+ try{
+  const r=await fetch(payload?"/command":"/state.json",payload?{method:"POST",headers:{"X-MiniMac":"1","Content-Type":"application/json"},body:JSON.stringify({...payload,version:data?.version}),signal:AbortSignal.timeout(20000)}:{cache:"no-store",signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error();const result=await r.json();heardAt=performance.now();
+  if(result.error){error(result.error);put("status",data?.status||"Ready")}else{update(result);if(rejoining&&sent>=rejoining&&data){rejoin(data);invalidate()}}
+ }catch{error("Local simulator unavailable. Reconnecting…")}
+ finally{if(payload)busy=false}
+}
+async function refresh(){await request();setTimeout(refresh,document.hidden?1200:data?.remaining?94:600)}
+$("instruction").form.onsubmit=e=>{e.preventDefault();const text=$("instruction").value.trim();request(/^(stop|cancel)$/i.test(text)?{kind:"stop"}:{kind:"instruction",text})};
+const examples=["Go to the dock","Turn right, go forward 2, left, forward 3","Forward 2 then turn left then forward 5","Forward 4, turn left, forward 2"];let example=0;
+$("example").onclick=()=>{$("instruction").value=examples[example++%examples.length]};
+for(const e of document.querySelectorAll("[data-step]"))e.onclick=()=>request({kind:"step",direction:e.dataset.step});
+for(const kind of ["auto","stop","home"])$(kind).onclick=()=>request({kind});
+$("teach").onclick=()=>request({kind:"teach",value:!data?.teach});
+function drop(random){
+ const scenario=random?["gates","maze","cargo","aisles"][Math.floor(Math.random()*4)]:$("environment").value;
+ const seed=random||!$("seed").value?Math.floor(Math.random()*1e6):Number($("seed").value);
+ request({kind:"drop",scenario,seed})
+}
+$("drop").onclick=()=>drop(false);$("shuffle").onclick=()=>drop(true);
+$("reset").onclick=()=>$("confirm").showModal();$("cancel").onclick=()=>$("confirm").close();$("resetNow").onclick=()=>{$("confirm").close();request({kind:"reset"})};
+document.addEventListener("keydown",e=>{
+ if(e.target.closest("input,select,dialog")||e.metaKey||e.ctrlKey||e.altKey)return;
+ const direction={ArrowUp:"forward",ArrowLeft:"left",ArrowRight:"right"}[e.key];
+ if(!direction&&e.code!=="Space")return;
+ e.preventDefault();if(!e.repeat)request(direction?{kind:"step",direction}:{kind:"stop"});
+});
+const scene=new T.Scene(), host=$("scene"), camera=new T.PerspectiveCamera(39,1,.035,85);
+let renderer;
+try{renderer=new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:"low-power"})}
+catch(e){error("WebGL 2 is unavailable. Enable graphics acceleration to render the room.");throw e}
+renderer.setPixelRatio(Math.min(1.75,devicePixelRatio));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+host.appendChild(renderer.domElement);
+scene.add(new T.HemisphereLight(0xf5fcff,0x9cabbf,1.85));
+const sun=new T.DirectionalLight(0xfff1dc,2.15);
+sun.position.set(-5,11,6);sun.castShadow=true;sun.shadow.mapSize.set(1536,1536);
+Object.assign(sun.shadow.camera,{left:-8,right:8,bottom:-8,top:8,near:.1,far:28});
+sun.shadow.normalBias=.016;sun.shadow.bias=-.0003;scene.add(sun);
+const materials=new Map(),unit=new T.BoxGeometry(1,1,1);
+function material(color){
+ if(color instanceof T.Material)return color;
+ if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:.76}));
+ return materials.get(color);
+}
+function mesh(parent,geo,color,x,y,z){
+ const m=new T.Mesh(geo,material(color));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;parent.add(m);return m
+}
+function block(parent,x,y,z,w,h,d,color){const m=mesh(parent,unit,color,x,y,z);m.scale.set(w,h,d);return m}
+function cyl(parent,x,y,z,r,h,color){return mesh(parent,new T.CylinderGeometry(r,r,h,36),color,x,y,z)}
+function group(parent,x=0,y=0,z=0){const obj=new T.Group();parent.add(obj);obj.position.set(x,y,z);return obj}
+function decal(parent,text,w,d,x,y,z,fg="#d4e5ec",bg=null){
+ const cv=document.createElement("canvas");cv.width=512;cv.height=160;
+ const ctx=cv.getContext("2d");if(bg){ctx.fillStyle=bg;ctx.fillRect(0,0,512,160)}
+ ctx.fillStyle=fg;ctx.font="bold 104px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(text,256,84,492);
+ const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4;
+ const p=mesh(parent,new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}),x,y,z);
+ p.rotation.x=-Math.PI/2;p.castShadow=false;return p
+}
+const steel=0x344655, ink=0x172531, black=0x0b141c, warm=0xffae48, white=0xdde7ed;
+const glow=new T.MeshBasicMaterial({color:0x6effd2}), paint=new T.MeshBasicMaterial({color:0xe4ebe0});
+const floor=block(scene,0,-.17,0,10,.34,8,0x8599a8);
+block(scene,0,-.38,0,10.17,.2,8.17,ink);
+const grid=new T.GridHelper(10,20,0x617687,0x617687);grid.scale.z=.8;grid.position.y=.006;grid.material.opacity=.42;grid.material.transparent=true;scene.add(grid);
+for(const sign of [-1,1]){
+ block(scene,sign*5.045,.13,0,.11,.56,8.18,steel);block(scene,0,.13,sign*4.045,10,.56,.11,steel);
+ block(scene,sign*5.045,.42,0,.115,.025,8.18,white);block(scene,0,.42,sign*4.045,10,.025,.115,white);
+ for(let i=-4;i<=4;i+=2){
+  block(scene,i,.23,sign*4.04,.13,.69,.18,ink);
+  block(scene,i,.59,sign*4.04,.13,.04,.18,glow)
+ }
+ for(let i=-3;i<=3;i+=2)block(scene,sign*5.04,.21,i,.19,.65,.14,ink);
+ for(let k=-9;k<=9;k++){
+  block(scene,k*.5,.011,sign*1.48,.24,.012,.033,paint).castShadow=false;
+ }
+}
+for(const x of [-4.5,-1.45,1.95,4.25]){
+ block(scene,x,.63,-4.11,.13,1.56,.14,ink);
+ block(scene,x,1.42,-4.11,.14,.05,.15,glow)
+}
+block(scene,0,.86,-4.19,10.1,1.18,.08,0x435a6c);
+block(scene,0,1.48,-4.19,10.1,.06,.18,steel);
+const wallSign=decal(scene,"BAY  01",2.2,.72,.18,.91,-4.128);wallSign.rotation.x=0;
+decal(scene,"01",.96,.52,-.21,.022,3.13,"#c5d3da");
+const startPad=group(scene);
+decal(startPad,"START",.92,.32,0,.025,.36);
+for(const side of [-1,1])block(startPad,0,.018,side*.47,1,.018,.052,glow);
+const crates=[];
+function crate([x,z,w,d,h],i){
+ const obj=group(scene,x,0,z), edge=i%3===0?0xa96224:0x465e70, shade=[0xf7a745,0x708ca4,0x488599,0x67859a,0xe9a04e,0x6385a3,0x519594][i%7];
+ obj.userData.crate=i;
+ block(obj,0,h*.5,0,w,h-.075,d,shade);
+ for(const side of [-1,1]){
+   block(obj,side*w*.36,.055,0,.13,.11,d+.025,ink);
+   block(obj,0,h*.53,side*d*.5,w-.06,.11,.03,edge);
+   block(obj,side*w*.5,h*.53,0,.03,.11,d-.08,edge);
+   block(obj,side*w*.3,h/2,0,.046,h+.012,d+.045,steel);
+   block(obj,0,h-.015,side*(d/2-.036),w,.055,.074,edge);
+ }
+ block(obj,0,h-.024,0,w-.09,.049,d-.085,shade);
+ decal(obj,"C0"+(i+1),w*.51,d*.26,0,h+.015,0,"#eff7fc","#243847");
+ crates.push(obj)
+}
+const bot=group(scene),wheels=[];
+cyl(bot,0,.18,0,.323,.25,ink);cyl(bot,0,.315,0,.312,.11,0x27bba8);cyl(bot,0,.389,0,.307,.045,glow);
+cyl(bot,0,.452,0,.296,.095,0xe2eeee);cyl(bot,0,.525,0,.229,.061,0x30404a);
+cyl(bot,0,.605,0,.147,.115,black);cyl(bot,0,.67,0,.151,.028,glow);
+for(const side of [-1,1]){
+ const wheel=group(bot,0,.139,side*.3);wheels.push(wheel);
+ const tire=cyl(wheel,0,0,0,.139,.088,black);tire.rotation.x=Math.PI/2;
+ const rim=cyl(wheel,0,0,side*.05,.088,.014,0xabbbc3);rim.rotation.x=Math.PI/2;
+ block(wheel,0,0,side*.061,.105,.023,.012,ink);
+ block(bot,.285,.292,side*.1,.055,.056,.07,glow)
+}
+for(let i=0;i<12;i++){
+ const a=i*Math.PI/6;
+ const lens=block(bot,Math.cos(a)*.297,.45,Math.sin(a)*.297,.021,.052,.065,black);lens.rotation.y=-a;
+}
+const bodyPieces=bot.children.slice();
+const pointer=mesh(bot,new T.ConeGeometry(.105,.23,3),glow,.478,.14,0);pointer.rotation.z=-Math.PI/2;
+const ring=mesh(bot,new T.RingGeometry(.427,.452,64),glow,0,.03,0);ring.rotation.x=-Math.PI/2;ring.castShadow=false;
+const rayGeo=new T.BufferGeometry(),beamPositions=new T.BufferAttribute(new Float32Array(24*6),3);
+rayGeo.setAttribute("position",beamPositions);
+const beamGroup=group(bot);
+const beams=new T.LineSegments(rayGeo,new T.LineBasicMaterial({color:0x96fff1,transparent:true,opacity:.58}));beams.frustumCulled=false;beamGroup.add(beams);
+const tips=Array.from({length:24},()=>mesh(beamGroup,new T.SphereGeometry(.028,6,6),glow,0,.41,0));
+const trail=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0x063d40})),trailPoints=new T.BufferAttribute(new Float32Array(390),3);
+trail.geometry.setAttribute("position",trailPoints);trail.frustumCulled=false;scene.add(trail);
+const dock=group(scene), gold=new T.MeshBasicMaterial({color:0xffcb52,side:T.DoubleSide});
+const halo=new T.MeshBasicMaterial({color:0xffc549,transparent:true,opacity:.21,depthWrite:false,side:T.DoubleSide});
+for(const [inner,outer,height,mat] of [[0,.42,.028,halo],[.39,.44,.032,gold],[.50,.515,.035,gold]]){
+ const ring=mesh(dock,new T.RingGeometry(inner,outer,60),mat,0,height,0);
+ ring.rotation.x=-Math.PI/2;ring.castShadow=false;
+}
+const beacon=mesh(dock,new T.CylinderGeometry(.32,.42,1.3,48,1,true),halo,0,.68,0);beacon.castShadow=false;
+const diamond=mesh(dock,new T.OctahedronGeometry(.16),gold,0,1.49,0);diamond.scale.y=1.42;diamond.castShadow=false;
+const sign=decal(dock,"DOCK",.91,.32,0,1.92,0,"#1b2834","#ffce68");
+const marker=mesh(scene,new T.SphereGeometry(.17,18,16),new T.MeshBasicMaterial({color:0xff29db}),0,.52,0);
+marker.castShadow=false;
+const pathLine=new T.Line(new T.BufferGeometry(),new T.LineDashedMaterial({color:0xffdb73,dashSize:.14,gapSize:.09}));
+scene.add(pathLine);
+const TICK=390,CAP=1.5,RISE=.8,QUICK=2.4,BRAKE=1.1,FLOOR=200,LOW=200,GAIN=1500,RELEASE=.04,WINDOW=12,TAP=260,AWAY=1000,PRIME=2,GAP=260,LATE=100,PATIENCE=1200,STALE=1500,STRIDE=.32,TURN=Math.PI/8;
+let shown=null,chain=[],pos=0,passed=0,done=0,speed=0,pace=1,cruise=1,flow=1,margin=null,arrivals=[],seen=0,ending=true,clock=null;
+let recovering=false,rush=null,tapUntil=0,hiddenAt=0,routeAt=-1,lateAt=-1e9,rejoining=0,heardAt=-1e9;
+const angle=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const same=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-6&&Math.abs(angle(p[2]-q[2]))<1e-6;
+function poseAt(a,b,u){
+ const turn=angle(b[2]-a[2]),dx=b[0]-a[0],dz=b[1]-a[1],chord=Math.hypot(dx,dz),yaw=a[2]+turn*u;
+ if(chord<1e-9)return [a[0],a[1],yaw];
+ if(Math.abs(turn)<1e-6||Math.abs(angle(Math.atan2(dz,dx)-a[2]-turn/2))>1e-3)return [a[0]+dx*u,a[1]+dz*u,yaw];
+ const r=chord/(2*Math.sin(turn/2));
+ return [a[0]+r*(Math.sin(yaw)-Math.sin(a[2])),a[1]+r*(Math.cos(a[2])-Math.cos(yaw)),yaw];
+}
+const tail=()=>chain.at(-1)?.b||shown;
+const lead=()=>chain.reduce((sum,g)=>sum+g.w,0)-pos*(chain[0]?.w||0);
+const pending=()=>chain.reduce((sum,g)=>sum+g.n,0);
+function here(){return chain.length?poseAt(chain[0].a,chain[0].b,pos):shown}
+function snap(p){shown=[...p];chain=[];pos=0;speed=0;margin=null;arrivals=[];rush=null}
+function consume(d){
+ while(chain.length){
+   const g=chain[0],room=(1-pos)*g.w;
+   if(d<room-1e-9){pos+=d/g.w;done+=d;return}
+   d-=room;done+=room;shown=chain.shift().b;pos=0;passed++;
+ }
+}
+function moves(list){
+ const found=new Map();
+ for(const e of list)if(Number.isInteger(e?.step)&&Array.isArray(e.before)&&Array.isArray(e.after))found.set(e.step,e);
+ return [...found.values()].sort((a,b)=>a.step-b.step);
+}
+function extend(fresh,now){
+ const ahead=lead()*TICK;
+ if(chain.length||speed)margin=margin===null||ahead<margin?ahead:margin+RELEASE*(ahead-margin);
+ else arrivals=[];
+ const idle=!chain.length;
+ for(const e of fresh){
+   if(e.step!==seen+1)break;
+   if(!same(tail(),e.before))snap(e.before);
+   if(!same(e.before,e.after))chain.push({a:[...e.before],b:[...e.after],w:1,n:1});
+   seen=e.step;
+ }
+ if(idle&&chain.length&&clock===null)clock=now;
+ arrivals=[...arrivals,[now,seen]].slice(-WINDOW);
+ const [t0,s0]=arrivals[0],[t1,s1]=arrivals.at(-1);
+ if(t1>t0)flow=Math.min(1.02,Math.max(.7,TICK*(s1-s0)/(t1-t0)));
+ cruise=margin===null?flow:Math.min(CAP,Math.max(.6,flow*(1+(margin-FLOOR)/GAIN)));
+}
+function chase(s){
+ const from=here(),to=s.pose,steps=pending()+s.steps-seen;
+ const w=Math.max(1,Math.hypot(to[0]-from[0],to[1]-from[1])/STRIDE,Math.abs(angle(to[2]-from[2]))/TURN);
+ shown=from;pos=0;passed++;rush=null;seen=s.steps;ending=!s.remaining;
+ chain=same(from,to)?[]:[{a:from,b:[...to],w,n:steps}];
+ if(!chain.length)shown=[...to];
+ else if(clock===null)clock=performance.now();
+}
+async function recover(from){
+ if(recovering)return;
+ recovering=true;
+ try{
+   const r=await fetch("/steps.json?after="+from,{cache:"no-store",signal:AbortSignal.timeout(PATIENCE)});
+   if(!r.ok)throw Error();
+   const fresh=moves((await r.json()).steps).filter(e=>e.step<=(data?.last?.step??0));
+   if(seen===from&&!rejoining){if(fresh[0]?.step!==from+1)throw Error();extend(fresh,performance.now())}
+ }catch{if(seen===from&&data?.last&&!rejoining)chase(data)}
+ finally{recovering=false;if(data){follow(data);invalidate()}}
+}
+function aim(){
+ const left=lead(),rate=speed/TICK;
+ rush=left>0?{t:0,from:done,rate,left,ms:rate>0?Math.min(TAP,3*left/rate):TAP}:null;
+}
+function rejoin(s){
+ rejoining=0;rush=null;
+ const last=s.last,drawn=seen-pending();
+ if(!shown||!last||last.step<seen||last.step-PRIME<=drawn){follow(s);return}
+ if(!s.remaining){snap(s.pose);seen=last.step;ending=true;passed++;return}
+ const run=[];
+ for(const e of moves([...s.recent,last]).reverse()){if(e.step!==(run[0]?.step??last.step+1)-1)break;run.unshift(e)}
+ chain=run.filter(e=>e.step>drawn&&!same(e.before,e.after)).slice(-PRIME).map(e=>({a:[...e.before],b:[...e.after],w:1,n:1}));
+ shown=chain.length?[...chain[0].a]:[...s.pose];pos=0;passed++;margin=null;arrivals=[];seen=last.step;ending=!s.remaining;
+ if(chain.length&&clock===null)clock=performance.now();
+}
+function follow(s){
+ if(rejoining)return;
+ const last=s.last;
+ if(!shown||!last||last.step<seen){if(!shown||!same(tail(),s.pose))snap(s.pose);seen=s.steps;ending=!s.remaining;rush=null;return}
+ const grew=last.step>seen;
+ if(grew){
+   const fresh=moves([...s.recent,last]).filter(e=>e.step>seen);
+   if(fresh[0]?.step!==seen+1){recover(seen);return}
+   extend(fresh,performance.now());
+ }
+ if(seen<last.step)return;
+ ending=!s.remaining;
+ if(!same(tail(),s.pose))snap(s.pose);
+ if(grew){if(last.manual&&ending&&performance.now()<tapUntil)aim();else rush=null}
+}
+function hurry(ms){
+ rush.t+=ms;
+ if(rush.t>=rush.ms){while(chain.length){done+=(1-pos)*chain[0].w;shown=chain.shift().b;pos=0;passed++}speed=0;rush=null;return}
+ const f=rush.t/rush.ms,span=rush.rate*rush.ms;
+ const at=rush.from+span*(f*f*f-2*f*f+f)+rush.left*(3*f*f-2*f*f*f);
+ speed=TICK*(span*(3*f*f-4*f+1)+rush.left*(6*f-6*f*f))/rush.ms;
+ if(at>done)consume(at-done);
+}
+function play(ms){
+ if(rejoining)return;
+ if(rush){hurry(ms);return}
+ if(!speed&&!ending&&lead()<PRIME)return;
+ for(let left=ms;left>0;left-=8){
+   const h=Math.min(left,8)/TICK,ahead=lead();
+   pace+=Math.max(-.5*h,Math.min(.5*h,cruise-pace));
+   const goal=Math.min(pace,ending?Math.sqrt(2*BRAKE*ahead):ahead*TICK/LOW);
+   speed=goal<speed?goal:Math.min(goal,speed+(ending?QUICK:RISE)*h);
+   consume(speed*h);
+ }
+ if(!chain.length&&ending){speed=0;pace=cruise=flow;margin=null}
+}
+function drawTrail(pose){
+ const reached=Math.max(0,Math.min(data.trail.length,data.trail.length-(data.steps-seen)-pending()));
+ data.trail.slice(0,reached).forEach(([x,z],i)=>trailPoints.setXYZ(i,x,.035,z));
+ trailPoints.setXYZ(reached,pose[0],.035,pose[1]);trailPoints.needsUpdate=true;trail.geometry.setDrawRange(0,reached+1);
+}
+function drawRoute(){
+ const m=data.mission;
+ routeAt=passed;pathLine.visible=Boolean(m&&(m.route.length||chain.length));
+ if(!pathLine.visible)return;
+ const ahead=chain.flatMap((g,i)=>i?[poseAt(g.a,g.b,.5),g.b]:[g.b]);
+ pathLine.geometry.dispose();
+ pathLine.geometry=new T.BufferGeometry().setFromPoints([bot.position.clone().setY(.06),...[...ahead,data.pose,...m.route].map(([x,z])=>new T.Vector3(x,.06,z))]);
+ pathLine.computeLineDistances();
+}
+let roomModels=true,modelKey="",generation=0,modelLibrary;
+const dockPieces=dock.children.filter(o=>o!==sign&&o!==diamond&&o!==beacon);
+function clearModels(){
+ for(const root of [...crates,bot,dock]){
+   for(const child of [...root.children])if(child.userData.model)root.remove(child);
+ }
+ for(const o of [...bodyPieces,...dockPieces,...crates.flatMap(c=>c.children)])o.visible=true;
+}
+async function fitModels(){
+ const key=JSON.stringify([data.scenario,data.seed,roomModels,crates.map(c=>c.userData.size)]);
+ if(key===modelKey)return;
+ modelKey=key;
+ const ticket=++generation;
+ clearModels();visionKey="";invalidate();wantVision();
+ put("models",roomModels?"Loading…":"Models");
+ if(!roomModels)return;
+ try{
+   const api=await import("/room_models.js");
+   if(ticket!==generation)return;
+   const lib=modelLibrary??=api.createLibrary(T);
+   const manifest=lib.manifest??await lib.open();
+   if(ticket!==generation)return;
+   const choices=api.plan(manifest,data.boxes,{layout:data.scenario+"/"+data.seed,scenario:data.scenario});
+   await lib.load(["robot","dock",...api.names(choices)]);
+   if(ticket!==generation)return;
+   const safe=new Set(api.names(choices).filter(name=>lib.has(name)&&api.markerSafe(lib.data(name))));
+   let count=0;
+   choices.forEach(({placements},i)=>{
+     if(!api.inside(data.boxes[i],placements,name=>safe.has(name)?lib.data(name).bounds:null))return;
+     const root=crates[i];
+     root.children.forEach(o=>o.visible=false);
+     for(const p of placements)root.add(lib.place(lib.create(p.name),lib.entry(p.name),p));
+     count++;
+   });
+   if(lib.has("robot")&&api.radius(lib.data("robot"))<=.3201){
+     bodyPieces.forEach(o=>o.visible=false);bot.add(lib.create("robot"));
+   }
+   if(lib.has("dock")){
+     dockPieces.forEach(o=>o.visible=false);dock.add(lib.create("dock"));
+   }
+   put("models","Models "+count+"/"+crates.length);
+ }catch{
+   if(ticket!==generation)return;
+   clearModels();put("models","Plain shapes");
+ }
+ visionKey="";invalidate();wantVision();
+}
+$("models").onclick=()=>{
+ if(!data)return;
+ roomModels=!roomModels;$("models").setAttribute("aria-pressed",String(roomModels));fitModels();
+};
+function sync(){
+ if(crates.length!==data.boxes.length||crates.some((c,i)=>c.userData.size!==data.boxes[i].slice(2).join())){
+   for(const c of crates){scene.remove(c);c.traverse(p=>{if(p.material?.map){p.material.map.dispose();p.material.dispose();p.geometry.dispose()}})}
+   crates.length=0;data.boxes.forEach(crate);crates.forEach((c,i)=>c.userData.size=data.boxes[i].slice(2).join());
+ }
+ const spawn=data.spawn||[-4.25,2.5];startPad.position.set(spawn[0],0,spawn[1]);
+ data.boxes.forEach(([x,z],i)=>crates[i].position.set(x,0,z));
+ fitModels();
+ follow(data);
+ const m=data.mission;
+ dock.visible=Boolean(m);
+ if(m){
+   dock.position.set(m.goal[0],0,m.goal[1]);beacon.visible=diamond.visible=!m.reached;
+   marker.position.set(m.goal[0],.52,m.goal[1]);marker.visible=!m.reached;
+   gold.color.setHex(m.reached?0x51ffd1:0xffcb52);halo.color.copy(gold.color);
+ }
+ drawRoute();
+ data.rays.forEach((distance,i)=>{
+  const a=i*Math.PI/12,x=Math.cos(a),z=Math.sin(a);
+  beamPositions.setXYZ(i*2,x*.32,.42,z*.32);beamPositions.setXYZ(i*2+1,x*distance,.42,z*distance);
+  tips[i].position.set(x*distance,.42,z*distance)
+ });
+ beamPositions.needsUpdate=true;
+ wantVision();invalidate();
+}
+let azimuth=.42,elevation=.82,zoom=1,frame=0,panX=0,panZ=0;
+const target=new T.Vector3(),offset=new T.Vector3();
+function draw(now){
+ frame=0;if(!data||!shown)return;
+ if(clock!==null&&now-clock>LATE)lateAt=performance.now();
+ play(clock===null?0:Math.min(GAP,Math.max(0,now-clock)));clock=chain.length?now:null;
+ const pose=here(),old=bot.position.clone(),yaw=pose[2];
+ drawTrail(pose);
+ bot.position.set(pose[0],0,pose[1]);bot.rotation.y=-yaw;
+ wheels.forEach(w=>w.rotation.z-=bot.position.distanceTo(old)/.139);
+ if(routeAt!==passed)drawRoute();
+ const mode=$("view").selectedIndex;
+ bot.visible=mode!==2;target.copy(bot.position);
+ if(mode===0||mode===3){
+   const a=mode===3?0:azimuth,e=mode===3?1.569:elevation;
+   const r=(mode===3?13.5:16.9)*Math.max(1,1.15/camera.aspect)*zoom;
+   camera.position.set(panX+r*Math.cos(e)*Math.sin(a),r*Math.sin(e),panZ+r*Math.cos(e)*Math.cos(a));
+   target.set(panX,.12,panZ)
+ }else if(mode===1){
+   camera.position.copy(bot.position).add(offset.set(-Math.cos(yaw)*3.4,2.65,-Math.sin(yaw)*3.4));
+   target.add(offset.set(Math.cos(yaw)*.62,.34,Math.sin(yaw)*.62))
+ }else{
+   camera.position.copy(bot.position);camera.position.y=.72;target.add(offset.set(Math.cos(yaw),.54,Math.sin(yaw)))
+ }
+ camera.lookAt(target);sign.quaternion.copy(camera.quaternion);renderer.render(scene,camera);
+ if(chain.length)invalidate();
+}
+function invalidate(){if(!frame)frame=requestAnimationFrame(draw)}
+const resize=()=>{const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();chart(data?.last);invalidate()};
+new ResizeObserver(resize).observe(host);resize();
+$("view").onchange=()=>{zoom=1;panX=panZ=0;invalidate()};
+$("rays").onclick=()=>{beamGroup.visible=!beamGroup.visible;$("rays").setAttribute("aria-pressed",String(beamGroup.visible));invalidate()};
+const highlight=new T.BoxHelper(bot,0xffed91);highlight.visible=false;scene.add(highlight);
+function edit(v,goal=false){
+ editing=v&&!goal;targeting=v&&goal;selected=-1;highlight.visible=false;host.style.cursor=v?"crosshair":"grab";$("edit").setAttribute("aria-pressed",String(editing));
+ $("target").setAttribute("aria-pressed",String(targeting));
+ if(v){$("view").selectedIndex=goal?3:0;zoom=1;put("status",goal?"Click open floor to place the dock":"Select a crate")}
+ else put("status",data?.status||"Ready");invalidate()
+}
+$("edit").onclick=()=>edit(!editing);
+$("target").onclick=()=>edit(!targeting,true);
+const ray=new T.Raycaster();
+let drag=null;
+host.onpointerdown=e=>{
+ if(!data)return;
+ if(!editing&&!targeting){host.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,e.shiftKey||e.ctrlKey||e.button===2];return}
+ const box=host.getBoundingClientRect();
+ ray.setFromCamera({x:(e.clientX-box.left)/box.width*2-1,y:1-(e.clientY-box.top)/box.height*2},camera);
+ if(targeting){
+   const p=ray.intersectObject(floor)[0]?.point;
+   if(!p){error("Click inside the warehouse floor.");return}
+   request({kind:"goal",x:Math.round(p.x*100)/100,z:Math.round(p.z*100)/100});edit(false);return
+ }
+ if(selected===-1){
+   let hit=ray.intersectObjects(crates,true).find(h=>h.object.visible)?.object;
+   while(hit&&hit.userData.crate==null)hit=hit.parent;
+   if(!hit){error("Select a crate first.");return}
+   selected=hit.userData.crate;highlight.setFromObject(hit);highlight.visible=true;put("status","Click an open floor location");invalidate()
+ }else{
+   const p=ray.intersectObject(floor)[0]?.point;if(!p)return;
+   request({kind:"crate",index:selected,x:Math.round(p.x*10)/10,z:Math.round(p.z*10)/10});edit(false)
+ }
+};
+host.oncontextmenu=e=>e.preventDefault();
+host.onpointermove=e=>{
+ if(!drag)return;
+ const dx=e.clientX-drag[0],dy=e.clientY-drag[1];
+ const top=$("view").selectedIndex===3;
+ if(drag[2]){
+   $("view").selectedIndex=0;azimuth-=dx*.007;elevation=T.MathUtils.clamp(elevation+dy*.006,.24,1.55);
+ }else{
+   if(!top)$("view").selectedIndex=0;
+   const a=top?0:azimuth,vertical=dy/Math.sin(top?1.569:elevation);
+   const k=2*(top?13.5:16.9)*Math.max(1,1.15/camera.aspect)*zoom*Math.tan(39*Math.PI/360)/host.clientHeight;
+   panX=T.MathUtils.clamp(panX-(dx*Math.cos(a)+vertical*Math.sin(a))*k,-5,5);
+   panZ=T.MathUtils.clamp(panZ-(-dx*Math.sin(a)+vertical*Math.cos(a))*k,-4,4);
+ }
+ drag=[e.clientX,e.clientY,drag[2]];invalidate();
+};
+host.onpointerup=host.onpointercancel=host.onlostpointercapture=()=>{drag=null};
+host.addEventListener("wheel",e=>{e.preventDefault();zoom=T.MathUtils.clamp(zoom*Math.exp(e.deltaY*.00085),.48,1.8);invalidate()},{passive:false});
+// Read RGB and a separate linear depth pass. The detector receives pixels only.
+const W=160,H=96,front=new T.PerspectiveCamera(60,W/H,.045,14);
+const rgbTarget=new T.WebGLRenderTarget(W,H),depthTarget=new T.WebGLRenderTarget(W,H);
+rgbTarget.texture.colorSpace=T.SRGBColorSpace;
+const depthPass=new T.ShaderMaterial({
+ vertexShader:"varying float z;void main(){vec4 eye=modelViewMatrix*vec4(position,1.0); z=-eye.z; gl_Position=projectionMatrix*eye;}",
+ fragmentShader:"varying float z;void main(){float mm=floor(z*1000.0+0.5);gl_FragColor=vec4(floor(mm/256.0)/255.0,mod(mm,256.0)/255.0,0.0,1.0);}"
+});
+const preview=$("cameraFrame"),panel=preview.getContext("2d"),thumb=document.createElement("canvas");
+thumb.width=W;thumb.height=H;
+const stats=[];
+let awaiting=false,visionKey="",visionAt=-1e9,visionTimer=0;
+const SHOT=600,SETTLE=250,DEFER=1500;
+function paintCamera(raw,reading){
+ const pixels=new Uint8ClampedArray(4*W*H);
+ for(let y=0;y<H;y++)pixels.set(raw.subarray((H-y-1)*W*4,(H-y)*W*4),y*W*4);
+ thumb.getContext("2d").putImageData(new ImageData(pixels,W,H),0,0);
+ panel.fillStyle="#1b2a35";panel.fillRect(0,0,480,288);panel.drawImage(thumb,0,0,480,288);
+ panel.font="bold 21px Arial";panel.lineWidth=3;
+ function box(bounds,text,color){
+    const [x,y,x2,y2]=bounds.map(v=>v*3);
+    panel.strokeStyle=color;panel.strokeRect(x+2,y+2,x2-x-4,y2-y-4);
+    const width=panel.measureText(text).width+12,left=Math.min(x,480-width),top=Math.max(0,y-28);
+    panel.fillStyle=color;panel.fillRect(left,top,width,27);panel.fillStyle="#0b191e";panel.fillText(text,left+6,top+21)
+ }
+ for(const o of reading.obstacles.slice(0,3).reverse())box(o.box,o.range.toFixed(2),o.range<.72?"#ff9778":"#69f2c9");
+ if(reading.dock)box(reading.dock,"DOCK","#ffca66");
+ put("cameraStatus","Front "+(reading.front==null?"unknown":reading.front.toFixed(2)+" u")+" · "+(reading.compute_us/1000).toFixed(1)+" ms");
+}
+function wantVision(){
+ if(visionTimer||awaiting||!ready||document.hidden||!$("cameraBox").open)return;
+ const moving=Boolean(data?.remaining||chain.length);
+ visionTimer=setTimeout(shoot,Math.max(0,visionAt+(moving?SHOT:0)-performance.now()));
+}
+function shoot(){
+ const now=performance.now();
+ if(chain.length&&now-lateAt<SETTLE&&now-visionAt<SHOT+DEFER){visionTimer=setTimeout(shoot,SETTLE-(now-lateAt));return}
+ visionTimer=-1;
+ requestAnimationFrame(()=>setTimeout(()=>{visionTimer=0;captureVision()}));
+}
+async function captureVision(){
+ if(!data||awaiting||document.hidden||!$("cameraBox").open)return;
+ const key=JSON.stringify([data.pose,data.boxes,data.mission?.goal]);
+ if(key===visionKey)return;
+ awaiting=true;visionKey=key;visionAt=performance.now();
+ const sample=data, [x,z,angle]=sample.pose;
+ const bytes=W*H*4,raw=new Uint8Array(bytes*2);
+ const hidden=[bot,dock,trail,pathLine,highlight,grid,startPad];
+ const flags=hidden.map(m=>m.visible),badge=marker.visible;
+ let reads=null;
+ try{
+   front.position.set(x,.32,z);front.lookAt(x+Math.cos(angle),.32,z+Math.sin(angle));
+   hidden.forEach(m=>m.visible=false);
+   renderer.setRenderTarget(rgbTarget);renderer.render(scene,front);
+   const rgb=renderer.readRenderTargetPixelsAsync(rgbTarget,0,0,W,H,raw.subarray(0,bytes));
+   marker.visible=false;scene.overrideMaterial=depthPass;renderer.shadowMap.autoUpdate=false;
+   renderer.setRenderTarget(depthTarget);renderer.render(scene,front);
+   reads=Promise.all([rgb,renderer.readRenderTargetPixelsAsync(depthTarget,0,0,W,H,raw.subarray(bytes))]);
+ }finally{
+   scene.overrideMaterial=null;renderer.shadowMap.autoUpdate=true;hidden.forEach((m,i)=>m.visible=flags[i]);marker.visible=badge;renderer.setRenderTarget(null);
+ }
+ try{
+   await reads;
+   const r=await fetch("/vision",{method:"POST",headers:{"X-MiniMac":"1","Content-Type":"application/octet-stream"},body:raw,signal:AbortSignal.timeout(3000)});
+   if(!r.ok)throw Error();
+   const reading=await r.json();
+   if(key!==visionKey)return;
+   stats.push({version:sample.version,sonar:sample.rays[0],...reading});
+   if(stats.length>2048)stats.shift();
+   paintCamera(raw,reading);
+ }catch{put("cameraStatus","Camera unavailable")}
+ finally{awaiting=false;wantVision()}
+}
+$("cameraBox").ontoggle=wantVision;
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){hiddenAt=performance.now();return}
+ clock=null;wantVision();
+ if(!data)return;
+ if(performance.now()-hiddenAt>=AWAY){if(performance.now()-heardAt<STALE)rejoin(data);else rejoining=performance.now()}
+ request();invalidate();
+});
+ready=true;refresh();
+</script></body></html>

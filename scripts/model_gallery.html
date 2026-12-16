@@ -1,0 +1,381 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniMac · Model library</title>
+<style>
+*{box-sizing:border-box}
+body{--ink:#eef4f7;--muted:#97aab7;--line:#26353d;--sea:#68f2ca;--card:#121c23;margin:0;color:var(--ink);background:#0a1015;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums;height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:#10171d}
+.logo{display:flex;align-items:center;gap:10px;font-weight:650;font-size:17px;letter-spacing:-.5px;margin-right:auto}
+.logo span{font-size:14px;font-weight:450;border-left:1px solid #35505b;color:var(--muted);padding-left:12px;letter-spacing:0}
+button,select,input{font:inherit;font-weight:540;font-size:13px;color:#e1ecf1;background:#19262e;border:1px solid #33464f;border-radius:8px;padding:7px 11px;cursor:pointer}
+button:hover,select:hover{background:#24363f}button[aria-pressed=true]{color:var(--sea);background:#11332f;border-color:#377a68}button:disabled{opacity:.45;cursor:default}
+input{width:92px;cursor:text;background:#0c1319}
+.group{display:flex;align-items:center;gap:5px}.group label{font-size:12px;color:var(--muted)}
+[hidden]{display:none!important}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 320px}
+.stage{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 55%,#334650 0%,#17242d 58%,#111b22 87%)}
+#scene{position:absolute;inset:0;touch-action:none;cursor:grab}
+#scene canvas{width:100%;height:100%;display:block}
+#hud{position:absolute;left:14px;bottom:12px;max-width:74%;background:#0a141cda;border:1px solid #26353d;border-radius:9px;padding:8px 12px;font-size:12px;color:#c3d1d8;pointer-events:none;white-space:pre-line}
+#err{position:absolute;top:14px;left:50%;transform:translateX(-50%);padding:9px 15px;border-radius:8px;background:#512f1b;color:#ffe2c9;max-width:90%}
+#tip{position:absolute;right:14px;bottom:12px;font-size:11px;color:var(--muted);pointer-events:none;text-align:right}
+aside{border-left:1px solid var(--line);background:var(--card);overflow:auto;padding:10px 12px 18px}
+aside h2{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin:16px 4px 6px}
+.item{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer;font-size:13px}
+.item:hover{background:#19262e}.item.on{background:#11332f;color:var(--sea)}
+.item small{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap}
+.note{font-size:12px;color:var(--muted);margin:4px 6px}
+</style></head><body>
+<header>
+<div class="logo"><svg viewBox="0 0 36 36" width="30" height="30" aria-hidden="true"><rect width="36" height="36" fill="#69f2c9" rx="10"/><path d="M8 26V12l10 7 10-7v14" fill="none" stroke="#093d31" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/></svg>MiniMac <span>Model library</span></div>
+<div class="group" role="group" aria-label="Scene"><button id="modeLibrary" aria-pressed="true">Library</button><button id="modeLayout" aria-pressed="false">Dressed layout</button><button id="modeHero" aria-pressed="false" disabled>Hero</button></div>
+<div class="group"><label for="view">Camera</label><select id="view"><option value="orbit">Orbit</option><option value="robot">Robot camera</option><option value="overhead">Overhead</option></select></div>
+<div class="group" id="tierGroup"><label for="tier">Tier</label><select id="tier"><option value="room">Room</option><option value="far">Far</option></select></div>
+<div class="group" id="heightGroup"><label for="height">Obstacle height</label><select id="height"><option value="native">Native</option><option>0.68</option><option>0.94</option><option>1.18</option><option>1.46</option></select></div>
+<div class="group" id="layoutGroup" hidden><label for="scenario">Layout</label><select id="scenario"><option>cargo</option><option>maze</option><option>gates</option><option>aisles</option></select><input id="seed" type="number" min="0" max="2147483647" value="7" aria-label="Seed"><button id="load">Load</button><select id="side" aria-label="Robot camera room"><option value="dressed">Camera: dressed</option><option value="plain">Camera: plain</option></select><button id="bench">Benchmark 40</button><button id="marker">Marker check</button></div>
+<div class="group" id="heroGroup" hidden><button id="wire" aria-pressed="false">Wireframe</button><button id="heroRoom" aria-pressed="false">Room tier beside</button></div>
+<button id="outlines" aria-pressed="true">Box outlines</button>
+<button id="planes" aria-pressed="false">Sensor planes</button>
+</header>
+<main><div class="stage"><div id="scene" aria-label="Three-dimensional model gallery"></div><div id="hud">Loading models…</div><div id="err" role="alert" hidden></div><div id="tip">Drag to orbit · Shift-drag to pan · Scroll to zoom · Double-click a model for its hero tier</div></div><aside id="list"></aside></main>
+<script type="module">
+import * as T from "/three.js";
+import {createLibrary,markerBox} from "/model_loader.js";
+import {choose} from "/model_select.js";
+const $=id=>document.getElementById(id);
+const host=$("scene"),scene=new T.Scene(),camera=new T.PerspectiveCamera(39,1,.03,400);
+let renderer;
+try{renderer=new T.WebGLRenderer({antialias:true,alpha:true,powerPreference:"low-power"})}
+catch(e){fail("WebGL 2 is unavailable.");throw e}
+renderer.setPixelRatio(Math.min(1.75,devicePixelRatio));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;host.appendChild(renderer.domElement);
+scene.add(new T.HemisphereLight(0xf5fcff,0x9cabbf,1.85));
+const sun=new T.DirectionalLight(0xfff1dc,2.15);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.016;sun.shadow.bias=-.0003;scene.add(sun,sun.target);
+const lib=createLibrary(T),INK=0x172531,STEEL=0x344655;
+const libraryGroup=new T.Group(),layoutGroup=new T.Group(),heroGroup=new T.Group(),planeGroup=new T.Group();scene.add(libraryGroup,layoutGroup,heroGroup,planeGroup);
+const unitEdges=new T.EdgesGeometry(new T.BoxGeometry(1,1,1)),unitBox=new T.BoxGeometry(1,1,1);
+const lines={box:new T.LineBasicMaterial({color:0x6effd2,transparent:true,opacity:.8}),bad:new T.LineBasicMaterial({color:0xff9778}),dim:new T.LineBasicMaterial({color:0x97aab7,transparent:true,opacity:.55}),focus:new T.LineBasicMaterial({color:0xffed91}),solid:new T.LineBasicMaterial({color:0xffbc72,transparent:true,opacity:.85})};
+const plainMaterials=new Map(),cells=new Map(),outlines=[],bins={library:[],layout:[],hero:[]};
+let bin=bins.library,manifest=null,mode="library",focus=null,frame=0,layoutData=null,benchmark=null,markerResult=null,lastRender=0,extent=8,tier="room",hero=null;
+const orbit={azimuth:.42,elevation:.62,distance:15,target:new T.Vector3()},robot={x:0,z:0,yaw:0,radius:1.8,azimuth:0};
+const TAGS=[["crate","Crates"],["tote_stack","Tote stacks"],["locker","Lockers"],["pallet","Pallet loads"],["rack","Racking"],["bench","Benches"],["machine","Machines"],["cabinet","Cabinets"],["desk","Desks"],["container","Containers"],["vehicle","Vehicles"],["barrier","Barriers"],["fence","Fences"],["wall","Walls"],["door_frame","Doorways"],["column","Columns"]];
+function fail(text){$("err").textContent=text;$("err").hidden=false;console.error(text)}
+function fmt(v){return Number(v).toFixed(2)}
+function plain(color){if(!plainMaterials.has(color))plainMaterials.set(color,new T.MeshStandardMaterial({color,roughness:.76}));return plainMaterials.get(color)}
+function block(parent,x,y,z,w,h,d,color){const m=new T.Mesh(unitBox,plain(color));m.position.set(x,y,z);m.scale.set(w,h,d);m.castShadow=m.receiveShadow=true;parent.add(m);return m}
+function texture(draw,w=512,h=128){const cv=document.createElement("canvas");cv.width=w;cv.height=h;draw(cv.getContext("2d"),w,h);const t=new T.CanvasTexture(cv);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;bin.push(t);return t}
+function decal(parent,map,w,d,x,y,z){const m=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));bin.push(m.geometry,m.material);m.rotation.x=-Math.PI/2;m.position.set(x,y,z);parent.add(m);return m}
+function label(parent,title,sub,w,z){
+ const map=texture((c,W,H)=>{c.fillStyle="#0c161fd0";c.beginPath();c.roundRect(4,4,W-8,H-8,22);c.fill();c.textAlign="center";c.fillStyle="#eef4f7";c.font="600 44px -apple-system,Segoe UI,Arial";c.fillText(title,W/2,54,W-30);c.fillStyle="#97aab7";c.font="30px ui-monospace,Menlo,monospace";c.fillText(sub,W/2,100,W-30)});
+ return decal(parent,map,w,w/4,0,.004,z)
+}
+function heading(parent,text,x,z){const map=texture((c,W,H)=>{c.fillStyle="#68f2ca";c.font="700 64px -apple-system,Segoe UI,Arial";c.textBaseline="middle";c.fillText(text,8,H/2,W-16)},1024,128);return decal(parent,map,5,.62,x,.004,z)}
+function outline(w,h,d,material){const l=new T.LineSegments(unitEdges,material);l.scale.set(w,h,d);l.position.y=h/2;outlines.push(l);return l}
+function ring(r,y,material){const pts=[];for(let i=0;i<72;i++){const a=i/72*Math.PI*2;pts.push(new T.Vector3(Math.cos(a)*r,y,Math.sin(a)*r))}const l=new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),material);bin.push(l.geometry);outlines.push(l);return l}
+function floor(parent,w,d,x=0,z=0){block(parent,x,-.17,z,w,.34,d,0x8599a8);block(parent,x,-.38,z,w+.17,.2,d+.17,INK);const g=new T.GridHelper(1,Math.max(2,Math.round(w*2)),0x617687,0x617687);bin.push(g.geometry,g.material);g.scale.set(w,1,d);g.position.set(x,.006,z);g.material.opacity=.42;g.material.transparent=true;parent.add(g)}
+function aimSun(cx,cz,span){sun.position.set(cx-span*.45,Math.max(11,span),cz+span*.55);sun.target.position.set(cx,0,cz);Object.assign(sun.shadow.camera,{left:-span,right:span,bottom:-span,top:span,near:.1,far:span*4+40});sun.shadow.camera.updateProjectionMatrix()}
+function sections(){
+ const out=[{title:"Robot and dock",items:manifest.models.filter(e=>e.category==="robot"||e.category==="dock")}];
+ for(const [tag,title] of TAGS){const items=manifest.models.filter(e=>e.tag===tag);if(items.length)out.push({title,items})}
+ out.push({title:"Building kit · structures",items:manifest.models.filter(e=>!e.tag&&e.category==="structure")});
+ out.push({title:"Building kit · modules",items:manifest.models.filter(e=>!e.tag&&e.category==="module")});
+ out.push({title:"Dressing · no collision",items:manifest.models.filter(e=>e.category==="dressing")});
+ return out.filter(s=>s.items.length)
+}
+function size(entry){const b=lib.data(entry.name).bounds;return [Math.max(entry.box[0],b[1][0]-b[0][0],.8),Math.max(entry.box[1],b[1][2]-b[0][2],.8)]}
+function buildLibrary(){
+ let z=0,widest=0;
+ for(const section of sections()){
+  let x=0,depth=0;
+  heading(libraryGroup,section.title,2.1,z+1.15);
+  for(const entry of section.items){
+   const [w,d]=size(entry),b=lib.data(entry.name).bounds;
+   const cell=new T.Group();cell.position.set(x+w/2,0,z-d/2);libraryGroup.add(cell);
+   const mesh=lib.create(entry.name,tier);cell.add(mesh);
+   let box;
+   if(entry.category==="obstacle")box=outline(entry.box[0],entry.box[2],entry.box[1],lines.box);
+   else if(entry.radius){box=new T.Group();box.add(ring(entry.radius,.008,lines.box),ring(entry.radius,entry.category==="robot"?.71:.035,lines.box))}
+   else{box=outline(b[1][0]-b[0][0],b[1][1]-b[0][1],b[1][2]-b[0][2],lines.dim);box.position.set((b[0][0]+b[1][0])/2,(b[0][1]+b[1][1])/2,(b[0][2]+b[1][2])/2)}
+   cell.add(box);
+   const solids=new T.Group();for(const [cx,cy,cz,sx,sy,sz] of entry.collision.boxes){const s=outline(sx,sy,sz,lines.solid);s.position.set(cx,cy,cz);solids.add(s)}
+   solids.visible=entry.category!=="obstacle";cell.add(solids);
+   label(cell,entry.name.replaceAll("_"," "),`${fmt(entry.box[0])}×${fmt(entry.box[1])}×${fmt(entry.box[2])} · ${entry.triangles.toLocaleString()} tris`,Math.max(1.6,Math.min(w,4)),d/2+.34);
+   cell.userData={entry,mesh,box};cells.set(entry.name,cell);
+   x+=w+1.1;depth=Math.max(depth,d)
+  }
+  widest=Math.max(widest,x);z-=depth+2.6
+ }
+ libraryGroup.position.x=-widest/2;
+ floor(libraryGroup,widest+2,-z+1.4,widest/2-.55,z/2+.85);
+ extent=Math.max(widest,-z)*.62;orbit.target.set(0,.3,z/2+.6);orbit.distance=extent*1.6
+}
+async function setTier(next){
+ if(next===tier)return;
+ if(next==="far")await lib.load(null,"far");
+ tier=next;$("tier").value=tier;
+ for(const cell of cells.values()){const {entry,mesh}=cell.userData,made=lib.create(entry.name,tier);cell.remove(mesh);cell.add(made);cell.userData.mesh=made}
+ applyHeight();status()
+}
+function applyHeight(){
+ const v=$("height").value;
+ for(const cell of cells.values()){
+  const {entry,mesh,box}=cell.userData;if(entry.category!=="obstacle")continue;
+  const [w,d,h]=entry.box,target=v==="native"?h:Number(v),s=target/h,ok=s>=entry.scale.h[0]-1e-6&&s<=entry.scale.h[1]+1e-6;
+  mesh.visible=ok;mesh.scale.set(1,ok?s:1,1);box.scale.set(w,target,d);box.position.y=target/2;box.material=ok?(focus===entry.name?lines.focus:lines.box):lines.bad
+ }
+ invalidate()
+}
+function listPanel(){
+ const list=$("list");list.replaceChildren();
+ for(const section of sections()){
+  const h=document.createElement("h2");h.textContent=section.title;list.append(h);
+  for(const entry of section.items){
+   const row=document.createElement("div");row.className="item";row.dataset.name=entry.name;
+   const name=document.createElement("span");name.textContent=entry.name.replaceAll("_"," ");
+   const info=document.createElement("small");info.textContent=`${entry.triangles.toLocaleString()} · ${entry.hero.triangles.toLocaleString()} · ${entry.far.triangles}`;
+   row.append(name,info);row.onclick=()=>{location.hash="focus="+entry.name};row.ondblclick=()=>{location.hash="hero="+entry.name};list.append(row)
+  }
+ }
+ const note=document.createElement("p");note.className="note";note.textContent="Triangles: room · hero · far. Click to focus, double-click for the hero tier. The robot room loads only the room and far tiers.";list.append(note)
+}
+function select(name){
+ focus=name;for(const row of document.querySelectorAll(".item"))row.classList.toggle("on",row.dataset.name===name);
+ $("modeHero").disabled=!name;
+ const cell=cells.get(name);if(!cell)return;
+ const p=new T.Vector3();cell.getWorldPosition(p);const e=cell.userData.entry;
+ orbit.target.set(p.x,Math.min(e.box[2],3)*.4,p.z);orbit.distance=Math.max(3.2,Math.max(...e.box)*2.6);robot.azimuth=0;robot.radius=Math.max(1.4,e.box[0]*1.6);
+ applyHeight();status()
+}
+function plainCrate(parent,[x,z,w,d,h],i){
+ const obj=new T.Group();obj.position.set(x,0,z);parent.add(obj);
+ const edge=i%3===0?0xa96224:0x465e70,shade=[0xf7a745,0x708ca4,0x488599,0x67859a,0xe9a04e,0x6385a3,0x519594][i%7];
+ block(obj,0,h*.5,0,w,h-.075,d,shade);
+ for(const side of [-1,1]){block(obj,side*w*.36,.055,0,.13,.11,d+.025,INK);block(obj,0,h*.53,side*d*.5,w-.06,.11,.03,edge);block(obj,side*w*.5,h*.53,0,.03,.11,d-.08,edge);block(obj,side*w*.3,h/2,0,.046,h+.012,d+.045,STEEL);block(obj,0,h-.015,side*(d/2-.036),w,.055,.074,edge)}
+ block(obj,0,h-.024,0,w-.09,.049,d-.085,shade);
+ decal(obj,texture((c,W,H)=>{c.fillStyle="#243847";c.fillRect(0,0,W,H);c.fillStyle="#eff7fc";c.font="bold 104px Arial";c.textAlign="center";c.textBaseline="middle";c.fillText("C0"+(i+1),W/2,84,W-20)}),w*.51,d*.26,0,h+.015,0);
+ return obj
+}
+function room(parent){floor(parent,10,8);for(const s of [-1,1]){block(parent,s*5.045,.13,0,.11,.56,8.18,STEEL);block(parent,0,.13,s*4.045,10,.56,.11,STEEL)}}
+function measure(group){
+ let triangles=0,calls=0;
+ group.traverse(o=>{if(!o.isMesh||!o.visible)return;const g=o.geometry,total=g.index?g.index.count:g.attributes.position.count;if(Array.isArray(o.material)){calls+=g.groups.length;triangles+=g.groups.reduce((n,x)=>n+Math.min(x.count,total-x.start),0)/3}else{calls+=1;triangles+=total/3}});
+ return {triangles:Math.round(triangles),calls}
+}
+const rooms={dressed:null,plain:null,dressedBoxes:null,plainBoxes:null,robots:[],docks:[]};
+const layoutOutlines=[];
+function clearLayout(){layoutGroup.clear();bins.layout.splice(0).forEach(x=>x.dispose());const drop=new Set(layoutOutlines);for(let i=outlines.length-1;i>=0;i--)if(drop.has(outlines[i]))outlines.splice(i,1);layoutOutlines.length=0;rooms.robots=[];rooms.docks=[]}
+function buildLayout(boxes){
+ clearLayout();bin=bins.layout;const before=outlines.length;
+ const {seed,pose,goal}=layoutData,dressed=new T.Group(),plainRoom=new T.Group();
+ dressed.position.x=-5.75;plainRoom.position.x=5.75;layoutGroup.add(dressed,plainRoom);room(dressed);room(plainRoom);
+ const dressedBoxes=new T.Group(),plainBoxes=new T.Group();dressed.add(dressedBoxes);plainRoom.add(plainBoxes);
+ let fallback=0;const picks=new Map(),stretches=[];
+ boxes.forEach((box,i)=>{
+  const [x,z,w,d,h]=box,pick=choose(manifest,null,box,seed);
+  if(pick.name&&pick.placements.every(p=>lib.has(p.name))){for(const p of pick.placements)dressedBoxes.add(lib.place(lib.create(p.name),lib.entry(p.name),p));picks.set(pick.name,(picks.get(pick.name)||0)+1);stretches.push(pick.stretch)}
+  else{plainCrate(dressedBoxes,box,i);fallback++}
+  plainCrate(plainBoxes,box,i);
+  for(const parent of [dressed,plainRoom]){const o=outline(w,h,d,lines.box);o.position.set(x,h/2,z);o.visible=$("outlines").getAttribute("aria-pressed")==="true";parent.add(o)}
+ });
+ for(const parent of [dressed,plainRoom]){
+  const bot=lib.create("robot");if(bot){bot.position.set(pose[0],0,pose[1]);bot.rotation.y=-pose[2];parent.add(bot);rooms.robots.push(bot)}
+  const dock=lib.create("dock");if(dock){dock.position.set(goal[0],0,goal[1]);parent.add(dock);rooms.docks.push(dock)}
+  const marker=new T.Mesh(new T.SphereGeometry(.17,18,16),new T.MeshBasicMaterial({color:0xff29db}));bin.push(marker.geometry,marker.material);marker.position.set(goal[0],.52,goal[1]);marker.userData.marker=true;parent.add(marker)
+ }
+ layoutOutlines.push(...outlines.slice(before));bin=bins.library;
+ Object.assign(rooms,{dressed,plain:plainRoom,dressedBoxes,plainBoxes,picks,fallback,count:boxes.length,boxes,stretch:Math.max(0,...stretches)});
+ robot.x=pose[0];robot.z=pose[1];robot.yaw=pose[2];aimSun(0,0,11);
+ if(mode==="layout"){orbit.target.set(0,.2,0);orbit.distance=19}
+ status();invalidate()
+}
+async function loadLayout(){
+ const scenario=$("scenario").value,seed=Math.max(0,Math.min(2147483647,Math.floor(Number($("seed").value)||0)));
+ const r=await fetch(`/layout.json?scenario=${scenario}&seed=${seed}`,{cache:"no-store"});
+ if(!r.ok){fail("Could not generate that layout. Try another seed.");return}
+ layoutData=await r.json();benchmark=null;markerResult=null;buildLayout(layoutData.boxes)
+}
+function forty(){
+ const cellOf=([x,z])=>Math.round(x/1.1)+","+Math.round(z/1.1),taken=new Set(layoutData.boxes.map(cellOf)),keep=[layoutData.pose,layoutData.goal].map(cellOf);
+ const extra=[],heights=[.68,.94,1.18,1.46];let k=layoutData.seed*2654435761>>>0;
+ for(let x=-4;x<=4;x++)for(let z=-3;z<=3;z++){const key=x+","+z;if(!taken.has(key)&&!keep.includes(key)){k=Math.imul(k,1103515245)+12345>>>0;extra.push([x*1.1,z*1.1,1.06,1.06,heights[k%4]])}}
+ return [...layoutData.boxes,...extra].slice(0,40)
+}
+const W=160,H=96,front=new T.PerspectiveCamera(60,W/H,.045,14),rgbTarget=new T.WebGLRenderTarget(W,H),probe=new Uint8Array(4);
+rgbTarget.texture.colorSpace=T.SRGBColorSpace;
+function lowPass(group){
+ const p=group.position;front.position.set(p.x+robot.x,.32,p.z+robot.z);front.lookAt(p.x+robot.x+Math.cos(robot.yaw),.32,p.z+robot.z+Math.sin(robot.yaw));
+ const shown=rooms.robots.map(b=>b.visible);rooms.robots.forEach(b=>b.visible=false);
+ renderer.setRenderTarget(rgbTarget);renderer.render(scene,front);renderer.setRenderTarget(null);rooms.robots.forEach((b,i)=>b.visible=shown[i])
+}
+function timed(fn){const t=performance.now();fn();renderer.readRenderTargetPixels(rgbTarget,0,0,1,1,probe);return performance.now()-t}
+async function runBenchmark(){
+ if(!layoutData)return;
+ $("hud").textContent="Benchmarking 40 boxes…";await new Promise(r=>setTimeout(r,30));
+ buildLayout(forty());setMode("layout",true);
+ const result={};
+ for(const side of ["dressed","plain"]){
+  rooms.dressed.visible=side==="dressed";rooms.plain.visible=side==="plain";
+  const target=rooms[side];orbit.target.set(target.position.x,.2,0);orbit.distance=12.5;placeCamera();
+  const samples=[];
+  for(let i=0;i<40;i++){const ms=timed(()=>{renderer.render(scene,camera);lowPass(target)});if(i>=8)samples.push(ms);await new Promise(r=>requestAnimationFrame(r))}
+  samples.sort((a,b)=>a-b);result[side]={median:samples[samples.length>>1],p90:samples[Math.floor(samples.length*.9)],...measure(rooms[side+"Boxes"])}
+ }
+ rooms.dressed.visible=rooms.plain.visible=true;benchmark=result;orbit.target.set(0,.2,0);orbit.distance=19;
+ console.log("benchmark",JSON.stringify(result));status();invalidate()
+}
+function blocked(x,z){if(Math.abs(x)>4.68||Math.abs(z)>3.68)return true;return rooms.boxes.some(([bx,bz,w,d])=>Math.abs(x-bx)<w/2+.34&&Math.abs(z-bz)<d/2+.34)}
+function runMarker(){
+ if(!layoutData||!rooms.dressed)return;
+ const target=rooms.dressed,[gx,gz]=layoutData.goal,pixels=new Uint8Array(W*H*4),base=target.position;
+ const hidden=layoutGroup.children.filter(c=>c!==target);hidden.forEach(c=>c.visible=false);
+ const bots=rooms.robots.map(b=>b.visible);rooms.robots.forEach(b=>b.visible=false);
+ const dock=rooms.docks.find(d=>d.parent===target),views=[];
+ const shot=()=>{renderer.setRenderTarget(rgbTarget);renderer.render(scene,front);renderer.readRenderTargetPixels(rgbTarget,0,0,W,H,pixels);return markerBox(pixels,W,H)};
+ for(let k=0;k<12;k++){
+  const a=k*Math.PI/6,x=gx+Math.cos(a)*1.35,z=gz+Math.sin(a)*1.35;if(blocked(x,z))continue;
+  front.position.set(base.x+x,.32,z);front.lookAt(base.x+gx,.32,gz);
+  dock.visible=true;const withDock=shot();dock.visible=false;const without=shot();dock.visible=true;
+  views.push({angle:k*30,count:withDock.count,box:withDock.box,same:withDock.count===without.count&&JSON.stringify(withDock.box)===JSON.stringify(without.box)})
+ }
+ const markers=[];target.traverse(o=>{if(o.userData.marker){markers.push(o);o.visible=false}});
+ let stray=0;
+ for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]){front.position.set(base.x+robot.x,.32,robot.z);front.lookAt(base.x+robot.x+Math.cos(robot.yaw+yaw),.32,robot.z+Math.sin(robot.yaw+yaw));stray+=shot().count}
+ renderer.setRenderTarget(null);markers.forEach(o=>o.visible=true);hidden.forEach(c=>c.visible=true);rooms.robots.forEach((b,i)=>b.visible=bots[i]);
+ markerResult={views,found:views.filter(v=>v.box).length,unchanged:views.filter(v=>v.same).length,stray};
+ console.log("marker",JSON.stringify(markerResult));status();invalidate()
+}
+async function openHero(name){
+ const entry=lib.entry(name);if(!entry)return;
+ setMode("hero",true);$("hud").textContent=`Loading the hero tier of ${name} (${entry.hero.triangles.toLocaleString()} triangles)…`;
+ await lib.load([name],"hero");
+ if(hero&&hero!==name)lib.release(hero,"hero");
+ hero=name;focus=name;buildHero();document.body.dataset.hero=name;status();invalidate()
+}
+function buildHero(){
+ heroGroup.clear();bins.hero.splice(0).forEach(x=>x.dispose());bin=bins.hero;
+ const entry=lib.entry(hero),b=lib.data(hero,"hero").bounds,w=b[1][0]-b[0][0],d=b[1][2]-b[0][2],h=b[1][1]-b[0][1],span=Math.max(w,d,h,1);
+ const wire=$("wire").getAttribute("aria-pressed")==="true",mesh=lib.create(hero,"hero",{wire});heroGroup.add(mesh);
+ if($("heroRoom").getAttribute("aria-pressed")==="true"){const r=lib.create(hero,"room",{wire});r.position.x=w+.6;heroGroup.add(r)}
+ floor(heroGroup,Math.max(4,span*2.2)+($("heroRoom").getAttribute("aria-pressed")==="true"?w+.6:0),Math.max(4,span*2.2),$("heroRoom").getAttribute("aria-pressed")==="true"?(w+.6)/2:0,0);
+ if(entry.category==="obstacle"){const o=outline(entry.box[0],entry.box[2],entry.box[1],lines.box);heroGroup.add(o)}
+ bin=bins.library;
+ orbit.target.set(0,Math.min(h,3)*.45,0);orbit.distance=span*2.3;robot.azimuth=0;robot.radius=Math.max(1.2,Math.max(w,d)*.5+1.1);aimSun(0,0,span*1.5)
+}
+function leaveHero(){if(!hero)return;heroGroup.clear();bins.hero.splice(0).forEach(x=>x.dispose());lib.release(hero,"hero");hero=null;delete document.body.dataset.hero}
+function status(){
+ const lines=[];
+ if(mode==="library"){
+  const obstacles=manifest.models.filter(e=>e.category==="obstacle");
+  lines.push(`${manifest.models.length} models · ${obstacles.length} obstacles · showing the ${tier} tier · library ${manifest.library_sha256.slice(0,12)}`);
+  if(focus){const e=lib.entry(focus);lines.push(`${focus}: ${e.tag??e.category} · ${e.family}/${e.variant} · room ${e.triangles.toLocaleString()} · hero ${e.hero.triangles.toLocaleString()} · far ${e.far.triangles} · flat-sim safe ${e.collision.flat_sim_safe?"yes":"no"} · range ${fmt(e.range.w[0])}–${fmt(e.range.w[1])} × ${fmt(e.range.d[0])}–${fmt(e.range.d[1])} × ${fmt(e.range.h[0])}–${fmt(e.range.h[1])} m${e.repeat?` · repeats every ${e.repeat.pitch} m`:""}`)}
+ }else if(mode==="hero"&&hero){
+  const e=lib.entry(hero),data=lib.data(hero,"hero");
+  lines.push(`${hero} · hero tier · ${data.triangles.toLocaleString()} triangles, ${data.vertices.toLocaleString()} vertices · ${(e.hero.bytes/1048576).toFixed(2)} MB gzip`);
+  lines.push(`Room tier ${e.triangles.toLocaleString()} · far ${e.far.triangles} · ${data.parts.length} material groups: ${[...new Set(data.parts.map(p=>p.material))].join(", ")}`);
+ }else if(mode==="layout"&&rooms.dressed){
+  const a=measure(rooms.dressedBoxes),b=measure(rooms.plainBoxes);
+  lines.push(`${layoutData.scenario} · seed ${layoutData.seed} · ${rooms.count} boxes · ${rooms.picks.size} distinct models · ${rooms.fallback} plain fallbacks · largest stretch ${(Math.exp(rooms.stretch)*100-100).toFixed(1)}%`);
+  lines.push(`Dressed: ${a.triangles.toLocaleString()} tris, ${a.calls} draw calls · Plain: ${b.triangles.toLocaleString()} tris, ${b.calls} draw calls`);
+  lines.push(`Last frame ${lastRender.toFixed(1)} ms (render + sync)`);
+  if(benchmark)lines.push(`Benchmark 40 boxes, shadows on, plus low camera pass: dressed ${benchmark.dressed.median.toFixed(1)} ms median / ${benchmark.dressed.p90.toFixed(1)} p90 · plain ${benchmark.plain.median.toFixed(1)} / ${benchmark.plain.p90.toFixed(1)}`);
+  if(markerResult)lines.push(`Marker check: found in ${markerResult.found}/${markerResult.views.length} robot-camera views around the dock · identical with the dock hidden in ${markerResult.unchanged}/${markerResult.views.length} · ${markerResult.stray} marker-coloured pixels without the marker`);
+ }
+ $("hud").textContent=lines.join("\n")
+}
+function setMode(next,quiet){
+ if(mode==="hero"&&next!=="hero")leaveHero();
+ mode=next;
+ for(const [id,m] of [["modeLibrary","library"],["modeLayout","layout"],["modeHero","hero"]])$(id).setAttribute("aria-pressed",String(mode===m));
+ libraryGroup.visible=mode==="library";layoutGroup.visible=mode==="layout";heroGroup.visible=mode==="hero";
+ $("heightGroup").hidden=$("tierGroup").hidden=mode!=="library";$("layoutGroup").hidden=mode!=="layout";$("heroGroup").hidden=mode!=="hero";
+ if(mode==="library"){aimSun(0,orbit.target.z,extent*1.1);if(focus)select(focus)}else if(mode==="layout"&&rooms.dressed){aimSun(0,0,11);orbit.target.set(0,.2,0);orbit.distance=19}
+ planes();if(!quiet){status();invalidate()}
+}
+function planes(){
+ planeGroup.clear();if($("planes").getAttribute("aria-pressed")!=="true")return;
+ const size=mode==="library"?extent*2.4:24;
+ for(const [y,color] of [[.32,0x6effd2],[.42,0xffbc72]]){const p=new T.Mesh(new T.PlaneGeometry(size,size),new T.MeshBasicMaterial({color,transparent:true,opacity:.16,depthWrite:false,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.set(0,y,mode==="library"?orbit.target.z:0);planeGroup.add(p)}
+}
+const look=new T.Vector3();
+function placeCamera(){
+ const view=$("view").value;
+ rooms.robots.forEach(b=>b.visible=true);
+ if(view==="robot"){
+  camera.fov=60;
+  if(mode!=="layout"){const t=orbit.target;camera.position.set(t.x+Math.sin(robot.azimuth)*robot.radius,.32,t.z+Math.cos(robot.azimuth)*robot.radius);look.set(t.x,.32,t.z)}
+  else{const r=$("side").value==="plain"?rooms.plain:rooms.dressed,ox=r?r.position.x:0;camera.position.set(ox+robot.x,.32,robot.z);look.set(ox+robot.x+Math.cos(robot.yaw),.32,robot.z+Math.sin(robot.yaw));rooms.robots.forEach(b=>{if(b.parent===r)b.visible=false})}
+ }else{
+  camera.fov=39;const top=view==="overhead",e=top?1.5697:orbit.elevation,a=top?0:orbit.azimuth,r=orbit.distance*Math.max(1,1.15/camera.aspect);
+  camera.position.set(orbit.target.x+r*Math.cos(e)*Math.sin(a),orbit.target.y+r*Math.sin(e),orbit.target.z+r*Math.cos(e)*Math.cos(a));look.copy(orbit.target)
+ }
+ camera.updateProjectionMatrix();camera.lookAt(look)
+}
+function draw(){
+ frame=0;if(!manifest)return;placeCamera();
+ const t=performance.now();renderer.render(scene,camera);
+ if(mode==="layout"){renderer.readRenderTargetPixels(rgbTarget,0,0,1,1,probe);lastRender=performance.now()-t;status()}
+}
+function invalidate(){if(!frame)frame=requestAnimationFrame(draw)}
+new ResizeObserver(()=>{const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/Math.max(1,h);camera.updateProjectionMatrix();invalidate()}).observe(host);
+let drag=null;
+host.onpointerdown=e=>{host.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===2}};
+host.onpointermove=e=>{
+ if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
+ if($("view").value==="robot"){if(mode!=="layout")robot.azimuth-=dx*.008;else robot.yaw+=dx*.006}
+ else if(drag.pan){const s=orbit.distance*.0016,a=orbit.azimuth;orbit.target.x-=(Math.cos(a)*dx-Math.sin(a)*dy)*s;orbit.target.z-=(-Math.sin(a)*dx-Math.cos(a)*dy)*s}
+ else{orbit.azimuth-=dx*.007;orbit.elevation=T.MathUtils.clamp(orbit.elevation+dy*.006,.03,1.55)}
+ invalidate()
+};
+host.onpointerup=host.onpointercancel=()=>{drag=null};
+host.oncontextmenu=e=>e.preventDefault();
+host.addEventListener("wheel",e=>{e.preventDefault();const k=Math.exp(e.deltaY*.001);if($("view").value==="robot"){if(mode!=="layout")robot.radius=T.MathUtils.clamp(robot.radius*k,.5,12);else{const step=-e.deltaY*.002;robot.x+=Math.cos(robot.yaw)*step;robot.z+=Math.sin(robot.yaw)*step}}else orbit.distance=T.MathUtils.clamp(orbit.distance*k,.6,200);invalidate()},{passive:false});
+document.addEventListener("keydown",e=>{
+ if(e.target.closest("input,select")||$("view").value!=="robot"||mode!=="layout")return;
+ const turn={ArrowLeft:-Math.PI/16,ArrowRight:Math.PI/16}[e.key],step={ArrowUp:.16,ArrowDown:-.16}[e.key];
+ if(turn==null&&step==null)return;e.preventDefault();if(turn)robot.yaw+=turn;if(step){robot.x+=Math.cos(robot.yaw)*step;robot.z+=Math.sin(robot.yaw)*step}invalidate()
+});
+const ray=new T.Raycaster();
+host.ondblclick=e=>{
+ if(mode!=="library")return;const b=host.getBoundingClientRect();
+ ray.setFromCamera({x:(e.clientX-b.left)/b.width*2-1,y:1-(e.clientY-b.top)/b.height*2},camera);
+ const hit=ray.intersectObjects([...cells.values()].map(c=>c.userData.mesh),false)[0];if(hit)location.hash="hero="+hit.object.userData.model
+};
+function toggle(id,fn){$(id).onclick=()=>{const on=$(id).getAttribute("aria-pressed")!=="true";$(id).setAttribute("aria-pressed",String(on));fn(on);invalidate()}}
+toggle("outlines",on=>outlines.forEach(o=>o.visible=on));
+toggle("planes",()=>planes());
+toggle("wire",()=>{if(hero)buildHero()});
+toggle("heroRoom",()=>{if(hero)buildHero()});
+$("modeLibrary").onclick=()=>{location.hash=focus?"focus="+focus:""};
+$("modeLayout").onclick=()=>{location.hash=`mode=layout&scenario=${$("scenario").value}&seed=${$("seed").value}`};
+$("modeHero").onclick=()=>{if(focus)location.hash="hero="+focus};
+$("load").onclick=()=>{location.hash=`mode=layout&scenario=${$("scenario").value}&seed=${$("seed").value}`};$("bench").onclick=runBenchmark;$("marker").onclick=runMarker;
+$("height").onchange=applyHeight;$("view").onchange=()=>invalidate();$("side").onchange=()=>invalidate();$("tier").onchange=()=>{setTier($("tier").value).catch(e=>fail(e.message||String(e)))};
+async function start(){
+ manifest=await lib.open();
+ await lib.load(null,"room");
+ buildLibrary();listPanel();setMode("library");
+ await route();
+ document.body.dataset.ready="1"
+}
+async function route(){
+ const params=new URLSearchParams(location.hash.slice(1));
+ if(params.get("view")&&[...$("view").options].some(o=>o.value===params.get("view")))$("view").value=params.get("view");
+ if(params.get("tier")==="far"||params.get("tier")==="room")await setTier(params.get("tier"));
+ if(params.get("mode")==="layout"){
+  const scenario=params.get("scenario"),seed=params.get("seed");
+  if(scenario&&[...$("scenario").options].some(o=>o.value===scenario))$("scenario").value=scenario;
+  if(seed&&/^[0-9]{1,10}$/.test(seed))$("seed").value=seed;
+  if(!layoutData||layoutData.scenario!==$("scenario").value||String(layoutData.seed)!==$("seed").value)await loadLayout();
+  setMode("layout");
+  if(params.get("bench")==="1")await runBenchmark();
+  if(params.get("marker")==="1")runMarker()
+ }else if(params.get("hero")&&lib.entry(params.get("hero"))){
+  select(params.get("hero"));await openHero(params.get("hero"))
+ }else{
+  setMode("library");
+  if(params.get("focus")&&cells.has(params.get("focus")))select(params.get("focus"))
+ }
+ document.body.dataset.route=location.hash;status();invalidate()
+}
+addEventListener("hashchange",()=>{route().catch(e=>fail(e.message||String(e)))});
+start().catch(e=>fail(e.message||String(e)));
+</script></body></html>

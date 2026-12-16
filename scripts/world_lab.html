@@ -1,0 +1,1998 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MiniMac · Drone simulator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0a1015;color:#e6eff3;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}
+#scene{position:absolute;inset:0;touch-action:none;cursor:grab}
+#scene canvas{width:100%;height:100%;display:block}
+#wipe{position:absolute;top:0;bottom:0;left:50%;width:2px;background:#ffd36e;display:none;pointer-events:none}
+#wipe::before,#wipe::after{position:absolute;top:12px;font-size:11px;font-weight:600;background:#0c151cdd;padding:3px 7px;border-radius:5px;color:#ffd36e}
+#wipe::before{content:"Living";right:8px}#wipe::after{content:"Plain";left:8px}
+h1{font-size:18px;margin:0 0 2px;letter-spacing:-.4px;font-weight:620}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#87a0ad;margin:16px 0 7px;font-weight:600}
+.row{display:flex;gap:6px;align-items:center;margin:5px 0;flex-wrap:wrap}
+.row label{color:#9db1bd;min-width:58px}
+select,input,button{font:inherit;color:#e1ecf1;background:#19262e;border:1px solid #33464f;border-radius:7px;padding:6px 8px}
+input{width:96px}
+button{cursor:pointer}button:hover{background:#24363f}
+button[aria-pressed=true]{color:#68f2ca;background:#11332f;border-color:#377a68}
+.primary{background:#68f2ca;color:#0b352c;border-color:#68f2ca;font-weight:650}.primary:hover{background:#a4ffe6}
+.mono{font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:#b8c9d2;white-space:pre-wrap}
+.muted{color:#87a0ad;font-size:12px}
+#recipes div{display:flex;justify-content:space-between;gap:8px;border-top:1px solid #1f2c33;padding:4px 0;font-size:12px}
+#recipes i{font-style:normal;color:#87a0ad}
+#status{color:#ffd36e}
+[hidden]{display:none!important}
+#flightLabels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#flightLabels button{position:absolute;left:0;top:0;pointer-events:auto;background:#0a2026e6;color:#edfff9;padding:2px 6px;border:1px solid #74e7d7;box-shadow:0 2px 6px #0b1a2355;font:600 11px ui-monospace,monospace}
+#flightLabels button[aria-pressed=true]{background:#80ffe3;color:#052e2b}
+#flightLabels button[data-charge]{background-image:linear-gradient(90deg,var(--meter,#78f4d0) var(--charge),#ffffff26 var(--charge));background-size:100% 3px;background-repeat:no-repeat;background-position:0 100%;padding-bottom:4px}
+#flightLabels button.low{--meter:#ffb74e}
+#flightLabels button.charging{--meter:#51ceff}
+#flightLabels button.errand{border-color:#ffd166;box-shadow:0 0 0 2px #ffd16699,0 2px 6px #0b1a2355}
+#flightLabels button.near:not(:hover,:focus-visible){width:12px;height:12px;border-radius:50%;padding:0;color:transparent;overflow:hidden;margin:3px 0 0 8px}
+#flightLabels button:is(:hover,:focus-visible){z-index:1}
+#scene:active{cursor:grabbing}
+#app{position:relative;height:100dvh;isolation:isolate;--margin:18px;--glass:rgba(12,28,34,.91)}
+#stage{position:absolute;inset:0;overflow:hidden;background:radial-gradient(ellipse at 50% 55%,#334650 0%,#17242d 58%,#111b22 87%)}
+#bar,#command,#fleetView,#notice{background:var(--glass);border:1px solid #ffffff26;box-shadow:0 4px 20px #06172122;backdrop-filter:blur(16px);position:absolute;display:flex;align-items:center;gap:12px;z-index:1;border-radius:24px}
+#bar{top:var(--margin);left:var(--margin);padding:5px 6px 5px 16px;min-height:46px;max-width:min(500px,calc(100% - 3 * var(--margin) - 390px))}
+#bar::before{content:"";width:7px;height:7px;border-radius:50%;background:#68f2ca;box-shadow:0 0 0 4px #68f2ca1e;flex-shrink:0}
+#bar.held::before{background:#ffca74;box-shadow:none}
+#count{font-weight:600;white-space:nowrap}
+#mission{font-weight:500;overflow-wrap:anywhere;color:#e3eeef}
+#stage.air #mission{border-left:1px solid #ffffff36;padding-left:12px}
+#halt,#send,#fleetView{justify-content:center;font-weight:600}
+#halt{border-radius:18px;display:flex;gap:7px;align-items:center;min-height:34px;padding:5px 12px;border-color:#ffffff20;background:#ffffff0d}
+#halt::before{content:"";width:9px;height:9px;background:#ff9e8e;border-radius:2px}
+.held #halt::before{background:transparent;border-left:9px solid #68f2ca;border-top:6px solid transparent;border-bottom:6px solid transparent;width:0;height:0}
+#notice{bottom:85px;left:50%;transform:translateX(-50%);padding:10px 18px;max-width:90%;width:max-content}
+#credit{position:absolute;bottom:4px;right:8px;background:#101d24d9;color:#f2fffb;padding:3px 6px;font-size:11px;border-radius:5px;z-index:2}
+#credit a{color:inherit}
+#stage:not(.air) #command,#stage:not(.air) #count,#fleetView[aria-pressed=true]{display:none}
+@media(max-width:940px){#app{--margin:10px}#bar{font-size:12px;gap:8px}#stage.air #mission{padding-left:8px}#halt{padding:4px 9px}#instruction{font-size:16px!important}#credit{bottom:0;font-size:10px}#stage:has(#credit:not([hidden])) #command{bottom:26px}}
+#command{left:50%;bottom:max(var(--margin),env(safe-area-inset-bottom));transform:translateX(-50%);width:min(405px,calc(100% - 2 * var(--margin)));gap:6px;padding:6px 7px 6px 16px;border-radius:28px}
+#command:focus-within{border-color:#74edcf}
+#command>svg{color:#8feaca;flex-shrink:0}
+#instruction{color:white;flex:1;min-width:0;padding:8px 4px;font-size:15px;outline:none;background:transparent;border:0}
+#instruction::placeholder{color:#c6d4d8}
+#send{display:flex;align-items:center;border-radius:50%;width:38px;height:38px}
+#command:has(:placeholder-shown) #send{background:#ffffff15;color:#cad9db;border:0}
+@font-face{font-family:Public Sans;src:url("/public-sans.ttf") format("truetype");font-display:swap}
+:root{--accent:#78f4d0;--edge:#ffffff24;--quiet:#a4bcc0}
+body{font-family:"Public Sans",sans-serif;letter-spacing:-.012em}
+button,input{appearance:none;-webkit-appearance:none;outline:none;-webkit-tap-highlight-color:transparent}
+button{transition:color .14s,background .14s,border-color .14s}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#views,.sheet,#groundControls{position:absolute;background:var(--glass);border:1px solid var(--edge);box-shadow:0 6px 22px #06172125;backdrop-filter:blur(18px);z-index:2}
+#views{right:var(--margin);top:var(--margin);padding:4px;display:flex;border-radius:26px;gap:2px}
+#views button{display:flex;align-items:center;gap:7px;height:36px;padding:0 14px;background:none;border-radius:22px;color:#c3d5d9;border:0;font-size:13px}
+#views svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+#views button:hover{background:#ffffff16;color:#fff}
+#views button[aria-pressed=true]{background:#8ff4d521;color:var(--accent);box-shadow:inset 0 0 0 1px #99ffe536}
+#fleetView{left:var(--margin);top:calc(55px + var(--margin));padding:0 15px;height:36px}
+#fleetView:hover,#halt:hover{background:#28424c}
+.sheet{top:calc(56px + var(--margin));right:var(--margin);border-radius:19px;width:min(365px,calc(100% - 2 * var(--margin)));padding:18px;max-height:calc(100% - 2 * var(--margin) - 132px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#5f787e transparent}
+.sheet header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet h1{font-size:17px;margin:0;letter-spacing:-.03em}
+.sheet button{border-radius:16px;font-size:12px;padding:5px 11px}
+#record .muted,#diagnostics .muted,#itemSource{color:var(--quiet);margin:6px 0 8px}
+#events{list-style:none;margin:14px 0 0;padding:0}
+#events li{display:flex;align-items:baseline;gap:11px;border-top:1px solid #ffffff17;padding:10px 0;line-height:1.48}
+#events time{color:var(--quiet);font-size:11px;white-space:nowrap}
+#events li:first-child{color:var(--accent)}
+#flightLog{white-space:pre-wrap;overflow-wrap:anywhere}
+#map,#inset{width:100%;display:block;border-radius:12px;overflow:hidden;margin:14px 0 4px;border:1px solid var(--edge);background:#081418}
+#map{cursor:crosshair}
+#stage.air #map{cursor:default}
+#inset canvas{width:100%;display:block}
+#cameraStatus,#pose{display:block;color:#bad0d2;font-size:12px}
+#cameraStatus{padding:7px 10px}
+#hud{margin:10px 0}
+#inventory,#itemTags{display:flex;gap:6px;flex-wrap:wrap}
+#inventory span,#itemTags span{font-size:12px;border-radius:8px;padding:4px 8px;color:#c8f7ee;border:1px solid #94ffec2e;background:#80fdeb10}
+#inspection{top:auto;bottom:calc(69px + var(--margin));left:50%;transform:translateX(-50%);width:min(306px,calc(100% - 2 * var(--margin)))}
+#dismiss{font-size:20px;padding:0;width:28px;height:28px;line-height:22px}
+#sending{display:grid;gap:2px;margin-top:14px;padding-top:11px;border-top:1px solid #ffffff17}
+#sendTitle{font-size:14px;font-weight:620;color:var(--accent)}
+#sending:is([data-state=waiting],[data-state=routing],[data-state=held],[data-state=still]) #sendTitle{color:#ffd36e}
+#sending[data-state=refused] #sendTitle{color:#ff9e8e}
+#sendDetail{font-size:12px;color:var(--quiet)}
+#sendNearer,#sendNote,#sendReplaced{font-size:12px;color:#d9e7ea}
+#sending>:empty,#sending:has(#sendTitle:empty){display:none}
+#clickPin{position:absolute;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #ffd166;border-radius:50%;box-shadow:0 0 0 2px #0b1a23b0,inset 0 0 0 2px #0b1a23b0;pointer-events:none;will-change:transform}
+#clickPin::after{content:"";position:absolute;inset:4px;border-radius:50%;background:#ffd166;box-shadow:0 0 0 2px #0b1a23b0}
+#clickPin[data-state=waiting]{opacity:.7}
+#clickPin[hidden]{display:none}
+#groundControls{bottom:var(--margin);left:var(--margin);border-radius:16px;padding:12px}
+#hint{margin-top:8px}
+@media(max-width:940px){
+ #bar{max-width:calc(100% - 2 * var(--margin))}
+ #views{top:calc(56px + var(--margin));left:var(--margin);right:auto}
+ #views button{font-size:12px;gap:5px;padding:0 10px}
+ #views svg{width:15px}
+ .sheet{top:calc(111px + var(--margin));max-height:calc(100% - 187px - 2 * var(--margin))}
+ #fleetView{top:calc(112px + var(--margin))}
+ #inspection{top:auto}
+}
+@media(max-width:370px){#views svg{display:none}#views button{padding:0 9px}#bar{font-size:11px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+#itemName{text-transform:capitalize}
+#notice{flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(510px,92%);max-height:50vh;overflow:auto}
+#notice button{border-radius:18px}
+#notice:has(button){padding:16px}
+#credit{max-width:96vw}
+@media (min-width:941px) and (max-width:1450px){#stage:has(#credit:not([hidden])) #command{bottom:32px}}
+#flightLabels.district button:not(.near)::after{content:"";position:absolute;left:50%;top:31px;width:6px;height:6px;margin-left:-4px;border:1px solid #0d282b;background:#7affdf;border-radius:50%;box-shadow:0 0 0 2px #071c2780,0 0 9px #34ffe7}
+#flightLabels.district button:not(.near)::before{content:"";position:absolute;left:50%;top:100%;height:13px;border-left:1px solid #b6ffec;box-shadow:1px 0 #071c2799}
+#credit a{color:var(--accent)}
+@media(max-width:500px){#credit{font-size:9px}#stage:has(#credit:not([hidden])) #command{bottom:36px}}
+#music{position:absolute;bottom:max(var(--margin),env(safe-area-inset-bottom));left:var(--margin);z-index:2;display:flex;align-items:center;gap:8px;height:44px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);box-shadow:0 4px 20px #06172122;backdrop-filter:blur(16px)}
+#musicToggle{display:flex;align-items:center;justify-content:center;gap:8px;border:0;background:none;padding:0 15px;height:42px;border-radius:24px;font-weight:600;color:#d0e4e4}
+#musicToggle:is(:hover,[aria-pressed=true]){color:var(--accent);background:#8ff4d515}
+#musicToggle svg{width:18px;height:18px;fill:currentColor}
+#musicToggle[aria-busy=true] svg{animation:musicFade .7s infinite alternate}
+#music[data-state=error] button{color:#ffba9b}
+#music:not([data-state=playing]) #musicVolume{display:none}
+#musicVolume{width:84px;height:34px;cursor:pointer;border:none;padding:0;margin:0 15px 0 0;background:transparent;border-radius:16px}
+#musicVolume:focus-visible{outline:2px solid var(--accent)}
+#musicVolume::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--level),#ffffff38 var(--level))}
+#musicVolume::-webkit-slider-thumb{appearance:none;width:12px;height:12px;border-radius:50%;margin-top:-4.5px;background:var(--accent)}
+#musicVolume::-moz-range-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--level),#ffffff38 var(--level))}
+#musicVolume::-moz-range-thumb{border:0;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+@keyframes musicFade{from{opacity:.3}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){#musicToggle[aria-busy=true] svg{animation:none}}
+#stage:not(.air) #music{left:auto;right:var(--margin);bottom:calc(48px + var(--margin))}
+@media(max-width:850px){
+ #musicToggle{width:42px;padding:0}
+ #musicToggle span{display:none}
+ #musicVolume{position:absolute;bottom:50px;left:-1px;margin:0;width:120px;padding:0 14px;background:var(--glass);border:1px solid var(--edge);border-radius:22px;height:42px}
+ #stage:not(.air) #musicVolume{left:auto;right:0}
+ #music:not(:hover,:focus-within) #musicVolume{opacity:0;pointer-events:none}
+}
+@media(max-width:540px){
+ #stage.air:has(#music:not([hidden])) #command{left:auto;right:var(--margin);transform:none;width:calc(100% - 2 * var(--margin) - 52px)}
+ #stage.air:has(#credit:not([hidden])) #music{bottom:40px}
+ #stage.air:not(:has(#credit:not([hidden]))) #music{bottom:calc(max(var(--margin),env(safe-area-inset-bottom)) + 4px)}
+ #command>svg{display:none}
+}
+</style></head><body>
+<div id="app">
+<div id="stage" class="air">
+<div id="scene" aria-label="Living world scene"></div>
+<div id="flightLabels"></div>
+<div id="wipe"></div>
+<div id="bar">
+<span id="count"></span><span id="mission" role="status">Preparing flight…</span>
+<button id="halt" disabled>Stop</button>
+</div>
+<button id="fleetView" data-cam="fleet" title="Show the whole fleet">Fleet</button>
+<nav id="views" aria-label="Simulator">
+<button data-view="flight" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M10 2 18 18 10 14 2 18Z"/></svg>Flight</button>
+<button data-view="record" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M3 4v5h5M3 9a7 7 0 1 1 1 5M10 6v5l3 1"/></svg>Flight Record</button>
+<button data-view="diagnostics" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M1 11h4l3-8 4 14 3-9 2 3h2"/></svg>Diagnostics</button>
+<button data-view="observatory" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h9M3 15h5"/></svg>Observatory</button>
+</nav>
+<section id="record" class="sheet" aria-label="Flight Record" hidden>
+<header><h1>Flight Record</h1><button id="raw" aria-pressed="false">JSON</button></header>
+<div id="flightDetail" class="muted"></div>
+<ol id="events"></ol><pre class="mono" id="flightLog" hidden></pre>
+</section>
+<section id="diagnostics" class="sheet" aria-label="Diagnostics" hidden>
+<h1>Diagnostics</h1>
+<div id="hud"><b id="title">Preparing site</b><span id="pose"></span></div>
+<div id="inset"><canvas id="camera" width="480" height="288"></canvas><span id="cameraStatus"></span></div>
+<canvas id="map" width="520" height="390" aria-label="Site map"></canvas>
+<h2>Weather reading</h2><div class="mono" id="weatherReads"></div>
+<h2>Energy</h2><div class="mono" id="energy"></div>
+<h2>Asset materials</h2>
+<div class="muted" id="modelCount"></div><div id="inventory"></div>
+<h2>Environment</h2><div class="mono" id="state"></div>
+<h2>Frame time</h2><div class="mono" id="perf"></div>
+<div id="recipes"></div><div id="status" class="mono"></div>
+</section>
+<section id="observatory" class="sheet" aria-label="Observatory" hidden></section>
+<div id="inspection" class="sheet" hidden>
+<header><h1 id="itemName"></h1><button id="dismiss" aria-label="Close inspection">×</button></header>
+<div id="itemSource" class="muted"></div><div id="itemTags"></div>
+<div id="sending" role="status"><b id="sendTitle"></b><span id="sendDetail"></span><span id="sendNearer"></span><span id="sendNote"></span><span id="sendReplaced"></span></div>
+</div>
+<div id="clickPin" aria-hidden="true" hidden></div>
+<div id="groundControls" role="group" aria-label="Ground rover" hidden>
+<button class="primary" id="drive" disabled>Model drive</button><button id="mapMode" aria-pressed="false">Place dock</button><button id="patrol" aria-pressed="false">Patrol</button>
+<div class="muted" id="hint">Arrow keys steer · Click the map in Diagnostics to reposition</div>
+</div>
+<div id="notice" hidden role="alert"></div>
+<div id="credit" hidden></div>
+<div id="music" hidden>
+<button id="musicToggle" type="button" aria-pressed="false" aria-label="Lo-fi music · Lake Street">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2.5 8 5a1 1 0 0 0-.8 1v10a4.9 4.9 0 0 0-2-.1C3 16.3 1.6 18 2 19.7c.3 1.6 2.2 2.5 4.4 2.1 1.8-.4 3-1.6 3-3.2V10l9.4-2v5.7a5 5 0 0 0-2-.1c-2.2.4-3.6 2.1-3.2 3.8.3 1.6 2.2 2.5 4.4 2.1 1.8-.4 3-1.6 3-3.2V3.5a1 1 0 0 0-1-1Z"/></svg>
+<span>Lo-fi</span>
+</button>
+<input id="musicVolume" type="range" min="0" max="100" value="48" aria-label="Music volume">
+</div>
+<form id="command">
+<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 18-9-4-9 4z"/></svg>
+<input id="instruction" aria-label="Flight command" placeholder="Give a task or describe a world…" maxlength="120" autocomplete="off" required disabled>
+<button class="primary" id="send" title="Send task" aria-label="Send task" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+</form>
+</div>
+
+</div>
+<script type="module" src="/lofi_player.js"></script>
+<script type="module">
+import * as T from "/three.js";
+import * as LW from "/living_world.js";
+import {geometry as modelBuffers,dressed,textureSource} from "/model_loader.js";
+import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
+import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
+import {placeIndex} from "/places.js";
+import {packagesFor} from "/flight.js";
+import {createPov} from "/pov.js";
+import {cityGround} from "/ground.js";
+import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
+import {createObservatory} from "/observatory.js";
+import {createLedger,browserStore} from "/ledger.js";
+import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
+installHeightFog(T);
+const specularSky = installSpecularSky(T);
+const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null).then(withMappedCities);
+const cityIndex=fetch("/cities.json").then(r=>r.ok?r.json():{}).then(d=>d.cities??[]).catch(()=>[]);
+const cityScene=import("/city_scene.js").catch(error=>{console.error(error);return null;});
+async function withMappedCities(places){
+  const [cities,city]=await Promise.all([cityIndex,cityScene]);
+  if(!city)return places;
+  return text=>{
+    const named=places(text),mapped=city.cityRequest(cities,text,named);
+    return mapped?{...mapped,fallback:named?.kind?named:null}:named;
+  };
+}
+setupViews();
+let inventory=[],recipeMeshes=[],inventoryKey="";
+function refreshInventory(){
+  if(!recipeMeshes.length)return;
+  const key=world.state().seed+"-"+world.state().episode;
+  if(key===inventoryKey)return;
+  const mapped=new Map();
+  for(const mesh of recipeMeshes){
+    const family=mesh.material.userData?.recipe?.family;
+    if(!family||["emissive","label","hazard"].includes(family))continue;
+    for(const i of mesh.userData.boxIds){
+      if(inventory[i].models.length)continue;
+      if(!mapped.has(i))mapped.set(i,new Set());
+      mapped.get(i).add(family.replaceAll("_"," "));
+    }
+  }
+  if(!mapped.size)return;
+  for(const [i,tags] of mapped){
+    inventory[i].materials=[...tags].sort();
+    inventory[i].source="Simulated materials";
+  }
+  inventoryKey=key;
+  inventorySummary(inventory);
+}
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search || location.hash.slice(1));
+const put = (id, text) => { if($(id).textContent!==text)$(id).textContent=text; };
+const startGround=params.get("vehicle")==="rover" || params.has("check") || params.has("patrol");
+const randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]>>>1;
+const initialSeed=Number(params.get("siteSeed")??(startGround?11:randomSeed()));
+const initialLook=Number(params.get("look")??(startGround?1:LW.hash(initialSeed,"weather")));
+const modelMaps = textureSource(T, {base: "/models/"});
+const W = 160, H = 96, CHUNK = 12;
+const COLORS = {steel: 0x344655, ink: 0x172531, black: 0x0b141c, white: 0xdde7ed, glow: 0x6effd2, paint: 0xe4ebe0, floor: 0x8599a8, slab: 0x172531, panel: 0x435a6c};
+const SHADES = [0xf7a745, 0x708ca4, 0x488599, 0x67859a, 0xe9a04e, 0x6385a3, 0x519594];
+const TAG_STYLE = {
+  wall: {role: "wall", family: "wall", color: COLORS.panel, simple: true},
+  column: {role: "structure", family: "structure", color: COLORS.ink, simple: true},
+  door_frame: {role: "structure", family: "structure", color: COLORS.steel, simple: true},
+  fence: {role: "structure", family: "metal", color: 0x5d6b73, simple: true},
+  barrier: {role: "object", family: "barrier", color: 0xe9a04e, simple: true},
+  machine: {role: "object", family: "machine", color: 0x6385a3},
+  cabinet: {role: "object", family: "office", color: 0x708ca4},
+  desk: {role: "object", family: "office", color: 0x8a7a60},
+  bench: {role: "object", family: "machine", color: 0x67859a},
+  container: {role: "object", family: "container", color: 0x488599},
+  vehicle: {role: "object", family: "machine", color: 0xe9a04e},
+  pallet: {role: "object", family: "pallet", color: 0xb08a5a},
+};
+const MODEL_TAGS = {crate: ["crate_painted", "crate_slatted"], tote_stack: ["tote_stack", "tote_stack_tall"], locker: ["steel_locker"], cabinet: ["steel_locker"]};
+
+const renderer = new T.WebGLRenderer({alpha: true, antialias: true, powerPreference: "high-performance"});
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+$("scene").appendChild(renderer.domElement);
+const gl = renderer.getContext();
+const scene = new T.Scene();
+const camera = new T.PerspectiveCamera(39, 1, 0.05, 220);
+const hemi = new T.HemisphereLight(0xf5fcff, 0x9cabbf, 1.85);
+scene.add(hemi);
+const skylight = new T.HemisphereLight(0xe2f5ff,0xa4b9aa,.88);
+skylight.visible=false;
+scene.add(skylight);
+const sun = new T.DirectionalLight(0xfff1dc, 2.15);
+sun.position.set(-5, 11, 6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1536, 1536);
+Object.assign(sun.shadow.camera, {left: -8, right: 8, bottom: -8, top: 8, near: 0.1, far: 28});
+sun.shadow.normalBias = 0.016;
+sun.shadow.bias = -0.0003;
+scene.add(sun);
+scene.add(sun.target);
+const skyDome = createSkyDome(T);
+const skyEnvironment = createSkyEnvironment(T, renderer, skyDome);
+scene.add(skyDome.mesh);
+const precipitation = createPrecipitation(T);
+scene.add(precipitation.mesh);
+const skyLayers = [skyDome.mesh, precipitation.mesh];
+const skyFog = new T.FogExp2(0xb4b8bd, 0);
+let skyPlace = null, skylightBase = 1.54;
+const unit = new T.BoxGeometry(1, 1, 1);
+const plainCache = new Map();
+function plainMaterial(color, extra = {}) {
+  const key = color + JSON.stringify(extra);
+  if (!plainCache.has(key)) plainCache.set(key, new T.MeshStandardMaterial({color, roughness: 0.76, ...extra}));
+  return plainCache.get(key);
+}
+const instancePlain = new T.MeshStandardMaterial({color: 0xffffff, roughness: 0.76});
+const marker = new T.Mesh(new T.SphereGeometry(0.17, 18, 16), new T.MeshBasicMaterial({color: 0xff29db}));
+marker.castShadow = false;
+scene.add(marker);
+const world = LW.createLivingWorld(T, {renderer, scene, sun, hemi, marker, mode: params.get("mode") ?? "drift", range: params.get("range"), seed: initialLook, speed: Number(params.get("speed") ?? 1), quality: params.get("quality") ?? (startGround?"medium":"high")});
+
+
+const library = {manifest: null, digest: "", data: new Map(), geometry: new Map(), plain: new Map()};
+let site = null, siteRoot = null, chunks = [], obstacleCount = 0, robotState = null, goal = [0, 0], useModels = params.get("models") !== "0";
+let camMode = params.get("cam") ?? "follow", patrol = params.get("patrol") === "1", wipe = params.get("wipe") === "1";
+let driveModule, selector, track=null, planning=false, requestId=0, placing=false, showMask=false;
+let droneModule, drone=null, ground=null;
+const flightRate=[1,2,4].includes(Number(params.get("rate")))?Number(params.get("rate")):1;
+const agentCount=[1,3,6].includes(Number(params.get("fleet")))?Number(params.get("fleet")):6;
+const flightLog=[];
+
+let fitted=0;
+let orbit = {azimuth: 0.42, elevation: 0.82, distance: 18, target: new T.Vector3()};
+let trackRobot=true;
+const bot = new T.Group(), dock = new T.Group(), startPad = new T.Group();
+scene.add(bot, dock, startPad);
+
+function block(parent, x, y, z, w, h, d, color) {
+  const m = new T.Mesh(unit, color instanceof T.Material ? color : plainMaterial(color));
+  m.position.set(x, y, z);
+  m.scale.set(w, h, d);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+function cyl(parent, x, y, z, r, h, color) {
+  const m = new T.Mesh(new T.CylinderGeometry(r, r, h, 36), color instanceof T.Material ? color : plainMaterial(color));
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+function decal(parent, text, w, d, x, y, z, fg = "#d4e5ec", bg = null) {
+  const cv = document.createElement("canvas");
+  cv.width = 512; cv.height = 160;
+  const ctx = cv.getContext("2d");
+  if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 160); }
+  ctx.fillStyle = fg; ctx.font = "bold 104px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, 256, 84, 492);
+  const tex = new T.CanvasTexture(cv);
+  tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
+  const p = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshBasicMaterial({map: tex, transparent: true, depthWrite: false}));
+  p.position.set(x, y, z);
+  p.rotation.x = -Math.PI / 2;
+  parent.add(p);
+  return p;
+}
+
+function buildRobot() {
+  bot.clear();
+  const model = useModels && library.geometry.get("robot");
+  if (model) {
+    const mesh = new T.Mesh(model.geometry, model.materials);
+    mesh.castShadow = mesh.receiveShadow = true;
+    bot.add(mesh);
+    return;
+  }
+  const glow = new T.MeshBasicMaterial({color: COLORS.glow});
+  cyl(bot, 0, 0.18, 0, 0.323, 0.25, COLORS.ink); cyl(bot, 0, 0.315, 0, 0.312, 0.11, 0x27bba8); cyl(bot, 0, 0.389, 0, 0.307, 0.045, glow);
+  cyl(bot, 0, 0.452, 0, 0.296, 0.095, 0xe2eeee); cyl(bot, 0, 0.525, 0, 0.229, 0.061, 0x30404a);
+  cyl(bot, 0, 0.605, 0, 0.147, 0.115, COLORS.black); cyl(bot, 0, 0.67, 0, 0.151, 0.028, glow);
+  for (const side of [-1, 1]) {
+    const tire = cyl(bot, 0, 0.139, side * 0.3, 0.139, 0.088, COLORS.black); tire.rotation.x = Math.PI / 2;
+    block(bot, 0.285, 0.292, side * 0.1, 0.055, 0.056, 0.07, glow);
+  }
+  const pointer = new T.Mesh(new T.ConeGeometry(0.105, 0.23, 3), glow);
+  pointer.position.set(0.478, 0.14, 0); pointer.rotation.z = -Math.PI / 2; bot.add(pointer);
+}
+
+function buildDock() {
+  dock.clear();
+  const model = useModels && library.geometry.get("dock");
+  if (model) {
+    const mesh = new T.Mesh(model.geometry, model.materials);
+    mesh.castShadow = mesh.receiveShadow = true;
+    dock.add(mesh);
+    return;
+  }
+  const gold = new T.MeshBasicMaterial({color: 0xffcb52, side: T.DoubleSide});
+  const halo = new T.MeshBasicMaterial({color: 0xffc549, transparent: true, opacity: 0.21, depthWrite: false, side: T.DoubleSide});
+  for (const [inner, outer, height, mat] of [[0, 0.42, 0.028, halo], [0.39, 0.44, 0.032, gold], [0.5, 0.515, 0.035, gold]]) {
+    const ring = new T.Mesh(new T.RingGeometry(inner, outer, 60), mat);
+    ring.position.y = height; ring.rotation.x = -Math.PI / 2; dock.add(ring);
+  }
+  const beacon = new T.Mesh(new T.CylinderGeometry(0.32, 0.42, 1.3, 48, 1, true), halo);
+  beacon.position.y = 0.68; dock.add(beacon);
+  const diamond = new T.Mesh(new T.OctahedronGeometry(0.16), gold);
+  diamond.position.y = 1.49; diamond.scale.y = 1.42; dock.add(diamond);
+}
+
+function roomShell(root, zone) {
+  const glow = new T.MeshBasicMaterial({color: COLORS.glow}), paint = new T.MeshBasicMaterial({color: COLORS.paint});
+  const add = (mesh, role, family, key) => { mesh.userData.bindPart = {key, role, familyRole: family}; return mesh; };
+  const floor = add(block(root, 0, -0.17, 0, 10, 0.34, 8, COLORS.floor), "floor", "floor", "floor");
+  floor.userData.role = "floor";
+  floor.renderOrder = FLOOR_ORDER;
+  add(block(root, 0, -0.38, 0, 10.17, 0.2, 8.17, COLORS.ink), "structure", "structure", "slab");
+  const grid = new T.GridHelper(10, 20, 0x617687, 0x617687);
+  grid.scale.z = 0.8; grid.position.y = 0.006; grid.material.opacity = 0.42; grid.material.transparent = true;
+  grid.userData.hideInCamera = true; root.add(grid);
+  for (const sign of [-1, 1]) {
+    add(block(root, sign * 5.045, 0.13, 0, 0.11, 0.56, 8.18, COLORS.steel), "wall", "wall", "wall");
+    add(block(root, 0, 0.13, sign * 4.045, 10, 0.56, 0.11, COLORS.steel), "wall", "wall", "wall");
+    add(block(root, sign * 5.045, 0.42, 0, 0.115, 0.025, 8.18, COLORS.white), "structure", "trim", "cap");
+    add(block(root, 0, 0.42, sign * 4.045, 10, 0.025, 0.115, COLORS.white), "structure", "trim", "cap");
+    for (let i = -4; i <= 4; i += 2) {
+      add(block(root, i, 0.23, sign * 4.04, 0.13, 0.69, 0.18, COLORS.ink), "structure", "structure", "post");
+      add(block(root, i, 0.59, sign * 4.04, 0.13, 0.04, 0.18, glow), "fixture", "fixture", "glow");
+    }
+    for (let i = -3; i <= 3; i += 2) add(block(root, sign * 5.04, 0.21, i, 0.19, 0.65, 0.14, COLORS.ink), "structure", "structure", "post");
+    for (let k = -9; k <= 9; k++) { const m = add(block(root, k * 0.5, 0.011, sign * 1.48, 0.24, 0.012, 0.033, paint), "lane", "lane", "lane"); m.castShadow = false; }
+  }
+  for (const x of [-4.5, -1.45, 1.95, 4.25]) {
+    add(block(root, x, 0.63, -4.11, 0.13, 1.56, 0.14, COLORS.ink), "structure", "structure", "post");
+    add(block(root, x, 1.42, -4.11, 0.14, 0.05, 0.15, glow), "fixture", "fixture", "glow");
+  }
+  add(block(root, 0, 0.86, -4.19, 10.1, 1.18, 0.08, COLORS.panel), "wall", "wall", "panel");
+  add(block(root, 0, 1.48, -4.19, 10.1, 0.06, 0.18, COLORS.steel), "structure", "trim", "cap");
+  const wallSign = decal(root, "BAY  01", 2.2, 0.72, 0.18, 0.91, -4.128); wallSign.rotation.x = 0;
+  add(wallSign, "sign", "sign", "sign");
+  add(decal(root, "01", 0.96, 0.52, -0.21, 0.022, 3.13, "#c5d3da"), "sign", "sign", "floorsign").userData.bindPart.glyph = 17;
+  root.traverse(o => { if (o.isMesh && o.userData.bindPart) world.bind(o, zone, [o.userData.bindPart]); });
+}
+
+const floorPlane = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const FLOOR_ORDER = 100;
+function floorMaterial(level) {
+  return plainMaterial(COLORS.floor, level ? {polygonOffset: true, polygonOffsetFactor: -level, polygonOffsetUnits: -2 * level} : {});
+}
+function siteShell(root) {
+  const [x0, x1, z0, z1] = site.extent;
+  const base = block(root, (x0 + x1) / 2, -0.17, (z0 + z1) / 2, x1 - x0 + 0.2, 0.34, z1 - z0 + 0.2, COLORS.floor);
+  base.userData.role = "floor";
+  base.castShadow = false;
+  base.renderOrder = FLOOR_ORDER;
+  world.bind(base, world.zones.length - 1, [{key: "floor", role: "floor", familyRole: "floor"}]);
+  const zones = world.zones.slice(0, -1);
+  const inside = (p, q) => p.rect[0] >= q.rect[0] && p.rect[1] <= q.rect[1] && p.rect[2] >= q.rect[2] && p.rect[3] <= q.rect[3];
+  zones.forEach((zone, i) => {
+    const level = 1 + zones.filter((other, j) => j !== i && inside(zone, other) && (other.area > zone.area || j < i)).length;
+    const [a, b, c, d] = zone.rect;
+    const f = new T.Mesh(floorPlane, floorMaterial(level));
+    f.position.set((a + b) / 2, 0, (c + d) / 2);
+    f.scale.set(b - a, 1, d - c);
+    f.receiveShadow = true;
+    f.renderOrder = FLOOR_ORDER - level;
+    f.userData.role = "floor";
+    root.add(f);
+    world.bind(f, i, [{key: "floor", role: "floor", familyRole: "floor", level, box: false}]);
+  });
+}
+
+function crateParts(w, d, h, i) {
+  const edge = i % 3 === 0 ? 0xa96224 : 0x465e70, shade = SHADES[i % 7];
+  const parts = [["body", 0, h * 0.5, 0, w, h - 0.075, d, shade], ["body", 0, h - 0.024, 0, w - 0.09, 0.049, d - 0.085, shade]];
+  for (const side of [-1, 1]) {
+    parts.push(["dark", side * w * 0.36, 0.055, 0, 0.13, 0.11, d + 0.025, COLORS.ink]);
+    parts.push(["trim", 0, h * 0.53, side * d * 0.5, w - 0.06, 0.11, 0.03, edge]);
+    parts.push(["trim", side * w * 0.5, h * 0.53, 0, 0.03, 0.11, d - 0.08, edge]);
+    parts.push(["metal", side * w * 0.3, h / 2, 0, 0.046, h + 0.012, d + 0.045, COLORS.steel]);
+    parts.push(["trim", 0, h - 0.015, side * (d / 2 - 0.036), w, 0.055, 0.074, edge]);
+  }
+  return parts;
+}
+
+function crateDecal(root, x, z, w, d, h, i, zone) {
+  const label = decal(root, "C0" + (i + 1), w * 0.51, d * 0.26, x, h + 0.015, z, "#eff7fc", "#243847");
+  label.userData.role = "crate";
+  world.bind(label, zone, [{key: "decal", role: "sign", familyRole: "sign", glyph: 31 + i, box: false}]);
+}
+
+const RACK_FAMILY = {rack: "rack", trim: "beam", metal: "deck", pallet: "pallet", cargo: "cargo"};
+function rackParts(w, d, h, i) {
+  const along = w >= d, len = along ? w : d, dep = along ? d : w;
+  const bays = Math.max(1, Math.round(len / 2.7)), bay = len / bays;
+  const levels = Math.max(1, Math.min(6, Math.round(h / 1.45))), pitch = (h - 0.2) / levels;
+  const parts = [];
+  const put3 = (a, y, b, sa, sy, sb, role, color) => parts.push(along ? [role, a, y, b, sa, sy, sb, color] : [role, b, y, a, sb, sy, sa, color]);
+  for (let b = 0; b <= bays; b++) {
+    const a = Math.min(len / 2 - 0.05, Math.max(-len / 2 + 0.05, -len / 2 + b * bay));
+    for (const sb of [-1, 1]) put3(a, h / 2, sb * (dep / 2 - 0.05), 0.09, h, 0.09, "rack", COLORS.steel);
+    for (let t = 1; t < levels; t += 2) put3(a, t * pitch + 0.1, 0, 0.04, 0.04, dep - 0.1, "rack", COLORS.steel);
+  }
+  for (let k = 0; k < levels; k++) {
+    const y = 0.14 + k * pitch;
+    for (const sb of [-1, 1]) put3(0, y, sb * (dep / 2 - 0.05), len - 0.02, 0.12, 0.06, "trim", 0xe9a04e);
+    put3(0, y + 0.07, 0, len - 0.12, 0.025, dep - 0.12, "metal", 0x5d6b73);
+    for (let b = 0; b < bays; b++) {
+      const r = LW.rng(LW.hash(i, k, b, "cargo"));
+      const loads = r() < 0.18 ? 0 : r() < 0.5 ? 1 : 2;
+      for (let q = 0; q < loads; q++) {
+        const lw = bay / loads * (0.72 + 0.18 * r()), bh = Math.max(0.25, Math.min(pitch - 0.35, 1.3) * (0.55 + 0.45 * r()));
+        const cx = -len / 2 + b * bay + (q + 0.5) * bay / loads;
+        put3(cx, y + 0.155, 0, lw, 0.14, dep * 0.86, "pallet", 0x9a7650);
+        put3(cx, y + 0.225 + bh / 2, 0, lw * 0.94, bh, dep * (0.6 + 0.24 * r()), "cargo", SHADES[(i + b + k + q) % 7]);
+      }
+    }
+  }
+  return parts;
+}
+
+function modelTag(entry) {
+  if (entry.tag) return entry.tag;
+  return Object.entries(MODEL_TAGS).find(([, names]) => names.includes(entry.name))?.[0] ?? null;
+}
+function fitsModel(entry, w, d, h) {
+  const [bw, bd, bh] = entry.box, sx = w / bw, sz = d / bd, sy = h / bh, eps = 1e-3;
+  const inside = (v, r) => r && v >= r[0] - eps && v <= r[1] + eps;
+  if (entry.range) return inside(w, entry.range.w) && inside(d, entry.range.d) && inside(h, entry.range.h) ? {sx, sy, sz} : null;
+  const sc = entry.scale ?? {};
+  if (sc.w) return inside(sx, sc.w) && inside(sz, sc.d) && inside(sy, sc.h) ? {sx, sy, sz} : null;
+  return inside(sx, sc.xz) && inside(sz, sc.xz) && inside(sy, sc.y) ? {sx, sy, sz} : null;
+}
+function chooseModel(tag, w, d, h, i) {
+  if (!useModels || !library.manifest) return null;
+  const fits = [];
+  for (const entry of library.manifest.models) {
+    if (!library.geometry.has(entry.name) || ["robot", "dock"].includes(entry.category ?? entry.name)) continue;
+    if (modelTag(entry) !== tag) continue;
+    const fit = fitsModel(entry, w, d, h);
+    if (fit) fits.push({name: entry.name, ...fit});
+  }
+  return fits.length ? fits[LW.hash(site.seed, i, "model") % fits.length] : null;
+}
+
+function buildObstacles(root) {
+  fitted = 0;
+  const placementsByBox=site.boxes.map((_,i)=>placementsFor(library.manifest,site,i));
+  inventory=inventoryFor(site,placementsByBox,library.data);
+  recipeMeshes=[];inventoryKey="";
+  inventorySummary(inventory);
+  const groups = new Map();
+  const matrix = new T.Matrix4(), part = new T.Matrix4(), color = new T.Color();
+  const groupFor = (key, make) => { if (!groups.has(key)) groups.set(key, make()); return groups.get(key); };
+  site.boxes.forEach(([x, z, w, d, h], i) => {
+    const tag = site.tags?.[i] ?? "crate";
+    const outside=site.shell==="field";
+    const zone = outside?0:world.zoneAt(x, z);
+    const chunk = outside?"outdoors":Math.floor(x / CHUNK) + ":" + Math.floor(z / CHUNK);
+    const style = TAG_STYLE[tag];
+    const base = new T.Matrix4().makeTranslation(x, 0, z);
+    const addPart = (tier, variant, partKey, role, familyRole, geometry, plain, local, colorHex, extra = {}) => {
+      const g = groupFor([zone, chunk, tier, variant, partKey].join("|"), () => ({zone, chunk, tier, variant, partKey, role, familyRole, geometry, plain, matrices: [], colors: [], ids: [], extra, center: new T.Vector3(), count: 0}));
+      g.matrices.push(base.clone().multiply(local));
+      g.colors.push(colorHex);
+      g.ids.push(i);
+      g.center.add(new T.Vector3(x, 0, z));
+      g.count++;
+    };
+    const boxLocal = (px, py, pz, sx, sy, sz) => new T.Matrix4().compose(new T.Vector3(px, py, pz), new T.Quaternion(), new T.Vector3(sx, sy, sz));
+    const placements = placementsByBox[i];
+    if (placements.length && placements.every(p => library.geometry.has(p.name))) {
+      for (const p of placements) {
+        const asset = library.geometry.get(p.name);
+        const local = new T.Matrix4().makeRotationY(p.turn*Math.PI/2)
+          .scale(new T.Vector3(...p.scale)).setPosition(p.x, p.y ?? 0, p.z);
+        const role = style?.role ?? "object";
+        addPart("near", p.name, "model", role, null, asset.geometry, asset.materials, local, 0xffffff, {model:p.name});
+        if(site.shell==="field"){fitted++;continue;}
+        if (asset.far) addPart("mid", p.name+":far", "model", role, null, asset.far.geometry, asset.far.materials, local, 0xffffff, {model:p.name});
+        else addPart("mid", p.name, "model", role, null, asset.geometry, asset.materials, local, 0xffffff, {model:p.name});
+        fitted++;
+      }
+      if(site.shell==="field")return;
+      addPart("far", "box:"+tag, "body", style?.role ?? "object", style?.family ?? "body", unit, instancePlain, boxLocal(0,h/2,0,w,h,d), style?.color ?? SHADES[i%7]);
+      return;
+    }
+    if(site.shell==="field"){
+      addPart("all",tag,tag,"object","body",unit,instancePlain,boxLocal(0,h/2,0,w,h,d),tag==="stone"?0x979784:0x388864);
+      return;
+    }
+    if (style?.simple) {
+      addPart("all", tag, tag, style.role, style.family, unit, instancePlain, boxLocal(0, h / 2, 0, w, h, d), style.color);
+      return;
+    }
+    const farColor = style ? style.color : SHADES[i % 7];
+    const model = selector || tag === "rack" ? null : chooseModel(tag, w, d, h, i);
+    const lib = model && library.geometry.get(model.name);
+    if (tag === "rack") {
+      for (const [role, px, py, pz, sx, sy, sz, c] of rackParts(w, d, h, i)) addPart("all", "rack", role, role === "rack" ? "structure" : "object", RACK_FAMILY[role], unit, instancePlain, boxLocal(px, py, pz, sx, sy, sz), c);
+      return;
+    }
+    if (lib) addPart(lib.far ? "far" : "midfar", "box:" + model.name, "body", "object", style?.family ?? "body", unit, instancePlain, boxLocal(0, h / 2, 0, w, h, d), farColor, {skin: "model:" + model.name + ":" + lib.dominant, family: lib.dominant});
+    if (lib) {
+      const scale = new T.Matrix4().makeScale(model.sx, model.sy, model.sz);
+      addPart("near", model.name, "model", "object", null, lib.geometry, lib.materials, scale, 0xffffff, {model: model.name});
+      if (lib.far) addPart("mid", model.name + ":far", "model", "object", null, lib.far.geometry, lib.far.materials, scale, 0xffffff, {model: model.name});
+      return;
+    }
+    if (style) {
+      addPart("all", "box:" + tag, "body", "object", style.family, unit, instancePlain, boxLocal(0, h / 2, 0, w, h, d), style.color);
+      return;
+    }
+    for (const [role, px, py, pz, sx, sy, sz, c] of crateParts(w, d, h, i)) addPart("all", "crate", role, "object", role, unit, instancePlain, boxLocal(px, py, pz, sx, sy, sz), c);
+    if (site.shell === "room") crateDecal(root, x, z, w, d, h, i, zone);
+    else addPart("near", "crate", "plate", "sign", "sign", unit, instancePlain, boxLocal(0, h + 0.003, 0, w * 0.51, 0.006, d * 0.26), 0x243847);
+  });
+  const chunkMap = new Map();
+  for (const g of groups.values()) {
+    const geometry = new T.BufferGeometry();
+    for (const [name, attribute] of Object.entries(g.geometry.attributes)) geometry.setAttribute(name, attribute);
+    geometry.setIndex(g.geometry.index);
+    for (const group of g.geometry.groups) geometry.addGroup(group.start, group.count, group.materialIndex);
+    geometry.boundingBox = g.geometry.boundingBox;
+    const mesh = new T.InstancedMesh(geometry, g.plain, g.count);
+    g.matrices.forEach((m, k) => mesh.setMatrixAt(k, m));
+    if (!g.extra.model) { g.colors.forEach((c, k) => mesh.setColorAt(k, color.setHex(c))); }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.crate = true;
+    mesh.userData.boxIds = g.ids;
+    mesh.name=g.extra.model??g.variant;
+    mesh.userData.role = g.role === "wall" || g.role === "structure" ? "wall" : "crate";
+    root.add(mesh);
+    let parts;
+    if (g.extra.model) {
+      const bounds = g.geometry.boundingBox ? [g.geometry.boundingBox.min.toArray(), g.geometry.boundingBox.max.toArray()] : null;
+      parts = g.plain.map(m => ({key: "model:" + g.extra.model + ":" + m.userData.family, role: "object", family: m.userData.family, bounds}));
+    } else if (g.extra.skin) {
+      parts = [{key: g.extra.skin, role: "object", family: g.extra.family}];
+    } else {
+      parts = [{key: g.variant.startsWith("box") ? "body:" + (g.familyRole ?? "body") : g.partKey + ":" + g.familyRole, role: g.role, familyRole: g.familyRole}];
+    }
+    // Outdoor meshes carry their own foliage and bark palettes from Blender.
+    if(site.shell!=="field"){
+      world.bind(mesh, g.zone, parts, g.ids);
+      if(!g.extra.model&&g.tier!=="far"&&g.tier!=="mid")recipeMeshes.push(mesh);
+    }
+    const key = g.chunk;
+    if (!chunkMap.has(key)) chunkMap.set(key, {meshes: [], center: new T.Vector3(), count: 0, radius: CHUNK * 0.75});
+    const c = chunkMap.get(key);
+    mesh.userData.tier = g.tier;
+    c.meshes.push(mesh);
+    c.center.add(g.center); c.count += g.count;
+  }
+  chunks = [...chunkMap.values()];
+  for (const c of chunks) { c.center.divideScalar(Math.max(1, c.count)); c.state = null; }
+  obstacleCount = site.boxes.length;
+}
+
+const NEAR = {low: 12, medium: 20, high: 30};
+const SHOWN = {near: ["near", "all"], mid: ["mid", "midfar", "all"], far: ["far", "midfar", "all"]};
+function lod(position, near = NEAR[world.state().quality], mid = near * 2.4) {
+  for (const c of chunks) {
+    const d = Math.max(0, Math.hypot(c.center.x - position.x, c.center.z - position.z) - c.radius);
+    const pad = c.state === "near" ? 1.5 : 0, padMid = c.state !== "far" ? 1.5 : 0;
+    const state = site.shell==="field" || d < near + pad ? "near" : d < mid + padMid ? "mid" : "far";
+    if (state === c.state) continue;
+    c.state = state;
+    for (const m of c.meshes) m.visible = SHOWN[state].includes(m.userData.tier);
+  }
+}
+
+function placementsFor(manifest, layout, i) {
+  if (!selector || !manifest || (!useModels&&layout.shell!=="field")) return [];
+  const [,,w,d,h] = layout.boxes[i];
+  const tag = layout.tags[i], seed = LW.hash(layout.seed,i,"model");
+  if(layout.models?.[i]){
+    const {name,k,turn,stretch,y}=layout.models[i];
+    return [{name,x:0,y:y??0,z:0,turn,scale:stretch??[k,k,k]}];
+  }
+  if(layout.kind==="valley"){
+    const name="field_"+tag,entry=manifest.models.find(m=>m.name===name);
+    if(!entry)return [];
+    return [{name,x:0,z:0,turn:seed%4,scale:[w/entry.box[0],h/entry.box[2],d/entry.box[1]]}];
+  }
+  const choose = (x,z,w,d,h) => selector.choose(manifest,tag,[x,z,w,d,h],seed).placements;
+  const exact = choose(0,0,w,d,h);
+  if (exact.length || tag !== "rack" || Math.min(w,d)<2) return exact;
+  // Deep stacks use two rows with a central service gap inside the same collision footprint.
+  const acrossX = w<d, bay = (Math.min(w,d)-.2)/2, offset = bay/2+.1;
+  const rows = [-offset, offset].map(k => acrossX ? choose(k,0,bay,d,h) : choose(0,k,w,bay,h));
+  return rows.every(row=>row.length) ? rows.flat() : [];
+}
+
+async function loadLibrary(layout=site) {
+  if (!layout || (!useModels&&layout.shell!=="field")) return false;
+  try {
+    const r = await fetch("/models/manifest.json", {cache: "no-store"});
+    if (!r.ok) return false;
+    const text = await r.text();
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), b => b.toString(16).padStart(2, "0")).join("");
+    const key = [digest, layout.kind, layout.size, layout.seed].join("/");
+    if (key === library.digest) return false;
+    library.manifest = JSON.parse(text);
+    const wanted = new Set(["robot","dock","delivery_quad"]);
+    if(layout.shell==="field"){
+      wanted.add(layout.terrain??"river_valley");
+      wanted.add("field_swift");
+      if(layout.district)for(const name of MOVERS.city)wanted.add(name);
+      if(layout.kind==="fields")wanted.add("field_tractor");
+      if(layout.kind==="coast")wanted.add("city_tour_boat");
+    }else for(const name of MOVERS.floor)wanted.add(name);
+    layout.boxes.forEach((_,i) => placementsFor(library.manifest, layout, i).forEach(p=>wanted.add(p.name)));
+    let changed = false;
+    const names = new Set(library.manifest.models.map(m => m.name));
+    for (const name of [...library.geometry.keys()]) if (!names.has(name)) { library.geometry.delete(name); library.data.delete(name); changed = true; }
+    await Promise.all(library.manifest.models.map(async entry => {
+      if (selector && !wanted.has(entry.name)) return;
+      const stamp = entry.sha256 + (entry.far?.sha256 ?? "");
+      const farWanted = layout.shell!=="field" || MOVERS.city.includes(entry.name);
+      if (library.data.get(entry.name)?.stamp===stamp && (!farWanted||!entry.far?.file||library.geometry.get(entry.name)?.far))return;
+      const res = await fetch("/models/" + entry.name + ".json", {cache: "no-store"});
+      if (!res.ok) throw Error("Missing model");
+      const data = await res.json();
+      data.stamp = stamp;
+      const model = modelGeometry(data);
+      if (data.textures) model.maps = await dressed(entry.name, model.materials, data.parts, data.textures, modelMaps);
+      if (farWanted && entry.far?.file) {
+        const far = await fetch("/models/far/" + entry.name + ".json", {cache: "no-store"});
+        if (far.ok) model.far = modelGeometry(await far.json());
+      }
+      library.data.set(entry.name, data);
+      library.geometry.set(entry.name, model);
+      changed = true;
+    }));
+    library.digest = key;
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+function modelGeometry(data) {
+  const g = modelBuffers(T, data);
+  const colors = g.getAttribute("color"), index = g.getIndex();
+  const materials = data.parts.map(p => {
+    let sum = 0;
+    for (let k = p.start; k < p.start + p.count; k++) { const v = index.getX(k); sum += 0.2126 * colors.getX(v) + 0.7152 * colors.getY(v) + 0.0722 * colors.getZ(v); }
+    const m = new T.MeshStandardMaterial({vertexColors: true, roughness: p.roughness, metalness: p.metalness});
+    m.userData.family = p.material ?? LW.PART_FAMILY[p.name] ?? "plastic";
+    m.userData.lumRef = sum / Math.max(1, p.count);
+    if (p.emissive) { m.emissive.set(p.emissive); m.emissiveIntensity = 0.9; }
+    if (p.opacity < 1) { m.transparent = true; m.opacity = p.opacity; m.depthWrite = false; }
+    return m;
+  });
+  const dominant = data.parts.reduce((best, p) => p.count > best.count ? p : best, data.parts[0]);
+  return {geometry: g, materials, maps: false, source: data.source ?? null, dominant: dominant.material ?? LW.PART_FAMILY[dominant.name] ?? "plastic"};
+}
+
+const MOVERS={
+  city:["chicago_l_car","chicago_tour_boat","chicago_water_taxi","city_tour_boat","city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
+    "city_mast","city_steam","city_fan","city_fan_rotor","delivery_rover","delivery_rover_lid","delivery_rover_dock",
+    ...PEOPLE_KINDS.flatMap(p=>[p.model,...PEOPLE_PARTS.map(part=>p.model+"_"+part)])],
+  floor:["floor_forklift","floor_tugger","floor_cart","floor_agv","floor_worker","floor_scrubber","floor_trolley",
+    "floor_fan","floor_fan_blades","floor_stacklight","floor_wrapper","floor_wrapper_load","floor_conveyor","floor_tote",
+    "city_lamp"]
+};
+function disposeRoot(root) {
+  root.userData.motion?.dispose();
+  root.userData.releaseField?.();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    world.release(o);
+    if (o.isInstancedMesh) {
+      const g = o.geometry;
+      for (const name of Object.keys(g.attributes)) if (!name.startsWith("lw")) g.deleteAttribute(name);
+      g.setIndex(null);
+      g.dispose();
+      o.dispose();
+    }
+    if (o.material?.isMaterial && o.material.map?.isTexture) { o.material.map.dispose(); o.material.dispose(); }
+  });
+  scene.remove(root);
+}
+
+function build(preserve=false) {
+  if (siteRoot) disposeRoot(siteRoot);
+  siteRoot = new T.Group();
+  scene.add(siteRoot);
+  world.setSite(site);
+  const room = site.shell === "room" && site.zones.length === 1;
+  const terrain=site.shell==="field"&&library.geometry.get(site.terrain??"river_valley");
+  skylight.visible=Boolean(terrain);
+  $("stage").style.background=terrain?"radial-gradient(ellipse at 48% 20%,#bfdad9,#62919c 74%,#37606e)":"";
+  if(terrain&&site.city)siteRoot.userData.releaseField=site.city.build(T,siteRoot);
+  else if(terrain)groundDetail(T,siteRoot,terrain,site,LW.rng);
+  else if(room)roomShell(siteRoot,0);else siteShell(siteRoot);
+  const lake=site.kind==="synevyr",mapped=site.district?.mapped,credit=$("credit");
+  credit.hidden=!lake&&!site.place;
+  if(!credit.hidden){
+    const source=document.createElement("a");
+    source.href=lake||mapped?"https://www.openstreetmap.org/copyright":"https://www.geonames.org/export/";
+    source.target="_blank";source.rel="noopener";
+    source.textContent=site.city?site.city.caption().credit:lake||mapped?"© OpenStreetMap contributors · ODbL":"GeoNames · CC BY 4.0";
+    const caption=site.city?site.city.caption().text:lake?"Lake Synevyr · Scaled map":mapped?"Chicago Loop · Scaled streets · Simulated buildings":site.place+" · Generated scene";
+    credit.replaceChildren(caption+" · ",source);
+  }
+  $("inspection").hidden=true;
+  skylightBase=site.kind==="spider"?.72:1.54;
+  scene.fog=terrain?skyFog:null;
+  if(terrain)skyDome.setGround(surroundFor(site,terrain,siteRoot),Boolean(site.district));
+  readTally.clear();
+  parcelTruth=terrain?packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))):[];
+  skylight.intensity=skylightBase;
+  skylight.color.setHex(site.kind==="spider"?0xbba1ff:0xf7fbff);
+  buildObstacles(siteRoot);
+  const motionRandom=LW.rng(LW.hash(site.seed,"motion")),parcelRandom=LW.rng(LW.hash(site.seed,"parcels"));
+  if(terrain)siteRoot.userData.motion=fieldMotion(T,siteRoot,site,library.geometry,motionRandom,parcelRandom);
+  else if(!startGround&&droneModule)siteRoot.userData.motion=floorMotion(T,siteRoot,site,library.geometry,motionRandom,parcelRandom);
+  buildRobot();
+  buildDock();
+  if (!preserve) goal = site.goals?.[0] ?? [0, 0];
+  dock.position.set(goal[0], 0, goal[1]);
+  marker.position.set(goal[0], 0.52, goal[1]);
+  startPad.position.set(site.start[0], 0, site.start[1]);
+  if (!preserve) {
+    stopMotion("Ready · reach the gold dock");
+    robotState = {x: site.start[0], z: site.start[1], yaw: site.start[2] ?? 0, path: [], last: -1, rng: LW.rng(LW.hash(site.seed, "patrol"))};
+  }
+  $("drive").disabled = !driveModule || !site.route_id || planning;
+  put("modelCount", fitted+" Blender placements");
+  if (!site.route_id) put("mission","Viewer only · drive on port 7464");
+  refreshInventory();
+  if(!preserve) initVehicle();
+  viewBounds.setFromObject(siteRoot);
+  viewBounds.max.y=Math.max(viewBounds.max.y,terrain?(site.district?43:22):drone?17:2);
+  viewBounds.expandByScalar(1);
+  dock.visible=marker.visible=!drone;
+  world.set({layout: [site.kind, site.size, site.seed].join(":"), sky: terrain ? skyPlace : null});
+  const [x0, x1, z0, z1] = site.extent;
+  if(!preserve) {
+    trackRobot=true;
+    orbit.target.set(robotState.x, 0, robotState.z);
+    orbit.distance = drone ? 6 : 10;
+  }
+  const label=site.place??droneModule?.regions[site.kind]??site.kind;
+  put("title",label+" · "+site.zones.length+(site.zones.length===1?" zone":" zones")+" · "+site.size+" · seed "+site.seed);
+  drawMapBase();
+  scene.environment = terrain && specularSky && lighting.reflections === true ? skyEnvironment.prime(camera.position) : null;
+  renderer.shadowMap.needsUpdate = true;
+  return prewarm();
+}
+
+function labelRole(m) {
+  return m === marker ? 4 : m.userData.role === "crate" ? 3 : m.userData.role === "floor" || (!m.isInstancedMesh && m.position.y < 0.04 && m.parent === siteRoot) ? 1 : 2;
+}
+
+function compileOverrides() {
+  const meshes = [];
+  scene.traverse(m => { if (m.isMesh) meshes.push([m, m.material]); });
+  try {
+    for (const pick of [() => depthPass, m => labelMaterials[labelRole(m)]]) {
+      for (const [m] of meshes) m.material = pick(m);
+      renderer.compile(scene, front);
+    }
+  } finally {
+    for (const [m, material] of meshes) m.material = material;
+  }
+}
+
+async function prewarm() {
+  const t0 = performance.now();
+  state.hold++;
+  try {
+    world.flush();
+    const warm = new T.WebGLRenderTarget(64, 64);
+    for (const target of [null, warm]) {
+      renderer.setRenderTarget(target);
+      await renderer.compileAsync(scene, camera);
+      renderer.setRenderTarget(target);
+      await world.withPlain(() => renderer.compileAsync(scene, camera));
+    }
+    renderer.setRenderTarget(rgbTarget);
+    compileOverrides();
+    renderer.setRenderTarget(null);
+    const pose = robotState ?? {x: 0, z: 0, yaw: 0};
+    renderer.setRenderTarget(warm);
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+    world.withPlain(() => { renderer.setRenderTarget(warm); renderer.render(scene, camera); });
+    renderer.setRenderTarget(null);
+    warm.dispose();
+    const scratch = () => new Uint8Array(W * H * 4);
+    renderFront(pose, scratch(), scratch(), scratch());
+    world.withPlain(() => renderFront(pose, scratch(), scratch(), scratch()));
+    for (const c of chunks) c.state = null;
+    renderer.shadowMap.needsUpdate = true;
+  } finally {
+    state.hold--;
+  }
+  state.programs = renderer.info.programs?.length ?? 0;
+  state.prewarmMs = performance.now() - t0;
+}
+
+function setGoal(x, z) {
+  goal = [x, z];
+  dock.position.set(x, 0, z);
+  marker.position.set(x, 0.52, z);
+}
+
+async function loadSiteData(data) {
+  await loadLibrary(data);
+  site = data;
+  await build();
+  return true;
+}
+
+async function skyFor(kind, seed, request) {
+  const where = placeFor({kind, label: request.label, profile: request.profile}, await cityIndex, new Date().getTimezoneOffset());
+  return {...where, glow: kind === "city" || lighting.openNight !== true ? 1 : 0, seed: LW.hash(seed, kind), start: Date.now() - world.state().tick * TICK_SECONDS * SKY_RATE * 1000,
+    clock: {now: Date.now, zone: ms => new Date(ms).getTimezoneOffset()}};
+}
+
+async function loadCity(seed, request) {
+  try {
+    const city = await cityScene;
+    if (!city) throw Error("Mapped cities unavailable");
+    const manifest = library.manifest ?? await (await fetch("/models/manifest.json")).json();
+    const layout = droneModule.placeDeliveryPoints(droneModule.placeChargers(await city.loadCitySite({...request, seed}, manifest)));
+    skyPlace = await skyFor("city", seed, request);
+    await loadSiteData(layout);
+  } catch (error) {
+    console.error(error);
+    const fallback = request.fallback;
+    if (!fallback?.kind) { put("status", "Map layer unavailable"); return false; }
+    return loadSite(fallback.kind, fallback.seed, fallback.size, fallback);
+  }
+  put("status", "");
+  return true;
+}
+
+async function loadSite(kind, seed, size, request={}) {
+  skyPlace = null;
+  put("status", "Loading " + kind + " " + size + " …");
+  if(request.city&&droneModule)return loadCity(seed, request);
+  if(droneModule&&Object.hasOwn(droneModule.regions,kind)){
+    if(!Number.isInteger(seed)||seed<0||seed>=2**31){put("status","Use an integer seed from 0 to 2147483647");return false;}
+    const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
+    const layout=droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile)));
+    if(request.label)layout.place=request.label;
+    skyPlace=await skyFor(kind,seed,request);
+    await loadSiteData(layout);
+    put("status","");return true;
+  }
+  const r = await fetch(`/site.json?kind=${encodeURIComponent(kind)}&seed=${seed}&size=${encodeURIComponent(size)}`, {cache: "no-store"});
+  if (!r.ok) { put("status", "Site unavailable: " + kind + " " + size); return false; }
+  await loadSiteData(await r.json());
+  put("status", "");
+  return true;
+}
+
+let mapBase = null;
+function drawMapBase() {
+  const cv = document.createElement("canvas");
+  cv.width = $("map").width; cv.height = $("map").height;
+  const ctx = cv.getContext("2d");
+  const [x0, x1, z0, z1] = site.extent;
+  const s = Math.min((cv.width - 20) / (x1 - x0), (cv.height - 20) / (z1 - z0));
+  const ox = (cv.width - (x1 - x0) * s) / 2, oz = (cv.height - (z1 - z0) * s) / 2;
+  mapBase = {cv, s, ox, oz, x0, z0};
+  const hues = {room: "#2c4452", racking: "#33405e", staging: "#4a4634", loading: "#5a4630", loading_bay: "#6a4a2a", workshop: "#2f4d3f", office: "#4a3a50", corridor: "#33424a", yard: "#3d4a2c"};
+  ctx.fillStyle = "#16222a"; ctx.fillRect(ox, oz, (x1 - x0) * s, (z1 - z0) * s);
+  site.city?.drawMap(ctx, mapBase);
+  for (const z of [...site.zones].sort((p, q) => (q.rect[1] - q.rect[0]) * (q.rect[3] - q.rect[2]) - (p.rect[1] - p.rect[0]) * (p.rect[3] - p.rect[2]))) {
+    const [a, b, c, d] = z.rect;
+    ctx.fillStyle = hues[LW.zoneKind(z.kind)] ?? "#2c4452";
+    ctx.fillRect(ox + (a - x0) * s, oz + (c - z0) * s, (b - a) * s, (d - c) * s);
+  }
+  site.boxes.forEach(([x, z, w, d], i) => {
+    const tag = site.tags?.[i];
+    ctx.fillStyle = tag === "wall" ? "#a9bcc6" : tag === "column" ? "#d0dde3" : tag==="pine"?"#265749":tag==="aspen"?"#72924f":"#7c95a3";
+    ctx.fillRect(ox + (x - w / 2 - x0) * s, oz + (z - d / 2 - z0) * s, Math.max(1, w * s), Math.max(1, d * s));
+  });
+  if (site.zones.length > 1 && s > 2.5) {
+    ctx.fillStyle = "#e6eff3aa"; ctx.font = "16px sans-serif";
+    for (const z of site.zones) if ((z.rect[1] - z.rect[0]) * s > 60) ctx.fillText(site.shell==="field"?z.name:z.kind.replace("_", " "), ox + (z.rect[0] - x0) * s + 4, oz + (z.rect[2] - z0) * s + 16);
+  }
+}
+
+function drawMap() {
+  if (!mapBase) return;
+  const ctx = $("map").getContext("2d"), {cv, s, ox, oz, x0, z0} = mapBase;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(cv, 0, 0);
+  const px = x => ox + (x - x0) * s, pz = z => oz + (z - z0) * s;
+  if (track) {
+    ctx.strokeStyle="#72f1cc";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(px(robotState.x),pz(robotState.z));
+    for (let i=track.index;i<track.points.length;i++)ctx.lineTo(px(track.points[i][0]),pz(track.points[i][1]));
+    ctx.stroke();
+  }
+  const locations=drone?drone.space.pads.map(p=>[p.x,p.z]):site.goals??[];
+  for (const g of locations) { ctx.fillStyle = "#ffcb52"; ctx.beginPath(); ctx.arc(px(g[0]), pz(g[1]), 5, 0, 7); ctx.fill(); }
+  if(drone){
+    drone.poses.forEach((p,i)=>{
+      const t=drone.targets[i];
+      if(t){ctx.strokeStyle="#88e7dc80";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(px(p.x),pz(p.z));ctx.lineTo(px(t.x),pz(t.z));ctx.stroke();}
+      ctx.fillStyle="#68f2ca";ctx.beginPath();ctx.arc(px(p.x),pz(p.z),7,0,7);ctx.fill();
+      ctx.fillStyle="#ffffff";ctx.font="bold 18px sans-serif";ctx.fillText(String(i+1),px(p.x)+8,pz(p.z)-4);
+    });
+    return;
+  }
+  const dest={x:goal[0],z:goal[1]};
+  if(dest){
+    ctx.strokeStyle = "#ffcb52"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(px(dest.x), pz(dest.z), 9, 0, 7); ctx.stroke();
+
+  }
+  const {x, z, yaw} = robotState;
+  ctx.fillStyle = "#68f2ca"; ctx.beginPath(); ctx.arc(px(x), pz(z), 6, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#68f2ca"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(px(x), pz(z)); ctx.lineTo(px(x + Math.cos(yaw) * 2), pz(z + Math.sin(yaw) * 2)); ctx.stroke();
+  ctx.strokeStyle = "#ffffff88"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(px(camera.position.x), pz(camera.position.z), 4, 0, 7); ctx.stroke();
+}
+
+$("map").addEventListener("click", e => {
+  if (!mapBase) return;
+  const r = $("map").getBoundingClientRect(), k = $("map").width / r.width;
+  const x = ((e.clientX - r.left) * k - mapBase.ox) / mapBase.s + mapBase.x0, z = ((e.clientY - r.top) * k - mapBase.oz) / mapBase.s + mapBase.z0;
+  if(drone)return;
+  if (camMode === "orbit" && !placing) trackRobot=true;
+  if (blocked(x,z,placing ? .42 : .35)) {put("hint","Choose open floor clear of walls");return;}
+  stopMotion(placing?"Dock placed":"Repositioned");
+  if (placing) {setGoal(x,z);$("mapMode").click();}
+  else {robotState.x=x;robotState.z=z;robotState.path=[];robotState.last=-1;}
+});
+
+function blocked(x, z, radius = 0.35) {
+  const [x0, x1, z0, z1] = site.extent;
+  if (x - radius < x0 || x + radius > x1 || z - radius < z0 || z + radius > z1) return true;
+  return site.boxes.some(([bx, bz, w, d]) => Math.hypot(Math.max(0, Math.abs(x - bx) - w / 2), Math.max(0, Math.abs(z - bz) - d / 2)) <= radius);
+}
+
+const keys = new Set();
+function stopMotion(message) {
+  if(drone)drone.stop(message);
+  requestId++; planning=false; track=null; patrol=false; keys.clear();
+  $("patrol").setAttribute("aria-pressed","false");
+  $("drive").disabled=!driveModule || !site?.route_id;
+  put("mission",message);
+}
+async function startDrive(repeat=false) {
+  if(drone)return;
+  if (!site?.route_id || !driveModule || !robotState || state.busy) return;
+  stopMotion("Planning with MiniMac sonar…");
+  if(camMode==="orbit") trackRobot=true;
+  const ticket=requestId, {x,z,yaw}=robotState;
+  if (Math.hypot(goal[0]-x,goal[1]-z)<1e-6) {put("mission","Centered on dock");return;}
+  planning=true; patrol=repeat; $("patrol").setAttribute("aria-pressed",String(patrol));
+  $("drive").disabled=true;
+  try {
+    const plan=await post("/route",{layout:site.route_id,pose:[x,z,yaw],goal});
+    if (ticket!==requestId) return;
+    planning=false;
+    track=driveModule.startTrack(plan);
+    put("mission","Driving · "+plan.length.toFixed(1)+" m to dock");
+  } catch {
+    if (ticket===requestId) stopMotion("No route · try a different dock or reload");
+  }
+}
+function startPatrol() {
+  if (!robotState || !site?.route_id) return;
+  const r=robotState;
+  const goals=[...site.goals,site.start.slice(0,2)].filter(([x,z])=>Math.hypot(r.x-x,r.z-z)>.1);
+  if (!goals.length) {stopMotion("No other docks");return;}
+  setGoal(...goals[Math.floor(r.rng()*goals.length)]);
+  startDrive(true);
+}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){
+    if(!$("record").hidden||!$("diagnostics").hidden||!$("inspection").hidden)showView("flight");
+    else if(!$("notice").hidden)$("notice").hidden=true;
+    else stopMotion("Stopped");
+    return;
+  }
+  if (drone) return;
+  if (e.target.closest("input,select")) return;
+  if (e.key.startsWith("Arrow")) {
+    if (track||planning||patrol) stopMotion("Manual control");
+    keys.add(e.key); e.preventDefault();
+  }
+});
+document.addEventListener("keyup", e => keys.delete(e.key));
+window.addEventListener("blur",()=>keys.clear());
+function stepRobot(dt) {
+  const r = robotState;
+  ground?.tick(dt*flightRate);
+  if(drone){drone.tick(dt*flightRate);return;}
+  if (track) {
+    let remaining = dt*flightRate;
+    while (track && remaining>0) {
+      const step=Math.min(remaining,1/60);
+      remaining-=step;
+      if (driveModule.advanceTrack(track,r,step)) {
+        const repeat=patrol;
+        stopMotion("Centered on dock · "+track.length.toFixed(2)+" m");
+        if (repeat) startPatrol();
+      }
+    }
+  } else if (!planning && keys.size) {
+    const v=keys.has("ArrowUp")?1.1:keys.has("ArrowDown")?-.6:0;
+    const turn=Number(keys.has("ArrowRight"))-Number(keys.has("ArrowLeft"));
+    const pieces=Math.max(1,Math.ceil(Math.abs(v*dt)/.015));
+    for(let i=0;i<pieces;i++){
+      r.yaw+=turn*1.8*dt/pieces;
+      const x=r.x+Math.cos(r.yaw)*v*dt/pieces, z=r.z+Math.sin(r.yaw)*v*dt/pieces;
+      if(!blocked(x,z,.33)){r.x=x;r.z=z;}
+    }
+  }
+  bot.position.set(r.x,0,r.z); bot.rotation.y=-r.yaw;
+}
+
+const camTarget = new T.Vector3();
+const viewBounds = new T.Box3();
+const fleetCenter=new T.Vector3(),fleetBounds=new T.Box3();
+let fleetDistance=0;
+function frameFleet(dt){
+  // Look along the long axis on phones. Keep the whole team in view while
+  // it fans out, with a slower zoom back in when the drones regroup.
+  const portrait=camera.aspect<.95;
+  const view=site.city?.view;
+  const azimuth=view?view.azimuth:portrait?-1.50:.14, elevation=view?view.elevation:portrait?1.20:.91;
+  const sa=Math.sin(azimuth),ca=Math.cos(azimuth),se=Math.sin(elevation),ce=Math.cos(elevation);
+  fleetBounds.makeEmpty();
+  for(const p of drone.poses)fleetBounds.expandByPoint(p);
+  fleetBounds.getCenter(fleetCenter);
+  fleetCenter.y*=.65;
+  const easing=fleetDistance?1-Math.exp(-3.8*dt):1;
+  camTarget.lerp(fleetCenter,easing);
+  const halfHeight=Math.tan(T.MathUtils.degToRad(camera.fov/2));
+  const halfWidth=halfHeight*camera.aspect;
+  const vertical=halfHeight*Math.max(.5,1-196/host.clientHeight);
+  let required=view?view.distance:site.district?(portrait?126:106):portrait?28:site.biome?37:21;
+  for(const p of drone.poses){
+    const x=p.x-camTarget.x,y=p.y-camTarget.y,z=p.z-camTarget.z;
+    const ahead=x*sa+z*ca,depth=ahead*ce+y*se;
+    const across=Math.abs(x*ca-z*sa),up=Math.abs(y*ce-ahead*se);
+    required=Math.max(required,depth+(across+1.6)/(halfWidth*.9),depth+(up+1.2)/vertical);
+  }
+  fleetDistance=Math.max(required,fleetDistance+(required-fleetDistance)*easing*.55);
+  camera.position.set(sa*ce,se,ca*ce).multiplyScalar(fleetDistance).add(camTarget);
+}
+function placeCamera(dt=0) {
+  const r = ground?.focus??drone?.focus??robotState, [x0, x1, z0, z1] = site.extent;
+  bot.visible = !drone && camMode !== "robot";
+  if(drone)drone.body.visible=camMode!=="robot";
+  camera.fov = 39;
+  if(camMode==="fleet"&&drone){
+    frameFleet(dt);
+  }else if (camMode === "overview") {
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const dist = fitDistance();
+    camera.position.set(cx, dist, cz + dist*.035);
+    camTarget.set(cx, 0, cz);
+  } else if (camMode === "follow") {
+    if(ground?.chase(camera,camTarget,dt)){
+    }else if(drone){
+      camera.position.set(r.x+1.9,r.y+3.9,r.z+3.1);
+      camTarget.set(r.x,r.y-.42,r.z);
+    }else{
+      camera.position.set(r.x - Math.cos(r.yaw) * 3.4, 2.65, r.z - Math.sin(r.yaw) * 3.4);
+      camTarget.set(r.x + Math.cos(r.yaw) * 0.62, 0.34, r.z + Math.sin(r.yaw) * 0.62);
+    }
+  } else if (camMode === "robot") {
+    camera.fov = EYE.fov;
+    camera.near = EYE.near;
+    camera.far = Math.max(60, Math.hypot(x1 - x0, z1 - z0) * 1.8);
+    camera.updateProjectionMatrix();
+    if(ground?.camera(camera)){}else if(drone)drone.camera(camera);else robotEye(r, camera);
+    return;
+  } else {
+    if(trackRobot) orbit.target.set(r.x,drone?r.y:.25,r.z);
+    const {azimuth, elevation, distance, target} = orbit;
+    camera.position.set(target.x + distance * Math.cos(elevation) * Math.sin(azimuth), target.y + distance * Math.sin(elevation), target.z + distance * Math.cos(elevation) * Math.cos(azimuth));
+    camTarget.copy(target);
+  }
+  camera.near = viewNear(site.city?site.city.clearance(camera.position,drone?.poses??[]):viewBounds.distanceToPoint(camera.position),camera.fov,camera.aspect);
+  camera.far = Math.max(60, camera.position.distanceTo(camTarget)+Math.hypot(x1 - x0, z1 - z0)+12);
+  camera.updateProjectionMatrix();
+  camera.up.set(0, 1, 0);
+  camera.lookAt(camTarget);
+}
+
+function levelCheck() {
+  const out = {};
+  for (const [name, cam] of [["main", camera], ["robot", front]]) {
+    cam.updateMatrixWorld();
+    const e = cam.matrixWorld.elements;
+    out[name] = {rightY: e[1], forwardY: -e[9], height: e[13]};
+  }
+  return out;
+}
+
+const host = $("scene");
+function flightStatus(activity,detail=""){
+  put("mission",activity);
+  put("flightDetail",detail);
+  $("bar").classList.toggle("held",Boolean(drone?.held));
+  put("halt",drone?.held?(drone.resumable?"Resume":"Survey"):"Stop");
+}
+function initVehicle(){
+  drone?.dispose();drone=null;ground?.dispose();ground=null;
+  fleetDistance=0;
+  $("flightLabels").replaceChildren();
+  $("flightLabels").classList.toggle("district",Boolean(site.district));
+  const fly=!startGround&&Boolean(droneModule);
+  $("groundControls").hidden=fly;
+  $("stage").classList.toggle("air",fly);
+  $("send").disabled=$("instruction").disabled=!fly||changing;
+  $("halt").disabled=false;
+  put("count",fly?agentCount+(agentCount===1?" drone":" drones"):"");
+  put("flightDetail","");
+  $("bar").classList.remove("held");
+  put("halt","Stop");
+  $("fleetView").hidden=!fly;
+  if(!fly&&camMode==="fleet")setCam("follow");
+  put("cameraStatus",fly?"Downward camera":"Robot camera");
+  if(!fly)return;
+  const record=row=>{
+    if(row.event==="scan"||row.event==="confirmed"){
+      const support=inventory.find(({box:[x,z]})=>Math.hypot(x-row.xyz[0],z-row.xyz[2])<.001);
+      if(support)row={...row,support:{id:support.id,materials:support.materials,source:support.source}};
+    }
+    flightLog.unshift({time:new Date().toISOString(),kind:site.kind,size:site.size,seed:site.seed,look:world.state().base,...row});
+    if(flightLog.length>120)flightLog.pop();
+    showEvent(flightLog[0],flightLog);
+  };
+  record({event:"ready",fleet:agentCount,place:site.place??droneModule.regions[site.kind]??site.kind,tagged:inventory.filter(v=>v.materials.length).length});
+  const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
+  drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
+    random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
+  drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
+  $("instruction").value="";
+
+  drone.poses.forEach((_,i)=>{
+    const button=document.createElement("button");
+    button.textContent="D"+(i+1);button.title="Follow drone "+(i+1);
+    button.onclick=()=>{if(!drone)return;ground?.follow(-1);drone.follow(i);setCam("follow");};
+    $("flightLabels").append(button);
+  });
+  if(site.city)ground=cityGround(T,{site,parent:scene,assets:library.geometry,host,labelHost:$("flightLabels"),camera,motion:true,
+    onFollow:()=>setCam("follow"),hidden:()=>camMode==="robot",watch:()=>drone?.focus});
+}
+const projected=new T.Vector3();
+function updateLabels(){
+  if(!drone)return;
+  const width=host.clientWidth,height=host.clientHeight;
+  const positions=drone.poses.map(p=>{
+    projected.set(p.x,p.y+.2,p.z).project(camera);
+    return {x:Math.round((1+projected.x)*width/2),y:Math.round((1-projected.y)*height/2),visible:Math.abs(projected.z)<=1};
+  });
+  positions.forEach(({x,y,visible},i)=>{
+    const label=$("flightLabels").children[i];
+    label.hidden=camMode==="robot"||!visible;
+    label.classList.toggle("near",positions.some((p,j)=>i!==j&&p.visible&&Math.abs(p.x-x)<30&&Math.abs(p.y-y)<21));
+    const lift=site.district&&label.classList.contains("near")?9:35;
+    label.style.transform="translate("+(x-14)+"px,"+(y-lift)+"px)";
+    label.setAttribute("aria-pressed",String(drone.poses[i]===drone.focus));
+  });
+  showCharge();
+}
+function showCharge(){
+  const {charge,drones}=drone.energy;
+  [...$("flightLabels").children].forEach((label,i)=>{
+    const percent=Math.round(charge[i]);
+    if(label.dataset.charge===String(percent)&&label.dataset.state===drones[i])return;
+    label.dataset.charge=String(percent);label.dataset.state=drones[i];
+    label.textContent="D"+(i+1)+" "+percent+"%";
+    label.style.setProperty("--charge",percent+"%");
+    label.classList.toggle("low",percent<25);
+    label.classList.toggle("charging",drones[i]==="charging");
+  });
+  const going=new Set(drone.errands.filter(e=>!e.arrived).map(e=>e.index));
+  [...$("flightLabels").children].forEach((label,i)=>label.classList.toggle("errand",going.has(i)));
+}
+let energyShownAt=0;
+function showEnergy(){
+  if(!drone)return;
+  const {charge,used,drones,chargers}=drone.energy;
+  const rows=charge.map((value,i)=>("D"+(i+1)).padEnd(4)+(Math.round(value)+"%").padStart(5)+"  "+drones[i].padEnd(11)+"used "+used[i].toFixed(1));
+  const bays=chargers.map(c=>c.id.padEnd(4)+c.bays.map(holder=>holder<0?"free":"D"+(holder+1)).join(" · "));
+  put("energy",rows.join("\n")+"\n\n"+(bays.length?bays.join("\n"):"no chargers on this site"));
+}
+function sendCommand(text){
+  if(!drone||state.busy)return;
+  trackRobot=true;
+  const error=drone.send(text);
+  drone.status();
+  if(error){put("notice",site.city&&/couldn.t match/i.test(error)?site.city.hint(drone.focus)+" Or address a drone: “D3 go recharge”, “D5 come home”.":error);$("notice").hidden=false;}
+  return !error;
+}
+let changing=false;
+async function switchWorld(request){
+  if(changing)return;
+  if(request.choices){
+    put("notice","Which place?");
+    for(const choice of request.choices){
+      const option=document.createElement("button");
+      option.textContent=choice;
+      option.onclick=()=>{$("instruction").value=choice;$("command").requestSubmit();};
+      $("notice").append(option);
+    }
+    $("notice").hidden=false;
+    return;
+  }
+  if(!request.kind){
+    put("notice","Try a spider biome, a coast, a canyon, a forest camp, Ukrainian farmland or a warehouse.");
+    $("notice").hidden=false;
+    return;
+  }
+  changing=true;
+  const seed=request.seed??randomSeed();
+  $("inspection").hidden=true;
+  $("notice").hidden=false;
+  put("notice","Building "+(request.label??droneModule.regions[request.kind]??request.kind)+"…");
+  $("send").disabled=$("instruction").disabled=true;
+  try{
+    world.set({base:LW.hash(seed,"weather"),tick:0});
+    if(!await loadSite(request.kind,seed,request.size,request))throw Error("Scene unavailable");
+    setCam("fleet");
+    showView("flight");
+    $("notice").hidden=true;
+  }catch(error){
+    put("notice","Couldn’t build this scene. "+error.message);
+  }finally{
+    changing=false;
+    $("send").disabled=$("instruction").disabled=false;
+  }
+}
+$("command").onsubmit=async e=>{
+  e.preventDefault();
+  const input=$("instruction"),text=input.value.trim();
+  if(!drone||state.busy||changing||!text)return;
+  $("notice").hidden=true;
+  const addressed=droneModule.vehicleCommand(text);
+  const where=addressed?.place&&addressed.drones!=="all"?site.city?.place(addressed.place,drone.focus,null):null;
+  if(where){const error=drone.sendTo(addressed.drones,where.x,where.z,where.name);drone.status();if(error){put("notice",error);$("notice").hidden=false;input.select();}else{input.value="";input.blur();}return;}
+  if(addressed){if(!sendCommand(text))input.select();else{input.value="";input.blur();}return;}
+  const local=site.zones.some(z=>z.name.toLowerCase()===text.toLowerCase())||site.tags.includes(text.toLowerCase());
+  const named=local?null:((await gazetteer)(text)??droneModule.worldRequest(text));
+  const spot=local?null:site.city?.place(text,drone.focus,named);
+  const request=spot?null:named;
+  if(request){await switchWorld(request);return;}
+  if(spot){const error=drone.go(spot.x,spot.z,spot.name);drone.status();if(error){put("notice",error);$("notice").hidden=false;input.select();}else{input.value="";input.blur();}return;}
+  if(!sendCommand(text))input.select();
+  else {input.value="";input.blur();}
+};
+$("instruction").oninput=()=>{$("notice").hidden=true;};
+const panKeys = new Set();
+const ray = new T.Raycaster(), plane = new T.Plane(new T.Vector3(0,1,0),0);
+function fitDistance(){
+  const [x0,x1,z0,z1]=site.extent;
+  return 7+1.13*Math.max((x1-x0)/camera.aspect,z1-z0)/(2*Math.tan(T.MathUtils.degToRad(39/2)));
+}
+function enterOrbit(){
+  if(camMode==="orbit" || !robotState)return;
+  if(camMode==="overview"||camMode==="follow"||camMode==="fleet"){
+    placeCamera();
+    const delta=camera.position.clone().sub(camTarget);
+    orbit.target.copy(camTarget);
+    orbit.distance=delta.length();
+    orbit.azimuth=Math.atan2(delta.x,delta.z);
+    orbit.elevation=Math.asin(delta.y/orbit.distance);
+    trackRobot=false;
+  } else {
+    orbit.target.set(robotState.x,drone?robotState.y:.25,robotState.z);
+    orbit.distance=camMode==="follow"?4.4:3.2;
+    orbit.elevation=.59;orbit.azimuth=-Math.PI/2-robotState.yaw;trackRobot=true;
+  }
+  setCam("orbit");
+}
+function focusRobot(){
+  if(!robotState)return;
+  trackRobot=true;orbit.distance=drone?5:8;orbit.elevation=1.12;
+  orbit.target.set(robotState.x,drone?robotState.y:.25,robotState.z);setCam("orbit");
+}
+function boundTarget(){
+  const [x0,x1,z0,z1]=site.extent;
+  orbit.target.x=T.MathUtils.clamp(orbit.target.x,x0,x1);
+  orbit.target.z=T.MathUtils.clamp(orbit.target.z,z0,z1);
+}
+function pan(dx,dy){
+  if(!site || !robotState)return;
+  enterOrbit();trackRobot=false;
+  const k=2*orbit.distance*Math.tan(T.MathUtils.degToRad(39/2))/Math.max(1,host.clientHeight);
+  const a=orbit.azimuth, vertical=dy/Math.max(.3,Math.sin(orbit.elevation));
+  orbit.target.x-=(Math.cos(a)*dx+Math.sin(a)*vertical)*k;
+  orbit.target.z-=(-Math.sin(a)*dx+Math.cos(a)*vertical)*k;
+  boundTarget();
+}
+function floorAt(x,y){
+  const rect=host.getBoundingClientRect();
+  placeCamera();camera.updateMatrixWorld(true);
+  ray.setFromCamera(new T.Vector2(2*(x-rect.left)/rect.width-1,1-2*(y-rect.top)/rect.height),camera);
+  return ray.ray.intersectPlane(plane,new T.Vector3());
+}
+function zoom(factor,x,y){
+  if(!site || !robotState)return;
+  enterOrbit();
+  const anchor=x!=null && !trackRobot ? floorAt(x,y) : null;
+  orbit.distance=T.MathUtils.clamp(orbit.distance*factor,1.4,fitDistance()*1.4);
+  if(anchor){
+    const after=floorAt(x,y);
+    if(after){orbit.target.add(anchor.sub(after));boundTarget();}
+  }
+}
+let pointing=null,gestures=null,pointer=null;
+const clickPin=$("clickPin"),pinAt=new T.Vector3();
+function placePin(view){
+  const shown=Boolean(view?.pin)&&camMode!=="robot";
+  if(shown)pinAt.set(view.pin.x,view.pin.y,view.pin.z).project(camera);
+  const inView=shown&&pinAt.z<1&&Math.abs(pinAt.x)<=1.05&&Math.abs(pinAt.y)<=1.05;
+  if(clickPin.hidden!==!inView)clickPin.hidden=!inView;
+  if(!inView)return;
+  clickPin.dataset.state=view.state;
+  clickPin.style.transform="translate("+((pinAt.x+1)/2*host.clientWidth).toFixed(1)+"px,"+((1-pinAt.y)/2*host.clientHeight).toFixed(1)+"px)";
+}
+function showSending(view){
+  $("sending").dataset.state=view?.state??"";
+  put("sendTitle",view?.title??"");
+  put("sendDetail",view?.detail??"");
+  put("sendNearer",view?.nearer??"");
+  put("sendNote",view?.note??"");
+  put("sendReplaced",view?.replaced??"");
+}
+function followClick(){
+  requestAnimationFrame(followClick);
+  const view=pointer.refresh();
+  placePin(view);
+  if(view)showSending(view);
+}
+import("/pointing.js").then(module=>{
+  pointing=module;
+  gestures=module.createGestures();
+  pointer=module.createPointer({fleet:()=>drone,log:flightLog,scale:()=>site?.city?.scale??1});
+  requestAnimationFrame(followClick);
+}).catch(error=>console.error(error));
+function aimAt(event){
+  const rect=host.getBoundingClientRect();
+  ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera);
+  const ground=ray.ray.intersectPlane(plane,new T.Vector3());
+  const reach=ground?ray.ray.origin.distanceTo(ground)+.5:Infinity;
+  const hit=ray.intersectObjects(siteRoot.children,true).find(h=>h.object.visible&&h.distance<=reach&&(h.object.userData.boxIds||h.object.userData.pick));
+  const item=hit&&(hit.object.userData.pick?hit.object.userData.pick(hit):inventory[hit.object.userData.boxIds[hit.instanceId]]);
+  return {item:item??null,hit:item?hit.point:null,ground};
+}
+function sendClick(event){
+  if(!drone||!siteRoot||!pointer)return;
+  const {item,hit,ground}=aimAt(event);
+  const aim=pointing.aimOf({item,hit,ground,extent:site.extent,roofAt:site.city?.roofAt??null});
+  if(!aim){$("inspection").hidden=true;return;}
+  const place=item?null:droneModule.placeName(site,aim.x,aim.z);
+  put("itemName",item?(item.models[0]??item.label).replaceAll("_"," ").replace(/^field /," ").trim():place.name);
+  put("itemSource",item?drone.describeCharger(item.box)??(item.source+" · "+item.id):place.line);
+  badges($("itemTags"),item?item.materials:[]);
+  const view=pointer.send({...aim,name:item?item.label:place.name});
+  drone.status();
+  showSending(view);
+  placePin(view);
+  $("inspection").hidden=false;
+}
+host.addEventListener("pointerdown",e=>{
+  if(!gestures)return;
+  host.setPointerCapture(e.pointerId);
+  gestures.down(e);
+});
+host.addEventListener("pointermove",e=>{
+  const step=gestures?.move(e);
+  if(!step || !site || !robotState)return;
+  const {dx,dy,from,other}=step;
+  if(other){
+    const a=Math.hypot(from.x-other.x,from.y-other.y),b=Math.hypot(e.clientX-other.x,e.clientY-other.y);
+    if(a>1&&b>1)zoom(a/b,(from.x+other.x)/2,(from.y+other.y)/2);
+    pan(dx/2,dy/2);
+  }else if(step.rotate){
+    enterOrbit();orbit.azimuth-=dx*.007;
+    orbit.elevation=T.MathUtils.clamp(orbit.elevation+dy*.006,.14,1.56);
+  }else if(dx||dy)pan(dx,dy);
+});
+host.addEventListener("pointerup",e=>{if(gestures?.up(e))sendClick(e);});
+for(const name of ["pointercancel","lostpointercapture"])host.addEventListener(name,e=>gestures?.cancel(e));
+window.addEventListener("blur",()=>gestures?.clear());
+host.addEventListener("contextmenu",e=>e.preventDefault());
+host.addEventListener("wheel",e=>{
+  e.preventDefault();
+  const scale=e.deltaMode===1?16:e.deltaMode===2?host.clientHeight:1;
+  if(e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))pan(-scale*(e.deltaX||e.deltaY),-scale*(e.deltaX?e.deltaY:0));
+  else zoom(Math.exp(T.MathUtils.clamp(e.deltaY*scale*(e.ctrlKey ? .012 : .002),-.55,.55)),e.clientX,e.clientY);
+},{passive:false});
+host.ondblclick=focusRobot;
+window.addEventListener("keydown",e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest("input,select,textarea"))return;
+  const k=e.key.toLowerCase();
+  if(["w","a","s","d"].includes(k))panKeys.add(k);
+  else if(k==="f")focusRobot();
+  else if(k==="home")setCam("overview");
+  else if(k==="+"||k==="=")zoom(.8);
+  else if(k==="-")zoom(1.25);
+  else return;
+  e.preventDefault();
+});
+window.addEventListener("keyup",e=>panKeys.delete(e.key.toLowerCase()));
+window.addEventListener("blur",()=>panKeys.clear());
+
+const followedDrone = () => { const pose = drone?.focus, index = pose ? drone.poses.indexOf(pose) : -1; return index < 0 ? null : {id: "D" + (index + 1), kind: "drone", pose, eye: null, body: drone.body.children[index] ?? null}; };
+const pov = createPov(T, {host, camera, rider: () => ground?.followed() ?? followedDrone(), metres: v => v / (site?.city?.scale ?? 1), view: () => ({mode: camMode, following: camMode === "follow" || camMode === "orbit" && trackRobot, closest: camMode === "follow" || orbit.distance <= 1.401})});
+let frontPose = null;
+const lighting = {};
+
+function setCam(next) {
+  if(next==="fleet")fleetDistance=0;
+  camMode = next;
+  for (const b of document.querySelectorAll("[data-cam]")) b.setAttribute("aria-pressed", String(b.dataset.cam === next));
+}
+for (const b of document.querySelectorAll("[data-cam]")) b.onclick = () => b.dataset.cam==="orbit"?focusRobot():setCam(b.dataset.cam);
+setCam(camMode);
+
+const EYE = {height: 0.32, fov: 60, near: 0.045, far: 14};
+const front = new T.PerspectiveCamera(EYE.fov, W / H, EYE.near, EYE.far);
+function robotEye(pose, cam) {
+  cam.position.set(pose.x, EYE.height, pose.z);
+  cam.up.set(0, 1, 0);
+  cam.lookAt(pose.x + Math.cos(pose.yaw), EYE.height, pose.z + Math.sin(pose.yaw));
+  cam.updateMatrixWorld();
+}
+const rgbTarget = new T.WebGLRenderTarget(W, H), depthTarget = new T.WebGLRenderTarget(W, H), labelTarget = new T.WebGLRenderTarget(W, H);
+rgbTarget.texture.colorSpace = T.SRGBColorSpace;
+const depthPass = new T.ShaderMaterial({
+  vertexShader: "varying float z;void main(){vec4 p=vec4(position,1.0);\n#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\nvec4 eye=modelViewMatrix*p; z=-eye.z; gl_Position=projectionMatrix*eye;}",
+  fragmentShader: "varying float z;void main(){float mm=floor(z*1000.0+0.5);gl_FragColor=vec4(floor(mm/256.0)/255.0,mod(mm,256.0)/255.0,0.0,1.0);}"
+});
+const labelMaterials = [0, 1, 2, 3, 4].map(i => new T.ShaderMaterial({
+  side: T.DoubleSide,
+  vertexShader: "void main(){vec4 p=vec4(position,1.0);\n#ifdef USE_INSTANCING\np=instanceMatrix*p;\n#endif\ngl_Position=projectionMatrix*modelViewMatrix*p;}",
+  fragmentShader: `void main(){gl_FragColor=vec4(${i}.0/255.0,0.0,0.0,1.0);}`
+}));
+const hiddenInCamera = () => {
+  const hidden = [bot, dock, startPad, ...(drone?[drone.body,drone.ring]:[])];
+  siteRoot?.traverse(o => { if (o.userData.hideInCamera) hidden.push(o); });
+  return hidden;
+};
+
+function aimFront(pose) {
+  const far = drone ? 240 : EYE.far;
+  if (front.far !== far) { front.far = far; front.updateProjectionMatrix(); }
+  if(drone)drone.camera(front,pose);else robotEye(pose, front);
+}
+
+function renderFront(pose, rgb, depth, label = null, async = false) {
+  frontPose = {x: pose.x, y: pose.y ?? EYE.height, z: pose.z};
+  const reads = [];
+  const read = (target, buffer) => {
+    if (!async) { renderer.readRenderTargetPixels(target, 0, 0, W, H, buffer); return; }
+    reads.push(renderer.readRenderTargetPixelsAsync(target, 0, 0, W, H, buffer));
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  };
+  const hidden = hiddenInCamera(), flags = hidden.map(o => o.visible), badge = marker.visible, skyFlags = skyLayers.map(o => o.visible);
+  aimFront(pose);
+  lod(pose, 16);
+  try {
+    hidden.forEach(o => { o.visible = false; });
+    precipitation.aim(front, H, FALL_ALPHA.camera, W * H);
+    renderer.setRenderTarget(rgbTarget);
+    renderer.render(scene, front);
+    if (rgb) read(rgbTarget, rgb);
+    skyLayers.forEach(o => { o.visible = false; });
+    if (depth) {
+      marker.visible = false;
+      scene.overrideMaterial = depthPass;
+      renderer.setRenderTarget(depthTarget);
+      renderer.render(scene, front);
+      read(depthTarget, depth);
+      scene.overrideMaterial = null;
+      marker.visible = badge;
+    }
+    if (label) {
+      const swapped = [];
+      scene.traverseVisible(m => {
+        if (!m.isMesh) return;
+        swapped.push([m, m.material]);
+        m.material = labelMaterials[labelRole(m)];
+      });
+      renderer.setRenderTarget(labelTarget);
+      renderer.render(scene, front);
+      read(labelTarget, label);
+      swapped.forEach(([m, mat]) => { m.material = mat; });
+    }
+  } finally {
+    scene.overrideMaterial = null;
+    hidden.forEach((o, i) => { o.visible = flags[i]; });
+    skyLayers.forEach((o, i) => { o.visible = skyFlags[i]; });
+    marker.visible = badge;
+    renderer.setRenderTarget(null);
+  }
+  return async ? Promise.all(reads) : null;
+}
+
+const insetCtx = $("camera").getContext("2d"), thumb = document.createElement("canvas");
+thumb.width = W; thumb.height = H;
+const liveRgb = new Uint8Array(W * H * 4), liveDepth = new Uint8Array(W * H * 4);
+let lastReading = null, visionBusy = false, visionAt = 0, insetAt = 0;
+const veilRandom = LW.rng(0x7e11), labelCorner = new T.Vector3(), labelCentre = new T.Vector3();
+function labelRect(x, y, z) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [dx, dz] of [[-0.17, -0.17], [0.17, -0.17], [0.17, 0.17], [-0.17, 0.17]]) {
+    labelCorner.set(x + dx, y, z + dz).project(front);
+    if (labelCorner.z > 1) return null;
+    const px = (labelCorner.x + 1) / 2 * W, py = (1 - labelCorner.y) / 2 * H;
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+  }
+  return x1 < 0 || y1 < 0 || x0 > W || y0 > H ? null : [x0, y0, x1 - x0, y1 - y0];
+}
+
+function veilLabels(pixels) {
+  const sky = world.sky;
+  if (!sky) return;
+  for (const pad of drone.space.pads) {
+    const labelY = pad.y - 1.12 + 0.006, rect = labelRect(pad.x, labelY, pad.z);
+    if (!rect) continue;
+    const distance = front.position.distanceTo(labelCentre.set(pad.x, labelY, pad.z));
+    veilLabel(pixels, W, H, rect, labelSight(sky, front.position.y, labelY, distance, veilRandom), veilRandom);
+  }
+}
+
+function paintInset(raw, reading) {
+  const pixels = new Uint8ClampedArray(4 * W * H);
+  for (let y = 0; y < H; y++) pixels.set(raw.subarray((H - y - 1) * W * 4, (H - y) * W * 4), y * W * 4);
+  for (let k = 3; k < pixels.length; k += 4) pixels[k] = 255;
+  if (drone) veilLabels(pixels);
+  thumb.getContext("2d").putImageData(new ImageData(pixels, W, H), 0, 0);
+  insetCtx.fillStyle = "#1b2a35"; insetCtx.fillRect(0, 0, 480, 288); insetCtx.drawImage(thumb, 0, 0, 480, 288);
+  if(drone){
+    const index=drone.cameraIndex;
+    const seen=drone.observe(pixels,W,H);
+    if(seen){
+      const [x,y,w,h]=seen.rect;
+      insetCtx.strokeStyle="#64ffd1";insetCtx.lineWidth=3;
+      insetCtx.strokeRect(x*3-4,y*3-4,w*3+8,h*3+8);
+    }
+    put("cameraStatus","D"+(index+1)+" · RGB · "+(seen?"Label ID "+seen.id:"No label centered"));
+    return;
+  }
+  if (showMask) driveModule?.gradeOverlay(insetCtx,reading?.segmentation);
+  if (reading?.dock) {
+    const [x, y, x2, y2] = reading.dock.map(v => v * 3);
+    insetCtx.strokeStyle = "#ffca66"; insetCtx.lineWidth = 3; insetCtx.strokeRect(x, y, x2 - x, y2 - y);
+    insetCtx.fillStyle = "#ffca66"; insetCtx.font = "bold 20px Arial"; insetCtx.fillText("DOCK", x, Math.max(20, y - 6));
+  }
+}
+async function liveVision() {
+  visionBusy = true;
+  const pilot=robotState;
+  try {
+    if(drone){
+      // Capture synchronously at each scan so a frame cannot be credited to a later command.
+      renderFront(drone.poses[drone.cameraIndex],liveRgb,null);
+      paintInset(liveRgb,null);
+      return;
+    }
+    const raw = new Uint8Array(W * H * 8);
+    await renderFront(robotState, raw.subarray(0, W * H * 4), raw.subarray(W * H * 4), null, true);
+    const r = await fetch("/detect", {method: "POST", headers: {"X-MiniMac": "1", "Content-Type": "application/octet-stream"}, body: raw});
+    const reading = r.ok ? await r.json() : null;
+    if(pilot!==robotState)return;
+    lastReading=reading;
+    paintInset(raw.subarray(0, W * H * 4), lastReading);
+    put("cameraStatus", "Robot camera 160×96 · " + (lastReading?.dock ? "dock in view" : "no dock") + " · front " + (lastReading?.front == null ? "—" : lastReading.front.toFixed(2) + " m"));
+  } catch {
+    if(pilot===robotState)put("cameraStatus", "Detector unavailable");
+    if(pilot===robotState && drone?.scanning)drone.stop("Camera unavailable · holding");
+  } finally {
+    visionBusy = false;
+  }
+}
+
+const frameTimes = [], cpuTimes = [];
+const timing = {sync: params.get("sync") === "1", pixel: new Uint8Array(4), ratio: null, dpr: null};
+let lastFrame = 0, lastRobot = "", lastFocus = "", perfAt = 0, uiAt = 0, frames = 0;
+const state = {programs: 0, calls: 0, triangles: 0, busy: false, hold: 0, prewarmMs: 0};
+const SCALE_STEPS = [1, 0.85, 0.7, 0.6, 0.5];
+const dyn = {mode: params.get("scale") ?? "auto", step: 0, at: 0, history: []};
+const baseRatio = () => timing.ratio ?? Math.min(LW.QUALITY[world.state().quality].ratio, timing.dpr ?? devicePixelRatio);
+const currentScale = () => dyn.mode === "auto" ? SCALE_STEPS[dyn.step] : Number(dyn.mode);
+function adapt(now, interval) {
+  if (dyn.mode !== "auto" || timing.ratio != null) return;
+  dyn.history.push(interval);
+  if (dyn.history.length > 120) dyn.history.shift();
+  if (now - dyn.at < 1000 || dyn.history.length < 30) return;
+  const recent = stats(dyn.history.slice(-30)), longer = stats(dyn.history);
+  if ((recent.median > 36 || recent.p95 > 60) && dyn.step < SCALE_STEPS.length - 1) { dyn.step++; dyn.at = now; dyn.history = []; resize(); }
+  else if (dyn.history.length >= 120 && longer.p95 < 24 && dyn.step > 0 && now - dyn.at > 3000) { dyn.step--; dyn.at = now; dyn.history = []; resize(); }
+}
+function stats(list) {
+  if (!list.length) return {median: 0, p95: 0};
+  const s = [...list].sort((a, b) => a - b);
+  return {median: s[Math.floor(s.length / 2)], p95: s[Math.min(s.length - 1, Math.floor(s.length * 0.95))]};
+}
+
+function renderMain() {
+  const size = renderer.getSize(new T.Vector2());
+  if (wipe) {
+    renderer.setScissorTest(true);
+    renderer.setScissor(0, 0, size.x / 2, size.y);
+    renderer.render(scene, camera);
+    world.withPlain(() => { renderer.setScissor(size.x / 2, 0, size.x / 2, size.y); renderer.render(scene, camera); });
+    renderer.setScissorTest(false);
+    renderer.shadowMap.needsUpdate = true;
+  } else {
+    renderer.render(scene, camera);
+  }
+  state.calls = renderer.info.render.calls;
+  state.triangles = renderer.info.render.triangles;
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!site || state.busy || state.hold > 0 || document.hidden) { lastFrame = 0; return; }
+  const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
+  if (lastFrame) { frameTimes.push(now - lastFrame); if (frameTimes.length > 300) frameTimes.shift(); adapt(now, now - lastFrame); }
+  lastFrame = now;
+  stepRobot(dt);
+  if(siteRoot.userData.motion&&world.motionRate>0&&dt)siteRoot.userData.motion.tick(dt*world.motionRate);
+  updateSky(now, dt);
+  if(panKeys.size)pan(620*dt*(Number(panKeys.has("a"))-Number(panKeys.has("d"))),
+                      620*dt*(Number(panKeys.has("w"))-Number(panKeys.has("s"))));
+  const robotKey = robotState.x.toFixed(3) + robotState.z.toFixed(3) + robotState.yaw.toFixed(3)+(robotState.y??0).toFixed(3);
+  if (robotKey !== lastRobot) { renderer.shadowMap.needsUpdate = true; lastRobot = robotKey; }
+  const fx = camMode === "overview" ? {x:0,z:0} : camMode === "orbit" && !trackRobot ? orbit.target : robotState;
+  const focusKey = Math.round(fx.x * 4) + ":" + Math.round(fx.z * 4);
+  if (focusKey !== lastFocus) { world.focus(fx.x, fx.z); lastFocus = focusKey; }
+  const t0 = performance.now();
+  placeCamera(dt);
+  pov.frame(dt, now);
+  site?.city?.focus?.(frontPose ? [camera.position, frontPose] : [camera.position]);
+  lod(camera.position);
+  renderMain();
+  const mainShadow = renderer.shadowMap.needsUpdate;
+  renderer.shadowMap.needsUpdate = false;
+  if (timing.sync) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, timing.pixel);
+  const cadence=drone?.scanning?100:250;
+  updateLabels();
+  if (now - insetAt > cadence && !visionBusy) {
+    insetAt = now;
+    if (now - visionAt > cadence) { visionAt = now; liveVision(); lod(camera.position); }
+  }
+  cpuTimes.push(performance.now() - t0);
+  if (cpuTimes.length > 300) cpuTimes.shift();
+  frames++;
+  if (mainShadow) renderer.shadowMap.needsUpdate = false;
+  if (now - uiAt > 250) {
+    uiAt = now;
+    refreshInventory();
+    if(!$("diagnostics").hidden)drawMap();
+    showState();
+  }
+}
+
+const SURROUND = {city: SKY_COLOURS.surroundLand, water: SITE_WATER}, SIDES = ["north", "east", "south", "west"];
+function sideKinds(place) {
+  const given = place.surround, fallback = place.kind === "coast" ? "water" : "land";
+  return SIDES.map((side, k) => (Array.isArray(given) ? given[k] : given?.[side]) ?? fallback);
+}
+function surroundFor(place, terrain, root) {
+  const kinds = sideKinds(place), water = kinds.map(kind => kind === "water"), sea = root.userData.waterTone ?? SURROUND.water;
+  const paint = (tone, k) => water[k] ? sea : tone;
+  const [x0, x1, z0, z1] = place.extent;
+  if (place.district) return {sides: SIDES.map((_, k) => paint(root.userData.groundTone ?? SURROUND.city, k)), water, centre: [(x0 + x1) / 2, (z0 + z1) / 2], half: [(x1 - x0) / 2, (z1 - z0) / 2]};
+  const {sides, centre, half} = edgeColours(terrain.geometry);
+  return {sides: sides.map((rgb, k) => paint(rgb.map(v => v * 0.8), k)), water, centre, half};
+}
+const skylightDay = new T.Color(0xf7fbff), skyglow = new T.Color().setRGB(...SKY_COLOURS.lampSodium);
+
+function groundIrradiance(look) {
+  const light = (colour, intensity) => [colour.r * intensity, colour.g * intensity, colour.b * intensity];
+  const parts = [light(sun.color, sun.intensity * Math.max(0, look.sun.dir[1])), light(hemi.color, hemi.intensity), skylight.visible ? light(skylight.color, skylight.intensity) : [0, 0, 0]];
+  return [0, 1, 2].map(i => parts.reduce((sum, part) => sum + part[i], 0));
+}
+
+const readTally = new Map();
+let lastLogged = null, weatherShownAt = 0, parcelTruth = [];
+
+function nearestParcel([x, , z]) {
+  return parcelTruth.reduce((best, parcel) => Math.hypot(parcel.x - x, parcel.z - z) < Math.hypot(best.x - x, best.z - z) ? parcel : best, parcelTruth[0] ?? null);
+}
+
+function readDistance(xyz) {
+  return xyz[1] - 0.12 - ((nearestParcel(xyz)?.top ?? 0) + 0.006);
+}
+
+function misread(row) {
+  const parcel = nearestParcel(row.xyz);
+  return Boolean(parcel) && row.observed !== parcel.color[2];
+}
+
+function tallyReads(sky) {
+  const fresh = [];
+  for (const row of flightLog) { if (row === lastLogged) break; fresh.push(row); }
+  lastLogged = flightLog[0] ?? null;
+  const key = sky.condition + (sky.night > 0.5 ? " · night" : "");
+  for (const row of fresh) {
+    if (row.event !== "scan") continue;
+    const tally = readTally.get(key) ?? {read: 0, missed: 0, delayed: 0, wrong: 0, distances: []};
+    if (row.observed == null) tally.missed++;
+    else { tally.read++; if (row.frames > 2) tally.delayed++; if (misread(row)) tally.wrong++; tally.distances.push(readDistance(row.xyz)); }
+    readTally.set(key, tally);
+  }
+}
+
+function median(list) {
+  const sorted = [...list].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+}
+
+function showWeather() {
+  const weather = world.weather, bearing = Math.round((Math.atan2(weather.wind[0], -weather.wind[1]) * 180 / Math.PI + 360) % 360);
+  const now = weather.condition + " " + weather.intensity.toFixed(2) + " · wind " + Math.hypot(...weather.wind).toFixed(1) + " toward " + bearing + "° · daylight " + weather.daylight.toFixed(2) +
+    "\nvisibility " + Math.round(weather.visibility) + " m · reads up to " + weather.readingRange.toFixed(2) + " m · wet " + weather.wet.toFixed(2);
+  const rows = [...readTally].map(([key, t]) => key.padEnd(16) + String(t.read).padStart(5) + (median(t.distances)?.toFixed(2).padStart(8) ?? "       —") + String(t.missed).padStart(8) + String(t.delayed).padStart(9) + String(t.wrong).padStart(7));
+  put("weatherReads", now + "\n\n" + "condition".padEnd(16) + " read  median  missed  delayed  wrong" + (rows.length ? "\n" + rows.join("\n") : "\nno scans yet"));
+}
+
+function updateSky(now, dt) {
+  const look = world.look, sky = look?.sky;
+  skyDome.mesh.visible = Boolean(sky);
+  precipitation.mesh.visible = Boolean(sky) && precipitation.weather(sky, dt * world.motionRate);
+  if (!sky) { scene.environment = null; renderer.toneMapping = T.NoToneMapping; put("weatherReads", "Indoors · no weather"); return; }
+  precipitation.aim(camera, Math.max(1, host.clientHeight), FALL_ALPHA.view, host.clientWidth * host.clientHeight);
+  scene.environment = specularSky && lighting.reflections === true ? skyEnvironment.step(now, camera.position) : null;
+  renderer.toneMapping = lighting.toneMapping ?? T.NeutralToneMapping; renderer.toneMappingExposure = lighting.exposure ?? exposureFor(sky);
+  if (site?.district) skylight.color.copy(skylightDay).lerp(skyglow, sky.night * (0.25 + 0.45 * sky.cloud));
+  skyDome.update(look, now / 1000, dt * world.motionRate, groundIrradiance(look));
+  writeSkyUniforms(sky);
+  tallyReads(sky);
+  if (now - weatherShownAt > 500 && !$("diagnostics").hidden) { weatherShownAt = now; showWeather(); }
+  if (now - energyShownAt > 250) { energyShownAt = now; showEnergy(); }
+  advanceSkyDrift(sky.wind, dt * world.motionRate);
+  skyFog.color.setRGB(...look.skyColours.fog);
+  skyFog.density = sky.fogDensity;
+  skylight.intensity = skylightBase * (0.14 * (look.nightLight ?? 1) + 0.86 * sky.daylight) * (1 - 0.2 * sky.cloud);
+}
+
+function showState() {
+  const s = world.state(), r = drone?.focus??robotState;
+  drone?.status();
+  const inspecting=!$("diagnostics").hidden;
+  if(drone&&!inspecting)return;
+  if (track) put("mission",(track.length-track.distance).toFixed(2)+" m left · "+track.decisions+" sonar scores\nMiniMac rev "+track.revision+" + map planner");
+  const zi = world.zoneAt(r.x, r.z), zone = world.zones[zi], zs = world.zoneStates[zi];
+  const hh = Math.floor(s.day * 24), mm = Math.floor((s.day * 24 - hh) * 60);
+  const craft=drone?"D"+(drone.poses.indexOf(r)+1)+" · ":"";
+  const metres = v => (v / (site.city?.scale ?? 1)).toFixed(site.city ? 1 : 2);
+  put("pose", craft+"X " + metres(r.x) + "  Z " + metres(r.z) + (drone?"  Alt "+metres(r.y)+" m":"") + "  " + Math.round(((r.yaw * 180 / Math.PI) % 360 + 360) % 360) + "° · " + zone.name);
+  if(!inspecting)return;
+  put("state", "seed  " + s.seed + "  (base " + s.base + ")\ntick  " + s.tick + "  ·  " + s.mode + " · " + s.range + (s.paused ? " · paused" : "") + "\nepisode " + s.episode + "  ·  " + String(hh).padStart(2, "0") + ":" + String(mm).padStart(2, "0") + "  daylight " + s.daylight.toFixed(2) + "\nsun " + Math.round(s.sunKelvin) + " K  haze " + s.haze.toFixed(3) +
+    (zs ? "\nzone " + zone.kind + "  light " + zs.grade.level.toFixed(2) + "\n  fixtures " + zs.fixtures.intensity.toFixed(2) + "  wet " + zs.env.wet.toFixed(2) + "  dust " + zs.env.dust.toFixed(2) + "\n  puddles " + zs.floor.puddles.toFixed(2) + "  tyres " + zs.floor.tyres.toFixed(2) : "") +
+    "\nboxes " + obstacleCount + "  chunks " + chunks.length);
+  const f = stats(frameTimes), c = stats(cpuTimes);
+  const size = renderer.getDrawingBufferSize(new T.Vector2());
+  const level = camMode === "robot" ? levelCheck().main : null;
+  put("perf", "frame   median " + f.median.toFixed(1) + " ms  p95 " + f.p95.toFixed(1) + " ms\nrender  median " + c.median.toFixed(1) + " ms  p95 " + c.p95.toFixed(1) + " ms\ndraws " + state.calls + "  triangles " + (state.triangles / 1000).toFixed(0) + "k\nprograms " + (renderer.info.programs?.length ?? 0) + "  buffer " + size.x + "×" + size.y + "\nscale " + Math.round(currentScale() * 100) + "% " + (dyn.mode === "auto" ? "auto" : "fixed") + "  ratio " + renderer.getPixelRatio().toFixed(2) + "\nbakes " + s.bakes + "  layers " + s.layers + "  queued " + s.pending + (level ? "\nlevel  right.y " + level.rightY.toFixed(4) + "  pitch " + (Math.asin(level.forwardY) * 180 / Math.PI).toFixed(1) + "°" : ""));
+  const list = world.recipes().filter(x => x.zone === zi).slice(0, 10);
+  $("recipes").replaceChildren(...list.map(x => { const d = document.createElement("div"); d.innerHTML = "<span></span><i></i>"; d.children[0].textContent = x.part.replace(/:.*/, "") + " · " + x.family.replace("_", " "); d.children[1].textContent = "#" + x.seed; return d; }));
+}
+
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  fleetDistance=0;
+  renderer.setPixelRatio(baseRatio() * currentScale());
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(host);
+
+async function initialWorld(){
+  if(!startGround&&droneModule&&params.has("place")){
+    const request=(await gazetteer)(params.get("place"));
+    if(request?.kind)return loadSite(request.kind,request.seed,request.size,request);
+    await generatedWorld();
+    if(request?.choices)return switchWorld(request);
+    put("notice",(await cityScene)?.unmappedNotice(params.get("place"))??"This is a generated site.");
+    $("notice").hidden=false;
+    return;
+  }
+  return generatedWorld();
+}
+async function generatedWorld(){
+  const first=!startGround&&droneModule?["coast","canyon","camp"][initialSeed%3]:"racking";
+  const kind=params.get("kind")??first;
+  if(!startGround&&droneModule&&Object.hasOwn(droneModule.regions,kind)){
+    const size=params.get("size")??(initialSeed%4?"small":"medium");
+    return loadSite(kind,initialSeed,["small","medium","large"].includes(size)?size:"small");
+  }
+  const cat=await (await fetch("/sites.json")).json();
+  const entry=cat.kinds.find(k=>k.kind===kind)??cat.kinds.find(k=>k.kind==="racking");
+  const size=params.get("size")??(startGround?"x60":"x9");
+  return loadSite(entry.kind,initialSeed,entry.sizes.includes(size)?size:entry.sizes[0]);
+}
+const runCheck = name => async () => {
+  const checks = await import("/world_checks.js");
+  put("status", "Running " + name + " …");
+  try { const result = await checks.run(lab, name, text => put("status", text)); put("status", result.summary); }
+  catch (error) { put("status", name + " failed: " + (error instanceof Error ? error.message : String(error))); }
+};
+$("patrol").onclick = () => patrol ? stopMotion("Stopped") : startPatrol();
+$("drive").onclick = () => startDrive();
+$("halt").onclick = () => {
+  if(drone?.held)sendCommand("resume");
+  else stopMotion("Stopped");
+};
+$("mapMode").onclick = () => {
+  placing=!placing;
+  $("mapMode").setAttribute("aria-pressed",String(placing));
+  put("hint",placing?"Click open floor on the map to place the dock":"Arrow keys steer · click map to reposition");
+};
+if(wipe)$("wipe").style.display="block";
+
+async function pollLibrary() {
+  if (!document.hidden && !state.busy && !state.hold && !track && !planning && await loadLibrary() && site) await build(true);
+  setTimeout(pollLibrary, 4000);
+}
+
+async function snapshot(index) {
+  renderMain();
+  const blob = await new Promise(resolve => renderer.domElement.toBlob(resolve, "image/png"));
+  await fetch("/snapshot", {method: "POST", headers: {"X-MiniMac": "1", "Content-Type": "image/png", "X-Shot": String(index)}, body: blob});
+}
+
+async function capture(pose, {label = false, plain = false} = {}) {
+  const rgb = new Uint8Array(W * H * 4), depth = new Uint8Array(W * H * 4), mask = label ? new Uint8Array(W * H * 4) : null;
+  world.focus(pose.x, pose.z);
+  if (!plain) world.flush();
+  renderer.shadowMap.needsUpdate = true;
+  const run = () => renderFront(pose, rgb, depth, mask);
+  if (plain) world.withPlain(run); else run();
+  return {rgb, depth, label: mask};
+}
+async function post(path, body, headers = {}) {
+  const r = await fetch(path, {method: "POST", headers: {"X-MiniMac": "1", "Content-Type": body instanceof Uint8Array ? "application/octet-stream" : "application/json", ...headers}, body: body instanceof Uint8Array ? body : JSON.stringify(body)});
+  const text = await r.text();
+  if (!r.ok) throw new Error(path + " " + r.status + " " + text.slice(0, 200));
+  return text ? JSON.parse(text) : null;
+}
+const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get goal() { return goal; }, refreshTime: () => { const t = performance.now(); world.refresh(); return performance.now() - t; }, world, scene, renderer, camera, front, get site() { return site; }, loadSite, renderFront, capture, post, levelCheck, lod, setCam, snapshot, state, stats, frameTimes, cpuTimes, marker, dyn, W, H, chunks: () => chunks, blocked,
+  get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, motion: () => siteRoot?.userData.motion?.summary() ?? null, LW, T};
+window.lab = lab;
+lab.lighting = lighting;
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
+try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
+catch { put("mission","Viewer only"); }
+try{droneModule=await import("/drone.js");}
+catch{put("mission","Fleet unavailable");}
+if(droneModule&&!startGround&&!params.has("cam"))setCam("fleet");
+resize();
+await initialWorld();
+if (params.get("patrol")==="1") startPatrol();
+world.start();
+requestAnimationFrame(frame);
+setTimeout(pollLibrary, 4000);
+if (params.get("check")) runCheck(params.get("check"))();
+if (params.get("snap")) {
+  const shots = params.get("snap").split(",").map(Number);
+  let k = 0;
+  for (const at of shots) { await new Promise(r => setTimeout(r, at * 1000)); await snapshot(k++); }
+}
+</script>
+</body></html>

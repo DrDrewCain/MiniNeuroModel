@@ -1,0 +1,51 @@
+CLICK TABLE: 600 clicks, seeds 10, times 0/60/300
+nothing took the click: 3.7% (22/600)
+  refused at the point: []
+  no machine: [["Waiting for charge: the best placed drone, D2 at 57%, is 6% short of flying there and back to a charger",2],["Waiting for charge: the best placed drone, D2 at 57%, is 3% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 57%, is 12% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 57%, is 4% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 57%, is 7% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 6% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 4% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 1% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 2% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 5% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 22% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 55%, is 13% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 60%, is 2% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 60%, is 1% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 60%, is 17% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 60%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 61%, is 2% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 61%, is 1% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 61%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 61%, is 0% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D1 at 61%, is 3% short of flying there and back to a charger",1]]
+taken: 578; fleet choice matched the counterfactual chooseVehicle: 100% (578/578)
+ALL: not the shortest-route available machine 9.3% (54/578); not the straight-line nearest available 9.3% (54/578); not the nearest drone of all 46.5% (269/578)
+    shortfall when not shortest: route +2.7 m median, +74.8 m max; seconds +0.1 median, +3.8 max; chosen was [["surveying",53],["charging",1]]
+    straight-line shortfall: +2.7 m median, +74.8 m max
+    nearest drone of all was [["delivering",180],["surveying",78],["charging",11]]; extra distance +209.5 m median
+t=0 s: not the shortest-route available machine 20% (40/200); not the straight-line nearest available 20% (40/200); not the nearest drone of all 20% (40/200)
+    shortfall when not shortest: route +2.7 m median, +18.9 m max; seconds +0.1 median, +0.9 max; chosen was [["surveying",40]]
+    straight-line shortfall: +2.7 m median, +18.9 m max
+    nearest drone of all was [["surveying",40]]; extra distance +2.7 m median
+t=60 s: not the shortest-route available machine 3.5% (7/200); not the straight-line nearest available 3.5% (7/200); not the nearest drone of all 64.5% (129/200)
+    shortfall when not shortest: route +7.2 m median, +74.8 m max; seconds +0.4 median, +3.8 max; chosen was [["surveying",7]]
+    straight-line shortfall: +7.2 m median, +74.8 m max
+    nearest drone of all was [["delivering",125],["surveying",4]]; extra distance +228.1 m median
+t=300 s: not the shortest-route available machine 3.9% (7/178); not the straight-line nearest available 3.9% (7/178); not the nearest drone of all 56.2% (100/178)
+    shortfall when not shortest: route +26.9 m median, +48 m max; seconds +0.8 median, +2.4 max; chosen was [["surveying",6],["charging",1]]
+    straight-line shortfall: +26.9 m median, +48 m max
+    nearest drone of all was [["delivering",55],["surveying",34],["charging",11]]; extra distance +385.8 m median
+  e.g. seed 1 t=0 Plaza by Peoples Energy Welcome Pavillion: chose D6 (2196.9 m, climb 0, energy 30.43, charge 64%, surveying) over D2 (2195.9 m, climb 0, energy 32.23, charge 93%, surveying)
+  e.g. seed 1 t=0 Milton Lee Olive Park: chose D6 (2444.5 m, climb 0, energy 31.68, charge 64%, surveying) over D2 (2444.4 m, climb 0, energy 33.17, charge 93%, surveying)
+  e.g. seed 1 t=0 Lake Michigan: chose D2 (2932.7 m, climb 0, energy 36.73, charge 93%, surveying) over D6 (2929.9 m, climb 0, energy 37.6, charge 64%, surveying)
+  e.g. seed 1 t=0 Northerly Island: chose D5 (3115.2 m, climb 0, energy 36.68, charge 71%, surveying) over D3 (3096.3 m, climb 0, energy 38.86, charge 86%, surveying)
+  e.g. seed 1 t=60 Festival Hall Loading Dock: chose D6 (2428 m, climb 16.37, energy 32.07, charge 55%, surveying) over D2 (2427.8 m, climb 16.63, energy 33.42, charge 84%, surveying)
+  e.g. seed 2 t=0 Plaza by Peoples Energy Welcome Pavillion: chose D6 (2196.9 m, climb 0, energy 30.43, charge 64%, surveying) over D2 (2195.9 m, climb 0, energy 32.23, charge 93%, surveying)
+follow-through: drone visibly closing (4 m nearer) after median 1.08 s, p90 3.5 s, max 4.05 s; never closed 0% (0/578)
+arrived within the follow window 100% (578/578); arrival / quoted seconds median 1.08, p90 1.24, max 2.62
+runs with replanning retries after the click 0% (0/578); handed to another drone mid-way 0% (0/578); fleet held at end 0% (0/578)
+
+TWO CLICKS ONE SECOND APART: 150 pairs
+first errand kept by its first drone through the second click: 100% (150/150)
+first errand arrival vs a single click: median delay 0 s, max 2.01 s, 0.7% (1/150) more than 2 s later; first errand never arrived 0% (0/150)
+second click taken 95.3% (143/150); nothing: [["Waiting for charge: the best placed drone, D2 at 56%, is 3% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D4 at 40%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D3 at 51%, is 0% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D5 at 36%, is 16% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D4 at 41%, is 10% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D4 at 41%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D2 at 50%, is 8% short of flying there and back to a charger",1]]
+second taker was the shortest-route available 91.6% (131/143)
+first click's drone was nearer to the second place than the drone sent 39.9% (57/143); by median 22.1 m
+second errand onset median 1.05 s, p90 3.25 s; arrived 100% (143/143)
+
+REPEATED CLICKS (20 s apart from 60 s): 10 seeds
+  click 1: taken 100% (10/10), free machines median 3, earlier-click drones still holding station 0; nothing: []
+  click 2: taken 100% (10/10), free machines median 2, earlier-click drones still holding station 1; nothing: []
+  click 3: taken 70% (7/10), free machines median 1, earlier-click drones still holding station 2; nothing: [["Waiting for charge: the best placed drone, D3 at 71%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D5 at 60%, is 2% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D5 at 55%, is 8% short of flying there and back to a charger",1]]
+  click 4: taken 30% (3/10), free machines median 0, earlier-click drones still holding station 3; nothing: [["Every vehicle is busy or charging",6],["Waiting for charge: the best placed drone, D6 at 42%, is 14% short of flying there and back to a charger",1]]
+  click 5: taken 0% (0/10), free machines median 0, earlier-click drones still holding station 3; nothing: [["Every vehicle is busy or charging",9],["Waiting for charge: the best placed drone, D6 at 41%, is 2% short of flying there and back to a charger",1]]
+  click 6: taken 10% (1/10), free machines median 1, earlier-click drones still holding station 3; nothing: [["Every vehicle is busy or charging",5],["Waiting for charge: the best placed drone, D6 at 39%, is 29% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D6 at 39%, is 8% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D6 at 36%, is 6% short of flying there and back to a charger",1],["Waiting for charge: the best placed drone, D6 at 38%, is 7% short of flying there and back to a charger",1]]
+
+CLICK ON SEED 7 AT 2400 S: 20 clicks, each on its own replay
+taken 95% (19/20); fleet held at the click 0% (0/20)
+of those taken: drone visibly closing within 120 s 100% (19/19); arrived within 120 s 63.2% (12/19)
+status said 'Flying to …' while nothing moved 0% (0/20)

@@ -1,0 +1,31 @@
+clicks that arrived 234
+
+level flights (no climb, no descent on the route, no lane above it): n 6
+  actual / quoted p10 1.19 median 1.59 p90 1.63 | within a quarter 1/6
+  actual - route/5 (s) p10 0.68 median 0.68 p90 0.69
+  flown / route p10 1 median 1 p90 1.01
+
+descent only (route goes down at least 2 units, no lane above it): n 21
+  actual / quoted p10 1.17 median 1.64 p90 3.53
+  descent on the route (units) p10 4.1 median 15.89 p90 33.75
+  (actual - quoted) / descent: seconds per unit of descent p10 0.14 median 0.27 p90 0.4
+  actual / (quoted + descent/3) p10 0.78 median 0.92 p90 1.13 | within a quarter 20/21
+
+lane above the route by at least 2 units: n 142 of 234
+  lane height above the route top (units) p10 4.07 median 21.17 p90 55.45
+  actual / quoted p10 1.03 median 1.5 p90 3.47
+  (actual - quoted - descent/3) / lane height: seconds per unit of lane p10 -0.03 median 0.31 p90 0.58
+  actual / (quoted + descent/3 + 2 * lane/3) p10 0.65 median 0.78 p90 0.95 | within a quarter 78/142
+
+all clicks
+  actual / quoted p10 0.82 median 1.31 p90 3.3 | within a quarter 89/234
+  actual / (quoted + descent/3) p10 0.78 median 1.13 p90 2.13 | within a quarter 122/234
+  actual / (quoted + descent/3 + 2 * lane/3) p10 0.65 median 0.82 p90 1.08 | within a quarter 144/234
+  share with descent on the route 95/234 | share with a lane above the route 154/234
+
+the track as flyTrack flies it: climb to the top of the flight while the horizontal leg runs, then come straight down onto the spot
+  seconds = 0.68 + max(route/5, climb to top/3) + (top - spot)/3, with the top as flown
+  actual / that p10 0.82 median 1 p90 1.2 | within a quarter 215/234
+  same on clicks with no replan p10 0.81 median 0.99 p90 1.24 | within a quarter 61/68
+  descent from the top to the spot (units) p10 0 median 14.91 p90 53.47 | as seconds at 3 units/s p10 0 median 4.97 p90 17.82
+  quoted seconds p10 1.96 median 14.01 p90 37.21 | actual seconds p10 3.77 median 17.92 p90 48.07

@@ -16,9 +16,12 @@ import torch
 sys.path.append(str(Path(__file__).parent.parent))
 
 from src.model.llm import ContinualLLM, ModelConfig
+from src.model.recall import PrefixRecall
 from src.tokenization.bpe_tokenizer import BPETokenizer
 from src.lora.lora_model import LoRAModel
 from src.lora.lora_layer import LoRAConfig
+from scripts.language_runtime import bind
+from src.model.sparse import capacity
 
 
 def generate_text(model, tokenizer, prompt, device, **generation_kwargs):
@@ -26,11 +29,10 @@ def generate_text(model, tokenizer, prompt, device, **generation_kwargs):
     model.eval()
 
     # Encode prompt
-    input_ids = torch.tensor(
-        [tokenizer.encode(prompt, add_special_tokens=True)],
-        dtype=torch.long,
-        device=device
-    )
+    tokens = tokenizer.encode(prompt, add_special_tokens=False)
+    if not tokens:
+        raise ValueError("Prompt must contain at least one token")
+    input_ids = torch.tensor([tokens], dtype=torch.long, device=device)
 
     # Generate
     with torch.no_grad():
@@ -125,10 +127,11 @@ def main():
     parser = argparse.ArgumentParser(description="Generate text with LLM")
 
     # Model
-    parser.add_argument("--model", type=str, required=True,
+    parser.add_argument("--model", type=str, default="checkpoints/current/model.pt",
                        help="Path to model checkpoint")
-    parser.add_argument("--tokenizer", type=str, required=True,
+    parser.add_argument("--tokenizer", type=str, default="checkpoints/current/tokenizer",
                        help="Path to tokenizer")
+    parser.add_argument("--recall", type=Path, help="Optional prefix recall weights")
 
     # Generation
     parser.add_argument("--prompt", type=str,
@@ -145,7 +148,7 @@ def main():
                        help="Repetition penalty")
 
     # Device
-    parser.add_argument("--device", type=str, default="mps",
+    parser.add_argument("--device", type=str, default="auto",
                        help="Device (cpu, cuda, mps)")
 
     # Mode
@@ -180,13 +183,14 @@ def main():
 
     # Load model
     print("Loading model...")
-    checkpoint = torch.load(args.model, map_location='cpu')
+    checkpoint = torch.load(args.model, map_location='cpu', weights_only=True, mmap=True)
 
     config = ModelConfig(**checkpoint['config'])
-    base_model = ContinualLLM(config)
+    model: torch.nn.Module
 
     # Check if this is a continual learning checkpoint (has LoRA)
     if 'state_dict' in checkpoint:
+        base_model = ContinualLLM(config)
         state_dict = checkpoint['state_dict']
         # Check if state dict has LoRA components (has 'base_model.' prefix or 'lora' keys)
         has_lora = any('lora' in key or 'base_model.' in key for key in state_dict.keys())
@@ -214,30 +218,35 @@ def main():
     elif 'model_state_dict' in checkpoint:
         # Pretrain format - no LoRA
         state_dict = checkpoint['model_state_dict']
-        model = base_model
-        model.load_state_dict(state_dict)
+        model = bind(config, state_dict)
+        if config.expert_counts:
+            print(f"Active per token: {capacity(model)['active_per_token']:,}")
     else:
         raise KeyError("Checkpoint must contain either 'model_state_dict' or 'state_dict'")
 
     model.to(device)
     model.eval()
 
-    # Get param count (handle both LoRAModel and regular model)
-    if hasattr(model, 'get_num_params'):
-        num_params = model.get_num_params()
-    else:
-        num_params = sum(p.numel() for p in model.parameters())
+    num_params = sum(p.numel() for p in model.parameters())
 
     print(f"✓ Loaded: {num_params:,} parameters\n")
 
     # Generation kwargs
     generation_kwargs = {
+        'eos_token_id': tokenizer.vocab[tokenizer.special_tokens[0]] if tokenizer.special_tokens else None,
         'max_new_tokens': args.max_tokens,
         'temperature': args.temperature,
         'top_k': args.top_k,
         'top_p': args.top_p,
         'repetition_penalty': args.repetition_penalty
     }
+
+    if args.recall:
+        if tokenizer.eos_token_id is None:
+            parser.error("Prefix recall needs a document boundary token")
+        recall = PrefixRecall(tokenizer.eos_token_id)
+        recall.load_state_dict(torch.load(args.recall, map_location="cpu", weights_only=True), strict=True)
+        generation_kwargs["recall"] = recall.to(device).eval()
 
     print("Generation settings:")
     for key, value in generation_kwargs.items():

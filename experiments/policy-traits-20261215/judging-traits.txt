@@ -1,0 +1,12 @@
+suite lock taken after 20s at 01:12:06
+trait readout at each vehicle's own judged trips (geometric means of ratio to rated):
+  D1 drone trips 2891 median wind 5.2 min wind 0.9 median climb 25 | energy true 1.475 learned 1.482 | time true 1.286 learned 1.298 | intercept energy 1.24 wind slope 0.280 intercept time 1.02 wind slope 0.354 | traits health 0.81 perDistance 0.98 perClimb 0.94 wind 1.45 speed 1.00
+  D2 drone trips 2827 median wind 8.3 min wind 8.1 median climb 24 | energy true 1.257 learned 1.262 | time true 1.450 learned 1.443 | intercept energy 1.11 wind slope 0.120 intercept time 1.19 wind slope 0.186 | traits health 0.95 perDistance 0.89 perClimb 1.00 wind 1.34 speed 1.00
+  D3 drone trips 2841 median wind 6.8 min wind 4.5 median climb 19 | energy true 1.369 learned 1.370 | time true 1.376 learned 1.375 | intercept energy 1.13 wind slope 0.223 intercept time 1.10 wind slope 0.272 | traits health 0.81 perDistance 0.86 perClimb 1.07 wind 1.41 speed 1.00
+  D4 drone trips 3126 median wind 7.0 min wind 4.5 median climb 7 | energy true 1.350 learned 1.355 | time true 1.396 learned 1.393 | intercept energy 1.10 wind slope 0.244 intercept time 1.09 wind slope 0.298 | traits health 0.91 perDistance 0.95 perClimb 1.00 wind 1.48 speed 1.00
+  R1 rover trips  892 median wind 6.4 min wind 1.4 median climb 29 | energy true 0.988 learned 0.976 | time true 0.972 learned 0.985 | intercept energy 0.96 wind slope -0.021 intercept time 0.98 wind slope 0.005 | traits health 0.98 perDistance 0.93 perClimb 1.06 wind 1.00 speed 1.04
+  R2 rover trips  904 median wind 7.6 min wind 7.6 median climb 30 | energy true 1.319 learned 1.319 | time true 0.934 learned 0.943 | intercept energy 1.13 wind slope 0.113 intercept time 0.96 wind slope -0.032 | traits health 0.76 perDistance 0.96 perClimb 1.13 wind 1.00 speed 1.09
+  R3 rover trips  987 median wind 7.0 min wind 4.5 median climb 0 | energy true 1.096 learned 1.120 | time true 0.974 learned 0.991 | intercept energy 1.09 wind slope 0.031 intercept time 0.98 wind slope 0.007 | traits health 0.99 perDistance 1.08 perClimb 1.05 wind 1.00 speed 1.03
+headroom: mean real energy per delivery 11.87 · energy factor spread drones 0.173 rovers 0.335 · changed share 0.023
+  upper bound on reward gain from energy = 0.02 × energy × spread × changed share = 0.00181 against an SE of 0.0016
+suite exit 0 at 01:12:06
