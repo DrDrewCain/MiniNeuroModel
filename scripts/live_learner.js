@@ -197,8 +197,8 @@ function loadMisses(saved,count){
 /** @param {{heads:Readonly<Record<string,Identity>>}} shape */
 export function createLiveLearner({heads}){
   const names=Object.keys(heads);
-  /** @type {Map<string,{width:number|null,kinds:Map<string,Bank>,machines:Map<string,Shift>}>} */
-  const state=new Map(names.map(name=>[name,{width:null,kinds:new Map(),machines:new Map()}]));
+  /** @type {Map<string,{width:number|null,kinds:Map<string,Bank>,machines:Map<string,Shift>,taught:Map<string,number>}>} */
+  const state=new Map(names.map(name=>[name,{width:null,kinds:new Map(),machines:new Map(),taught:new Map()}]));
   /** @type {Map<string,Offer>} */
   const offers=new Map();
   /** @type {Map<string,Tally>} */
@@ -287,6 +287,8 @@ export function createLiveLearner({heads}){
     const scored={t:known.t,error:Object.fromEntries(Object.entries(predictionsOf(known)).map(([source,p])=>[source,miss(p)]))};
     const y=Float64Array.of(outcome.seconds,outcome.energy);
     for(const [head,x] of known.inputs){
+      const taught=stateOf(head).taught;
+      for(const key of ["kind:"+known.kind,"machine:"+known.machine])taught.set(key,(taught.get(key)??0)+1);
       const base=known.bases.get(head);
       if(base)learnShift(shiftOf(head,known.machine),Float64Array.of(y[0]-base[0],y[1]-base[1]));
       learnBank(bankOf(head,known.kind),x,y);
@@ -305,13 +307,14 @@ export function createLiveLearner({heads}){
       return {paired:paired.length,mean:paired.length?paired.reduce((sum,s)=>sum+Math.abs(s.error[source]?.[target]??0),0)/paired.length:null,
         quote:paired.length?paired.reduce((sum,s)=>sum+Math.abs(s.error.quote?.[target]??0),0)/paired.length:null};
     };
-    return {lessons:tally.lessons,errors:Object.fromEntries(sources.map(source=>[source,{seconds:against(source,"seconds"),energy:against(source,"energy")}]))};
+    return {lessons:tally.lessons,taught:Object.fromEntries(names.map(head=>[head,stateOf(head).taught.get(key)??0])),
+      errors:Object.fromEntries(sources.map(source=>[source,{seconds:against(source,"seconds"),energy:against(source,"energy")}]))};
   }
   function save(){
     return {format:LEARNER_FORMAT,version:LEARNER_VERSION,
       heads:Object.fromEntries(names.map(name=>{
         const s=stateOf(name);
-        return [name,{identity:heads[name],width:s.width,
+        return [name,{identity:heads[name],width:s.width,taught:Object.fromEntries(s.taught),
           kinds:Object.fromEntries([...s.kinds].map(([kind,bank])=>[kind,{inputs:bank.inputs.map(x=>Array.from(x)),targets:bank.targets.map(y=>Array.from(y)),misses:dumpMisses(bank.misses)}])),
           machines:Object.fromEntries([...s.machines].map(([machine,shift])=>[machine,{residuals:shift.residuals.map(r=>Array.from(r)),misses:dumpMisses(shift.misses)}]))}];
       })),
@@ -340,7 +343,7 @@ export function createLiveLearner({heads}){
   function loadHead(name,dumped){
     const s=stateOf(name);
     const width=dumped.width;
-    if(!(width===null||finite(width))||!isRecord(dumped.kinds)||!isRecord(dumped.machines))return false;
+    if(!(width===null||finite(width))||!isRecord(dumped.kinds)||!isRecord(dumped.machines)||!isRecord(dumped.taught)||!Object.values(dumped.taught).every(finite))return false;
     /** @type {Map<string,Bank>} */
     const kinds=new Map();
     for(const [kind,bank] of Object.entries(dumped.kinds)){
@@ -360,10 +363,11 @@ export function createLiveLearner({heads}){
       machines.set(machine,{residuals:shift.residuals.map(r=>Float64Array.from(r)),misses});
     }
     s.width=width;s.kinds=kinds;s.machines=machines;
+    s.taught=new Map(Object.entries(dumped.taught).filter(/** @returns {entry is [string,number]} */entry=>finite(entry[1])));
     return true;
   }
   /** @param {string} head @param {string} machine */
   const lessonsOf=(head,machine)=>state.get(head)?.machines.get(machine)?.residuals.length??0;
-  return {offer,hear,deliver,drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,lessonsOf,
+  return {offer,hear,deliver,known:()=>[...tallies.keys()],drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,lessonsOf,
     kind:(/** @type {string} */kind)=>status("kind:"+kind),machine:(/** @type {string} */machine)=>status("machine:"+machine),heads:names};
 }
