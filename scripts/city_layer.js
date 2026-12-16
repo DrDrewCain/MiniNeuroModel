@@ -196,6 +196,7 @@ export const railSteep=area=>profileOf(area).steep;
 export const railCounts=area=>profileOf(area).counts;
 export const railYields=area=>profileOf(area).yields;
 export const railPortals=area=>profileOf(area).portals;
+export const railLevels=area=>profileOf(area).levels;
 export const railSpans=area=>spansOf(groundRail(area));
 
 function splitAt(r,least){
@@ -1013,7 +1014,7 @@ export function streetGraph(area){
     nodes[e.to].y=Math.max(nodes[e.to].y??-Infinity,e.y.at(-1));
   }
   for(const [key,rise] of flights)if(index.has(key))nodes[index.get(key)].flight=rise;
-  return {nodes,edges,join:JOIN};
+  return {nodes,edges,join:JOIN,levels:area.rail?.length?railLevels(area):[]};
 }
 
 export function carriedStreets(graph,city){

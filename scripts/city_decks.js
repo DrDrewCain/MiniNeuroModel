@@ -10,7 +10,7 @@ export function railProfile(area){
   const pins={low:new Map(),exact:new Map(),base:new Map()};
   const counts={streets:0,sameLayer:0,overLayer:0,levels:0,railLevels:0,portals:0,deadEnds:0,lifts:0,yielded:0,unmet:0,spans:0,yielded45:0,yieldedLevel:0,raisedPortals:0};
   const lifts=railCrossings(ways,pins,counts,cap);
-  const records=streetCrossings(ways,streets,pins,counts,scale,cap);
+  const levels=[],records=streetCrossings(ways,streets,pins,counts,scale,cap,levels);
   densify(ways,BANK_STEP_M*scale,reachOf(ways,pins,BANK_REACH_M*scale));
   for(const w of ways)build(w);
   const portalEnds=groundEnds(ways,area.rail.filter(r=>r.t),pins,counts);
@@ -27,7 +27,7 @@ export function railProfile(area){
     heights=solve(graph,pins,scale);
   }
   counts.unmet=[...lowPins(pins)].filter(([k,v])=>heights.get(k)<v-EPS*scale).length;
-  return {...finish(ways,heights,counts,scale),yields,portals};
+  return {...finish(ways,heights,counts,scale),yields,portals,levels:levelCrossings([...levels,...records.filter(r=>r.to===0)])};
 }
 
 export function deckAt(r,segment,t){
@@ -175,25 +175,37 @@ function streetHits(ways,streets,scale){
   });
 }
 
-function streetCrossings(ways,streets,pins,counts,scale,cap){
+function streetCrossings(ways,streets,pins,counts,scale,cap,levels){
   const clear=STREET_CLEAR_M*scale,level=handle=>pins.exact.set(handle,0),ends=groundEndsAt(ways),records=[];
   for(const hits of streetHits(ways,streets,scale))for(const {street,way:w,s,sin} of hits){
     const half=Math.max(street.w,.6*scale)/2;
     if(!w.raised){
       counts.levels++;
       pinAround(w,s,Math.min(flank(sin,half,BANK_HALF),cap),"u",level);
+      levels.push({street,way:w,s,sin});
       continue;
     }
     const over=streetLayer(street)-railLayer(w.src);
     if(over>0){counts.overLayer++;continue;}
     if(over===0){counts.sameLayer++;continue;}
     counts.streets++;
-    const reach=Math.min(flank(sin,half,DECK_HALF),cap),record={street,way:w,s,to:STREET_CLEAR_M,overflow:[]};
+    const reach=Math.min(flank(sin,half,DECK_HALF),cap),record={street,way:w,s,sin,to:STREET_CLEAR_M,overflow:[]};
     record.handles=pinAround(w,s,reach,"a",handle=>pins.low.set(handle,clear));
     counts.spans+=overflow(w,s,reach,ends,pins,clear,record);
     records.push(record);
   }
   return records;
+}
+
+function levelCrossings(hits){
+  return hits.filter(({street})=>!street.b).map(({street,way,s,sin})=>({street:street.id,rail:way.src.id,c:way.src.c,at:pointAlong(way,s),dir:headingAlong(way,s),sin}));
+}
+
+function headingAlong({line,cum},s){
+  let i=1;
+  while(i<line.length-1&&cum[i]<s)i++;
+  const p=line[i-1],q=line[i],length=Math.max(Math.hypot(q[0]-p[0],q[1]-p[1]),EPS);
+  return [(q[0]-p[0])/length,(q[1]-p[1])/length];
 }
 
 function groundEndsAt(ways){

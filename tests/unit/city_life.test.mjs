@@ -50,26 +50,62 @@ test("cars drive the real carriageways and people walk the real footways, crossi
   assert.deepEqual({offCar:offCar.length,offWalk:offWalk.length},{offCar:0,offWalk:0});
 });
 
-test("a car only crosses a signal's stop line on green",()=>{
-  const runs=[];
-  let before=new Map(),checked=0;
-  run(4,90,[home],life=>{
-    for(const car of life.cars){
-      const was=before.get(car);
-      if(!was||!car.way||car.odo<was.odo)continue;
-      const now=new Map(life.stopLines(car).map(line=>[line.node,line]));
-      for(const line of was.lines){
-        const after=now.get(line.node);
-        if(line.front<-1e-9||after&&after.front>=-1e-9)continue;
-        checked++;
-        const light=signalLight(line.signal,line.group,life.time);
-        if(light!=="green")runs.push(light);
-      }
+const zebraCells=new Map();
+for(const e of graph.edges){
+  if(e.class!=="crossing")continue;
+  for(let i=1;i<e.points.length;i++){
+    const [a,b]=[e.points[i-1],e.points[i]],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.25));
+    for(let k=0;k<=n;k++){
+      const x=a[0]+(b[0]-a[0])*k/n,z=a[1]+(b[1]-a[1])*k/n,key=Math.floor(x/4)+":"+Math.floor(z/4);
+      if(!zebraCells.has(key))zebraCells.set(key,[]);
+      zebraCells.get(key).push([x,z]);
     }
-    before=new Map(life.cars.filter(c=>c.way).map(c=>[c,{lines:life.stopLines(c),odo:c.odo}]));
-  });
-  assert.ok(checked>20,"only "+checked+" stop lines crossed");
-  assert.deepEqual(runs,[]);
+  }
+}
+
+function onZebra(car){
+  const band=2*loop.scale,reach=car.length/2+band,cs=Math.cos(car.pose.yaw),sn=Math.sin(car.pose.yaw);
+  for(let i=Math.floor((car.pose.x-reach)/4);i<=Math.floor((car.pose.x+reach)/4);i++)for(let j=Math.floor((car.pose.z-reach)/4);j<=Math.floor((car.pose.z+reach)/4);j++)
+    for(const [x,z] of zebraCells.get(i+":"+j)??[]){
+      const dx=x-car.pose.x,dz=z-car.pose.z;
+      if(Math.abs(dx*cs+dz*sn)<=reach&&Math.abs(-dx*sn+dz*cs)<=car.half)return true;
+    }
+  return false;
+}
+
+test("a car crosses a signal's stop line on green, or on amber only when its front was already past the near edge of the zebra as amber began, and never on red",()=>{
+  const onRed=[],early=[];
+  let checked=0,amber=0;
+  for(const seed of [2,3,5]){
+    let before=new Map();
+    const onsets=new Map();
+    run(seed,90,[home],life=>{
+      for(const car of life.cars){
+        const was=before.get(car);
+        if(!was||!car.way||car.odo<was.odo)continue;
+        const now=new Map(life.stopLines(car).map(line=>[line.node,line]));
+        for(const line of was.lines){
+          if(line.front<-1e-9)continue;
+          const light=signalLight(line.signal,line.group,life.time),key=line.node,known=onsets.get(car)?.get(key);
+          if(light==="amber"&&!(known&&life.time-known.at<=3+1e-9)){
+            if(!onsets.has(car))onsets.set(car,new Map());
+            onsets.get(car).set(key,{at:life.time,on:was.on});
+          }
+          const after=now.get(line.node);
+          if(after&&after.front>=-1e-9)continue;
+          checked++;
+          if(light==="red")onRed.push([seed,life.time.toFixed(2),line.node]);
+          if(light!=="amber")continue;
+          amber++;
+          if(!onsets.get(car).get(key).on)early.push([seed,life.time.toFixed(2),line.node]);
+        }
+      }
+      before=new Map(life.cars.filter(c=>c.way).map(c=>[c,{lines:life.stopLines(c),odo:c.odo,on:onZebra(c)}]));
+    });
+  }
+  assert.ok(checked>60,"only "+checked+" stop lines crossed");
+  assert.ok(amber>0,"no car finished a crossing on amber");
+  assert.deepEqual({onRed,early},{onRed:[],early:[]});
 });
 
 test("the walk phase at every signal only runs while the crossed road is red and the other way is green",()=>{
