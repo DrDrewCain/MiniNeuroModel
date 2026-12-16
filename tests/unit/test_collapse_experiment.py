@@ -6,15 +6,16 @@ from scripts.collapse_experiment import Prepared, constant_velocity, horizon, ve
 from src.world.heads import fit_scaler
 from src.world.motion import ACTION_FIELDS, Windows
 
-FIELDS = ("t", "speed", "accel", "turn", "stage", *[f"ahead{m}_{a}" for m in (2, 5, 10, 20) for a in ("f", "s")],
+FIELDS = ("t", "speed", "accel", "turn", "stage", "pace", *[f"ahead{m}_{a}" for m in (2, 5, 10, 20) for a in ("f", "s")],
           "crossing_m", "crossing_open", "crossing_change", "free_0", "people_near", "cars_near",
           *[f"n{j}_{p}" for j in range(8) for p in ("kind", "f", "s", "vf", "vs")])
 
 
-def prepared(rows: np.ndarray) -> Prepared:
-    moves = rows[:, [FIELDS.index(name) for name in ACTION_FIELDS]]
+def prepared(rows: np.ndarray, chosen: tuple[str, ...] = ACTION_FIELDS, top_speed: float = 1.0) -> Prepared:
+    moves = rows[:, [FIELDS.index(name) for name in chosen]]
     w = Windows(frames=rows, moves=moves, raw=rows, anchors=np.array([0]), places=["grid"], seeds=np.array([1]), context=1, ahead=3)
-    return Prepared(w=w, train=np.array([0]), test=np.array([0]), inputs=fit_scaler(rows), actions=fit_scaler(moves), facts=[], privileged=FIELDS.index("crossing_change"), fields=FIELDS)
+    return Prepared(w=w, train=np.array([0]), test=np.array([0]), inputs=fit_scaler(rows), actions=fit_scaler(moves), facts=[], privileged=FIELDS.index("crossing_change"),
+                    fields=FIELDS, action_names=chosen, top_speed=top_speed)
 
 
 def test_the_constant_velocity_baseline_moves_each_neighbour_on_its_velocity_and_the_rover_along_its_route() -> None:
@@ -35,6 +36,17 @@ def test_the_constant_velocity_baseline_moves_each_neighbour_on_its_velocity_and
     rows[0, FIELDS.index("n1_vs")] = 12
     gone = constant_velocity(prepared(rows), np.array([0]), 2)[0]
     assert gone[1] == 0 and gone[2] == 0 and gone[3] == 0, "a car that drives out of the 20 m circle is no longer sensed"
+
+
+def test_when_the_action_is_the_chosen_pace_the_rover_keeps_to_its_route_at_that_pace_of_its_top_speed() -> None:
+    rows = np.zeros((4, len(FIELDS)))
+    for m in (2, 5, 10, 20):
+        rows[0, FIELDS.index(f"ahead{m}_f")] = m
+    rows[0, [FIELDS.index(n) for n in ("crossing_m", "n0_kind", "n0_f")]] = [10, 1, 10]
+    rows[1:, FIELDS.index("pace")] = [0.5, 0.0, 1.0]
+    rows[1:, FIELDS.index("speed")] = 9.0
+    facts = constant_velocity(prepared(rows, ("pace",), 2.0), np.array([0]), 3)[0]
+    assert np.isclose(facts[6], 7.0) and np.isclose(facts[2], 7.0)
 
 
 def result_with(rank: float, now: float, roll: float, copy: float) -> dict[str, object]:

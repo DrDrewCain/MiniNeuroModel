@@ -77,6 +77,8 @@ def test_motion_windows_leave_out_privileged_fields_and_take_the_next_seconds_mo
     assert first[:, 0].tolist() == [5.0, 6.0, 7.0]
     assert w.stack(w.anchors[:1]).shape == (1, 4 * frames.shape[1])
     assert np.allclose(w.stack(w.anchors[:1], offset=1), frames[1:5].reshape(1, -1))
+    chosen = windows(motion, context=4, ahead=3, actions=("accel",))
+    assert np.allclose(chosen.actions(chosen.anchors[:1])[0].ravel(), [0.4, 0.5, 0.6])
 
 
 def test_motion_from_an_episode_not_in_metres_is_refused(tmp_path: Path) -> None:

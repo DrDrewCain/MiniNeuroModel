@@ -33,32 +33,37 @@ class Prepared:
     facts: list[int]
     privileged: int
     fields: tuple[str, ...]
+    action_names: tuple[str, ...]
+    top_speed: float
 
 
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(description="Compare EMA, stop-gradient, SIGReg and VISReg on rover motion, and measure how far ahead the predictor helps")
-    cli.add_argument("--data", type=Path, default=Path("data/motion-smoke-01"))
+    cli.add_argument("--data", type=Path, default=Path("data/motion-smoke-02"))
+    cli.add_argument("--actions", default="pace")
     cli.add_argument("--held", default="boston,kyiv,mexico-city")
     cli.add_argument("--variant", choices=VARIANTS)
     cli.add_argument("--summarise", action="store_true")
     cli.add_argument("--steps", type=int, default=600)
     cli.add_argument("--budget", type=float, default=150.0)
     cli.add_argument("--batch", type=int, default=256)
-    cli.add_argument("--out", type=Path, default=Path("data/collapse-01"))
+    cli.add_argument("--out", type=Path, default=Path("data/collapse-02"))
     cli.add_argument("--seed", type=int, default=7)
     cli.add_argument("--sample", type=int, default=8000)
     return cli
 
 
-def prepare(data: Path, held: set[str]) -> Prepared:
+def prepare(data: Path, held: set[str], action_names: tuple[str, ...]) -> Prepared:
     motion = load_motion(data.glob("*.json.gz"))
-    w = windows(motion, context=4, ahead=max(HORIZONS), every=2)
+    w = windows(motion, context=4, ahead=max(HORIZONS), every=2, actions=action_names)
     test_mask = np.array([p in held for p in w.places])
     train, test = np.where(~test_mask)[0], np.where(test_mask)[0]
     inputs = fit_scaler(w.stack(w.anchors[train]))
     actions = fit_scaler(w.actions(w.anchors[train])[:, 0])
     facts = [motion.fields.index(name) for name in SURROUNDINGS]
-    return Prepared(w=w, train=train, test=test, inputs=inputs, actions=actions, facts=facts, privileged=motion.fields.index("crossing_change"), fields=motion.fields)
+    speeds = w.raw[w.anchors[train], motion.fields.index("speed")]
+    return Prepared(w=w, train=train, test=test, inputs=inputs, actions=actions, facts=facts, privileged=motion.fields.index("crossing_change"), fields=motion.fields,
+                    action_names=action_names, top_speed=float(np.quantile(speeds, 0.99)))
 
 
 def tensor(values: Matrix) -> torch.Tensor:
@@ -186,9 +191,18 @@ def along_route(rows: Matrix, fields: tuple[str, ...], travelled: np.ndarray) ->
     return position, np.arctan2(direction[:, 1], direction[:, 0])
 
 
+def planned_travel(prep: Prepared, rows: np.ndarray, k: int) -> np.ndarray:
+    moves = prep.w.actions(prep.w.anchors[rows])[:, :k]
+    if "pace" in prep.action_names:
+        paced: np.ndarray = prep.top_speed * moves[:, :, prep.action_names.index("pace")].sum(1)
+        return paced
+    measured: np.ndarray = moves[:, :, prep.action_names.index("speed")].sum(1)
+    return measured
+
+
 def constant_velocity(prep: Prepared, rows: np.ndarray, k: int) -> Matrix:
     fields, raw = prep.fields, prep.w.raw[prep.w.anchors[rows]]
-    travelled = prep.w.actions(prep.w.anchors[rows])[:, :k, 0].sum(1)
+    travelled = planned_travel(prep, rows, k)
     position, heading = along_route(raw, fields, travelled)
     c, s = np.cos(heading)[:, None], np.sin(heading)[:, None]
     kinds = raw[:, [fields.index(f"n{j}_kind") for j in range(SLOTS)]]
@@ -358,7 +372,7 @@ def main() -> None:
     if result_path.exists():
         print(json.dumps({"variant": args.variant, "done": True}))
         return
-    prep = prepare(args.data, set(args.held.split(",")))
+    prep = prepare(args.data, set(args.held.split(",")), tuple(args.actions.split(",")))
     run = load_run(prep, args.seed, checkpoint)
     print(json.dumps({"variant": args.variant, "threads": torch.get_num_threads(), "interop": torch.get_num_interop_threads(), "windows": len(prep.w.anchors),
                       "train": len(prep.train), "test": len(prep.test), "from_step": run.step, "load_seconds": round(time.monotonic() - began, 1)}), flush=True)

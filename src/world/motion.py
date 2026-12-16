@@ -98,14 +98,14 @@ def frame_inputs(rows: Matrix, fields: Sequence[str], privileged: Sequence[str])
     return out
 
 
-def windows(motion: MotionSet, context: int = 4, ahead: int = 8, every: int = 1) -> Windows:
+def windows(motion: MotionSet, context: int = 4, ahead: int = 8, every: int = 1, actions: Sequence[str] = ACTION_FIELDS) -> Windows:
     fields = motion.fields
-    stage, actions = fields.index("stage"), [fields.index(name) for name in ACTION_FIELDS]
+    stage, chosen = fields.index("stage"), [fields.index(name) for name in actions]
     frames, moves, raws, anchors, places, seeds = [], [], [], [], [], []
     offset = 0
     for seq in motion.sequences:
         frames.append(frame_inputs(seq.rows, fields, motion.privileged))
-        moves.append(seq.rows[:, actions])
+        moves.append(seq.rows[:, chosen])
         raws.append(seq.rows)
         moving = np.isin(seq.rows[:, stage].astype(int), MOVING_STAGES)
         for t in range(context - 1, len(seq.rows) - ahead - 1, every):
