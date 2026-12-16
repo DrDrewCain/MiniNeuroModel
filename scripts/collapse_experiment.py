@@ -100,7 +100,7 @@ class Run:
 def fresh_run(prep: Prepared, seed: int) -> Run:
     torch.manual_seed(seed)
     width = prep.w.stack(prep.w.anchors[:1]).shape[1]
-    encoder, predictor = Encoder(width), Predictor()
+    encoder, predictor = Encoder(width), Predictor(actions=len(prep.action_names))
     optimizer = torch.optim.AdamW([*encoder.parameters(), *predictor.parameters()], lr=1e-3, weight_decay=1e-4)
     return Run(encoder=encoder, target=frozen_copy(encoder), predictor=predictor, optimizer=optimizer, step=0, history=[],
                picker=np.random.default_rng(seed), generator=torch.Generator().manual_seed(seed))

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from scripts.collapse_experiment import Prepared, constant_velocity, horizon, verdict
+import torch
+
+from scripts.collapse_experiment import Prepared, constant_velocity, fresh_run, horizon, verdict
 from src.world.heads import fit_scaler
 from src.world.motion import ACTION_FIELDS, Windows
 
@@ -62,3 +64,10 @@ def test_the_verdict_follows_the_rules_written_before_the_run() -> None:
     assert verdict(result_with(30.0, 0.5, 0.2, 0.5), untrained)["verdict"] == "partial collapse"
     assert horizon(result_with(30.0, 0.75, 0.2, 0.5)) == 8
     assert horizon(result_with(30.0, 0.75, 0.6, 0.5)) == 0
+
+
+def test_a_fresh_run_sizes_its_predictor_to_the_chosen_actions() -> None:
+    rows = np.zeros((4, len(FIELDS)))
+    run = fresh_run(prepared(rows, ("pace",)), 1)
+    first = run.predictor.net[0]
+    assert isinstance(first, torch.nn.Linear) and first.in_features == 64 + 1
