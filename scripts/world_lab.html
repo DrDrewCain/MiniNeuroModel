@@ -234,7 +234,7 @@ import {cityGround} from "/ground.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
 import {createLedger,browserStore} from "/ledger.js";
-import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE} from "/sky.js";
+import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE,AIR_SCALE,nextLive,liveWeatherWanted,weatherCredit} from "/sky.js";
 installHeightFog(T);
 const specularSky = installSpecularSky(T);
 const gazetteer=fetch("/places.json").then(r=>r.json()).then(placeIndex).catch(()=>()=>null).then(withMappedCities);
@@ -329,6 +329,8 @@ scene.add(precipitation.mesh);
 const skyLayers = [skyDome.mesh, precipitation.mesh];
 const skyFog = new T.FogExp2(0xb4b8bd, 0);
 let skyPlace = null, skylightBase = 1.54;
+const liveWanted = liveWeatherWanted(params, navigator.webdriver === true);
+const weatherFollow = {place: null, timer: 0};
 const unit = new T.BoxGeometry(1, 1, 1);
 const plainCache = new Map();
 function plainMaterial(color, extra = {}) {
@@ -861,6 +863,7 @@ function build(preserve=false) {
   viewBounds.expandByScalar(1);
   dock.visible=marker.visible=!drone;
   world.set({layout: [site.kind, site.size, site.seed].join(":"), sky: terrain ? skyPlace : null});
+  followWeather(terrain ? skyPlace : null, site.city?.slug ?? "");
   const [x0, x1, z0, z1] = site.extent;
   if(!preserve) {
     trackRobot=true;
@@ -1842,10 +1845,46 @@ function median(list) {
   return sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
 }
 
+async function askWeather(place, slug) {
+  const answer = await fetch("/weather.json?place=" + slug).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (place !== skyPlace) return;
+  place.live = nextLive(place.live ?? null, answer, Date.now());
+  showWeatherCredit(place.live);
+}
+
+function followWeather(place, name) {
+  const slug = /^[a-z][a-z0-9-]{0,47}$/.test(name) ? name : "";
+  showWeatherCredit(place?.live ?? null);
+  if (weatherFollow.place === place) return;
+  clearInterval(weatherFollow.timer);
+  weatherFollow.place = place;
+  if (!liveWanted || !slug) { showWeatherCredit(null); return; }
+  askWeather(place, slug);
+  weatherFollow.timer = setInterval(() => askWeather(place, slug), AIR_SCALE.every);
+}
+
+function showWeatherCredit(live) {
+  const credit = $("credit"), line = weatherCredit(live), span = document.createElement("span");
+  credit.querySelector("[data-weather]")?.remove();
+  span.dataset.weather = "";
+  span.append(" · " + line.text);
+  if (line.link) {
+    const link = Object.assign(document.createElement("a"), {href: line.link.href, target: "_blank", rel: "noopener", textContent: line.link.text});
+    span.append(" · ", link);
+  }
+  credit.append(span);
+}
+
+function airLine(air) {
+  if (!air) return "";
+  return "\n" + air.source + " air · " + air.temperature.toFixed(1) + " °C · wind " + air.windSpeed.toFixed(1) + " m/s gusting " + air.windGust.toFixed(1) + " m/s · rain " +
+    air.rain.toFixed(1) + " mm/h · snow " + air.snow.toFixed(1) + " cm/h · visibility " + Math.round(air.visibility) + " m" + (air.thunder ? " · thunder" : "") + (air.freezing ? " · freezing" : "");
+}
+
 function showWeather() {
   const weather = world.weather, bearing = Math.round((Math.atan2(weather.wind[0], -weather.wind[1]) * 180 / Math.PI + 360) % 360);
-  const now = weather.condition + " " + weather.intensity.toFixed(2) + " · wind " + Math.hypot(...weather.wind).toFixed(1) + " toward " + bearing + "° · daylight " + weather.daylight.toFixed(2) +
-    "\nvisibility " + Math.round(weather.visibility) + " m · reads up to " + weather.readingRange.toFixed(2) + " m · wet " + weather.wet.toFixed(2);
+  const now = weather.condition + " " + weather.intensity.toFixed(2) + " · wind now " + (Math.hypot(...weather.wind) * AIR_SCALE.wind).toFixed(1) + " m/s toward " + bearing + "° · daylight " + weather.daylight.toFixed(2) +
+    "\nlabels read up to " + (weather.readingRange * AIR_SCALE.metres).toFixed(1) + " m · wet " + weather.wet.toFixed(2) + airLine(weather.air);
   const rows = [...readTally].map(([key, t]) => key.padEnd(16) + String(t.read).padStart(5) + (median(t.distances)?.toFixed(2).padStart(8) ?? "       —") + String(t.missed).padStart(8) + String(t.delayed).padStart(9) + String(t.wrong).padStart(7));
   put("weatherReads", now + "\n\n" + "condition".padEnd(16) + " read  median  missed  delayed  wrong" + (rows.length ? "\n" + rows.join("\n") : "\nno scans yet"));
 }

@@ -144,7 +144,7 @@ test("nothing advances while the world clock and the device's clock are stopped"
 test("the exposed weather object is plain data with the documented fields",()=>{
   const state=skyState({seed:8,lat:41.88,lon:-87.63,start:Date.UTC(2026,11,14,15),clock:fixedClock(Date.UTC(2026,11,14,15),360)},100);
   const w=exposedWeather(state);
-  assert.deepEqual(Object.keys(w).sort(),["condition","daylight","intensity","readingRange","visibility","wet","wind"]);
+  assert.deepEqual(Object.keys(w).sort(),["air","condition","daylight","intensity","readingRange","visibility","wet","wind"]);
   assert.ok(CONDITIONS.includes(w.condition));
   assert.ok(w.intensity>=0&&w.intensity<=1&&w.daylight>=0&&w.daylight<=1);
   assert.ok(Array.isArray(w.wind)&&w.wind.length===2&&w.wind.every(Number.isFinite));
