@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize,withTrips} from "../../scripts/machine_model.js";
+import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize} from "../../scripts/machine_model.js";
 import {expedition,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
 import {placeChargers,createEnergy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
@@ -38,10 +38,10 @@ test("a machine's card names the model, says whether it is loaded, how many expe
   assert.deepEqual(rover.status(),drone.status());
   assert.deepEqual(modelCard({...statusOf("failed","MiniMac-13 shard mismatch layer-3.bin"),bytes:4096}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
   assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","Not yet trained on this world","The route planner decides its orders"]);
-  for(const card of [drone.status(),modelCard({...status,experts:40,bytes:424_000_000}),modelCard(offStatus("check run"))]){
+  for(const card of [drone.status(),modelCard({...status,experts:40,bytes:424_000_000}),modelCard(offStatus("check run")),modelCard(status,{took:41.5,quoted:38})]){
     const numbers=card.lines.join(" ").match(/\d[\d,.]*/g)??[];
-    const measured=line=>[...line.matchAll(/(\d[\d,]*) MB read|(\d+) of (\d+) experts/g)].flatMap(m=>m.slice(1).filter(Boolean));
-    assert.deepEqual(numbers,card.lines.flatMap(measured),"only experts in memory and megabytes read may be numbers: "+numbers);
+    const measured=line=>[...line.matchAll(/(\d[\d,]*) MB read|(\d+) of (\d+) experts|Last delivery (\d+) s · the route planner quoted (\d+) s/g)].flatMap(m=>m.slice(1).filter(Boolean));
+    assert.deepEqual(numbers,card.lines.flatMap(measured),"only experts in memory, megabytes read and a measured delivery beside its quote may be numbers: "+numbers);
   }
 });
 
@@ -107,60 +107,37 @@ test("the page's model client reports megabytes read, experts in memory and the 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const blank=new Uint8Array(160*96*4);
 
-function fleetWithTrips(kind,seed){
-  const site=placeDeliveryPoints(placeChargers(expedition(kind,seed,"medium",LW.rng(seed),manifest,{})));
-  const space=airspace(site,packagesFor(site,LW.rng(LW.hash(seed,"parcels"))));
-  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
-  const values=new Map(),taught=[],books=[];
-  const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push({id,...trip});return true;}});
-  const ledger=withTrips(createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:{get:k=>values.get(k)??null,set:(k,v)=>values.set(k,v)},now:()=>0,place:kind}),machines);
-  const energy=createEnergy(space,6,{levels:[30,26,90,24,85,22]});
-  const fleet=createFleet(space,poses,()=>{},()=>{},{energy,sliceMs:Infinity,ledger:{record:e=>{books.push(e);return ledger.record(e);},enrol:v=>ledger.enrol(v)}});
-  const stream=createOrderStream(site,{seed});
-  return {site,space,fleet,books,taught,run(seconds){
-    for(let n=0;n<seconds*60;n++){
-      fleet.tick(1/60);
-      const order=stream.next(fleet.clock,fleet.openDeliveries);
-      if(order)fleet.deliver(order);
-      if(fleet.scanning)fleet.observe(blank,160,96);
-    }
-  }};
-}
+const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,legs:[],
+  quoted:{length:800,seconds:38,energy:3.1,climb:0},job,...extra});
+const jobOf=(offer,placed)=>({id:"O7",kind:"deliver",at:12,due:null,offer,placed});
 
-test("a machine is handed only its own delivered stream orders with the measured time and charge, never a click, a cancelled, failed or re-offered order",()=>{
-  const sim=fleetWithTrips("camp",11);
-  sim.run(60);
-  const drop=sim.site.points.find(p=>p.role==="drop");
-  sim.fleet.errand(drop.x+3,drop.z+3,"by the mailbox");
-  sim.run(240);
-  for(let k=0;k<3;k++){
-    const carrying=sim.fleet.errands.find(e=>e.kind==="deliver");
-    if(carrying)sim.fleet.sendTo([carrying.index],sim.space.home.x+2,sim.space.home.z+2,"the gate");
-    sim.run(90);
-  }
-  sim.fleet.errand(drop.x+4,drop.z+2,"by the bench");
-  sim.fleet.errand(drop.x-4,drop.z-2,"by the door");
-  sim.run(900);
-  const orders=new Map(),assigned=new Map(),closed=new Map();
-  for(const b of sim.books){
-    if(b.type==="order")orders.set(b.id,b);
-    if(b.type==="assigned")assigned.set(b.id,[...(assigned.get(b.id)??[]),b]);
-    if(["delivered","failed","cancelled"].includes(b.type))closed.set(b.id,b);
-  }
-  const eligible=[...closed.values()].filter(b=>b.type==="delivered"&&orders.get(b.id).kind==="deliver"&&!orders.get(b.id).by&&assigned.get(b.id)?.length===1&&assigned.get(b.id)[0].vehicle===b.vehicle);
-  assert.ok(eligible.length>=10,"only "+eligible.length+" eligible deliveries");
-  assert.deepEqual(sim.taught.map(t=>t.order).sort(),eligible.map(b=>b.id).sort());
-  for(const trip of sim.taught){
-    const done=closed.get(trip.order),[given]=assigned.get(trip.order);
-    assert.equal(trip.id,done.vehicle);
-    assert.equal(trip.vehicle,done.vehicle);
-    assert.equal(trip.took,done.at-given.at);
-    assert.equal(trip.spent,done.energy);
-    assert.deepEqual(trip.quote,given.bid.features);
-  }
-  const excluded={clicks:[...orders.values()].filter(o=>o.by==="user").length,reoffered:[...assigned.values()].filter(a=>a.length>1).length,
-    cancelledOrFailed:[...closed.values()].filter(b=>b.type!=="delivered").length};
-  assert.ok(excluded.clicks>=1&&excluded.reoffered+excluded.cancelledOrFailed>=1,JSON.stringify(excluded));
+test("a machine learns only from a delivered trip report whose job was its first offer and placed automatically, and never sees the planner's quote",()=>{
+  const taught=[];
+  const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push([id,trip]);return true;}});
+  assert.equal(machines.report(tripReport("delivered",jobOf(1,"auto"))),true);
+  assert.deepEqual(taught,[["R1",{vehicle:"R1",order:"O7",took:41.5,spent:3.25}]]);
+  const refused=[
+    tripReport("delivered",jobOf(2,"auto")),tripReport("delivered",jobOf(1,"user")),tripReport("delivered",jobOf(null,null)),
+    tripReport("delivered",jobOf("1","auto")),tripReport("delivered",undefined),tripReport("released",jobOf(1,"auto")),
+    tripReport("failed",jobOf(1,"auto")),tripReport("delivered",jobOf(1,"auto"),{seconds:NaN}),tripReport("delivered",jobOf(1,"auto"),{id:7}),
+    tripReport("delivered",{offer:1,placed:"auto"}),null,"delivered"
+  ];
+  for(const report of refused)assert.equal(machines.report(report),false,JSON.stringify(report));
+  assert.equal(taught.length,1);
+  assert.equal(createMachines(()=>offStatus("test")).report(tripReport("delivered",jobOf(1,"auto"))),false,"no learner, nothing taught");
+});
+
+test("the card compares the last measured delivery with the route planner's quote, and skips a trip that has no quote",()=>{
+  const machines=createMachines(()=>offStatus("test"));
+  const lines=()=>machines.of("R1").status().lines;
+  assert.equal(lines().length,3);
+  machines.report(tripReport("delivered",jobOf(null,null)));
+  assert.equal(lines()[3],"Last delivery 42 s · the route planner quoted 38 s");
+  machines.report(tripReport("delivered",jobOf(null,null),{seconds:60,quoted:null}));
+  machines.report(tripReport("delivered",jobOf(null,null),{seconds:61,quoted:{seconds:"soon"}}));
+  machines.report(tripReport("failed",jobOf(null,null),{seconds:90}));
+  assert.equal(lines()[3],"Last delivery 42 s · the route planner quoted 38 s");
+  assert.equal(machines.of("D1").status().lines.length,3);
 });
 
 test("predictions are asked of the worker only once a trained world package is loaded, and a late or failed answer comes back as nothing",async()=>{
