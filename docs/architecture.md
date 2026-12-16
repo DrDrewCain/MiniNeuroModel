@@ -268,6 +268,13 @@ New Domain Data
 - EWC provides mathematical guarantees
 - Together: robust zero-forgetting system
 
+### Why Earned Growth?
+- Total parameters are not capped. Routed experts keep active parameters near the dense model.
+- A validation plateau proposes a split of one expert. It never grows the model directly.
+- The split and a control start from the same weights and AdamW state and see the same batches and held-out tokens.
+- It is kept only if it wins beyond noise, beats the control by the stall threshold per expert-sized block, carries traffic and is needed when ablated.
+- Each trial scores fresh held-out rows. Rejections lengthen the plateau needed for the next trial and move the proposal to another layer (`src/model/growth.py`).
+
 ### Why Custom BPE Tokenizer?
 - Domain-specific vocabulary
 - No dependencies on external models

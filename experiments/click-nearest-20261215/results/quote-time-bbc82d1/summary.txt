@@ -1,0 +1,24 @@
+seed 1 done at 1183 s
+seed 2 done at 1168 s
+seed 3 done at 1606 s
+seed 4 done at 1174 s
+seed 5 done at 1218 s
+seed 6 done at 1324 s
+seed 7 done at 1176 s
+seed 8 done at 1109 s
+clicks 240 sent 234 arrived 234 lost none
+all                                n 234 | ratio actual/quoted p10 0.82 median 1.31 p90 3.3 | quoted median 14.01 s actual median 17.92 s | start delay median 0.28 s
+had to climb (quoted climb > 0.5)  n 117 | ratio actual/quoted p10 0.7 median 1.06 p90 1.8 | quoted median 17.25 s actual median 18.27 s | start delay median 0.27 s
+no climb in the quote              n 117 | ratio actual/quoted p10 1.1 median 1.63 p90 3.69 | quoted median 9.64 s actual median 17.07 s | start delay median 0.28 s
+at a stand                         n   0 | ratio actual/quoted p10 null median null p90 null | quoted median null s actual median null s | start delay median null s
+not at a stand                     n 234 | ratio actual/quoted p10 0.82 median 1.31 p90 3.3 | quoted median 14.01 s actual median 17.92 s | start delay median 0.28 s
+hovering at dispatch               n 206 | ratio actual/quoted p10 0.79 median 1.27 p90 2.5 | quoted median 14.23 s actual median 17.87 s | start delay median 0.28 s
+moving at dispatch (survey leg)    n  28 | ratio actual/quoted p10 1.1 median 2.08 p90 4.01 | quoted median 11.15 s actual median 20.75 s | start delay median 0.08 s
+whole fleet hovering               n   1 | ratio actual/quoted p10 1.11 median 1.11 p90 1.11 | quoted median 1.96 s actual median 2.18 s | start delay median 0.27 s
+quoted under 5 s                   n  57 | ratio actual/quoted p10 1.02 median 2.24 p90 4.18 | quoted median 2.53 s actual median 4.32 s | start delay median 0.28 s
+quoted 5 to 10 s                   n  37 | ratio actual/quoted p10 0.93 median 1.39 p90 2.61 | quoted median 6.67 s actual median 9 s | start delay median 0.28 s
+quoted 10 to 20 s                  n  57 | ratio actual/quoted p10 0.75 median 1.31 p90 2.13 | quoted median 14.67 s actual median 18.95 s | start delay median 0.27 s
+quoted 20 s or more                n  83 | ratio actual/quoted p10 0.72 median 1.17 p90 1.76 | quoted median 30.74 s actual median 39.03 s | start delay median 0.28 s
+no replan during the flight        n  68 | ratio actual/quoted p10 0.92 median 1.35 p90 3.6 | quoted median 4.06 s actual median 6.22 s | start delay median 0.28 s
+replanned during the flight        n 166 | ratio actual/quoted p10 0.76 median 1.3 p90 3.07 | quoted median 19.5 s actual median 24.43 s | start delay median 0.28 s
+within a quarter of the quote: 89/234

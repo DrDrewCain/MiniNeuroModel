@@ -28,6 +28,7 @@ Implementation follows modern transformer best practices for
 efficient training and inference on consumer hardware.
 """
 
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -36,8 +37,11 @@ from dataclasses import dataclass
 
 from .embeddings import RotaryPositionEmbedding
 from .transformer_block import TransformerBlock
+from .sparse import RoutedSwiGLU
 from .normalization import create_norm_layer
 from .attention import create_causal_mask, AttentionCache
+from .recall import Observations, PrefixRecall
+from .reasoning import Plan, plan_text
 
 
 @dataclass
@@ -83,9 +87,16 @@ class ModelConfig:
     bias: bool = False
     rope_base: float = 10000.0
     tie_embeddings: bool = True
+    expert_counts: Tuple[int, ...] = ()
 
     def __post_init__(self):
         """Validate configuration."""
+        if self.expert_counts and (
+            len(self.expert_counts) != self.num_layers
+            or any(type(n) is not int or n < 1 for n in self.expert_counts)
+            or self.ff_type != "swiglu" or self.bias or self.dropout
+        ):
+            raise ValueError("Provide one positive expert count per bias-free SwiGLU block with zero dropout")
         if self.num_query_heads % self.num_kv_heads != 0:
             raise ValueError(
                 f"num_query_heads ({self.num_query_heads}) must be divisible by "
@@ -167,6 +178,10 @@ class ContinualLLM(nn.Module):
         ])
 
         # Final normalization
+        for i, count in enumerate(config.expert_counts):
+            if count > 1:
+                self.layers[i].feed_forward = RoutedSwiGLU(config.d_model, config.d_ff, count)
+
         self.norm = create_norm_layer(
             dim=config.d_model,
             norm_type=config.norm_type,
@@ -227,30 +242,34 @@ class ContinualLLM(nn.Module):
         batch_size, seq_len = input_ids.shape
         device = input_ids.device
 
-        # Validate sequence length
-        if seq_len > self.config.max_seq_len:
+        prefix = 0
+        if past_key_values is not None:
+            if len(past_key_values) != len(self.layers) or not past_key_values:
+                raise ValueError("Expected one cache per transformer layer")
+            prefix = past_key_values[0].key.size(2)
+            expected = (batch_size, self.config.num_kv_heads, prefix, self.config.head_dim)
+            if any(kv.key.shape != expected or kv.value.shape != expected for kv in past_key_values):
+                raise ValueError("Inconsistent cache shapes")
+        total_length = prefix + seq_len
+        if total_length > self.config.max_seq_len:
             raise ValueError(
-                f"Sequence length {seq_len} exceeds maximum {self.config.max_seq_len}"
+                f"Sequence length {total_length} exceeds maximum {self.config.max_seq_len}"
             )
 
         # Token embeddings
         hidden_states = self.token_embedding(input_ids)
         hidden_states = self.dropout(hidden_states)
 
-        # Get RoPE embeddings
-        cos, sin = self.rope(seq_len, device=device)
-
-        # Create or use attention mask
-        if attention_mask is None:
-            # Causal mask for autoregressive generation
-            causal_mask = create_causal_mask(seq_len, device)
-        else:
-            # Convert attention mask to additive mask
-            # attention_mask: (batch, seq_len) with 1 for real tokens, 0 for padding
-            # We need: (batch, 1, seq_len, seq_len) with 0 for attend, -inf for masked
-            causal_mask = create_causal_mask(seq_len, device)
-
-            # Expand attention mask to match causal mask shape
+        # Cached keys already carry their absolute positions. Only rotate the new suffix.
+        cos, sin = self.rope(total_length, device=device)
+        if prefix:
+            cos, sin = cos[prefix:], sin[prefix:]
+        causal_mask = create_causal_mask(seq_len, device)
+        if prefix:
+            causal_mask = F.pad(causal_mask, (prefix, 0))
+        if attention_mask is not None:
+            if attention_mask.shape != (batch_size, total_length):
+                raise ValueError("Attention mask must include the cached prefix and new tokens")
             expanded_mask = attention_mask[:, None, None, :].to(dtype=hidden_states.dtype)
             expanded_mask = (1.0 - expanded_mask) * torch.finfo(hidden_states.dtype).min
 
@@ -258,11 +277,11 @@ class ContinualLLM(nn.Module):
             causal_mask = causal_mask + expanded_mask
 
         # Pass through transformer layers
-        new_key_values = [] if use_cache else None
-        all_hidden_states = [] if output_hidden_states else None
+        new_key_values: Optional[List[AttentionCache]] = [] if use_cache else None
+        all_hidden_states: Optional[List[torch.Tensor]] = [] if output_hidden_states else None
 
         for i, layer in enumerate(self.layers):
-            if output_hidden_states:
+            if all_hidden_states is not None:
                 all_hidden_states.append(hidden_states)
 
             # Get cached KV if available
@@ -278,13 +297,15 @@ class ContinualLLM(nn.Module):
                 use_cache=use_cache
             )
 
-            if use_cache:
+            if new_key_values is not None:
+                if new_kv is None:
+                    raise RuntimeError("Layer returned no cache")
                 new_key_values.append(new_kv)
 
         # Final normalization
         hidden_states = self.norm(hidden_states)
 
-        if output_hidden_states:
+        if all_hidden_states is not None:
             all_hidden_states.append(hidden_states)
 
         # Language modeling head
@@ -302,12 +323,18 @@ class ContinualLLM(nn.Module):
         Returns:
             Number of parameters
         """
-        n_params = sum(p.numel() for p in self.parameters())
+        n_params: int = sum(p.numel() for p in self.parameters())
 
         if non_embedding:
             n_params -= self.token_embedding.weight.numel()
 
         return n_params
+
+    def plan(self, input_ids: torch.Tensor, *, width: int = 4, horizon: int = 32,
+             eos_token_id: Optional[int] = None, repeat_cost: float = 2.0) -> Plan:
+        """Return ranked continuation IDs and costs without mutating the input."""
+        result: Plan = plan_text(self, input_ids, width, horizon, eos_token_id, repeat_cost)
+        return result
 
     @torch.no_grad()
     def generate(
@@ -318,7 +345,10 @@ class ContinualLLM(nn.Module):
         top_k: Optional[int] = None,
         top_p: Optional[float] = None,
         repetition_penalty: float = 1.0,
-        do_sample: bool = True
+        do_sample: bool = True,
+        eos_token_id: Optional[int] = None,
+        use_cache: bool = True,
+        recall: Optional[PrefixRecall] = None,
     ) -> torch.Tensor:
         """
         Generate text autoregressively.
@@ -331,28 +361,53 @@ class ContinualLLM(nn.Module):
             top_p: If set, nucleus sampling (sample from top p probability mass)
             repetition_penalty: Penalty for repeating tokens (1.0 = no penalty)
             do_sample: If False, use greedy decoding
+            eos_token_id: Stop once every row reaches this document boundary.
+            use_cache: Reuse the prompt until the context window slides.
+            recall: Optional trained head. Only the original prompt supplies observations.
 
         Returns:
             Generated token ids of shape (batch, seq_len + max_new_tokens)
         """
+        if input_ids.ndim != 2 or not input_ids.numel():
+            raise ValueError("A nonempty batch of prompts is required")
+        if not math.isfinite(temperature) or temperature <= 0:
+            raise ValueError("temperature must be positive and finite")
+        if not math.isfinite(repetition_penalty) or repetition_penalty <= 0:
+            raise ValueError("repetition_penalty must be positive and finite")
+        if top_k is not None and top_k < 1 or top_p is not None and not 0 < top_p <= 1:
+            raise ValueError("top_k must be positive and top_p must be in (0, 1]")
+        if eos_token_id is not None and not 0 <= eos_token_id < self.config.vocab_size:
+            raise ValueError("eos_token_id outside vocabulary")
         self.eval()
-
+        cache = None
+        memory = None
+        offset = max(0, input_ids.size(1) - self.config.max_seq_len)
+        finished = torch.zeros(input_ids.size(0), 1, device=input_ids.device, dtype=torch.bool)
         for _ in range(max_new_tokens):
-            # Crop if exceeds max length
-            idx_cond = input_ids if input_ids.size(1) <= self.config.max_seq_len else \
-                       input_ids[:, -self.config.max_seq_len:]
+            # A sliding window must discard the old prefix and rebase positions.
+            if input_ids.size(1) > self.config.max_seq_len:
+                cache = None
+            idx_cond = input_ids[:, -1:] if cache is not None else input_ids[:, -self.config.max_seq_len:]
+            logits, cache, states = self(idx_cond, past_key_values=cache,
+                                         use_cache=use_cache and input_ids.size(1) < self.config.max_seq_len,
+                                         output_hidden_states=recall is not None)
 
-            # Forward pass
-            logits, _, _ = self(idx_cond)
+            if recall is not None and states is not None:
+                if memory is None:
+                    memory = Observations.read(idx_cond, logits, states[-1], recall.eos)
+                last = logits[:, -1:]
+                probabilities = recall(memory, input_ids[:, offset:], last, states[-1][:, -1:],
+                                       self.config.max_seq_len)
+                logits = probabilities.clamp_min(1e-30).log() + last.float().logsumexp(-1, keepdim=True)
 
             # Get logits for last token
             logits = logits[:, -1, :] / temperature
 
             # Apply repetition penalty
             if repetition_penalty != 1.0:
-                for i in range(logits.shape[0]):
-                    for token_id in set(input_ids[i].tolist()):
-                        logits[i, token_id] /= repetition_penalty
+                repeated = logits.gather(1, input_ids)
+                adjusted = torch.where(repeated < 0, repeated * repetition_penalty, repeated / repetition_penalty)
+                logits.scatter_(1, input_ids, adjusted)
 
             # Top-k filtering
             if top_k is not None:
@@ -381,13 +436,17 @@ class ContinualLLM(nn.Module):
             else:
                 idx_next = torch.argmax(probs, dim=-1, keepdim=True)
 
-            # Append to sequence
+            if eos_token_id is not None:
+                idx_next = idx_next.masked_fill(finished, eos_token_id)
+                finished |= idx_next.eq(eos_token_id)
             input_ids = torch.cat([input_ids, idx_next], dim=1)
+            if eos_token_id is not None and finished.all():
+                break
 
         return input_ids
 
 
-def count_parameters(model: nn.Module) -> dict:
+def count_parameters(model: ContinualLLM) -> dict:
     """
     Count parameters in model by category.
 

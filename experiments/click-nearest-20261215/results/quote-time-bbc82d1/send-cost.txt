@@ -1,0 +1,10 @@
+suite lock taken after 10s at 06:00:59
+before total    median 0.59 p90 0.846 max 1.887 ms over 72 clicks
+before inner    median 0.539 p90 0.783 max 1.196 ms over 72 clicks
+before pointer  median 0.034 p90 0.079 max 0.764 ms over 72 clicks
+before refresh  median 0.008 p90 0.028 max 0.101 ms over 72 clicks
+after total    median 0.502 p90 0.794 max 1.694 ms over 72 clicks
+after inner    median 0.485 p90 0.779 max 1.168 ms over 72 clicks
+after pointer  median 0.012 p90 0.026 max 0.532 ms over 72 clicks
+after refresh  median 0.005 p90 0.012 max 0.12 ms over 72 clicks
+suite exit 0 at 06:01:04

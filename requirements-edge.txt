@@ -1,0 +1,7 @@
+torch==2.9.0
+numpy
+regex
+tqdm
+PyYAML
+webrtcvad-wheels==2.0.14
+pocketsphinx==5.1.1

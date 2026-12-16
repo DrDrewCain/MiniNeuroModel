@@ -1,0 +1,14 @@
+suite lock taken after 25s at 01:08:56
+fleet 9001 oracle capped 35% paired -0.0010 SE 0.0014 changed picks 0.022
+fleet 9001 oracle uncapped  paired -0.0018 SE 0.0018 changed picks 0.031
+fleet 9002 oracle capped 35% paired 0.0011 SE 0.0019 changed picks 0.033
+fleet 9002 oracle uncapped  paired 0.0011 SE 0.0019 changed picks 0.033
+fleet 9003 oracle capped 35% paired -0.0005 SE 0.0015 changed picks 0.025
+fleet 9003 oracle uncapped  paired -0.0010 SE 0.0015 changed picks 0.026
+fleet 9004 oracle capped 35% paired 0.0015 SE 0.0019 changed picks 0.048
+fleet 9004 oracle uncapped  paired 0.0029 SE 0.0019 changed picks 0.057
+fleet 9005 oracle capped 35% paired 0.0002 SE 0.0016 changed picks 0.050
+fleet 9005 oracle uncapped  paired 0.0004 SE 0.0016 changed picks 0.065
+fleet 9006 oracle capped 35% paired 0.0026 SE 0.0018 changed picks 0.033
+fleet 9006 oracle uncapped  paired 0.0026 SE 0.0018 changed picks 0.033
+suite exit 0 at 01:08:58
