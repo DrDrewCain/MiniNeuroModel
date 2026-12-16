@@ -7,7 +7,9 @@ import importlib
 import importlib.util
 import json
 import math
+import os
 import re
+import stat
 import threading
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
@@ -38,6 +40,11 @@ MODELS = ROOT / "assets" / "models"
 CITIES = ROOT / "assets" / "cities"
 THREE = ROOT / "data" / "robots-10" / "three.module.min.js"
 THREE_HASH = "f7cee3c7533449a1505cc12cb5128b89e3d4fd3d7ea62b05f9f5464a217472ee"
+WEB_MODEL = ROOT / "checkpoints" / "minimac-web"
+BRAIN_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\.(?:json|bin|wasm)")
+BRAIN_TYPES = {".json": "application/json", ".bin": "application/octet-stream", ".wasm": "application/wasm"}
+BRAIN_LIMIT = 10_000_000
+WASM_WORKER = "/minimac_worker.js"
 CAMERA = ROOT / "checkpoints" / "camera-11" / "camera.npz"
 FRAMES = ROOT / "data" / "robots-10" / "frames"
 REPORTS = ROOT / "data" / "living-world"
@@ -517,11 +524,60 @@ class Lab:
         return encode(track._asdict())
 
 
+def read_brain(path: Path) -> bytes | None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > BRAIN_LIMIT:
+            return None
+        chunks: list[bytes] = []
+        left = BRAIN_LIMIT + 1
+        while left and (chunk := os.read(descriptor, min(left, 1 << 20))):
+            chunks.append(chunk)
+            left -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    data = b"".join(chunks)
+    return data if len(data) == info.st_size else None
+
+
+def brain_table(folder: Path) -> dict[str, tuple[Path, str]]:
+    data = read_brain(folder / "manifest.json")
+    try:
+        manifest = json.loads(data) if data is not None else None
+    except (ValueError, RecursionError):
+        return {}
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, dict):
+        return {}
+    names = ["manifest.json", *(name for name in files if isinstance(name, str))]
+    return {name: (folder / name, BRAIN_TYPES[Path(name).suffix]) for name in names if BRAIN_NAME.fullmatch(name)}
+
+
 def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = CHECKS,
-            scripts: Path = SCRIPTS) -> type[LocalHandler]:
+            scripts: Path = SCRIPTS, brain: Path = WEB_MODEL) -> type[LocalHandler]:
+    package = brain_table(brain)
+
     class Handler(LocalHandler):
         local_fonts = True
         linkable = LINKABLE
+
+        def brain(self, name: str) -> None:
+            entry = package.get(name)
+            if entry is None:
+                self.send_error(404)
+                return
+            path, mime = entry
+            data = read_brain(path)
+            if data is None:
+                self.send_error(404)
+                return
+            self.send(data, mime)
 
         def body(self, size: int, mime: str) -> bytes | None:
             if (not self.allowed() or self.headers.get("X-MiniMac") != "1"
@@ -548,6 +604,8 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             parts = urlsplit(self.path)
             if parts.path == "/" and re.fullmatch(r"[A-Za-z0-9_=&.,%+'()!*~-]{0,200}", parts.query):
                 self.send(page.read_bytes(), "text/html; charset=utf-8")
+            elif self.path.startswith("/brain/"):
+                self.brain(self.path[len("/brain/"):])
             elif self.path == "/three.js":
                 self.send(lab.three, "text/javascript")
             elif self.path == "/living_world.js":
@@ -561,7 +619,7 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             elif self.path == "/world_checks.js" and checks.is_file():
                 self.send(checks.read_bytes(), "text/javascript")
             elif (module := script_module(scripts, self.path)) is not None:
-                self.send(module, "text/javascript")
+                self.send(module, "text/javascript", wasm=self.path == WASM_WORKER)
             elif self.path == "/sites.json":
                 self.send(encode(catalogue()), JSON)
             elif self.path == "/frames/cases.json":

@@ -153,7 +153,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 and self.headers.get("Origin", "http://" + host) == "http://" + host
                 and (self.path == "/" or self.linked() or self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")))
 
-    def send(self, data: bytes, mime: str, filename: str = "", *, encoding: str = "") -> None:
+    def send(self, data: bytes, mime: str, filename: str = "", *, encoding: str = "", wasm: bool = False) -> None:
         self.send_response(200)
         self.send_header("Content-Type", mime)
         if encoding:
@@ -162,7 +162,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        policy = ("default-src 'none'; script-src 'self' 'unsafe-inline'; "
+        policy = ("default-src 'none'; script-src 'self' 'unsafe-inline'" + (" 'wasm-unsafe-eval'" if wasm else "") + "; "
                   "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Content-Security-Policy", policy + ("; font-src 'self'" if self.local_fonts else ""))
         if filename:

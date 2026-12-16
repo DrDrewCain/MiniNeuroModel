@@ -116,6 +116,7 @@ const habits = words => {
 export function modelSummary(row) {
   const model = row.model, trained = Number.isInteger(model?.updates) && model.updates > 0;
   const reward = Number.isFinite(row.reward) && (row.reward !== 0 || trained) ? ["Reward so far " + row.reward.toFixed(1)] : [];
+  if (typeof model?.state === "string" && Array.isArray(model.lines)) return {state: model.state, lines: [...model.lines.map(String), ...reward]};
   if (!trained) return {state: UNTRAINED, lines: reward};
   const lines = [habits(model.words)];
   if (Number.isFinite(model.rewardPerOrder) && Number.isFinite(model.expectedPerOrder)) lines.push("Reward per order " + model.rewardPerOrder.toFixed(2) + " · its model expected " + model.expectedPerOrder.toFixed(2));
@@ -371,6 +372,7 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
       current = null;
       if (!root.hidden) { attach(); render(); }
     },
-    render
+    render,
+    refresh: schedule
   };
 }
