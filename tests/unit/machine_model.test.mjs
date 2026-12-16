@@ -55,6 +55,15 @@ test("the Observatory's own-model block shows the machine's card for a drone and
   }
 });
 
+test("the own-model block keeps the reward a machine has earned on delivery under its card",()=>{
+  const machines=createMachines(()=>offStatus("turned off in the address"));
+  const card=machines.of("D3").status().lines;
+  const earned=vehicleRecord("D3",[{id:"D3",kind:"drone",delivered:2,medianSeconds:40,reward:3.5,model:machines.of("D3").status()}],[]);
+  assert.deepEqual(earned.model.lines,[...card,"Reward so far 3.5"]);
+  const none=vehicleRecord("R2",[{id:"R2",kind:"rover",delivered:0,medianSeconds:null,reward:0,model:machines.of("R2").status()}],[]);
+  assert.deepEqual(none.model.lines,card);
+});
+
 function fakeWorker(){
   const sent=[];
   const worker={sent,onmessage:null,onerror:null,terminated:false,postMessage:message=>sent.push(message),terminate(){worker.terminated=true;},
