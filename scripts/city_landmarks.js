@@ -137,5 +137,5 @@ function deckRing([w,d],at){
 
 function boxSolid([cx,cy,cz,w,h,d],at,y,s){
   const ring=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([i,k])=>{const [px,,pz]=at([cx+i*w/2,0,cz+k*d/2]);return [px,pz];});
-  return {rings:[ring],h:y+(cy+h/2)*s};
+  return {rings:[ring],h:y+(cy+h/2)*s,mh:y+(cy-h/2)*s};
 }

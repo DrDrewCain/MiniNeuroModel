@@ -462,6 +462,28 @@ test("a rover a fleet picks carries a two-stop order: pickup at the first stop, 
   }
 });
 
+test("a quote counts the metres each leg drives on roads and on bridges along the ways it takes",()=>{
+  const s=.25,nodes=[0,60,120,180].map((x,id)=>({id,x:x*s,z:0}));
+  const way=(from,to,extra={})=>({from,to,kind:"path",class:"footway",width:3*s,layer:0,points:[[nodes[from].x,0],[nodes[to].x,0]],...extra});
+  const line=groundNetwork({nodes,edges:[way(0,1),way(1,2,{kind:"road",class:"residential",width:8*s}),way(2,3,{bridge:true})]},{obstacles:groundObstacles(),scale:s});
+  const [rover]=createGroundFleet(line,{home:[5*s,0],count:1,seed:1,charge:100}).vehicles;
+  const [out,on]=rover.quote({from:{name:"Over the road",x:130*s,z:0},to:{name:"Far end",x:175*s,z:0}}).legs;
+  assert.ok(Math.abs(out.roadMetres-60)<1e-6&&Math.abs(out.bridgeMetres-10)<1e-6,"first leg "+out.roadMetres+" on the road, "+out.bridgeMetres+" on the bridge");
+  assert.ok(on.roadMetres===0&&Math.abs(on.bridgeMetres-45)<1e-6,"second leg "+on.roadMetres+" on the road, "+on.bridgeMetres+" on the bridge");
+});
+
+test("on Chicago's streets a quote counts the bridge metres and crossings its route drives",()=>{
+  const fleet=createGroundFleet(net,{home,count:1,seed,charge:100}),[rover]=fleet.vehicles;
+  const quotes=deliveryTargets(net,loop.places,fleet,{seed,count:12}).map(t=>rover.quote({to:{name:t.name,x:t.x,z:t.z}})).filter(Boolean);
+  assert.ok(quotes.length>=8,"quotes "+quotes.length);
+  const legs=quotes.flatMap(q=>q.legs),metres=l=>l.length/loop.scale;
+  for(const l of legs)assert.ok(l.roadMetres>=0&&l.roadMetres<=metres(l)+1&&l.bridgeMetres>=0&&l.bridgeMetres<=metres(l)+1,JSON.stringify(l));
+  assert.ok(legs.some(l=>l.crossings>0));
+  const across=rover.quote({from:{name:"South of the river",x:-114,z:-205},to:{name:"North of the river",x:-108,z:-262}});
+  assert.ok(across&&across.legs[1].bridgeMetres>10,"bridge metres "+across?.legs[1].bridgeMetres);
+  assert.equal(across.legs[0].bridgeMetres,0);
+});
+
 test("a rover refuses an order while it carries one or when it has no way there, and a refusal reports nothing",()=>{
   const fleet=createGroundFleet(net,{home,count:1,seed,charge:100}),[rover]=fleet.vehicles,events=[];
   const report={pickup:()=>events.push("pickup"),delivered:()=>events.push("delivered"),failed:()=>events.push("failed")};

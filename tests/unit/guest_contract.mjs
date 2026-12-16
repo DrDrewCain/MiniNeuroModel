@@ -23,7 +23,8 @@ function listener(log,clock,hooks={}){
     arrived(at){note("arrived:"+at);hooks.arrived?.(at);},
     pickup(){note("pickup");hooks.pickup?.();},
     delivered(done){note("delivered",{done});hooks.delivered?.(done);},
-    failed(reason){note("failed",{reason});hooks.failed?.(reason);}
+    failed(reason,done){note("failed",{reason,done});hooks.failed?.(reason);},
+    released(done){note("released",{done});hooks.released?.(done);}
   };
 }
 
@@ -127,14 +128,15 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       const [arrived,loaded,failed]=later.map(e=>e.t);
       assert.ok(failed-loaded>=stall&&failed-arrived>=stall+second.guest.loadSeconds,"failed "+(failed-loaded)+" s after loading");
     }},
-    {name:"release before the parcel is aboard returns true, reports nothing, and the machine gives the job up and docks free",run(){
+    {name:"release before the parcel is aboard returns true, reports released once and nothing else, and the machine gives the job up and docks free",run(){
       const made=make(),{guest}=made,log=[],r=rig(made,dt);
       assert.equal(guest.assign({...two},listener(log,r.clock)),true);
       r.run(()=>false,10);
       assert.deepEqual(log,[]);
       assert.equal(guest.release(),true);
+      assert.deepEqual(events(log),["released"]);
       assert.ok(r.run(()=>!guest.busy,TRIP_S));
-      assert.deepEqual(log,[]);
+      assert.deepEqual(events(log),["released"]);
       assert.ok(guest.quote(two));
     }},
     {name:"release returns false once the parcel is aboard, from the start of loading and from the start of a job with no pickup, and the machine finishes the drop",run(){
@@ -176,6 +178,66 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
       blocked=false;
       r.run(()=>!guest.busy,TRIP_S);
       assert.deepEqual(events(log),["failed"]);
+    }},
+    {name:"quote names for each leg its crossings, expected signal seconds and the metres it drives on roads and on bridges, and the machine's give-way loss and charge when it quotes",run(){
+      const {guest}=make(),q=guest.quote(two);
+      assert.deepEqual([q.giveWay,q.charge],[guest.giveWay,guest.charge]);
+      assert.deepEqual(q.legs.map(l=>l.crossings),[0,1]);
+      for(const leg of q.legs){
+        assert.ok(leg.signalSeconds>=0&&(leg.crossings>0)===(leg.signalSeconds>0),"signal seconds "+leg.signalSeconds+" for "+leg.crossings+" crossings");
+        assert.ok(leg.seconds>=leg.length/guest.speed+leg.signalSeconds-1e-9,"leg seconds "+leg.seconds+" leave out its signal waits");
+        assert.deepEqual([leg.roadMetres,leg.bridgeMetres],[0,0]);
+      }
+    }},
+    {name:"delivered reports what the simulation measured, not the quote: the machine's id and kind, seconds equal to the simulated time from assign to delivered, each leg's distance, energy and seconds adding up to the job's, its loading or unloading as handling, and the quote it accepted beside them",run(){
+      for(const job of [two,one]){
+        const made=make(),{guest}=made,log=[],r=rig(made,dt);
+        const {path,stops,...accepted}=guest.quote(job),from=r.clock();
+        assert.equal(guest.assign({...job},listener(log,r.clock)),true);
+        assert.ok(r.run(()=>log.some(e=>e.event==="delivered"),TRIP_S));
+        const {done,t}=log.find(e=>e.event==="delivered");
+        assert.deepEqual([done.id,done.kind,done.outcome],[guest.id,guest.kind,"delivered"]);
+        near(done.seconds,t-from+dt,1e-9,"seconds against the simulated clock");
+        assert.equal(done.legs.length,accepted.legs.length);
+        near(done.legs.reduce((s,l)=>s+l.distance,0),done.distance,1e-9,"leg distances");
+        near(done.legs.reduce((s,l)=>s+l.energy,0),done.energy,1e-9,"leg energy");
+        near(done.legs.reduce((s,l)=>s+l.seconds,0),done.seconds,1e-9,"leg seconds");
+        if(job===two)near(done.legs[0].waits.handling,guest.loadSeconds,dt+1e-9,"loading");
+        near(done.legs.at(-1).waits.handling,guest.unloadSeconds,dt+1e-9,"unloading");
+        for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance/guest.speed,3*dt,"driving seconds against the distance driven");
+        assert.deepEqual(done.quoted,accepted);
+      }
+    }},
+    {name:"waits are measured by cause: time held at a closed crossing counts as signal, time blocked by people or traffic as give-way, and neither counts as driving",run(){
+      let r=null,shut=Math.round(30/dt);
+      const made=make({blocked:()=>r.clock()>=5&&r.clock()<25,crossing:()=>shut--<=0}),{guest}=made,log=[];
+      r=rig(made,dt);
+      assert.equal(guest.assign({...two},listener(log,r.clock)),true);
+      assert.ok(r.run(()=>log.some(e=>e.event==="delivered"),TRIP_S));
+      const {done}=log.find(e=>e.event==="delivered"),[out,on]=done.legs;
+      near(out.waits.giveWay,20,dt+1e-9,"seconds blocked on the way out");
+      near(on.waits.signal,30,dt+1e-9,"seconds held at the closed crossing");
+      assert.deepEqual([out.waits.signal,on.waits.giveWay,out.waits.start,on.waits.start],[0,0,0,0]);
+      for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance/guest.speed,3*dt,"driving seconds against the distance driven");
+    }},
+    {name:"a job that ends early still reports what was measured, marked as such: release reports released and a give-up reports failed with its reason, each with the seconds, distance and energy so far, and the job's id, kind, placing time, due, offer and placing ride along so a learner can leave such jobs out",run(){
+      const made=make(),{guest}=made,log=[],r=rig(made,dt);
+      assert.equal(guest.assign({...two,id:"j7",kind:"deliver",at:12,due:900,offer:2,placed:"click"},listener(log,r.clock)),true);
+      r.run(()=>false,10);
+      assert.equal(guest.release(),true);
+      const [{done}]=log;
+      assert.deepEqual([events(log),done.outcome,done.legs.length],[["released"],"released",1]);
+      near(done.seconds,10,1e-9,"seconds before the release");
+      assert.ok(done.distance>0&&done.legs[0].distance===done.distance&&done.energy>=0,JSON.stringify(done));
+      assert.deepEqual(done.job,{id:"j7",kind:"deliver",at:12,due:900,offer:2,placed:"click"});
+      const stuck=make({blocked:()=>true}),later=[],s=rig(stuck,dt);
+      assert.equal(stuck.guest.assign({...two},listener(later,s.clock)),true);
+      assert.ok(s.run(()=>later.length>0,stall+30));
+      const [failed]=later;
+      assert.deepEqual([events(later),failed.done.outcome],[["failed"],"failed"]);
+      near(failed.done.seconds,failed.t+dt,1e-9,"seconds before the give-up");
+      assert.ok(failed.done.legs[0].waits.giveWay>=stall-dt,"blocked "+failed.done.legs[0].waits.giveWay);
+      assert.deepEqual(failed.done.job,{id:null,kind:null,at:null,due:null,offer:null,placed:null});
     }},
     {name:"a listener may quote, release or assign from inside any event: during the job it gets null, false and false, and from inside delivered the next job is taken and runs to delivered",run(){
       const made=make(),{guest}=made,log=[],r=rig(made,dt),asked=[];
