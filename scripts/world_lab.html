@@ -235,7 +235,7 @@ import {cityGround,GROUND_MODELS} from "/ground.js";
 import {kerbFinder} from "/kerb.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
-import {modelWanted,offStatus,createMachines} from "/machine_model.js";
+import {modelWanted,offStatus,createMachines,withTrips} from "/machine_model.js";
 import {createLedger,browserStore} from "/ledger.js";
 import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE,AIR_SCALE,nextLive,liveWeatherWanted,weatherCredit} from "/sky.js";
 installHeightFog(T);
@@ -1269,7 +1269,7 @@ function initVehicle(){
   const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
   drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
-  drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
+  drone.ledger=withTrips(createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now}),machines);
   $("instruction").value="";
 
   drone.poses.forEach((_,i)=>{

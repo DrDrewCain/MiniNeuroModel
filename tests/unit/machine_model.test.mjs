@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {modelWanted,offStatus,modelCard,createMachines,modelName,modelSize} from "../../scripts/machine_model.js";
+import {readFileSync} from "node:fs";
+import {modelWanted,offStatus,modelCard,createMachines,modelName,modelSize,withTrips} from "../../scripts/machine_model.js";
+import {expedition,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
+import {placeChargers,createEnergy} from "../../scripts/energy.js";
+import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
+import {createLedger} from "../../scripts/ledger.js";
+import * as LW from "../../scripts/living_world.js";
 import {startModel} from "../../scripts/fleet_inference.js";
 import {vehicleRecord} from "../../scripts/observatory.js";
 
@@ -26,7 +32,7 @@ test("a machine's card names the model, says whether it is loaded and how much w
   Object.assign(status,{bytes:118_400_000});
   assert.equal(drone.status().lines[0],"Loading in this tab · 118 MB read");
   Object.assign(status,{state:"ready",bytes:1_318_400_000,readyMs:5200});
-  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Loaded in this tab · 1,318 MB read","Not yet trained on this world","The route planner decides its orders"]});
+  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready in this tab · 1,318 MB read · experts load on first use","Not yet trained on this world","The route planner decides its orders"]});
   assert.deepEqual(rover.status(),drone.status());
   assert.deepEqual(modelCard({state:"failed",bytes:4096,reason:"MiniMac-13 shard mismatch layer-3.bin",readyMs:null}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
   assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","Not yet trained on this world","The route planner decides its orders"]);
@@ -48,7 +54,7 @@ test("the Observatory's own-model block shows the machine's card for a drone and
 
 function fakeWorker(){
   const sent=[];
-  const worker={onmessage:null,onerror:null,terminated:false,postMessage:message=>sent.push(message),terminate(){worker.terminated=true;},
+  const worker={sent,onmessage:null,onerror:null,terminated:false,postMessage:message=>sent.push(message),terminate(){worker.terminated=true;},
     say(data){worker.onmessage?.({data});}};
   return worker;
 }
@@ -78,4 +84,97 @@ test("the page's model client reports megabytes read, the time to ready and a re
 
   const none=startModel({worker:()=>{throw Error("no workers");}});
   assert.deepEqual(none.status(),{state:"failed",bytes:0,reason:"this browser cannot start the model worker",readyMs:null});
+});
+
+const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
+const blank=new Uint8Array(160*96*4);
+
+function fleetWithTrips(kind,seed){
+  const site=placeDeliveryPoints(placeChargers(expedition(kind,seed,"medium",LW.rng(seed),manifest,{})));
+  const space=airspace(site,packagesFor(site,LW.rng(LW.hash(seed,"parcels"))));
+  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
+  const values=new Map(),taught=[],books=[];
+  const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push({id,...trip});return true;}});
+  const ledger=withTrips(createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:{get:k=>values.get(k)??null,set:(k,v)=>values.set(k,v)},now:()=>0,place:kind}),machines);
+  const energy=createEnergy(space,6,{levels:[30,26,90,24,85,22]});
+  const fleet=createFleet(space,poses,()=>{},()=>{},{energy,sliceMs:Infinity,ledger:{record:e=>{books.push(e);return ledger.record(e);},enrol:v=>ledger.enrol(v)}});
+  const stream=createOrderStream(site,{seed});
+  return {site,space,fleet,books,taught,run(seconds){
+    for(let n=0;n<seconds*60;n++){
+      fleet.tick(1/60);
+      const order=stream.next(fleet.clock,fleet.openDeliveries);
+      if(order)fleet.deliver(order);
+      if(fleet.scanning)fleet.observe(blank,160,96);
+    }
+  }};
+}
+
+test("a machine is handed only its own delivered stream orders with the measured time and charge, never a click, a cancelled, failed or re-offered order",()=>{
+  const sim=fleetWithTrips("camp",11);
+  sim.run(60);
+  const drop=sim.site.points.find(p=>p.role==="drop");
+  sim.fleet.errand(drop.x+3,drop.z+3,"by the mailbox");
+  sim.run(240);
+  for(let k=0;k<3;k++){
+    const carrying=sim.fleet.errands.find(e=>e.kind==="deliver");
+    if(carrying)sim.fleet.sendTo([carrying.index],sim.space.home.x+2,sim.space.home.z+2,"the gate");
+    sim.run(90);
+  }
+  sim.fleet.errand(drop.x+4,drop.z+2,"by the bench");
+  sim.fleet.errand(drop.x-4,drop.z-2,"by the door");
+  sim.run(900);
+  const orders=new Map(),assigned=new Map(),closed=new Map();
+  for(const b of sim.books){
+    if(b.type==="order")orders.set(b.id,b);
+    if(b.type==="assigned")assigned.set(b.id,[...(assigned.get(b.id)??[]),b]);
+    if(["delivered","failed","cancelled"].includes(b.type))closed.set(b.id,b);
+  }
+  const eligible=[...closed.values()].filter(b=>b.type==="delivered"&&orders.get(b.id).kind==="deliver"&&!orders.get(b.id).by&&assigned.get(b.id)?.length===1&&assigned.get(b.id)[0].vehicle===b.vehicle);
+  assert.ok(eligible.length>=10,"only "+eligible.length+" eligible deliveries");
+  assert.deepEqual(sim.taught.map(t=>t.order).sort(),eligible.map(b=>b.id).sort());
+  for(const trip of sim.taught){
+    const done=closed.get(trip.order),[given]=assigned.get(trip.order);
+    assert.equal(trip.id,done.vehicle);
+    assert.equal(trip.vehicle,done.vehicle);
+    assert.equal(trip.took,done.at-given.at);
+    assert.equal(trip.spent,done.energy);
+    assert.deepEqual(trip.quote,given.bid.features);
+  }
+  const excluded={clicks:[...orders.values()].filter(o=>o.by==="user").length,reoffered:[...assigned.values()].filter(a=>a.length>1).length,
+    cancelledOrFailed:[...closed.values()].filter(b=>b.type!=="delivered").length};
+  assert.ok(excluded.clicks>=1&&excluded.reoffered+excluded.cancelledOrFailed>=1,JSON.stringify(excluded));
+});
+
+test("predictions are asked of the worker only once a trained world package is loaded, and a late or failed answer comes back as nothing",async()=>{
+  const timers=[];
+  const worker=fakeWorker();
+  const model=startModel({worker:()=>worker,timer:(fn,ms)=>{timers.push({fn,ms,live:true});return timers.length-1;},cancel:i=>{timers[i].live=false;},deadline:500});
+  assert.equal(await model.predict([[1,2,3]]),null);
+  worker.say({type:"ready",bytes:10,world:null});
+  assert.equal(model.world(),null);
+  assert.equal(await model.predict([[1,2,3]]),null);
+  assert.deepEqual(worker.sent,[]);
+
+  const trained=fakeWorker(),client=startModel({worker:()=>trained,timer:(fn,ms)=>{timers.push({fn,ms,live:true});return timers.length-1;},cancel:i=>{timers[i].live=false;},deadline:500,inFlight:2});
+  trained.say({type:"ready",bytes:10,world:{features:["metres"],outcomes:["seconds","energy"],latent:4}});
+  const first=client.predict([[120]]);
+  assert.deepEqual(trained.sent,[{type:"predict",key:1,rows:[[120]]}]);
+  trained.say({type:"predicted",key:1,latents:[[0,1,0,1]],outcomes:[[31.5,2.2]],routes:[[[0]]],ms:40});
+  assert.deepEqual(await first,{latents:[[0,1,0,1]],outcomes:[[31.5,2.2]],routes:[[[0]]],ms:40});
+  assert.equal(timers.at(-1).live,false);
+
+  const late=client.predict([[80]]);
+  timers.at(-1).fn();
+  assert.equal(await late,null);
+  trained.say({type:"predicted",key:2,latents:[[9]],outcomes:[[9,9]],routes:[],ms:1});
+
+  const refused=client.predict([[80]]);
+  trained.say({type:"predicted",key:3,error:"Invalid situation batch"});
+  assert.equal(await refused,null);
+
+  const a=client.predict([[1]]),b=client.predict([[2]]);
+  assert.equal(await client.predict([[3]]),null,"at most two requests wait at once");
+  trained.onerror();
+  assert.deepEqual([await a,await b],[null,null]);
+  assert.equal(client.status().state,"failed");
 });
