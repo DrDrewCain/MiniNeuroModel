@@ -1,6 +1,7 @@
 // @ts-check
 export const manifestHash="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
 export const width=896, inner=3584, vocab=8000, layerCount=16;
+export const tokenLimit=128;
 /** @typedef {Float32Array} Vector */
 /** @typedef {{octets:number[],merges:number[][]}} Dictionary */
 /** @typedef {(name:string,size:number|null)=>Promise<ArrayBuffer>} Reader */
@@ -10,7 +11,7 @@ export async function digest(data){
 }
 
 /** @param {Dictionary} dictionary */
-function tokenizer({octets,merges}){
+export function tokenizer({octets,merges}){
   const ranks=new Map(merges.map(([a,b,id],rank)=>[a*vocab+b,{rank,id}]));
   const words=/'s|'t|'re|'ve|'m|'ll|'d|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+/giu;
   /** @param {string} text */
@@ -231,7 +232,7 @@ export async function loadMiniMac(read,progress=()=>{},{limit=memoryLimit}={}){
   /** @param {Vector[][]} sequences */
   async function forward(sequences){
     const tokens=sequences.reduce((n,seq)=>n+seq.length,0);
-    if(!tokens||tokens>64||sequences.some(seq=>!seq.length||seq.some(x=>x.length!==width||!x.every(Number.isFinite))))throw Error("Invalid inference batch");
+    if(!tokens||tokens>tokenLimit||sequences.some(seq=>!seq.length||seq.some(x=>x.length!==width||!x.every(Number.isFinite))))throw Error("Invalid inference batch");
     const runs=sequences.map(seq=>seq.map(x=>x.slice()));
     const routes=runs.map(seq=>seq.map(()=>/** @type {number[]} */([])));
     for(let i=0;i<layerCount;i++){
