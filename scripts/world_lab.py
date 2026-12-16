@@ -25,6 +25,7 @@ from src.continual.robot_vision import FRAME_BYTES, PIXELS, detect
 from src.continual.robot_world import LAYOUT, Pose, overlaps
 from src.continual.site_drive import route
 from scripts.robot_lab import load_model
+from scripts.weather_feed import WeatherFeed, city_table, open_meteo, respond
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = Path(__file__).with_name("world_lab.html")
@@ -474,7 +475,8 @@ def write_report(directory: Path, name: str, data: bytes) -> None:
 
 class Lab:
     def __init__(self, three: bytes, library: Library, reports: Path = REPORTS, camera: Model | None = None,
-                 frames: Path = FRAMES, snapshots: Path | None = None, cities: Path = CITIES):
+                 frames: Path = FRAMES, snapshots: Path | None = None, cities: Path = CITIES,
+                 weather: WeatherFeed | None = None):
         if sha256(three).hexdigest() != THREE_HASH:
             raise ValueError("Expected the local Three.js 0.169.0 module")
         self.three = three
@@ -486,6 +488,7 @@ class Lab:
         self.snapshots = snapshots
         self.lock = threading.Lock()
         self.layouts: dict[str, bytes] = {}
+        self.weather = weather
 
     def register(self, raw: bytes) -> bytes:
         key = sha256(raw).hexdigest()
@@ -594,6 +597,12 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                     self.send(layer, JSON, encoding="gzip")
                 else:
                     self.send(gzip.decompress(layer), JSON)
+            elif parts.path == "/weather.json":
+                body = respond(lab.weather, parts.query)
+                if body is None:
+                    self.send_error(400)
+                else:
+                    self.send(body, JSON)
             elif parts.path == "/site.json":
                 data = site(parts.query)
                 if data is None:
@@ -680,11 +689,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--three", type=Path, default=THREE)
     parser.add_argument("--snapshots", type=Path, help="Accept PNG snapshots from the page into this directory")
+    parser.add_argument("--no-live-weather", action="store_true", help="Never ask Open-Meteo; the page runs seeded weather")
     args = parser.parse_args()
     if args.port in RESERVED or not 1024 <= args.port <= 65535:
         parser.error("Choose a free port outside 7448-7452, 7461 and 7462")
     try:
-        lab = Lab(args.three.read_bytes(), Library(), camera=load_camera(), snapshots=args.snapshots)
+        lab = Lab(args.three.read_bytes(), Library(), camera=load_camera(), snapshots=args.snapshots,
+                  weather=None if args.no_live_weather else WeatherFeed(city_table(CITIES / "index.json"), open_meteo))
     except (OSError, ValueError) as error:
         parser.error(str(error))
         return
