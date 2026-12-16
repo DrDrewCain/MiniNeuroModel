@@ -588,8 +588,6 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 self.send(lab.three, "text/javascript")
             elif self.path == "/living_world.js":
                 self.send(engine.read_bytes(), "text/javascript")
-            elif self.path == "/fleet.svg":
-                self.send((ROOT / "assets/fleet.svg").read_bytes(), "image/svg+xml")
             elif self.path == "/public-sans.ttf":
                 self.send((ROOT / "assets/fonts/public-sans.ttf").read_bytes(), "font/ttf")
             elif self.path == "/synevyr.json":

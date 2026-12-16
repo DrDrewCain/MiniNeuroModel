@@ -34,7 +34,7 @@ def export(output: Path) -> None:
         if source != THREE:
             pending.update(ASSET.findall(source.read_text()))
 
-    for file in ("fleet.svg", "fonts/public-sans.ttf", "places.json", "blender/synevyr.json"):
+    for file in ("fonts/public-sans.ttf", "places.json", "blender/synevyr.json"):
         shutil.copyfile(ROOT / "assets" / file, output / Path(file).name)
     for source in MODELS.rglob("*"):
         if source.is_file() and source.suffix in (".png", ".json") and not source.is_symlink():

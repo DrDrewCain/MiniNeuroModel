@@ -148,3 +148,9 @@ def test_only_the_model_worker_may_compile_webassembly(package: Package) -> None
         status, headers, _ = fetch(port, path)
         assert status == 200 and "wasm-unsafe-eval" not in headers["content-security-policy"], path
         assert headers["content-security-policy"] == worker.replace(" 'wasm-unsafe-eval'", ""), path
+
+
+def test_the_page_names_no_tab_icon_and_the_server_has_no_route_for_one(package: Package) -> None:
+    port, _, _ = package
+    assert fetch(port, "/fleet.svg")[0] == 404
+    assert 'rel="icon"' not in (Path(__file__).resolve().parents[2] / "scripts" / "world_lab.html").read_text()
