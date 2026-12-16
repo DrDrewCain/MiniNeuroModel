@@ -1,6 +1,6 @@
 # Latent inputs when labels are few
 
-**Status: the encoder settings have run, and none is healthy. Following the plan, the test stopped there; no head has been fitted.** See "Result of the encoder settings" at the end. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
+**Status: the encoder settings have run, and none is healthy; no head has been fitted. Two tracks follow, fixed on 2026-12-16 before either runs: A, MiniMac's hidden state; then B, the small encoder's ceilings and one second round.** See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
 ## The question
 
@@ -324,3 +324,75 @@ Written after the encoder runs, and independent of their result:
 - a longer cap, which the point above about the loss weakens.
 
 None of these was run. The plan allowed eight settings, and they have been used.
+
+## Track A: MiniMac's hidden state (fixed before it runs)
+
+MiniMac's hidden state does not depend on the small encoder, so the stop above does not cover it. It is also the latent the owner means.
+
+**Main question, one only.**
+- **The comparison:** MiniMac-13 on the short text against "raw, exactly the same facts", on blocked at 3 s (stop Brier), at 300 labels. It needs a 95% interval pooled as above, with the same head on the same subsample.
+- **Not worse:** on none of the six measures at 300 labels, at 95%.
+- **Control.** The same raw facts also go through a fixed random nonlinear map to MiniMac's width of 896. The map is the untrained encoder (two layers of 256), seed 1, named now. Only if MiniMac also beats this map in the main cell, at 95%, may we say that what MiniMac learned helps. Otherwise a win means only that more features help.
+
+**Inputs.**
+
+| Input | Width |
+|---|---|
+| MiniMac-13, short text: mean of the last hidden layer | 896 |
+| Raw, the short text's facts: the eleven facts, with stage and kind one-hot | 21 |
+| Random map of those 21 facts | 896 |
+| MiniMac-13, long text | 896 |
+| Raw, the long text's facts: the anchor frame plus the three earlier speeds and paces | 102 |
+| The full raw row | 392 |
+
+- **Long text.** Accepted: while a text is over 256 tokens, its farthest whole body is dropped, and the same bodies are marked absent in its raw opponent. The number of rows and bodies dropped is reported.
+- **Scaling.** MiniMac's states and the random map are scaled with 2,000 rows from the training cities, without labels.
+
+**Secondary, with a win needing 99.4% and "worse" at 95%:**
+- the long text against its raw facts and against the full raw row;
+- every other label count and measure;
+- **the delivery stream on the short text.** This is what the live learner on the page does. Reported for D = 5, 10, 20 and 50, as the error in seconds:
+  - each input against raw with the same facts;
+  - raw with the same facts against the plain mean of the labelled moments;
+  - the full raw row against the plain mean.
+
+**Rows.** All inputs are scored on the same rows.
+- Labels: the first 300 moments from each of the 20 starts per city.
+- Evaluation: every k-th row of episodes 26 to 30 in stream order, with k set to give about 2,000 per city.
+- Delivery stream: every moment of the first 50 deliveries from each start. It is evaluated on the delivered trips' moments within the evaluation rows.
+
+**Order and size.**
+- **Timing first.** Before anything else is embedded, memory pressure is checked. Then one shard of 256 short texts and one of 256 long texts are timed. The browser engineer's page work goes first in the heavy lane.
+- **If the rest would take more than eight pieces,** rows are cut in this order:
+  - evaluation rows, to 1,000 per city;
+  - the delivery stream's moments, thinned evenly within each trip, the same for every input;
+  - D = 50.
+
+  No fact is cut.
+- **Report after A,** before B starts.
+
+## Track B: the small encoder, after A (fixed before it runs)
+
+**Ceilings first.** Present, on the same held-back rows, for:
+- a PCA of the raw row to 64, 128 and 256 columns;
+- the raw anchor frame alone, 96 columns.
+
+Then the prediction loss on its own for the best setting (context 1, width 256, latent 128, λ 0.5), at its saved weights.
+
+**The coordinator's reading, to be tested, not believed.**
+- The stronger the regulariser, the more was kept, and an untrained map of width 128 keeps more than the trained one.
+- So the part that predicts is what throws the facts away: with only the present pace, most of what the bodies do next cannot be predicted.
+- And 64 numbers are fewer than the 96 of one frame.
+
+**One second round, and no third.**
+- At most four settings. They are named with their reasons after the ceilings and before the first run.
+- Candidates:
+  - a latent of 256;
+  - stopping on the prediction loss, with a longer cap;
+  - an encoder that reads the bodies as a set, not as slots whose order changes.
+- The health mark stays at 0.9 of raw.
+- If none is healthy, the finding is that this kind of watching does not keep enough of the scene. We then turn to imagined actions and to the camera, where nobody has prepared the numbers.
+
+**Before B.**
+- Tests are added for the step functions and `probe_for`, the parts a result rests on.
+- `data/latent-01/train-frames.npy` stays for B. I remove it when B is done; it rebuilds in seconds.
