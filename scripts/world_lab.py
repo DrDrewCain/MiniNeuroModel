@@ -50,7 +50,7 @@ FRAMES = ROOT / "data" / "robots-10" / "frames"
 REPORTS = ROOT / "data" / "living-world"
 REPORT_NAMES = frozenset(("vision_gate", "readout_score", "bench", "calibration", "samples"))
 LINKABLE = frozenset(("place", "weather", "kind", "size", "siteSeed", "look", "mode", "range", "speed", "quality", "models",
-                      "cam", "wipe", "rate", "fleet", "sync", "scale"))
+                      "cam", "wipe", "rate", "fleet", "sync", "scale", "model"))
 PORT = 7463
 RESERVED = frozenset(range(7448, 7453)) | {7461, 7462}
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")

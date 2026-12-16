@@ -35,6 +35,14 @@ test("every module that imports the model is reached from the page except the wo
   assert.deepEqual([...model].filter(name=>!page.has(name)),["world_package.js"]);
 });
 
+const sensing=new Set(["fleet_sense.js","rover_sense.js"]);
+
+test("the page senses its ground machines with code that only reads what it is handed: the simulator never imports it and it imports nothing of the simulator",()=>{
+  assert.deepEqual([...sensing].filter(name=>!page.has(name)),[]);
+  assert.deepEqual([...sensing].filter(name=>simulator.has(name)),[]);
+  assert.deepEqual([...closure([...sensing])].filter(name=>!sensing.has(name)),[]);
+});
+
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const blank=new Uint8Array(160*96*4);
 
