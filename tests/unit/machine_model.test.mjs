@@ -28,11 +28,11 @@ test("a machine's card names the model, says whether it is loaded and how much w
   const machines=createMachines(()=>status);
   const drone=machines.of("D1"),rover=machines.of("R1");
   assert.equal(machines.of("D1"),drone);
-  assert.deepEqual(drone.status(),{state:modelName+" · "+modelSize,lines:["Loading in this tab · 0 MB read","Not yet trained on this world","The route planner decides its orders"]});
+  assert.deepEqual(drone.status(),{state:modelName+" · "+modelSize,lines:["Loading · 0 MB read","Not yet trained on this world","The route planner decides its orders"]});
   Object.assign(status,{bytes:118_400_000});
-  assert.equal(drone.status().lines[0],"Loading in this tab · 118 MB read");
+  assert.equal(drone.status().lines[0],"Loading · 118 MB read");
   Object.assign(status,{state:"ready",bytes:1_318_400_000,readyMs:5200});
-  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready in this tab · 1,318 MB read · experts load on first use","Not yet trained on this world","The route planner decides its orders"]});
+  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready · 1,318 MB read · experts load on first use","Not yet trained on this world","The route planner decides its orders"]});
   assert.deepEqual(rover.status(),drone.status());
   assert.deepEqual(modelCard({state:"failed",bytes:4096,reason:"MiniMac-13 shard mismatch layer-3.bin",readyMs:null}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
   assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","Not yet trained on this world","The route planner decides its orders"]);

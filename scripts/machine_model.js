@@ -34,8 +34,8 @@ const megabytes=bytes=>Math.round(bytes/1e6).toLocaleString("en-US")+" MB read";
 function loadLine(status){
   if(status.state==="off")return "Off on this page · "+status.reason;
   if(status.state==="failed")return "Could not load · "+status.reason;
-  if(status.state==="loading")return "Loading in this tab · "+megabytes(status.bytes);
-  return "Ready in this tab · "+megabytes(status.bytes)+" · experts load on first use";
+  if(status.state==="loading")return "Loading · "+megabytes(status.bytes);
+  return "Ready · "+megabytes(status.bytes)+" · experts load on first use";
 }
 
 /** @param {ModelStatus} status @returns {Card} */
