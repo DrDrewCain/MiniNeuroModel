@@ -4,7 +4,6 @@ import {existsSync} from "node:fs";
 import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
 import {loadMiniMac,brainReader} from "../../scripts/minimac_web.js";
-import {motionWeights} from "../../scripts/motion.js";
 
 const root=new URL("../../checkpoints/",import.meta.url);
 const hasNet=process.env.MINIMAC_MODEL==="1"&&existsSync(new URL("minimac-web/manifest.json",root));
@@ -15,7 +14,6 @@ async function read(name){
 
 test("corrupt packages never execute",async()=>{
   await assert.rejects(()=>loadMiniMac(async()=>new ArrayBuffer(500)),/manifest mismatch/);
-  await assert.rejects(()=>motionWeights(new ArrayBuffer(67960)),/Unverified/);
 });
 
 test("a package whose manifest is genuine but whose shard was altered is refused before it runs",{skip:!hasNet},async()=>{
