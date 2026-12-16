@@ -38,6 +38,9 @@ MODELS = ROOT / "assets" / "models"
 CITIES = ROOT / "assets" / "cities"
 THREE = ROOT / "data" / "robots-10" / "three.module.min.js"
 THREE_HASH = "f7cee3c7533449a1505cc12cb5128b89e3d4fd3d7ea62b05f9f5464a217472ee"
+WEB_MODEL = ROOT / "checkpoints" / "minimac-web"
+MOTION = ROOT / "checkpoints" / "flight-06" / "motion.bin"
+WEB_SHARD = re.compile(r"(?:layer-(?:[0-9]|1[0-5])|expert-(?:[0-9]|1[0-5])-[0-6]|vocab)\.bin")
 CAMERA = ROOT / "checkpoints" / "camera-11" / "camera.npz"
 FRAMES = ROOT / "data" / "robots-10" / "frames"
 REPORTS = ROOT / "data" / "living-world"
@@ -522,6 +525,24 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
     class Handler(LocalHandler):
         local_fonts = True
         linkable = LINKABLE
+        local_wasm = True
+
+        def brain(self, name: str) -> None:
+            # Only converted browser artifacts can leave the loopback server.
+            types = {"manifest.json": JSON, "bpe.json": JSON, "dot.wasm": "application/wasm",
+                     "motion.bin": "application/octet-stream"}
+            if name not in types and not WEB_SHARD.fullmatch(name):
+                self.send_error(404)
+                return
+            path = MOTION if name == "motion.bin" else WEB_MODEL / name
+            try:
+                if path.is_symlink() or path.stat().st_size > 10_000_000:
+                    raise ValueError("Invalid model file")
+                data = path.read_bytes()
+            except (OSError, ValueError):
+                self.send_error(404)
+                return
+            self.send(data, types.get(name, "application/octet-stream"))
 
         def body(self, size: int, mime: str) -> bytes | None:
             if (not self.allowed() or self.headers.get("X-MiniMac") != "1"
@@ -548,10 +569,14 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             parts = urlsplit(self.path)
             if parts.path == "/" and re.fullmatch(r"[A-Za-z0-9_=&.,%+'()!*~-]{0,200}", parts.query):
                 self.send(page.read_bytes(), "text/html; charset=utf-8")
+            elif self.path.startswith("/brain/"):
+                self.brain(self.path[len("/brain/"):])
             elif self.path == "/three.js":
                 self.send(lab.three, "text/javascript")
             elif self.path == "/living_world.js":
                 self.send(engine.read_bytes(), "text/javascript")
+            elif self.path == "/fleet.svg":
+                self.send((ROOT / "assets/fleet.svg").read_bytes(), "image/svg+xml")
             elif self.path == "/public-sans.ttf":
                 self.send((ROOT / "assets/fonts/public-sans.ttf").read_bytes(), "font/ttf")
             elif self.path == "/synevyr.json":
