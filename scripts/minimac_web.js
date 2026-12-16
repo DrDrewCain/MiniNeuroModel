@@ -1,6 +1,6 @@
 // @ts-check
 export const manifestHash="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
-const width=896, inner=3584, vocab=8000, layerCount=16;
+export const width=896, inner=3584, vocab=8000, layerCount=16;
 /** @typedef {Float32Array} Vector */
 /** @typedef {{octets:number[],merges:number[][]}} Dictionary */
 /** @typedef {(name:string)=>Promise<ArrayBuffer>} Reader */
