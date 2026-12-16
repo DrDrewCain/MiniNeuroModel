@@ -61,3 +61,14 @@ The data is 970 episodes of motion-02. The test set is 317,198 rows from Boston,
   - clear: none.
 
   R1 is compared with constant velocity on each part. This table is reported, and it is not a verdict.
+
+## Readouts-01, longer runs: result
+
+- **How the runs ended.** All twelve ended by patience, none at the cap:
+  - R1 on all episodes: 8,500 to 12,250 steps;
+  - R2 on all episodes: 6,500 to 11,500 steps;
+  - R1 and R2 on a third: 4,750 to 7,750 steps.
+- **Verdict.** R2 beats R1 on no judged measure. Pooled, on all of the episodes, it is worse on four of the six: blocked and progress at 3 s, and blocked and progress at 5 s. **The latent does not earn its place. The direct head is what we build on, and the latent stays a research arm.**
+- **R1 against the opponents.** R1 still beats the ridge, constant velocity and R0abs on blocked, progress and close at 3 s. That holds pooled, in each of the four cities, and on a third of the episodes.
+- **Longer training of R1.** Against 4,000 steps it improved a little: stops at 1 s .0152 to .0147, progress at 8 s 1.66 to 1.63 m, close at 3 s .0100 to .0096.
+- **Crowded and clear.** Against constant velocity, R1 removes 47 to 74% of the error where a body is within 20 m, and 46 to 65% where none is. Close is the exception on clear pavements: there it is level, because almost nothing comes within 1 m.
