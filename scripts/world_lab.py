@@ -7,7 +7,9 @@ import importlib
 import importlib.util
 import json
 import math
+import os
 import re
+import stat
 import threading
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
@@ -522,10 +524,33 @@ class Lab:
         return encode(track._asdict())
 
 
-def brain_table(folder: Path) -> dict[str, tuple[Path, str]]:
+def read_brain(path: Path) -> bytes | None:
     try:
-        manifest = json.loads((folder / "manifest.json").read_bytes())
-    except (OSError, ValueError):
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > BRAIN_LIMIT:
+            return None
+        chunks: list[bytes] = []
+        left = BRAIN_LIMIT + 1
+        while left and (chunk := os.read(descriptor, min(left, 1 << 20))):
+            chunks.append(chunk)
+            left -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    data = b"".join(chunks)
+    return data if len(data) == info.st_size else None
+
+
+def brain_table(folder: Path) -> dict[str, tuple[Path, str]]:
+    data = read_brain(folder / "manifest.json")
+    try:
+        manifest = json.loads(data) if data is not None else None
+    except (ValueError, RecursionError):
         return {}
     files = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(files, dict):
@@ -548,11 +573,8 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 self.send_error(404)
                 return
             path, mime = entry
-            try:
-                if path.is_symlink() or path.stat().st_size > BRAIN_LIMIT:
-                    raise ValueError("Invalid model file")
-                data = path.read_bytes()
-            except (OSError, ValueError):
+            data = read_brain(path)
+            if data is None:
                 self.send_error(404)
                 return
             self.send(data, mime)

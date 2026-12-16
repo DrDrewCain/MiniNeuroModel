@@ -121,7 +121,7 @@ def test_names_outside_the_table_are_refused_and_open_nothing(package: Package, 
     port, folder, _ = package
     status, body, opened = opened_during(lambda: fetch(port, path)[::2])
     assert status in (400, 404) and SECRET not in body and SHARD not in body
-    assert all(p.parent == folder.resolve() and p.name in ("big.bin", "linked.bin", "layer-0.bin") for p in opened), opened
+    assert all(p.parent == folder.resolve() and p.name in ("big.bin", "linked.bin", "layer-0.bin", "missing.bin") for p in opened), opened
 
 
 @pytest.mark.parametrize("target", [b"/brain/..\\secret.bin", b"/brain/layer-0\x00.bin", b"/brain/layer-0.bin\x00",
@@ -154,3 +154,30 @@ def test_the_page_names_no_tab_icon_and_the_server_has_no_route_for_one(package:
     port, _, _ = package
     assert fetch(port, "/fleet.svg")[0] == 404
     assert 'rel="icon"' not in (Path(__file__).resolve().parents[2] / "scripts" / "world_lab.html").read_text()
+
+
+def test_a_manifest_nested_too_deeply_leaves_the_table_empty_instead_of_stopping_start_up(tmp_path: Path) -> None:
+    (tmp_path / "manifest.json").write_text("[" * 200_000)
+    assert brain_table(tmp_path) == {}
+
+
+def test_a_listed_name_that_is_not_a_regular_file_is_refused_at_once(package: Package) -> None:
+    port, folder, _ = package
+    (folder / "layer-0.bin").unlink()
+    os.mkfifo(folder / "layer-0.bin")
+    (folder / "dot.wasm").unlink()
+    (folder / "dot.wasm").mkdir()
+    for name in ("layer-0.bin", "dot.wasm"):
+        connection = HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            connection.request("GET", "/brain/" + name, headers={"Host": f"127.0.0.1:{port}"})
+            assert connection.getresponse().status == 404
+        finally:
+            connection.close()
+
+
+def test_a_served_file_is_opened_once(package: Package) -> None:
+    port, folder, _ = package
+    status, _, opened = opened_during(lambda: fetch(port, "/brain/layer-0.bin")[::2])
+    assert status == 200
+    assert opened.count((folder / "layer-0.bin").resolve()) == 1
