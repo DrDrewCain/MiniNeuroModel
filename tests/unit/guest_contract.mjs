@@ -214,7 +214,9 @@ export function guestClauses(make,{jobs,scale,carries,stall=90,dt=.25}){
         if(job===two)near(done.legs[0].waits.handling,guest.loadSeconds,dt+1e-9,"loading");
         near(done.legs.at(-1).waits.handling,guest.unloadSeconds,dt+1e-9,"unloading");
         for(const leg of done.legs)near(leg.seconds-Object.values(leg.waits).reduce((s,w)=>s+w,0),leg.distance*scale/guest.speed,3*dt,"driving seconds against the distance driven");
-        assert.deepEqual(done.quoted,accepted);
+        const {alternatives,...quoted}=done.quoted;
+        assert.deepEqual(quoted,accepted);
+        assert.ok(Array.isArray(alternatives)&&done.chosen===0,"alternatives "+JSON.stringify(alternatives)+", chosen "+done.chosen);
       }
     }},
     {name:"waits are measured by cause: time held at a closed crossing counts as signal, time blocked by people or traffic as give-way, and neither counts as driving",run(){
