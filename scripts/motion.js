@@ -56,8 +56,6 @@ export function createPilot({lag,policy,encoder,transition}){
     for(let j=0;j<h.length;j++)value+=(head.weight[64+j]-base[64+j])*h[j];
     return value;
   }
-  // Match MotionWorld.infer(local_fit=True) for a one-observation rolling window.
-  // The ridge solution for one row x is x * dv / (x.x + 0.001).
   /** @param {number} v0 @param {number} v @param {number} u0 @param {number} u @param {number} dp */
   function forecast(v0,v,u0,u,dp){
     const dv=v-v0;
@@ -91,8 +89,6 @@ export function createPilot({lag,policy,encoder,transition}){
     return {steer,samples};
   }
 
-  // Only consume frames reached by the simulator. A proposed path, abandoned
-  // replan, repeated render or paused clock cannot train the velocity head.
   const consumed=new WeakSet();
   /** @param {Sample} sample @param {number[]} observed */
   function observe(sample,observed){
@@ -106,7 +102,6 @@ export function createPilot({lag,policy,encoder,transition}){
       const correction=offset(h)-sample.offset[axis];
       let size=1;
       for(let j=0;j<h.length;j++)size+=h[j]*h[j];
-      // Bounded normalized least-mean-squares update of the velocity row only.
       const rate=.025*Math.max(-.1,Math.min(.1,error-correction))/size;
       for(let j=0;j<h.length;j++){
         const k=64+j,old=head.weight[k];

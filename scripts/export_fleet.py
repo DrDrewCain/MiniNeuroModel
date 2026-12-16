@@ -1,4 +1,3 @@
-"""Build a static, browser-only drone simulator. Its weights are readable by visitors."""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +16,6 @@ ASSET = re.compile(r"""["'](?:\.?/)([a-z][a-z0-9_]*\.js)["']""")
 
 
 def export(output: Path) -> None:
-    # Refuse to mix local files or previous builds into an export.
     output.mkdir(parents=True, exist_ok=False)
     page = PAGE.read_text().replace('<html lang="en">', '<html lang="en" data-static-fleet>', 1)
     if "data-static-fleet>" not in page:

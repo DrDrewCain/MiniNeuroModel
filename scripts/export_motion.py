@@ -1,4 +1,3 @@
-"""Build the browser motion package from a matched, local MiniMac checkpoint set."""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +33,6 @@ def bundle(directory: Path) -> bytes:
         state[key] = online["model.world." + key]
     world = MotionWorld(local_fit=True)
     world.load_state_dict(state, strict=True)
-    # Fixed, little-endian layout. Never serialize optimizer, language weights or replay data.
     tensors = [online["lag"], *policy.parameters(), *world.encoder.parameters(), *world.transition.parameters()]
     data = torch.cat([v.detach().flatten() for v in tensors])
     if not torch.isfinite(data).all() or len(data) != 2 + 5577 + 11410:

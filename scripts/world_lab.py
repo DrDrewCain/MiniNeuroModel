@@ -528,7 +528,6 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
         local_wasm = True
 
         def brain(self, name: str) -> None:
-            # Only converted browser artifacts can leave the loopback server.
             types = {"manifest.json": JSON, "bpe.json": JSON, "dot.wasm": "application/wasm",
                      "motion.bin": "application/octet-stream"}
             if name not in types and not WEB_SHARD.fullmatch(name):

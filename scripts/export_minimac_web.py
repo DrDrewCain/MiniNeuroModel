@@ -1,4 +1,3 @@
-"""Pack the exact MiniMac-13 sparse architecture into independently verifiable Q8 shards."""
 from __future__ import annotations
 
 import argparse

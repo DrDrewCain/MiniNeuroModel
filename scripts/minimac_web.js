@@ -1,6 +1,4 @@
 // @ts-check
-// MiniMac-13. Only the selected expert is evaluated at each layer and token.
-// Keep each shard outside linear memory until it is used. SIMD needs one 10 MB scratch area.
 export const manifestHash="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
 const width=896, inner=3584, vocab=8000, layerCount=16;
 /** @typedef {Float32Array} Vector */

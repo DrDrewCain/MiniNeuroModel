@@ -1,12 +1,9 @@
-//! MiniMac-13 row-quantized matrix-vector product. The worker owns linear memory.
 #![no_std]
 use core::arch::wasm32::*;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! { unreachable() }
 
-/// The caller passes a packed array of f32 row scales followed by signed bytes.
-/// The input and output are disjoint f32 spans. All row widths are multiples of 16.
 #[no_mangle]
 pub unsafe extern "C" fn project(matrix: *const f32, input: *const f32, output: *mut f32, rows: usize, cols: usize) {
     let mut w = matrix.add(rows) as *const i8;
