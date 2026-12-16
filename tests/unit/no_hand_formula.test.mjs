@@ -47,7 +47,9 @@ function run(withModel){
   const fleet=createFleet(space,poses,row=>rows.push(row),()=>{},{energy:createEnergy(space,6),sliceMs:Infinity,ledger});
   const stream=createOrderStream(site,{seed});
   const status={...statusOf("ready"),bytes:1_013_600_000,experts:101,expertTotal:101,readyMs:300};
-  const machines=createMachines(()=>status,{learner:()=>true});
+  let lessons=0;
+  const machines=createMachines(()=>status,{learner:()=>{lessons++;if(lessons%2)throw Error("a learner that fails");return true;}});
+  if(withModel)machines.follow(fleet);
   const worker={onmessage:null,onerror:null,postMessage(message){if(message.type==="predict")worker.onmessage?.({data:{type:"predicted",key:message.key,latents:[[9]],outcomes:message.rows.map(()=>[-1e6,1e6]),routes:[],ms:1}});},terminate(){}};
   const client=withModel?startModel({worker:()=>worker,timer:()=>0,cancel:()=>{}}):null;
   worker.onmessage?.({data:{type:"ready",bytes:status.bytes,experts:101,expertTotal:101,world:{features:["metres"],outcomes:["seconds","energy"],latent:1}}});
@@ -58,17 +60,17 @@ function run(withModel){
     if(fleet.scanning)fleet.observe(blank,160,96);
     if(withModel&&n%60===0)for(const id of ids){
       machines.of(id).status();
-      machines.report({id,kind:"drone",outcome:"delivered",distance:1,energy:1,seconds:1,legs:[],quoted:{seconds:2},job:{id:"O"+n,kind:"deliver",at:0,due:null,offer:1,placed:"auto"}});
       client?.predict([[n,1]]);
     }
   }
   assert.notDeepEqual(poses.map(p=>[p.x,p.z]),start,"the poses must be the fleet's live poses");
   const poseHash=createHash("sha256").update(JSON.stringify([poses,fleet.velocities])).digest("hex");
+  if(withModel)assert.ok(lessons>=1,"the loaded side must hear the fleet's trips");
   return {rows:createHash("sha256").update(JSON.stringify(rows)).digest("hex"),books:createHash("sha256").update(JSON.stringify(ledger.totals())).digest("hex"),poseHash,
     delivered:rows.filter(row=>row.event==="delivered").length};
 }
 
-test("a seeded ten-minute run flies the same with the model loaded, learning and answering as with no model at all",()=>{
+test("a seeded ten-minute run flies the same with the model loaded, following the fleet's trips with a learner that fails, as with no model at all",()=>{
   const plain=run(false),loaded=run(true);
   assert.ok(plain.delivered>=5,"only "+plain.delivered+" deliveries");
   assert.deepEqual(loaded,plain);
