@@ -50,6 +50,23 @@ function lowest(kit,model){
 const walkerOf=(build,x=0,z=0)=>({build,paint:build,way:{},pose:{x,z,yaw:0},stride:0,waiting:false,standing:false});
 const EYE=[{x:-4,y:1.7,z:-3}];
 
+function drawn(extra={}){
+  const walkers=PEOPLE_KINDS.flatMap((p,build)=>[0,1,2].map(k=>({...walkerOf(build,build*3+k*.5,k*30),paint:build+3*k,stride:.4*k+build})));
+  const kit=actorKit(T,library()),layer=peopleLayer(T,{kit,assets:library(),walkers,scale:1,...extra});
+  layer.draw(EYE,DT);
+  for(const w of walkers)w.stride+=.05;
+  layer.draw(EYE,DT);
+  return kit.group.children.map(m=>({name:m.name,count:m.count,matrices:[...m.instanceMatrix.array.slice(0,m.count*16)],colors:m.instanceColor?[...m.instanceColor.array.slice(0,m.count*3)]:null,stride:m.geometry.getAttribute("stride")?[...m.geometry.getAttribute("stride").array.slice(0,m.count)]:null}));
+}
+
+test("people drawn with no kinds or clothes given come out exactly as with the people rows and their clothes, near and far, and a kind drawn in white keeps its model's own colours",()=>{
+  const plain=drawn(),given=drawn({kinds:PEOPLE_KINDS,clothes:PEOPLE_CLOTHES});
+  assert.ok(plain.some(m=>m.count>0&&m.colors)&&plain.some(m=>m.stride&&m.count>0),"nothing drawn");
+  assert.deepEqual(plain,given);
+  const white=drawn({kinds:[PEOPLE_KINDS[0]],clothes:[0xffffff]});
+  assert.ok(white.length>0&&white.every(m=>!m.colors||m.colors.every(c=>c===1)),"a white kind tinted its model");
+});
+
 test("the people table matches the contract and the models it draws",()=>{
   const rows=contract();
   assert.equal(rows.size,4);

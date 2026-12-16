@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {citySite,streetGraph,drawnSolids,railPillars,insideRings} from "../../scripts/city_layer.js";
-import {GROUND_CLEARANCE,groundShapes,groundObstacles,groundNetwork,nearestSpot,groundRoute,cityGround} from "../../scripts/ground.js";
+import {GROUND_CLEARANCE,GROUND_KINDS,groundShapes,groundObstacles,groundNetwork,nearestSpot,groundRoute,cityGround} from "../../scripts/ground.js";
 
 const chicago=JSON.parse(gunzipSync(readFileSync(process.env.CHICAGO_LAYER??new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
@@ -77,7 +77,8 @@ test("a rover still crosses DuSable Bridge both ways, and every way it could use
 
 test("cityGround steers Chicago's rovers and walkers by these obstacles",async()=>{
   const T=await import("../../data/robots-10/three.module.min.js");
-  const ground=cityGround(T,{site:{city:area,boxes:[],start:site.start,seed:7},parent:new T.Group(),assets:new Map(),host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+  const {model,lid,dock}=GROUND_KINDS.rover,assets=new Map([model,lid,dock].map(name=>[name,{geometry:new T.BoxGeometry(1,1,1)}]));
+  const ground=cityGround(T,{site:{city:area,boxes:[],start:site.start,seed:7},parent:new T.Group(),assets,host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
   const key=e=>e.from+">"+e.to+":"+e.valid.join(",");
   assert.deepEqual(ground.net.edges.map(key),groundNetwork(area.streets?.()??graph,{obstacles,scale}).edges.map(key));
   const bridge=landmark("DuSable Bridge"),trellis=landmark("Pritzker Pavilion trellis");

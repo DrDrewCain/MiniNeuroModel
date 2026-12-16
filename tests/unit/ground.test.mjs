@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,existsSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph,drawnSolids,insideRings,railPillars} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround} from "../../scripts/ground.js";
+import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround,GROUND_KINDS,GROUND_MODELS} from "../../scripts/ground.js";
+import {kerbFinder} from "../../scripts/kerb.js";
 import {chooseVehicle} from "../../scripts/dispatch.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
 
@@ -438,7 +439,7 @@ test("a joined rover reports speed and range in world units and keeps metres in 
   assert.deepEqual({speed:rover.record().speed,range:rover.record().range},{speed:1.8,range:6000});
 });
 
-test("a rover a fleet picks carries a two-stop order: pickup at the first stop, delivered once at the second with its distance and charge, then home",()=>{
+test("a rover a fleet picks carries a two-stop order: pickup at the first stop, delivered once at the second with its distance in metres and charge, then home",()=>{
   for(const seedHere of [3,11,19]){
     const fleet=createGroundFleet(net,{home,count:2,seed:seedHere,charge:100}),side=fakeFleet();
     for(const v of fleet.vehicles)assert.deepEqual(side.join(v),{accepted:true});
@@ -452,10 +453,11 @@ test("a rover a fleet picks carries a two-stop order: pickup at the first stop, 
     const [up,down]=side.events;
     assert.ok(Math.hypot(up.x-pickupSpot.x,up.z-pickupSpot.z)<1e-6,"picked up "+Math.hypot(up.x-pickupSpot.x,up.z-pickupSpot.z)+" from the pickup");
     assert.ok(Math.hypot(down.x-dropSpot.x,down.z-dropSpot.z)<1e-6,"delivered "+Math.hypot(down.x-dropSpot.x,down.z-dropSpot.z)+" from the drop");
-    assert.ok(Math.abs(down.distance-(first+up.leg))<1e-9,"distance "+down.distance+" against legs "+(first+up.leg));
-    assert.ok(dist>0&&Math.abs(down.distance-dist)<.01*dist,"distance "+down.distance+" against the path driven "+dist);
+    const metres=units=>units/loop.scale;
+    assert.ok(Math.abs(down.distance-metres(first+up.leg))<1e-6,"distance "+down.distance+" m against legs "+metres(first+up.leg));
+    assert.ok(dist>0&&Math.abs(down.distance-metres(dist))<.01*metres(dist),"distance "+down.distance+" m against the path driven "+metres(dist));
     assert.ok(Math.abs(down.energy-(charge-taken.charge))<1e-9&&down.energy>0,"energy "+down.energy);
-    assert.ok(Math.abs(down.energy-100*down.distance/loop.scale/6000)<1e-9,"energy "+down.energy+" for "+down.distance);
+    assert.ok(Math.abs(down.energy-100*down.distance/6000)<1e-9,"energy "+down.energy+" for "+down.distance+" m");
     drive(fleet,()=>!taken.busy);
     assert.equal(taken.state,"docked");
     assert.equal(side.events.length,2);
@@ -532,22 +534,146 @@ test("the demo loop stops giving errands to a rover once it has joined a fleet, 
   const targets=deliveryTargets(net,loop.places,fleet,{seed,count:4});
   const demo=roverDispatch(fleet,targets),seen=[];
   const side={join(v){seen.push(v);return {accepted:v.id!=="R2"};}};
-  assert.deepEqual(demo.join(side),[{id:"R1",accepted:true},{id:"R2",accepted:false}]);
+  assert.deepEqual(demo.join(side),[{id:"R1",kind:"rover",accepted:true},{id:"R2",kind:"rover",accepted:false}]);
   assert.ok(seen.every(v=>typeof v.assign==="function"&&typeof v.routeTo==="function"&&typeof v.pose==="function"&&v.kind==="rover"));
   for(let k=0;k<40;k++){demo.step();fleet.step(.25);}
   assert.deepEqual(fleet.vehicles.map(v=>[v.id,v.busy]),[["R1",false],["R2",true]]);
 });
 
-test("a ground fleet joined between construction and the first tick has every machine docked and free at that tick, and an un-joined one sends its demo trips from the first tick",async()=>{
+async function groundModels(T,kinds=["rover","walker"]){
+  const {geometry:buffers}=await import("../../scripts/model_loader.js");
+  const file=path=>new URL("../../assets/models/"+path+".json",import.meta.url);
+  const tier=data=>({geometry:buffers(T,data),materials:[],source:data.source??null});
+  const names=GROUND_MODELS.filter(name=>kinds.some(kind=>{const spec=GROUND_KINDS[kind];return name===spec.model||name===spec.lid||name===spec.dock||name.startsWith(spec.model+"_")||(spec.parcels??[]).includes(name);}));
+  return new Map(names.map(name=>{
+    const room=tier(JSON.parse(readFileSync(file(name))));
+    return [name,existsSync(file("far/"+name))?{...room,far:tier(JSON.parse(readFileSync(file("far/"+name))))}:room];
+  }));
+}
+
+test("a ground fleet joined between construction and the first tick has every machine docked and free at that tick, and an un-joined one sends its demo trips from the first tick: no machines without models, three rovers with only the rover's models loaded, and three rovers and two G1 walker couriers once the walker's are",async()=>{
   const T=await import("../../data/robots-10/three.module.min.js");
-  const build=()=>cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent:new T.Group(),assets:new Map(),host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
-  const joined=build(),guests=[];
-  assert.deepEqual(joined.join({join(v){guests.push(v);return {accepted:true};}}).map(r=>r.accepted),[true,true,true]);
-  joined.tick(.25);
-  assert.equal(guests.length,3);
-  assert.deepEqual(joined.fleet.vehicles.map(v=>[v.id,v.state,v.busy]),[["R1","docked",false],["R2","docked",false],["R3","docked",false]]);
-  const alone=build();
-  assert.deepEqual(alone.fleet.vehicles.map(v=>v.busy),[false,false,false]);
-  alone.tick(.25);
-  assert.deepEqual(alone.fleet.vehicles.map(v=>[v.id,v.state,v.busy]),[["R1","out",true],["R2","out",true],["R3","out",true]]);
+  const roversOnly=await groundModels(T,["rover"]),both=await groundModels(T);
+  for(const [assets,ids] of [[new Map(),[]],[roversOnly,["R1","R2","R3"]],[both,["R1","R2","R3","W1","W2"]]]){
+    const parent=new T.Group();
+    const build=()=>cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent,assets,host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+    const joined=build(),guests=[];
+    assert.deepEqual(joined.join({join(v){guests.push(v);return {accepted:true};}}).map(r=>[r.id,r.accepted]),ids.map(id=>[id,true]));
+    joined.tick(.25);
+    assert.equal(guests.length,ids.length);
+    const machines=g=>g.machines;
+    assert.equal(joined.of("walker")===null,ids.length<5);
+    assert.equal(joined.of("rover")===null,ids.length===0);
+    assert.deepEqual(machines(joined).map(v=>[v.id,v.state,v.busy]),ids.map(id=>[id,"docked",false]));
+    const alone=build();
+    assert.deepEqual(machines(alone).map(v=>v.busy),ids.map(()=>false));
+    alone.tick(.25);
+    assert.deepEqual(machines(alone).map(v=>[v.id,v.state,v.busy]),ids.map(id=>[id,"out",true]));
+    const couriers=[];
+    parent.traverse(o=>{if(o.isInstancedMesh&&o.userData.model===GROUND_KINDS.walker.model)couriers.push(o.count);});
+    assert.deepEqual(couriers.length?[Math.max(...couriers)]:[],ids.length===5?[2]:[],"walker couriers drawn whole");
+    joined.dispose();alone.dispose();
+  }
+});
+
+test("on a map with pickups and drops, each kind of ground machine is made only at docks from which it can reach a pickup, go on to a drop and come home on its own ways, and a map where none can reach a drop gets no machines and still runs",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const assets=await groundModels(T);
+  const build=points=>cityGround(T,{site:{city:loop,boxes:[],start:home,seed,points},parent:new T.Group(),assets,host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+  const plain=build(undefined),[a,b]=plain.of("walker").targets;
+  plain.dispose();
+  const served=build([{role:"pickup",x:a.x,z:a.z},{role:"drop",x:b.x,z:b.z}]);
+  assert.deepEqual(served.machines.map(v=>v.id),["R1","R2","R3","W1","W2"]);
+  for(const v of served.machines)assert.ok(v.quote({from:{x:a.x,z:a.z},to:{x:b.x,z:b.z}}),v.id+" cannot quote the trip");
+  served.dispose();
+  const far=10000*loop.scale,cut=build([{role:"pickup",x:a.x,z:a.z},{role:"drop",x:b.x+far,z:b.z}]);
+  assert.deepEqual([cut.of("walker"),cut.of("rover"),cut.machines.length,cut.join({join:()=>({accepted:true})}).length],[null,null,0,0]);
+  cut.tick(.25);
+  cut.dispose();
+});
+
+test("a made-up third kind of ground machine is made, joined with a kerb finder on its own network, counted and followed by its id through the calls the page makes, and the index form of follow still works",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const trike=Object.freeze({...GROUND_KINDS.rover,kind:"trike",title:"Cargo trike",noun:"cargo trike",prefix:"T",speed:1.4});
+  const ground=cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent:new T.Group(),assets:await groundModels(T),host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera(),
+    kinds:[[GROUND_KINDS.rover,3],[GROUND_KINDS.walker,2],[trike,1]]});
+  const stops=[];
+  const joined=ground.join({join:vehicle=>{
+    const kerb=kerbFinder(vehicle.net,vehicle),target=ground.of(vehicle.kind).targets[0];
+    stops.push({vehicle,target,stop:kerb(target.stop.x,target.stop.z)});
+    return {accepted:true};
+  }}).filter(entry=>entry.accepted);
+  assert.deepEqual(joined.map(entry=>entry.id),["R1","R2","R3","W1","W2","T1"]);
+  assert.equal(ground.tally(joined),"3 rovers · 2 walker couriers · 1 cargo trike");
+  assert.deepEqual(ground.kinds.map(k=>k.net.spec.kind),["rover","walker","trike"]);
+  for(const {vehicle,target,stop} of stops){
+    assert.equal(vehicle.net,ground.of(vehicle.kind).net);
+    assert.ok(stop,vehicle.id+" has no kerb");
+    const quoted=vehicle.quote({from:null,to:{name:target.name,x:target.x,z:target.z,stop}});
+    assert.ok(quoted,vehicle.id+" cannot quote to its kerb");
+    const end=quoted.path.at(-1);
+    assert.ok(Math.hypot(end.x-stop.x,end.z-stop.z)<1e-6,vehicle.id+" ends "+Math.hypot(end.x-stop.x,end.z-stop.z)+" from its kerb");
+  }
+  for(const id of ["T1","W2","R1"]){
+    assert.equal(ground.has(id),true);
+    assert.equal(ground.follow(id),true);
+    assert.equal(ground.followed().id,id);
+    assert.equal(ground.focus,ground.machines.find(v=>v.id===id).live);
+  }
+  assert.deepEqual([ground.has("T2"),ground.has(0),ground.follow("T2"),ground.followed()],[false,false,false,null]);
+  assert.equal(ground.follow(5),true);
+  assert.equal(ground.followed().id,"T1");
+  assert.equal(ground.follow(-1),false);
+  assert.equal(ground.focus,null);
+  ground.dispose();
+});
+
+test("a G1 courier shows its parcel in its tote at the model's seat while it carries it, sets it on the ground in front of it while it stands at the doorstep without bending, and leaves it there when it walks home",async()=>{
+  const T=await import("../../data/robots-10/three.module.min.js");
+  const near=(a,b,tolerance,what)=>assert.ok(Math.abs(a-b)<=tolerance,what+": "+a+" against "+b);
+  const assets=await groundModels(T),parent=new T.Group();
+  const ground=cityGround(T,{site:{city:loop,boxes:[],start:home,seed},parent,assets,host:{clientWidth:800,clientHeight:600},camera:new T.PerspectiveCamera()});
+  const spec=GROUND_KINDS.walker,v=ground.of("walker").fleet.vehicles[0],s=loop.scale,count=ground.of("walker").fleet.vehicles.length;
+  const seat=assets.get(spec.model).source.seat.split(",").map(Number);
+  const parcels=()=>{const found=[];parent.traverse(o=>{if(o.isInstancedMesh&&spec.parcels.includes(o.userData.model))found.push(o);});return found;};
+  const shown=slot=>parcels().flatMap(mesh=>{
+    const m=new T.Matrix4().fromArray(mesh.instanceMatrix.array,slot*16),at=new T.Vector3(),turn=new T.Quaternion(),size=new T.Vector3();
+    m.decompose(at,turn,size);
+    return size.x>0?[{model:mesh.userData.model,at,size:size.x}]:[];
+  });
+  const drawn=()=>{let found=0;parent.traverse(o=>{if(o.isInstancedMesh&&(o.userData.model===spec.model||o.userData.model.startsWith(spec.model+"_")))found+=o.count;});return found;};
+  assert.equal(parcels().length,spec.parcels.length);
+  let carried=0,set=null,still=null,frames=0;
+  for(let t=0;t<5400&&!(set&&v.state!=="drop"&&Math.hypot(v.live.x-set.x,v.live.z-set.z)>2*s);t+=.25){
+    ground.tick(.25);
+    const name=v.order?.parcel?.name;
+    if(v.state==="out"&&v.aboard){
+      const [held]=shown(0),c=Math.cos(v.live.yaw),n=Math.sin(v.live.yaw);
+      assert.equal(shown(0).length,1);
+      assert.equal(held.model,name);
+      near(held.at.x,v.live.x+c*seat[0]*s,1e-4,"tote x");near(held.at.z,v.live.z+n*seat[0]*s,1e-4,"tote z");near(held.at.y,v.live.y+seat[1]*s,1e-4,"tote height");
+      assert.deepEqual(shown(count),[]);
+      carried++;
+    }
+    if(v.state==="drop"){
+      assert.deepEqual(shown(0),[]);
+      const [down]=shown(count),c=Math.cos(v.live.yaw),n=Math.sin(v.live.yaw);
+      assert.equal(down.model,name);
+      near(down.at.y,v.live.y,1e-4,"on the ground");
+      const ahead=(down.at.x-v.live.x)*c+(down.at.z-v.live.z)*n,aside=-(down.at.x-v.live.x)*n+(down.at.z-v.live.z)*c;
+      assert.ok(ahead>seat[0]*s&&ahead<1.2*s&&Math.abs(aside)<1e-4,"set down "+ahead/s+" m ahead");
+      if(still)assert.deepEqual([v.live.x,v.live.z],still,"the courier stands still at the doorstep");
+      still??=[v.live.x,v.live.z];
+      set??={x:down.at.x,z:down.at.z,model:name};
+      frames++;
+    }
+    if(set&&v.state!=="drop"){
+      const [left]=shown(count);
+      assert.deepEqual([left.model,left.at.x,left.at.z],[set.model,set.x,set.z]);
+    }
+  }
+  assert.ok(carried>0&&frames>=spec.unload/.25-1,"carried "+carried+" frames, stood "+frames);
+  assert.ok(set,"reached a doorstep");
+  assert.ok(drawn()>=count,"couriers drawn");
+  ground.dispose();
 });

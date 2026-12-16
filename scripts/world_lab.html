@@ -230,7 +230,7 @@ import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.j
 import {placeIndex} from "/places.js";
 import {packagesFor} from "/flight.js";
 import {createPov} from "/pov.js";
-import {cityGround} from "/ground.js";
+import {cityGround,GROUND_MODELS} from "/ground.js";
 import {kerbFinder} from "/kerb.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
@@ -786,7 +786,7 @@ function modelGeometry(data) {
 
 const MOVERS={
   city:["chicago_l_car","chicago_tour_boat","chicago_water_taxi","city_tour_boat","city_hatchback","city_taxi","city_van","city_truck","city_bus","city_pedestrian","city_signal","city_lamp",
-    "city_mast","city_steam","city_fan","city_fan_rotor","delivery_rover","delivery_rover_lid","delivery_rover_dock",
+    "city_mast","city_steam","city_fan","city_fan_rotor",...GROUND_MODELS,
     ...PEOPLE_KINDS.flatMap(p=>[p.model,...PEOPLE_PARTS.map(part=>p.model+"_"+part)])],
   floor:["floor_forklift","floor_tugger","floor_cart","floor_agv","floor_worker","floor_scrubber","floor_trolley",
     "floor_fan","floor_fan_blades","floor_stacklight","floor_wrapper","floor_wrapper_load","floor_conveyor","floor_tote",
@@ -1275,8 +1275,8 @@ function initVehicle(){
   });
   if(site.city)ground=cityGround(T,{site,parent:scene,assets:library.geometry,host,labelHost:$("flightLabels"),camera,motion:true,
     onFollow:()=>setCam("follow"),hidden:()=>camMode==="robot",watch:()=>drone?.focus});
-  const rovers=ground?ground.join({join:vehicle=>drone.join(vehicle,kerbFinder(ground.net,vehicle))}).filter(entry=>entry.accepted).length:0;
-  if(rovers)put("count",agentCount+(agentCount===1?" drone":" drones")+" · "+rovers+(rovers===1?" rover":" rovers"));
+  const joined=ground?ground.join({join:vehicle=>drone.join(vehicle,kerbFinder(vehicle.net,vehicle))}).filter(entry=>entry.accepted):[];
+  if(joined.length)put("count",agentCount+(agentCount===1?" drone":" drones")+" · "+ground.tally(joined));
 }
 const projected=new T.Vector3();
 function updateLabels(){
@@ -2018,7 +2018,7 @@ const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get go
   get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, motion: () => siteRoot?.userData.motion?.summary() ?? null, LW, T};
 window.lab = lab;
 lab.lighting = lighting;
-lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1, rover = ground?.fleet.vehicles.findIndex(v => v.id === id) ?? -1; if (rover >= 0) { ground.follow(rover); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }
 try{droneModule=await import("/drone.js");}
