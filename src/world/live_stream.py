@@ -77,3 +77,11 @@ def labelled_deliveries(seeds: np.ndarray, machines: np.ndarray, trips: np.ndarr
     member = (keys[:, None, :] == chosen[None, :, :]).all(axis=2).any(axis=1)
     out: np.ndarray = np.sort(keep[member])
     return out
+
+
+def evaluation_rows(seeds: np.ndarray, seconds: np.ndarray, machines: np.ndarray, first: int, last: int, wanted: int) -> np.ndarray:
+    order = np.lexsort((machines, seconds, seeds))
+    inside = order[(seeds[order] >= first) & (seeds[order] <= last)]
+    step = max(1, -(-len(inside) // max(wanted, 1)))
+    out: np.ndarray = inside[::step]
+    return out

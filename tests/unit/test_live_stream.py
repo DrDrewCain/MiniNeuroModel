@@ -64,3 +64,14 @@ def test_deliveries_are_taken_whole_in_the_order_they_were_completed() -> None:
     assert labelled_deliveries(seeds, machines, trips, delivered, start=1, count=2, last=2).tolist() == [0, 1, 2, 3]
     assert labelled_deliveries(seeds, machines, trips, delivered, start=1, count=4, last=2).tolist() == [0, 1, 2, 3, 5, 6, 7]
     assert labelled_deliveries(seeds, machines, trips, delivered, start=2, count=5, last=2).tolist() == [6, 7]
+
+
+def test_evaluation_rows_are_every_kth_moment_of_the_last_episodes_in_stream_order() -> None:
+    from src.world.live_stream import evaluation_rows
+
+    seeds = np.repeat(np.array([25, 26, 27]), 6)
+    seconds = np.tile(np.array([0, 0, 5, 5, 10, 10], dtype=np.float64), 3)
+    machines = np.tile(np.array([0, 1, 0, 1, 0, 1]), 3)
+    found = evaluation_rows(seeds, seconds, machines, first=26, last=27, wanted=4)
+    assert found.tolist() == [6, 9, 12, 15]
+    assert evaluation_rows(seeds, seconds, machines, first=26, last=27, wanted=100).tolist() == list(range(6, 18))
