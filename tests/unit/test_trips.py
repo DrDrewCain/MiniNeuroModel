@@ -39,8 +39,8 @@ def with_order(row: JsonObject, identifier: str, **changes: object) -> JsonObjec
     return {**row, "id": identifier, "order": {**as_object(row["order"]), **changes}}
 
 
-def write_episode(path: Path, seed: int, rows: list[JsonObject]) -> None:
-    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": "camp", "city": None, "seed": seed},
+def write_episode(path: Path, seed: int, rows: list[JsonObject], place: str = "camp") -> None:
+    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": place, "city": None, "seed": seed},
                "decisions": rows, "excluded": {}, "tracks": {}}
     with gzip.open(path, "wt") as handle:
         json.dump(episode, handle)
@@ -88,8 +88,19 @@ def test_the_quote_table_reports_bias_error_and_a_recalibration_fitted_on_traini
     assert seconds["bias"] == pytest.approx(6.0)
     assert seconds["mae"] == pytest.approx(6.0)
     assert set(table["drone"]) >= {"all", *(f"{name}:{label}" for name, bins in BINS.items() for label, _, _ in bins if name != "people")}
-    split = split_trips(trips, held_place="nowhere")
+    split = split_trips(trips, held_places=("nowhere",))
     fixed = recalibrated_error(split.train, split.seeds)
     assert fixed["seconds"]["mae"] == pytest.approx(0.0, abs=1e-9)
     assert matrix(split.train, "features").shape == (40, len(FEATURES))
     assert np.isfinite(matrix(trips, "targets")).all()
+
+
+def test_several_places_can_be_held_out_together(tmp_path: Path) -> None:
+    for place in ("camp", "coast", "canyon"):
+        for seed in (1, 5):
+            write_episode(tmp_path / f"drone-{place}-{seed}.json.gz", seed, [drone_row("S1", 30.0, 24.0)], place)
+    trips = load_trips(tmp_path.glob("*.json.gz"))
+    split = split_trips(trips, held_places=("coast", "canyon"))
+    assert sorted({t.place for t in split.place}) == ["canyon", "coast"]
+    assert [(t.place, t.seed) for t in split.train] == [("camp", 1)]
+    assert [(t.place, t.seed) for t in split.seeds] == [("camp", 5)]

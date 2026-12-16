@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -247,7 +247,7 @@ class Split:
     place: list[Trip]
 
 
-def split_trips(trips: Sequence[Trip], held_place: str, every: int = 5) -> Split:
-    place = [t for t in trips if t.place == held_place]
-    rest = [t for t in trips if t.place != held_place]
+def split_trips(trips: Sequence[Trip], held_places: Collection[str], every: int = 5) -> Split:
+    place = [t for t in trips if t.place in held_places]
+    rest = [t for t in trips if t.place not in held_places]
     return Split(train=[t for t in rest if t.seed % every != 0], seeds=[t for t in rest if t.seed % every == 0], place=place)
