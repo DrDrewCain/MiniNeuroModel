@@ -75,3 +75,12 @@ def test_evaluation_rows_are_every_kth_moment_of_the_last_episodes_in_stream_ord
     found = evaluation_rows(seeds, seconds, machines, first=26, last=27, wanted=4)
     assert found.tolist() == [6, 9, 12, 15]
     assert evaluation_rows(seeds, seconds, machines, first=26, last=27, wanted=100).tolist() == list(range(6, 18))
+
+
+def test_thinning_keeps_every_kth_moment_of_each_trip_from_its_first() -> None:
+    from src.world.live_stream import thinned_trips
+
+    rows = np.arange(10)
+    keys = np.array([[1, 0, 0]] * 6 + [[1, 1, 0]] * 4)
+    seconds = np.array([25, 0, 5, 10, 15, 20, 0, 5, 10, 15], dtype=np.float64)
+    assert thinned_trips(rows, keys, seconds, every=2).tolist() == [1, 3, 5, 6, 8]

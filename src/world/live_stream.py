@@ -85,3 +85,13 @@ def evaluation_rows(seeds: np.ndarray, seconds: np.ndarray, machines: np.ndarray
     step = max(1, -(-len(inside) // max(wanted, 1)))
     out: np.ndarray = inside[::step]
     return out
+
+
+def thinned_trips(rows: np.ndarray, keys: np.ndarray, seconds: np.ndarray, every: int) -> np.ndarray:
+    order = np.lexsort((seconds, keys[:, 2], keys[:, 1], keys[:, 0]))
+    ordered = keys[order]
+    starts = np.concatenate([[True], np.any(ordered[1:] != ordered[:-1], axis=1)])
+    first = np.maximum.accumulate(np.where(starts, np.arange(len(order)), 0))
+    kept = order[(np.arange(len(order)) - first) % every == 0]
+    out: np.ndarray = np.sort(rows[kept])
+    return out
