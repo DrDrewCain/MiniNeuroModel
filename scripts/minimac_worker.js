@@ -1,15 +1,10 @@
 // @ts-check
-import {loadMiniMac,width} from "./minimac_web.js";
+import {loadMiniMac,brainReader,width} from "./minimac_web.js";
 import {loadWorldPackage} from "./world_package.js";
 
 const warmGapMs=50;
 
-/** @param {string} name */
-async function read(name){
-  const response=await fetch("/brain/"+name,{credentials:"same-origin",redirect:"error"});
-  if(!response.ok)throw Error("missing "+name);
-  return response.arrayBuffer();
-}
+const read=brainReader((url,options)=>fetch(url,options));
 /** @param {unknown} error @param {string} fallback */
 const reason=(error,fallback)=>error instanceof Error?error.message:fallback;
 let trunkBytes=0,worldBytes=0,experts=0,expertTotal=0;
@@ -27,7 +22,7 @@ function fail(error){
   self.postMessage({type:"error",message:reason(error,"the package was refused"),...counts()});
 }
 const ready=loadMiniMac(read,progressed).then(async net=>{
-  const world=await loadWorldPackage(async name=>{const data=await read("world/"+name);worldBytes+=data.byteLength;return data;},net,width).catch(()=>null);
+  const world=await loadWorldPackage(async name=>{const data=await read("world/"+name,null);worldBytes+=data.byteLength;return data;},net,width).catch(()=>null);
   self.postMessage({type:"ready",checkpoint:net.checkpoint,...counts(),world:world?{features:world.features,outcomes:world.outcomes,latent:world.latent}:null});
   return {net,world};
 });

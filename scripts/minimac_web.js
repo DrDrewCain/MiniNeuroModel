@@ -3,7 +3,7 @@ export const manifestHash="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df394857
 export const width=896, inner=3584, vocab=8000, layerCount=16;
 /** @typedef {Float32Array} Vector */
 /** @typedef {{octets:number[],merges:number[][]}} Dictionary */
-/** @typedef {(name:string)=>Promise<ArrayBuffer>} Reader */
+/** @typedef {(name:string,size:number|null)=>Promise<ArrayBuffer>} Reader */
 /** @param {ArrayBuffer} data */
 export async function digest(data){
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),v=>v.toString(16).padStart(2,"0")).join("");
@@ -81,6 +81,28 @@ function attend(q,keys,values){
   return out;
 }
 
+export const fileLimit=10_000_000;
+
+/** @typedef {{ok:boolean,headers:Headers,body:{cancel:()=>Promise<void>}|null,arrayBuffer:()=>Promise<ArrayBuffer>}} Answer */
+
+/** @param {(url:string,options:RequestInit)=>Promise<Answer>} get @returns {Reader} */
+export function brainReader(get){
+  return async(name,size)=>{
+    const response=await get("/brain/"+name,{credentials:"same-origin",redirect:"error"});
+    if(!response.ok)throw Error("missing "+name);
+    const said=response.headers.get("Content-Length");
+    const length=said!==null&&/^\d{1,10}$/.test(said)?Number(said):null;
+    /** @param {string} problem */
+    const refuse=async problem=>{await response.body?.cancel();throw Error("MiniMac-13 "+name+" "+problem);};
+    if(length===null)return refuse("did not say its size");
+    if(size===null&&length>fileLimit)return refuse("is "+length+" bytes, over the limit");
+    if(size!==null&&length!==size)return refuse("is "+length+" bytes, not "+size);
+    const data=await response.arrayBuffer();
+    if(data.byteLength!==length)throw Error("MiniMac-13 "+name+" ended after "+data.byteLength+" of "+length+" bytes");
+    return data;
+  };
+}
+
 const io=49152;
 const page=65536;
 export const memoryLimit=1_100_000_000;
@@ -153,22 +175,23 @@ async function kernel(binary,slots,limit){
 
 /** @param {Reader} read @param {(progress:Progress)=>void} [progress] @param {{limit?:number}} [options] */
 export async function loadMiniMac(read,progress=()=>{},{limit=memoryLimit}={}){
-  const manifest=await read("manifest.json");
+  const manifest=await read("manifest.json",null);
   if(await digest(manifest)!==manifestHash)throw Error("MiniMac-13 manifest mismatch");
   const meta=/** @type {{files:Record<string,string>,experts:number[],checkpoint:string}} */(JSON.parse(new TextDecoder().decode(manifest)));
+  const slots=layout(meta.experts);
   const names=meta.experts.flatMap((n,i)=>Array.from({length:n},(_,j)=>"expert-"+i+"-"+j+".bin"));
   let bytes=0,experts=0;
   const report=()=>progress({bytes,experts,total:names.length});
   /** @param {string} name */
   async function get(name){
-    const data=await read(name);
+    const data=await read(name,slots.get(name)?.size??null);
     if(await digest(data)!==meta.files[name])throw Error("MiniMac-13 shard mismatch "+name);
     bytes+=data.byteLength;
     return data;
   }
   const [wasm,vectors,dictionary]=await Promise.all(["dot.wasm","vocab.bin","bpe.json"].map(get));
   report();
-  const memory=await kernel(wasm,layout(meta.experts),limit);
+  const memory=await kernel(wasm,slots,limit);
   memory.place("vocab.bin",vectors);
   const encode=tokenizer(JSON.parse(new TextDecoder().decode(dictionary)));
   const normWeight=new Float32Array(vectors,0,width);

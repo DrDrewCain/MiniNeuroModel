@@ -181,3 +181,9 @@ def test_a_served_file_is_opened_once(package: Package) -> None:
     status, _, opened = opened_during(lambda: fetch(port, "/brain/layer-0.bin")[::2])
     assert status == 200
     assert opened.count((folder / "layer-0.bin").resolve()) == 1
+
+
+def test_a_served_file_states_its_exact_length(package: Package) -> None:
+    port, folder, _ = package
+    status, headers, body = fetch(port, "/brain/layer-0.bin")
+    assert (status, headers["content-length"], body) == (200, str(len(SHARD)), (folder / "layer-0.bin").read_bytes())
