@@ -256,6 +256,8 @@ Written after the encoder runs, and independent of their result:
   - **What it still costs.** About 66,000 short texts, about 9 pieces, and about 30,000 long texts, about 18 pieces. The long text is still over the eight pieces once rows are cut, because the 6,000 labelled moments per city cannot be cut without changing the design. It runs after the short text, which carries the main question.
   - **Long texts over 256 tokens.** 22 of the first 256 long texts had bodies dropped to fit. The count over all rows is reported with the result.
   - **The long text against the short.** Compared on the long text's evaluation rows.
+  - **Scaling, changed before any head was fitted.** MiniMac's states are scaled with their 2,000 training-city rows, as written. The raw inputs, and the random map's outputs, are scaled with 50,000 training-city rows instead. 2,000 rows could leave a rare one-hot column with a tiny spread, and so with huge values in a new city, which would handicap MiniMac's opponent. The smallest spreads found with 50,000 rows: short facts 0.23, long facts 0.018, full raw row 0.0063.
+  - **The full raw row** is the four frames and the pace now, repeated eight times: 392 numbers, the same row as the health checks. It is not R1's row, whose last eight columns held the paces actually taken in the next 8 s.
 - **Two corrections to the plan's own text:** the length of a setting was one heavy piece, not two; and the check loss was the whole loss, not the prediction loss alone.
 
 ## Result of the encoder settings (2026-12-16)
