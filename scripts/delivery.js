@@ -127,7 +127,7 @@ export function createStandardStream(site,{seed=1,allowance=STANDARD_ALLOWANCE,p
     readyAt=null;
     const from=pickups[Math.floor(random()*pickups.length)],to=drops[Math.floor(random()*drops.length)];
     const parcel=weightedParcel(random),metres=Math.hypot(to.x-from.x,to.z-from.z)/perMetre;
-    const order={id:"T"+(count+1),kind:"deliver",tier:"standard",from,to,parcel,payload:parcel.kg,due:Math.round(clock+allowance+metres/STANDARD_PACE)};
+    const order={id:"T"+(count+1),kind:"deliver",tier:"standard",from,to,parcel,payload:parcel.kg,due:Math.round(clock+allowance+metres/STANDARD_PACE),placed:"auto"};
     if(!able(order))return null;
     count++;
     return order;
@@ -147,7 +147,7 @@ export function createOrderStream(site,{seed=1,every=30,first=6,open=3}={}){
     const parcel=parcelFrom(from,random);
     const span=Math.hypot(to.x-from.x,to.z-from.z);
     count++;
-    return {id:"S"+count,kind:"deliver",from,to,parcel,payload:parcel.kg,due:Math.round(clock+60+span/2.5)};
+    return {id:"S"+count,kind:"deliver",from,to,parcel,payload:parcel.kg,due:Math.round(clock+60+span/2.5),placed:"auto"};
   }
   return {next,get placed(){return count;}};
 }

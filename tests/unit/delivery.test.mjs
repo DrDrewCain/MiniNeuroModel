@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {expedition,regions,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
 import {placeChargers,createEnergy,dry} from "../../scripts/energy.js";
-import {placeDeliveryPoints,hoverOver,createOrderStream,parcelKinds} from "../../scripts/delivery.js";
+import {placeDeliveryPoints,hoverOver,createOrderStream,createStandardStream,parcelKinds} from "../../scripts/delivery.js";
 import {chooseVehicle,bid} from "../../scripts/dispatch.js";
 import {createLedger} from "../../scripts/ledger.js";
 import * as LW from "../../scripts/living_world.js";
@@ -23,10 +23,10 @@ function memoryStore(){
 }
 
 function courier(kind,seed,options={}){
-  const {site,space,poses}=world(kind,seed);
+  const {site,space,poses:formed}=world(kind,seed),poses=formed.slice(0,options.drones??formed.length);
   const ledger=createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:memoryStore(),now:()=>0,place:kind});
   const books=[],refused=[],events=[],problems=[];
-  const energy=createEnergy(space,6,options.levels?{levels:options.levels}:{});
+  const energy=createEnergy(space,poses.length,options.levels?{levels:options.levels}:{});
   let said="";
   const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>{said=activity+" | "+(detail??"");},{energy,...options,ledger:{record:event=>{books.push(event);const result=ledger.record(event);if(result?.accepted===false)refused.push(result.reason);return result;},enrol:vehicle=>ledger.enrol(vehicle)}});
   function run(seconds,stream){
@@ -67,10 +67,12 @@ test("every site kind gets drone pickup and drop points on dry open ground, with
 });
 
 test("a delivery is picked up, carried and set down on the drop point, and the ledger accepts every record in order",()=>{
-  const flight=courier("camp",11);
+  const flight=courier("camp",11),trips=[];
+  flight.fleet.onTrip(report=>trips.push(report));
   const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
   assert.equal(flight.fleet.deliver({id:"T1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:200}),null);
   flight.run(90);
+  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.job.offer,trip.job.placed]),[["delivered",1,null]]);
   assert.deepEqual(flight.refused,[]);
   assert.deepEqual(flight.books.map(book=>book.type),["order","assigned","pickup","delivered"]);
   const [order,assigned,pickup,delivered]=flight.books;
@@ -1030,8 +1032,9 @@ function streetMachine(id,{x,z,speed=2,payload=20,charge=90,accepts=true,whPerKm
     assign(job,listener){if(!accepts||busy)return false;jobs.push(job);told=listener;busy=true;return true;},
     reach(stage){told.arrived(stage);},
     collect(){told.pickup();},
-    deliver(){busy=false;told.delivered({distance:42,energy:3.5});},
-    fail(reason){busy=false;told.failed(reason);}};
+    deliver(done={distance:42,energy:3.5}){busy=false;told.delivered(done);},
+    fail(reason,done){busy=false;told.failed(reason,done);},
+    release(done){busy=false;told.released(done);}};
 }
 
 const kerbAt=(x,z)=>({x:x+.5,z,d:.5,metres:2});
@@ -1050,7 +1053,7 @@ test("a rover is handed the order as street points at its kerb stops, books coll
   const rover=streetMachine("R1",{x:from.x+1,z:from.z});
   assert.deepEqual(fleet.join(rover,kerbAt),{accepted:true});
   assert.equal(fleet.deliver(flight.heavy("K1")),null);
-  assert.deepEqual(rover.jobs,[{id:"K1",kind:"deliver",payload:6,parcel:parcelKinds[0],at:fleet.clock,due:900,
+  assert.deepEqual(rover.jobs,[{id:"K1",kind:"deliver",payload:6,parcel:parcelKinds[0],at:fleet.clock,due:900,offer:1,placed:null,
     from:{name:from.name,x:from.set.x,z:from.set.z,stop:kerbAt(from.set.x,from.set.z)},to:{name:to.name,x:to.set.x,z:to.set.z,stop:kerbAt(to.set.x,to.set.z)}}]);
   assert.equal(describeEvent(flight.rows("dispatch").at(-1)),"R1 sent · Food bag to "+to.name);
   assert.equal(fleet.openDeliveries,1);
@@ -1127,7 +1130,7 @@ test("a rover that fails before collecting gives the order back to anyone but it
   assert.deepEqual(last.jobs.map(job=>job.id),["F1"]);
   last.collect();
   last.deliver();
-  assert.deepEqual(flight.books.filter(book=>book.id==="F1").map(book=>book.type+" "+(book.vehicle??"")),["order ","assigned R1","assigned R2","assigned R3","pickup R3","delivered R3"]);
+  assert.deepEqual(flight.books.filter(book=>book.id==="F1").map(book=>book.type+" "+(book.vehicle??"")),["order ","assigned R1","released R1","assigned R2","released R2","assigned R3","pickup R3","delivered R3"]);
   assert.deepEqual(closes.map(report=>[report.id,report.vehicle,report.status]),[["F1","R3","delivered"]]);
   assert.deepEqual(flight.refused,[]);
 });
@@ -1400,5 +1403,186 @@ test("a machine that names the parcels it carries is not offered any other, says
   assert.deepEqual(choosy.jobs,[]);
   assert.deepEqual(sent.bids.find(entry=>entry.vehicle==="R1"),{vehicle:"R1",value:null,reason:"R1 does not carry the food bag"});
   assert.equal(sent.nearer.find(entry=>entry.vehicle==="R1").why,"does not carry it");
+  assert.deepEqual(flight.refused,[]);
+});
+
+const pickupAndDrop=flight=>({from:flight.site.points.find(point=>point.role==="pickup"),to:flight.site.points.find(point=>point.role==="drop")});
+const capitalFirstOf=text=>text.charAt(0).toUpperCase()+text.slice(1);
+
+function timedRun(flight,seconds,until=()=>false){
+  const at=[];
+  for(let n=0;n<seconds*60&&!until();n++){
+    flight.run(1/60);
+    while(at.length<flight.events.length)at.push(flight.fleet.clock);
+  }
+  return at;
+}
+
+test("a drone's finished delivery reaches the trip listeners leg by leg in the shared trip shape, with the time it waited to start, its winch time, the quote it won with, and the order's offer and placing",()=>{
+  const flight=courier("camp",11),trips=[],{from,to}=pickupAndDrop(flight);
+  flight.fleet.onTrip(report=>trips.push(report));
+  assert.equal(flight.fleet.deliver({id:"T1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:200,placed:"auto"}),null);
+  const holder=Number(flight.books.find(book=>book.type==="assigned").vehicle.slice(1))-1,still={...flight.poses[holder]};
+  let firstMove=null;
+  const at=timedRun(flight,90,()=>{
+    const p=flight.poses[holder];
+    if(firstMove===null&&(p.x!==still.x||p.y!==still.y||p.z!==still.z))firstMove=flight.fleet.clock;
+    return trips.length>0;
+  });
+  const [order,assigned,pickup,delivered]=flight.books;
+  assert.deepEqual(flight.books.map(book=>book.type),["order","assigned","pickup","delivered"]);
+  assert.equal(trips.length,1);
+  const [trip]=trips,[out,on]=trip.legs;
+  assert.deepEqual(Object.keys(trip).sort(),["distance","energy","id","job","kind","legs","outcome","quoted","seconds"]);
+  assert.deepEqual([trip.id,trip.kind,trip.outcome,trip.legs.length],[assigned.vehicle,"drone","delivered",2]);
+  assert.deepEqual(trip.job,{id:"T1",kind:"deliver",at:order.at,due:200,offer:1,placed:"auto"});
+  const near=(a,b,what,within=.002)=>assert.ok(Math.abs(a-b)<=within,what+" "+a+" against "+b);
+  const arrivedAt=at.filter((_,k)=>flight.events[k].event==="arrived");
+  near(out.seconds,pickup.at-assigned.at,"seconds to the pickup");
+  near(on.seconds,delivered.at-pickup.at,"seconds to the drop");
+  near(trip.seconds,out.seconds+on.seconds,"seconds",1e-9);
+  near(out.waits.start,firstMove-assigned.at-1/60,"seconds before it moved");
+  near(out.waits.handling,pickup.at-arrivedAt[0],"winch seconds at the pickup");
+  near(on.waits.handling,delivered.at-arrivedAt[1],"winch seconds at the drop");
+  assert.ok(out.waits.handling>0&&on.waits.handling>0);
+  for(const leg of trip.legs){
+    assert.deepEqual(Object.keys(leg).sort(),["distance","energy","seconds","waits"]);
+    assert.deepEqual(Object.keys(leg.waits).sort(),["giveWay","handling","signal","start"]);
+    assert.deepEqual([leg.waits.signal,leg.waits.giveWay],[0,0]);
+    assert.ok(leg.distance>0&&leg.energy>0);
+  }
+  assert.equal(on.waits.start,0);
+  near(trip.distance,delivered.distance,"distance");
+  near(trip.energy,delivered.energy,"energy");
+  near(out.distance+on.distance,trip.distance,"distance by leg",1e-9);
+  near(out.energy+on.energy,trip.energy,"energy by leg",1e-9);
+  near(trip.quoted.seconds,assigned.bid.features.seconds,"quoted seconds");
+  near(trip.quoted.energy,assigned.bid.features.energy,"quoted energy");
+  near(trip.quoted.length,assigned.bid.features.length,"quoted length");
+  assert.equal(trip.quoted.legs.length,2);
+  near(trip.quoted.legs[0].seconds+trip.quoted.legs[1].seconds,trip.quoted.seconds,"quoted seconds by leg",1e-9);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("with a fleet of one, a drone that must charge before collecting gives the order back in the ledger and the Flight Record, reports that trip as released, and wins the same order back as its second offer",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const flight=courier("camp",11,{drones:1}),trips=[],{from,to}=pickupAndDrop(flight);
+  flight.fleet.onTrip(report=>trips.push(report));
+  flight.fleet.deliver({id:"T1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:900,placed:"auto"});
+  assert.equal(flight.books.find(book=>book.type==="assigned")?.vehicle,"D1");
+  flight.run(1);
+  const forced=forceCharge(flight,0);
+  flight.run(1);
+  assert.ok(forced(),"D1 was not sent to charge");
+  assert.deepEqual(flight.books.map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","D1"],["released","D1"],["assigned","D1"]]);
+  assert.equal(flight.books[2].reason,"had to charge");
+  assert.equal(describeEvent(flight.events.find(event=>event.event==="released")),"D1 had to charge · "+capitalFirstOf(parcelKinds[0].label)+" to "+to.name+" offered to another machine");
+  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.id,trip.job.offer,trip.legs.length]),[["released","D1",1,1]]);
+  timedRun(flight,600,()=>trips.length>1);
+  assert.deepEqual(flight.books.map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","D1"],["released","D1"],["assigned","D1"],["pickup","D1"],["delivered","D1"]]);
+  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.job.offer,trip.job.placed]),[["released",1,"auto"],["delivered",2,"auto"]]);
+  assert.ok(Math.abs(trips[1].distance-flight.books.at(-1).distance)<.002,"the delivered distance counts only the trip that delivered");
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("a drone that must charge on its way to a clicked place gives the visit back in the ledger and the Flight Record before another drone takes it, and reports no trip",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const flight=courier("camp",11),trips=[];
+  flight.fleet.onTrip(report=>trips.push(report));
+  assert.equal(flight.fleet.errand(20.23,19.39,"the south east field"),null);
+  const id=lastOrderId(flight),first=clickedBy(flight,id);
+  flight.run(.5);
+  const forced=forceCharge(flight,droneOf(first));
+  flight.run(1);
+  assert.ok(forced());
+  const books=flight.books.filter(book=>book.id===id).map(book=>[book.type,book.vehicle??null]);
+  assert.deepEqual(books.slice(0,3),[["order",null],["assigned",first],["released",first]]);
+  assert.equal(books[3]?.[0],"assigned");
+  assert.notEqual(books[3][1],first);
+  assert.equal(describeEvent(flight.events.find(event=>event.event==="released")),first+" had to charge · the south east field offered to another machine");
+  assert.deepEqual(trips,[]);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("an order reaches a ground machine with how many times it has been offered and how it was placed, a refusal counts as an offer, and an unknown placing arrives as null",()=>{
+  const flight=guestCourier(),{from,fleet}=flight;
+  const refuser=streetMachine("R1",{x:from.x+1,z:from.z,accepts:false}),near=streetMachine("R2",{x:from.x+2,z:from.z}),far=streetMachine("R3",{x:from.x+3,z:from.z});
+  for(const machine of [refuser,near,far])fleet.join(machine,kerbAt);
+  fleet.deliver({...flight.heavy("K1"),placed:"auto"});
+  assert.deepEqual([near.jobs[0].offer,near.jobs[0].placed],[2,"auto"]);
+  near.fail("R2 is blocked",null);
+  assert.deepEqual([far.jobs[0].offer,far.jobs[0].placed],[4,"auto"]);
+  for(const [placed,expected] of [[undefined,null],["Auto",null],["demo","demo"],["click","click"]]){
+    const other=guestCourier(),machine=streetMachine("R1",{x:other.from.x+1,z:other.from.z});
+    other.fleet.join(machine,kerbAt);
+    other.fleet.deliver({...other.heavy("K2"),placed});
+    assert.deepEqual([machine.jobs[0].offer,machine.jobs[0].placed],[1,expected],String(placed));
+  }
+});
+
+test("a ground machine's trip reports reach the trip listeners as measured, and an order it gives back before collecting is booked released and offered to another machine",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const flight=guestCourier(),{from,fleet}=flight,trips=[];
+  fleet.onTrip(report=>trips.push(report));
+  const done=(id,outcome)=>({id,kind:"rover",outcome,distance:1,energy:1,seconds:1,legs:[],quoted:null,job:null});
+  const one=streetMachine("R1",{x:from.x+1,z:from.z}),two=streetMachine("R2",{x:from.x+3,z:from.z});
+  fleet.join(one,kerbAt);fleet.join(two,kerbAt);
+  fleet.deliver(flight.heavy("K1"));
+  const delivered=done("R1","delivered");
+  one.reach("pickup");one.collect();one.deliver(delivered);
+  fleet.deliver(flight.heavy("K2"));
+  const released=done("R1","released");
+  one.release(released);
+  assert.equal(two.jobs.at(-1)?.id,"K2");
+  assert.equal(two.jobs.at(-1).offer,2);
+  const failed=done("R2","failed");
+  two.fail("R2 is blocked",failed);
+  assert.deepEqual(trips,[delivered,released,failed]);
+  assert.deepEqual(flight.books.filter(book=>book.id==="K2").map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","R1"],["released","R1"],["assigned","R2"],["released","R2"],["assigned","R1"]]);
+  assert.equal(one.jobs.at(-1).offer,3);
+  assert.deepEqual(flight.rows("released").map(describeEvent),["R1 gave the order back · Food bag to "+flight.to.name+" offered to another machine","R2 is blocked · Food bag to "+flight.to.name+" offered to another machine"]);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("both order streams mark what they place as placed automatically",()=>{
+  const {site}=courier("camp",11);
+  const express=createOrderStream(site,{seed:3}),standard=createStandardStream(site,{seed:3});
+  let fast=null,slow=null;
+  for(let t=0;t<600&&!(fast&&slow);t+=.5){
+    fast??=express.next(t,0);
+    slow??=standard.next(t,1,()=>true);
+  }
+  assert.deepEqual([fast?.placed,slow?.placed],["auto","auto"]);
+});
+
+test("a drone that must charge while carrying fails the order and reports the trip as failed, with the leg to the pickup and the leg it had flown since",()=>{
+  const flight=courier("camp",11),trips=[],{from,to}=pickupAndDrop(flight);
+  flight.fleet.onTrip(report=>trips.push(report));
+  flight.fleet.deliver({id:"T1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:600,placed:"auto"});
+  assert.ok(runUntil(flight,90,()=>flight.books.some(book=>book.type==="pickup")),"never collected");
+  const pickup=flight.books.find(book=>book.type==="pickup");
+  flight.run(1);
+  const forced=forceCharge(flight,droneOf(pickup.vehicle));
+  flight.run(1);
+  assert.ok(forced());
+  assert.deepEqual(flight.books.filter(book=>book.id==="T1").map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned",pickup.vehicle],["pickup",pickup.vehicle],["failed",pickup.vehicle]]);
+  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.id,trip.legs.length,trip.job.offer]),[["failed",pickup.vehicle,2,1]]);
+  assert.ok(trips[0].legs[1].distance>0);
+  assert.deepEqual(flight.refused,[]);
+});
+
+test("with a fleet of one, a click whose drone must charge before arriving waits unheld, and a later click calls it off in the ledger with no machine named",()=>{
+  const flight=courier("camp",11,{drones:1});
+  assert.equal(flight.fleet.errand(20.23,19.39,"the south east field"),null);
+  const first=lastOrderId(flight);
+  flight.run(.5);
+  const forced=forceCharge(flight,0);
+  flight.run(1);
+  assert.ok(forced());
+  assert.deepEqual(flight.books.filter(book=>book.id===first).map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","D1"],["released","D1"]]);
+  assert.equal(flight.fleet.errand(-20,-19,"the north west field"),null);
+  const cancelled=flight.books.filter(book=>book.id===first).at(-1);
+  assert.deepEqual([cancelled.type,cancelled.vehicle],["cancelled",null]);
+  assert.equal(flight.ledger.orders(5).find(order=>order.id===first).status,"cancelled");
   assert.deepEqual(flight.refused,[]);
 });

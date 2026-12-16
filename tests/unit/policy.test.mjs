@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createPolicy, featureVector, describeWeights, learnFromLedger, FEATURES, POLICY} from "../../scripts/policy.js";
+import {createPolicy, featureVector, describeWeights, learnFromLedger, teaches, FEATURES, POLICY} from "../../scripts/policy.js";
 import {createLedger} from "../../scripts/ledger.js";
 import {bidWeights} from "../../scripts/dispatch.js";
 
@@ -321,4 +321,15 @@ test("a delivery cancelled before pickup changes no weight, no update count and 
   ledger.record({type: "pickup", id: "d", vehicle: "D1", at: 10});
   ledger.record({type: "delivered", id: "d", vehicle: "D1", at: 40, energy: 5});
   assert.equal(policy.updates, 1);
+});
+
+test("a trip teaches only when it delivered a first offer that was placed automatically, and anything missing or unknown teaches nothing",()=>{
+  const trip=(outcome,offer,placed)=>({id:"D1",kind:"drone",outcome,distance:1,energy:1,seconds:1,legs:[],quoted:null,job:{id:"A",kind:"deliver",at:0,due:9,offer,placed}});
+  assert.equal(teaches(trip("delivered",1,"auto")),true);
+  for(const [outcome,offer,placed] of [["failed",1,"auto"],["released",1,"auto"],[null,1,"auto"],["delivered",2,"auto"],["delivered",null,"auto"],["delivered","1","auto"],["delivered",0,"auto"],
+    ["delivered",1,"click"],["delivered",1,"demo"],["delivered",1,null],["delivered",1,"Auto"],["delivered",1,undefined]])
+    assert.equal(teaches(trip(outcome,offer,placed)),false,JSON.stringify([outcome,offer,placed]));
+  assert.equal(teaches({...trip("delivered",1,"auto"),job:null}),false);
+  assert.equal(teaches(null),false);
+  assert.equal(teaches(undefined),false);
 });

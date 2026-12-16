@@ -447,3 +447,20 @@ test("a ledger saved with a cancelled order loads back the same", () => {
   assert.deepEqual(again.totals(), first.totals());
   assert.deepEqual(again.standings().map(r => [r.id, r.delivered, r.failed, r.visited]), [["D1", 1, 0, 0], ["D2", 0, 1, 0], ["R1", 0, 0, 1]]);
 });
+
+test("an order given back before pickup returns to waiting, may be assigned again even to the same machine, and only its holder can give it back",()=>{
+  const ledger=createLedger({vehicles:[{id:"D1",kind:"drone"},{id:"R1",kind:"rover"}],store:{get:()=>null,set:()=>{}},now:()=>0});
+  const record=event=>ledger.record({at:1,...event});
+  record({type:"order",id:"A",kind:"deliver",to:{name:"x",x:0,z:0}});
+  assert.deepEqual(record({type:"released",id:"A",vehicle:"D1",reason:"had to charge"}),{accepted:false,reason:"Order A is not assigned"});
+  record({type:"assigned",id:"A",vehicle:"D1"});
+  assert.deepEqual(record({type:"released",id:"A",vehicle:"R1",reason:"had to charge"}),{accepted:false,reason:"Order A is assigned to D1"});
+  assert.deepEqual(record({type:"released",id:"A",vehicle:"D1",reason:"had to charge"}),{accepted:true});
+  assert.equal(ledger.orders(1)[0].status,"waiting");
+  assert.equal(ledger.orders(1)[0].vehicle,null);
+  assert.equal(ledger.standings().find(row=>row.id==="D1").active,0);
+  assert.deepEqual(record({type:"assigned",id:"A",vehicle:"D1"}),{accepted:true});
+  record({type:"pickup",id:"A",vehicle:"D1"});
+  assert.deepEqual(record({type:"released",id:"A",vehicle:"D1",reason:"had to charge"}),{accepted:false,reason:"Order A is already picked up"});
+  assert.deepEqual(ledger.totals().failed,0);
+});
