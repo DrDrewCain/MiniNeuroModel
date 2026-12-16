@@ -128,6 +128,35 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #flightLabels.district button:not(.near)::before{content:"";position:absolute;left:50%;top:100%;height:13px;border-left:1px solid #b6ffec;box-shadow:1px 0 #071c2799}
 #credit a{color:var(--accent)}
 @media(max-width:500px){#credit{font-size:9px}#stage:has(#credit:not([hidden])) #command{bottom:36px}}
+#music{position:absolute;bottom:max(var(--margin),env(safe-area-inset-bottom));left:var(--margin);z-index:2;display:flex;align-items:center;gap:8px;height:44px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);box-shadow:0 4px 20px #06172122;backdrop-filter:blur(16px)}
+#musicToggle{display:flex;align-items:center;justify-content:center;gap:8px;border:0;background:none;padding:0 15px;height:42px;border-radius:24px;font-weight:600;color:#d0e4e4}
+#musicToggle:is(:hover,[aria-pressed=true]){color:var(--accent);background:#8ff4d515}
+#musicToggle svg{width:18px;height:18px;fill:currentColor}
+#musicToggle[aria-busy=true] svg{animation:musicFade .7s infinite alternate}
+#music[data-state=error] button{color:#ffba9b}
+#music:not([data-state=playing]) #musicVolume{display:none}
+#musicVolume{width:84px;height:34px;cursor:pointer;border:none;padding:0;margin:0 15px 0 0;background:transparent;border-radius:16px}
+#musicVolume:focus-visible{outline:2px solid var(--accent)}
+#musicVolume::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--level),#ffffff38 var(--level))}
+#musicVolume::-webkit-slider-thumb{appearance:none;width:12px;height:12px;border-radius:50%;margin-top:-4.5px;background:var(--accent)}
+#musicVolume::-moz-range-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--accent) var(--level),#ffffff38 var(--level))}
+#musicVolume::-moz-range-thumb{border:0;width:12px;height:12px;border-radius:50%;background:var(--accent)}
+@keyframes musicFade{from{opacity:.3}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){#musicToggle[aria-busy=true] svg{animation:none}}
+#stage:not(.air) #music{left:auto;right:var(--margin);bottom:calc(48px + var(--margin))}
+@media(max-width:850px){
+ #musicToggle{width:42px;padding:0}
+ #musicToggle span{display:none}
+ #musicVolume{position:absolute;bottom:50px;left:-1px;margin:0;width:120px;padding:0 14px;background:var(--glass);border:1px solid var(--edge);border-radius:22px;height:42px}
+ #stage:not(.air) #musicVolume{left:auto;right:0}
+ #music:not(:hover,:focus-within) #musicVolume{opacity:0;pointer-events:none}
+}
+@media(max-width:540px){
+ #stage.air:has(#music:not([hidden])) #command{left:auto;right:var(--margin);transform:none;width:calc(100% - 2 * var(--margin) - 52px)}
+ #stage.air:has(#credit:not([hidden])) #music{bottom:40px}
+ #stage.air:not(:has(#credit:not([hidden]))) #music{bottom:calc(max(var(--margin),env(safe-area-inset-bottom)) + 4px)}
+ #command>svg{display:none}
+}
 </style></head><body>
 <div id="app">
 <div id="stage" class="air">
@@ -176,6 +205,13 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 </div>
 <div id="notice" hidden role="alert"></div>
 <div id="credit" hidden></div>
+<div id="music" hidden>
+<button id="musicToggle" type="button" aria-pressed="false" aria-label="Lo-fi music · Lake Street">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2.5 8 5a1 1 0 0 0-.8 1v10a4.9 4.9 0 0 0-2-.1C3 16.3 1.6 18 2 19.7c.3 1.6 2.2 2.5 4.4 2.1 1.8-.4 3-1.6 3-3.2V10l9.4-2v5.7a5 5 0 0 0-2-.1c-2.2.4-3.6 2.1-3.2 3.8.3 1.6 2.2 2.5 4.4 2.1 1.8-.4 3-1.6 3-3.2V3.5a1 1 0 0 0-1-1Z"/></svg>
+<span>Lo-fi</span>
+</button>
+<input id="musicVolume" type="range" min="0" max="100" value="48" aria-label="Music volume">
+</div>
 <form id="command">
 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 18-9-4-9 4z"/></svg>
 <input id="instruction" aria-label="Flight command" placeholder="Give a task or describe a world…" maxlength="120" autocomplete="off" required disabled>
@@ -184,6 +220,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 </div>
 
 </div>
+<script type="module" src="/lofi_player.js"></script>
 <script type="module">
 import * as T from "/three.js";
 import * as LW from "/living_world.js";
