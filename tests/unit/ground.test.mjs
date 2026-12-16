@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,existsSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {cityArea,streetGraph,drawnSolids,insideRings,railPillars} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround,GROUND_KINDS,GROUND_MODELS} from "../../scripts/ground.js";
+import {cityArea,streetGraph,streetLevelOf,drawnSolids,insideRings,railPillars,mergePieces} from "../../scripts/city_layer.js";
+import {groundObstacles,groundNetwork,groundShapes,groundRoute,nearestSpot,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround,GROUND_KINDS,GROUND_MODELS} from "../../scripts/ground.js";
 import {kerbFinder} from "../../scripts/kerb.js";
 import {chooseVehicle} from "../../scripts/dispatch.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
@@ -149,6 +149,57 @@ test("every point a rover drives lies on a mapped street or footpath",()=>{
     if(!ok)off.push([+x.toFixed(2),+z.toFixed(2)]);
   }
   assert.deepEqual({off:off.slice(0,5),count:off.length},{off:[],count:0});
+});
+
+function riverBanks(scale=.25){
+  const m=v=>v*scale,river=[[[m(0),m(-80)],[m(100),m(-80)],[m(100),m(80)],[m(0),m(80)]]];
+  const points=[[-30,0],[-5,0],[95,0],[130,0],[-5,-30],[60,-30],[130,-30],[130,20],[80,20],[140,40],[105,40],[97,40],[-5,60],[90,60],[96,60],[-5,-60],[95,-60],[130,-60],[140,70],[101,70],[97,70],[140,75],[100.6,75],[100.6,79]];
+  const nodes=points.map(([x,z],id)=>({id,x:m(x),z:m(z)}));
+  const edges=[];
+  const way=(from,to,cls,{bridge=false,kind="path",width=2,via=[]}={})=>{const edge={edge:edges.length,from,to,class:cls,kind,width:m(width),layer:bridge?1:0,deck:bridge?m(5):0,bridge,points:[[nodes[from].x,nodes[from].z],...via.map(([x,z])=>[m(x),m(z)]),[nodes[to].x,nodes[to].z]]};edge.length=edge.points.slice(1).reduce((t,q,i)=>t+Math.hypot(q[0]-edge.points[i][0],q[1]-edge.points[i][1]),0);edges.push(edge);return edge;};
+  const named={
+    approach:way(0,1,"footway"),footbridge:way(1,2,"footway",{bridge:true}),seam:way(2,3,"footway"),
+    shortBridge:way(4,5,"footway",{bridge:true}),intoRiver:way(5,6,"footway"),
+    noBridge:way(7,8,"footway"),
+    landBridge:way(9,10,"footway",{bridge:true}),slipway:way(10,11,"footway"),
+    deckEnd:way(12,13,"footway",{bridge:true}),stub:way(13,14,"footway"),
+    roadBridge:way(15,16,"residential",{bridge:true,kind:"road",width:8}),roadSeam:way(16,17,"residential",{kind:"road",width:8}),
+    landRoadBridge:way(18,19,"residential",{bridge:true,kind:"road",width:8}),slipRoad:way(19,20,"residential",{kind:"road",width:8}),
+    dryBridge:way(21,22,"footway",{bridge:true}),notch:way(22,23,"footway",{via:[[99.4,75],[100.6,77]]})
+  };
+  return {scale,graph:{nodes,edges},water:river,named};
+}
+
+test("a way that leaves a bridge may cross the water beside it only up to the bridge's abutment and only where it then reaches the bank, for rovers, walkers and street people alike, and every other way into water is still refused",()=>{
+  const {scale,graph,water,named}=riverBanks(),obstacles=groundObstacles({water:[water]});
+  for(const kind of ["rover","walker"]){
+    const net=groundNetwork(graph,{obstacles,scale,kind}),has=edge=>net.edges.some(e=>e.source===edge.edge);
+    assert.ok(has(named.footbridge)&&has(named.approach),kind+" lost the bridge itself");
+    assert.ok(has(named.seam),kind+" refuses the way off the bridge that crosses 5 m of water to the bank");
+    for(const name of ["intoRiver","noBridge","slipway","stub","slipRoad","notch"])assert.ok(!has(named[name]),kind+" takes "+name);
+    if(kind==="rover"){assert.ok(has(named.roadSeam),"the rover refuses the street off the road bridge");}
+  }
+  const life=streetLife(graph,obstacles,{scale,seed:1});
+  const walked=new Set(life.paths.map(w=>w.edge));
+  assert.ok(walked.has(named.seam),"street people refuse the way off the bridge");
+  for(const name of ["intoRiver","noBridge","slipway","stub","notch"])assert.ok(!walked.has(named[name]),"street people take "+name);
+});
+
+test("London's Westminster Bridge reaches the Lambeth bank, so its rovers and walkers get from the docks to the shops, with both halves of the map loaded",()=>{
+  const read=name=>JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/"+name+".json.gz",import.meta.url))));
+  const base=read("london"),layer=mergePieces(base,base.pieces.map(read)),area=cityArea(layer,0),streets=streetLevelOf(streetGraph(area));
+  const shapes=groundShapes(area),obstacles=groundObstacles(shapes),scale=area.scale;
+  const off=streets.edges.filter(e=>!e.bridge&&!e.tunnel&&streets.edges.some(b=>b.bridge&&b.name==="Westminster Bridge"&&(b.to===e.from||b.from===e.to||b.to===e.to||b.from===e.from)));
+  assert.ok(off.length>=2,"ways off Westminster Bridge: "+off.length);
+  const west=[341*scale,290*scale],east=[700*scale,300*scale];
+  for(const kind of ["rover","walker"]){
+    const net=groundNetwork(streets,{obstacles,scale,kind});
+    const at=([x,z])=>nearestSpot(net,x,z,{reach:48*scale});
+    const a=at(west),b=at(east);
+    assert.ok(a&&b,kind+" has no street near the bridge ends");
+    assert.equal(net.component[net.edges[a.edge].from],net.component[net.edges[b.edge].from],kind+" cannot cross Westminster Bridge");
+    assert.ok(groundRoute(net,a,b),kind+" finds no route across the bridge");
+  }
 });
 
 test("no rover body ever enters a building footprint, an elevated rail pillar or open water",()=>{
