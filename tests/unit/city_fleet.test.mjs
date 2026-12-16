@@ -13,9 +13,10 @@ const space=airspace(site,packages);
 const blank=new Uint8ClampedArray(160*96*4);
 
 function buildingIndex(){
-  const {outlines,parts}=drawnSolids(site.city);
+  const {outlines,parts}=drawnSolids(site.city,site.city.hidden);
+  const landmarks=site.city.placed.flatMap(p=>p.solids.map(s=>({...s,id:p.name,mh:0})));
   const cells=new Map(),size=8;
-  for(const f of [...outlines,...parts]){
+  for(const f of [...outlines,...parts,...landmarks]){
     const xs=f.rings[0].map(p=>p[0]),zs=f.rings[0].map(p=>p[1]);
     for(let i=Math.floor(Math.min(...xs)/size);i<=Math.floor(Math.max(...xs)/size);i++)
       for(let j=Math.floor(Math.min(...zs)/size);j<=Math.floor(Math.max(...zs)/size);j++){

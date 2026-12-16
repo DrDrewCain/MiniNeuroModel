@@ -1,4 +1,4 @@
-import {WORLD_SCALE,gridMax,drawnSolids,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,streetLevelOf,pathRuns,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
+import {WORLD_SCALE,gridMax,drawnSolids,insideRings,elevatedRail,signedArea,citySite,textSeed,seeded,cityRequest,cityLookup,unitRing,facadeOf,storefronts,streetGraph,carriedStreets,streetLevelOf,pathRuns,unmappedNotice,railPillars,facadeStyle,mergePieces,CITY_CREDIT} from "./city_layer.js";
 import {facadeMaterial,STYLE_COLOURS} from "./city_facade.js";
 import {nearTreeGeometry,leafTexture,WOOD_TREE,HEDGE,LEAF_TINT,LEAF_VERTEX,LEAF_COLOUR,LEAF_NORMAL,LEAF_GLOW} from "./city_trees.js";
 import {parapetFor,kerbRuns,treePit} from "./city_near.js";
@@ -6,6 +6,7 @@ import {materialSlots} from "./city_materials.js";
 import {carve,triangles,clipToBox,boxOf,edgeIndex,splitLine,channelCarving,DECK_DEPTH_METRES} from "./city_water.js";
 import {RISER_M} from "./city_levels.js";
 import {landmarksFor} from "./city_landmarks.js";
+import {geometry as modelGeometry} from "./model_loader.js";
 import {skyUniforms} from "./sky.js";
 import {tileManager,tileOf,tileKey,TILE} from "./city_tiles.js";
 
@@ -40,6 +41,7 @@ export async function loadCitySite(request,manifest){
     attach:{build:(T,root)=>buildCity(T,root,site),clearance:(position,points)=>cityClearance(site,position,points),
       drawMap:(ctx,frame)=>drawCityMap(ctx,site,frame),caption:()=>cityCaption(site),
       focus:points=>scenes.get(site.city)?.focus(points)??0,tiles:()=>scenes.get(site.city)?.stats??null,
+      drawnLandmarks:()=>scenes.get(site.city)?.landmarks??Promise.resolve(0),
       at:(x,z)=>lookupOf(site).at(x,z),streets:options=>streetsOf(site,options),place:(text,near,request)=>lookupOf(site).place(text,near,request),
       hint:near=>hintFor(lookupOf(site).examples(near??{x:site.start[0],z:site.start[1]}))}});
   return site;
@@ -537,12 +539,12 @@ function channelInto(T,water,banks,system,{pieces,walls},area,stone){
   for(const w of walls)uprightInto(banks,w.from,w.to,system.level-SKIRT,0,stone,area.scale,w.left[0]);
 }
 
-function lowerable(T,s,banks,rings,color,area,river,stone){
-  const box=boxOf(rings,1);
-  if(!river.reaches(box)){flat(T,s,rings,0,color,area.scale);return;}
+function lowerable(T,s,banks,rings,color,area,river,stone,deckAreas){
+  const box=boxOf(rings,1),under=deckAreas.filter(ring=>overlaps(boxOf([ring]),box)).map(ring=>[ring]);
+  if(!river.reaches(box)&&!under.length){flat(T,s,rings,0,color,area.scale);return;}
   const near=river.sunk.filter((_,k)=>overlaps(river.boxes[k],box)).map(r=>clipToBox(r,box)).filter(r=>r.length);
-  const split=near.length?carve([[rings],near],([inside,wet])=>inside?(wet?"walk":"street"):null):null;
-  if(!split?.pieces.some(p=>p.which==="walk")){flat(T,s,rings,0,color,area.scale);return;}
+  const split=near.length||under.length?carve([[rings],near,under],([inside,wet,decked])=>inside?(wet?"walk":decked?null:"street"):null):null;
+  if(!under.length&&!split?.pieces.some(p=>p.which==="walk")){flat(T,s,rings,0,color,area.scale);return;}
   piecesInto(s,split.pieces,(x,z,which)=>which==="walk"?area.walkAt(x,z):0,color,area.scale);
   for(const w of split.walls){
     if(w.left[0]===w.right[0]||!w.left[1]||!w.right[1])continue;
@@ -551,13 +553,16 @@ function lowerable(T,s,banks,rings,color,area,river,stone){
   }
 }
 
-function pathInto(s,decks,banks,p,color,area,river,concrete,stone){
+function pathInto(s,decks,banks,p,color,area,river,concrete,stone,offDeck){
   const half=Math.max(p.w||.5,.35)/2,marking=[p.c==="crossing"?3:0,half*2/area.scale];
   for(const run of pathRuns(area,p)){
     if(run.grade==="flight"){flightInto(s,banks,run,half,color,stone,area,marking);continue;}
     if(run.grade==="ramp"){slopedRibbon(s,run.points,run.y,half,color,area.scale,marking);sidesInto(banks,run.points,run.y,half,stone,area);continue;}
-    ribbon(s,run.points,half,run.y[0],color,area.scale,marking);
-    if(run.y[0]===0)wetDecks(decks,{line:run.points,b:p.b},half,concrete,area.scale,river);
+    if(run.y[0]!==0){ribbon(s,run.points,half,run.y[0],color,area.scale,marking);continue;}
+    for(const line of offDeck(run.points,half)){
+      ribbon(s,line,half,0,color,area.scale,marking);
+      wetDecks(decks,{line,b:p.b},half,concrete,area.scale,river);
+    }
   }
 }
 
@@ -671,6 +676,34 @@ function discInto(s,x,z,radius,y,color){
   }
 }
 
+function deckRings(area,half=0){
+  return area.placed.flatMap(p=>p.deck?[widened(p.deck,half)]:[]);
+}
+
+function widened({ring,across:[ux,uz]},half){
+  const cx=ring.reduce((t,p)=>t+p[0],0)/ring.length,cz=ring.reduce((t,p)=>t+p[1],0)/ring.length;
+  return ring.map(([x,z])=>{const side=Math.sign((x-cx)*ux+(z-cz)*uz)*half;return [x+ux*side,z+uz*side];});
+}
+
+function onDeck(area){
+  const rings=deckRings(area);
+  return (x,z)=>rings.some(ring=>insideRings([ring],x,z));
+}
+
+function deckCutter(area){
+  if(!deckRings(area).length)return line=>[line];
+  const cutters=new Map();
+  return (line,half)=>{
+    if(!cutters.has(half))cutters.set(half,cutterFor(deckRings(area,half)));
+    return cutters.get(half)(line);
+  };
+}
+
+function cutterFor(rings){
+  const index=edgeIndex(rings.flatMap(ring=>ring.map((from,i)=>({from,to:ring[(i+1)%ring.length]}))));
+  return line=>splitLine(line,index,(x,z)=>rings.some(ring=>insideRings([ring],x,z))?"deck":"off").filter(run=>run.kind==="off").map(run=>run.line);
+}
+
 function wetDecks(decks,way,half,color,scale,river){
   if(!river.wetLine(way.line))return;
   if(way.b)return deckInto(decks,way.line,half,color,scale);
@@ -704,39 +737,42 @@ function plainMesh(T,group,name,s,material){
   return mesh;
 }
 
-function landInto(T,s,area,river,scale){
+function landInto(T,s,area,river,scale,deckAreas){
   const uses=LAND_ORDER.map(k=>(area.land??[]).filter(f=>f.k===k).map(f=>f.rings));
-  if(!river.sunk.length&&!uses.some(list=>list.length))return flat(T,s,[area.outline],0,new T.Color(LAND),scale);
-  const {pieces}=carve([[[area.outline]],river.sunk,...uses],([inside,wet,...kinds])=>inside&&!wet?LAND_ORDER[kinds.findIndex(Boolean)]??"land":null);
+  if(!river.sunk.length&&!deckAreas.length&&!uses.some(list=>list.length))return flat(T,s,[area.outline],0,new T.Color(LAND),scale);
+  const {pieces}=carve([[[area.outline]],river.sunk,deckAreas.map(ring=>[ring]),...uses],([inside,wet,decked,...kinds])=>inside&&!wet&&!decked?LAND_ORDER[kinds.findIndex(Boolean)]??"land":null);
   for(const [which,list] of Map.groupBy(pieces,p=>p.which))piecesInto(s,list,()=>0,new T.Color(LAND_USE[which]??LAND),scale);
 }
 
 function groundLayers(T,group,area,materials){
-  const scale=area.scale,river=riverOf(area);
+  const scale=area.scale,river=riverOf(area),offDeck=deckCutter(area),deckAreas=deckRings(area);
   const s=Object.fromEntries(Object.keys(LAYER).map(k=>[k,sink()]));
   const banks=sink(),decks=sink(),stone=new T.Color(QUAY),concrete=new T.Color(SURFACE.bridge);
-  landInto(T,s.land,area,river,scale);
-  for(const g of area.green)lowerable(T,s.green,banks,g.rings,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),area,river,stone);
-  for(const [i,f] of area.water.entries())if(!river.water.has(i))flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
+  landInto(T,s.land,area,river,scale,deckAreas);
+  for(const g of area.green)lowerable(T,s.green,banks,g.rings,shade(T,GREEN[g.k]??GREEN.grass,textSeed(g.id),.06),area,river,stone,deckAreas);
+  for(const [i,f] of area.water.entries())if(!river.water.has(i)&&!area.hidden.has(f.id))flat(T,s.water,f.rings,0,shade(T,WATER,textSeed(f.id),.04),scale);
   river.systems.forEach((system,k)=>channelInto(T,s.water,banks,system,river.carved[k],area,stone));
   for(const f of area.surfaces){
+    if(area.hidden.has(f.id))continue;
     const colour=shade(T,SURFACE[f.k]??SURFACE.plaza,textSeed(f.id),.05);
     if(f.k==="bridge"){flat(T,s.surface,f.rings,0,colour,scale);if(river.wetRings(f.rings))slabInto(T,decks,f.rings,concrete,scale);}
-    else lowerable(T,s.surface,banks,f.rings,colour,area,river,stone);
+    else lowerable(T,s.surface,banks,f.rings,colour,area,river,stone,deckAreas);
   }
   for(const r of area.roads){
     if(r.t)continue;
-    ribbon(s.road,r.line,Math.max(r.w,.6)/2,0,shade(T,LOOSE[r.s]??ROAD,textSeed(r.id),.05),scale,r.s?[0,Math.max(r.w,.6)/scale]:roadMarking(r,scale));
-    wetDecks(decks,r,Math.max(r.w,.6)/2,concrete,scale,river);
+    for(const line of offDeck(r.line,Math.max(r.w,.6)/2)){
+      ribbon(s.road,line,Math.max(r.w,.6)/2,0,shade(T,LOOSE[r.s]??ROAD,textSeed(r.id),.05),scale,r.s?[0,Math.max(r.w,.6)/scale]:roadMarking(r,scale));
+      wetDecks(decks,{...r,line},Math.max(r.w,.6)/2,concrete,scale,river);
+    }
   }
-  for(const p of area.paths)if(!p.t)pathInto(s.path,decks,banks,p,shade(T,LOOSE[p.s]??PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete,stone);
+  for(const p of area.paths)if(!p.t)pathInto(s.path,decks,banks,p,shade(T,LOOSE[p.s]??PATH[p.c]??PATH.footway,textSeed(p.id),.04),area,river,concrete,stone,offDeck);
   for(const r of area.rail){
     if(r.t||r.e)continue;
     ribbon(s.ballast,r.line,.62,0,shade(T,BALLAST,textSeed(r.id),.05),scale);
     for(const side of [-.36,.36])ribbon(s.rail,offsetLine(r.line,side),.05,0,new T.Color(RAILS),scale);
     wetDecks(decks,r,.62,concrete,scale,river);
   }
-  for(const f of area.buildings)footingInto(banks,f,area,river,stone);
+  for(const f of area.buildings)if(!area.hidden.has(f.id))footingInto(banks,f,area,river,stone);
   plainMesh(T,group,"City quays",banks,materials.quay);
   plainMesh(T,group,"City bridge decks",decks,materials.quay);
   const names={land:"City ground",green:"City parks",water:"City water",surface:"City plazas and piers",
@@ -1013,7 +1049,7 @@ function tileContents(site,hedges){
   for(const h of hedges)put("hedges",h.swap[0],h.swap[2],h,h.h);
   for(const l of lamps)put("lamps",l.x,l.z,l,l.h);
   for(const u of plant)put("plant",u.x,u.z,u,u.base+u.h);
-  const {outlines,parts}=drawnSolids(area,new Set());
+  const {outlines,parts}=drawnSolids(area,area.hidden);
   for(const f of [...outlines.filter(o=>!o.parts),...parts]){
     const parapet=parapetFor(f,area.scale);
     if(parapet)put("parapets",...centreOf(f.rings[0]),{f,parapet},parapet.top);
@@ -1029,9 +1065,9 @@ function tileContents(site,hedges){
 
 const KERB=0x9d9b95,SOIL=0x3a2e24,EDGING=0x8a8882;
 
-function kerbsInto(T,s,roads,[i,j],scale,only){
+function kerbsInto(T,s,roads,[i,j],scale,only,decked){
   const colour=new T.Color(KERB),half=.08*scale,height=.14*scale,[x0,z0]=[i*TILE,j*TILE];
-  const inTile=(x,z)=>x>=x0&&x<x0+TILE&&z>=z0&&z<z0+TILE;
+  const inTile=(x,z)=>x>=x0&&x<x0+TILE&&z>=z0&&z<z0+TILE&&!decked(x,z);
   for(const run of kerbRuns(roads,scale,inTile,only))for(let k=1;k<run.length;k++)beam(s,run[k-1],run[k],half,0,height,colour);
 }
 
@@ -1089,7 +1125,7 @@ function nearTile(ctx,i,j){
   for(const u of items?.plant??[])plantInto(T,fixtures,u);
   tileMesh(T,tile,fixtures,materials.steel,"City street and roof fixtures "+key);
   const edges=sink(),walls=sink(),roads=items?.roads??[];
-  for(const only of batches(roads,DETAIL_BATCH.roads))later(tile,()=>kerbsInto(T,edges,roads,[i,j],scale,only));
+  for(const only of batches(roads,DETAIL_BATCH.roads))later(tile,()=>kerbsInto(T,edges,roads,[i,j],scale,only,ctx.decked));
   for(const trees of batches(items?.trees??[],DETAIL_BATCH.trees))later(tile,()=>pitsInto(T,edges,trees,paved,scale));
   later(tile,()=>tileMesh(T,tile,edges,materials.steel,"City kerbs and tree pits "+key));
   for(const list of batches(items?.parapets??[],DETAIL_BATCH.parapets))later(tile,()=>{for(const {f,parapet} of list)parapetInto(T,walls,f,parapet,scale);});
@@ -1216,7 +1252,8 @@ export function buildCity(T,root,site){
   const tone=groundLayers(T,group,area,materials);
   if(tone)root.userData.groundTone=tone;
   root.userData.waterTone=new T.Color(WATER).toArray();
-  const triangles=buildingMeshes(T,group,area,new Set(),materials,(f,x,z)=>lookupOf(site).card(f,x,z));
+  const triangles=buildingMeshes(T,group,area,area.hidden,materials,(f,x,z)=>lookupOf(site).card(f,x,z));
+  const landmarks=drawLandmarks(T,group,site);
   elevated(T,group,area,materials.steel);
   const farTree=farTreeGeometry(T),farWood=farTreeGeometry(T,FAR_WOOD);
   farTrees(T,group,area.trees,farTree,materials.treeFar,"City trees far");
@@ -1227,15 +1264,16 @@ export function buildCity(T,root,site){
   near.name="Mapped city near tiles";
   group.add(near);
   const lookup=lookupOf(site),paved=(x,z)=>lookup.groundAt(x,z)==="paved";
-  const ctx={T,group:near,contents,materials,shape,woodShape,hedgeShape,readiness,paved,scale:area.scale,later:null};
+  const ctx={T,group:near,contents,materials,shape,woodShape,hedgeShape,readiness,paved,scale:area.scale,later:null,decked:onDeck(area)};
   const manager=tileManager({extent:area.extent,top:(i,j)=>contents.get(tileKey(i,j))?.top??0,
     build:(i,j)=>nearTile(ctx,i,j),dispose:tile=>disposeTile(tile,readiness)});
   const details=detailQueue(manager.stats);
   ctx.later=details.later;
-  scenes.set(site.city,{stats:manager.stats,focus:points=>manager.focus(points)+details.drain()});
+  scenes.set(site.city,{stats:manager.stats,focus:points=>manager.focus(points)+details.drain(),landmarks:landmarks.ready});
   group.userData.summary={buildingTriangles:triangles,meshes:group.children.length,ms:Math.round(performance.now()-started)};
   return ()=>{
     released=true;
+    landmarks.release();
     manager.release();
     scenes.delete(site.city);
     group.traverse(o=>{
@@ -1248,6 +1286,95 @@ export function buildCity(T,root,site){
     readiness.texture.dispose();
     root.remove(group);
   };
+}
+
+const modelFiles=new Map();
+
+function modelData(file){
+  if(!modelFiles.has(file))modelFiles.set(file,fetch("/models/"+file).then(r=>{
+    if(!r.ok)throw Error("Missing model "+file);
+    return r.json();
+  }).catch(error=>{modelFiles.delete(file);throw error;}));
+  return modelFiles.get(file);
+}
+
+function drawLandmarks(T,group,site){
+  const placed=site.city.placed,files=[...new Set(placed.flatMap(p=>[p,...p.dress]).flatMap(m=>[m.files.near,m.files.far]).filter(Boolean))];
+  let released=false,undo=()=>{};
+  const ready=Promise.all(files.map(file=>modelData(file).then(data=>[file,data],()=>[file,null]))).then(found=>{
+    if(released)return 0;
+    const kit=modelKit(T,new Map(found.filter(([,data])=>data))),holder=new T.Group();
+    holder.name="City landmarks";
+    const shown=placed.map(p=>landmarkGroup(T,p,kit,site)).filter(Boolean);
+    for(const g of shown)holder.add(g);
+    group.add(holder);
+    undo=()=>{holder.removeFromParent();kit.dispose();};
+    return shown.length;
+  });
+  return {ready,release:()=>{released=true;undo();}};
+}
+
+function modelKit(T,data){
+  const made=new Map(),instanced=[];
+  const get=file=>{
+    if(!made.has(file))made.set(file,{geometry:modelGeometry(T,data.get(file)),materials:data.get(file).parts.map(partMaterial(T))});
+    return made.get(file);
+  };
+  return {has:file=>data.has(file),get,instanced,dispose(){
+    for(const mesh of instanced)mesh.dispose();
+    for(const {geometry,materials} of made.values()){geometry.dispose();for(const m of materials)m.dispose();}
+    made.clear();
+  }};
+}
+
+function partMaterial(T){
+  return p=>{
+    const m=new T.MeshStandardMaterial({vertexColors:true,roughness:p.roughness,metalness:p.metalness});
+    m.userData.family=p.material;
+    if(p.emissive){m.emissive.set(p.emissive);m.emissiveIntensity=.9;}
+    if(p.opacity<1){m.transparent=true;m.opacity=p.opacity;m.depthWrite=false;}
+    return m;
+  };
+}
+
+function landmarkGroup(T,p,kit,site){
+  const pieces=[p,...p.dress];
+  if(!pieces.every(m=>kit.has(m.files.near)))return null;
+  const g=new T.Group(),area=site.city,building=area.buildings.find(b=>b.id===p.building);
+  g.name="Landmark "+p.name;
+  g.position.set(p.x,p.y,p.z);
+  g.rotation.y=p.yaw;
+  g.scale.setScalar(area.scale);
+  const pick=building?hit=>lookupOf(site).card(building,hit.point.x,hit.point.z):null;
+  g.add(landmarkLevels(T,kit,p,[0,0,0],null,p.far,pick));
+  for(const d of p.dress)g.add(landmarkLevels(T,kit,d,d.offset,d.ring,p.far,pick));
+  return g;
+}
+
+function landmarkLevels(T,kit,item,offset,ring,far,pick){
+  const lod=new T.LOD();
+  lod.name="Landmark part "+item.model;
+  lod.position.set(...offset);
+  lod.addLevel(landmarkMesh(T,kit,item.files.near,ring,item.model+" near",pick),0);
+  if(item.files.far&&kit.has(item.files.far))lod.addLevel(landmarkMesh(T,kit,item.files.far,ring,item.model+" far",pick),far);
+  return lod;
+}
+
+function landmarkMesh(T,kit,file,ring,name,pick){
+  const {geometry,materials}=kit.get(file);
+  const mesh=ring?new T.InstancedMesh(geometry,materials,ring.count):new T.Mesh(geometry,materials);
+  mesh.name="Landmark "+name;
+  mesh.receiveShadow=true;
+  if(pick)mesh.userData.pick=pick;
+  if(!ring)return mesh;
+  const at=new T.Matrix4();
+  for(let k=0;k<ring.count;k++){
+    const a=2*Math.PI*k/ring.count;
+    mesh.setMatrixAt(k,at.makeTranslation(0,ring.radius*Math.sin(a),ring.radius*Math.cos(a)));
+  }
+  mesh.instanceMatrix.needsUpdate=true;
+  kit.instanced.push(mesh);
+  return mesh;
 }
 
 export function drawCityMap(ctx,site,{s,ox,oz,x0,z0}){

@@ -1,6 +1,7 @@
 import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
 import {waterChannels,waterSurface,quaySpot,WALK_RISE} from "./city_water.js";
 import {levelWays} from "./city_levels.js";
+import {placeLandmarks} from "./city_landmarks.js";
 
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
@@ -171,7 +172,7 @@ export function cityArea(layer,index=0,scale=WORLD_SCALE){
 
 export function drawnSolids(area,hidden=new Set()){
   const outlines=area.buildings.filter(b=>!b.skip&&!hidden.has(b.id));
-  const parts=area.parts.filter(p=>!hidden.has(p.id)&&!hidden.has(p.of));
+  const parts=area.parts.filter(p=>!hidden.has(p.id));
   return {outlines,parts};
 }
 
@@ -959,7 +960,8 @@ function keepEdges(graph,keep){
 
 export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,manifest,attach={}}={}){
   const area=cityArea(layer,index);
-  const world=cityWorld(area);
+  const {placed,hidden}=placeLandmarks(area,manifest);
+  const world=cityWorld(area,{hidden,extra:placed.flatMap(p=>p.solids)});
   const random=seeded(seed);
   const home=homeOf(area,world);
   const pads=padSpots(area,world,home,random);
@@ -977,7 +979,7 @@ export function citySite(layer,{area:index=0,seed=textSeed(layer.slug),label,man
   const waterAt=(x,z)=>gridMax(world.water,x-near,x+near,z-near,z+near)>0?surface(x,z):null;
   const walkAt=(x,z)=>Math.min(0,(waterAt(x,z)??0)+WALK_RISE*area.scale);
   const view=openingView(area,world,home);
-  Object.defineProperty(site,"city",{value:Object.freeze({...area,trees:world.trees,world,roofAt,waterAt,walkAt,solids:world.solids,view,...attach}),enumerable:false});
+  Object.defineProperty(site,"city",{value:Object.freeze({...area,trees:world.trees,world,roofAt,waterAt,walkAt,solids:world.solids,view,placed,hidden,...attach}),enumerable:false});
   return site;
 }
 
