@@ -51,7 +51,7 @@ The question: an encoder trained only by watching, with no labels, predicts its 
     - width 512 with latent 128;
     - context 2;
     - context 1.
-  - **The last one** combines the two best changes from that group.
+  - **The last one** joins the better of the two size changes with the better of the two context changes, each judged by present.
   - **Longer context is not tried.** The cache holds frames −3 to +8, so a context above 4 needs a new cache.
   - **Choice.** The healthy setting with the highest present wins. Within 0.01 of present, the one with fewer weights wins.
 - **Seeds.** The chosen setting is trained again with seeds 2 and 3.
