@@ -11,7 +11,7 @@ import {rng} from "../../scripts/living_world.js";
 
 const root=new URL("../../checkpoints/",import.meta.url);
 const hasMotion=existsSync(new URL("flight-06/motion.bin",root));
-const hasNet=existsSync(new URL("minimac-web/manifest.json",root));
+const hasNet=process.env.MINIMAC_MODEL==="1"&&existsSync(new URL("minimac-web/manifest.json",root));
 async function read(name){
   const bytes=await readFile(new URL(name,root));
   return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
