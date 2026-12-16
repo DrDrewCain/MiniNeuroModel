@@ -121,7 +121,7 @@ def drone_legs(row: JsonObject) -> list[tuple[float, float, float, float]]:
     return out
 
 
-def rover_legs(row: JsonObject, scale: float) -> list[tuple[float, float, float, float]]:
+def rover_legs(row: JsonObject) -> list[tuple[float, float, float, float]]:
     order = as_object(row.get("order"))
     pose = as_list(field(row, "machine", "pose"))
     start = (as_number(pose[0]), as_number(pose[2]))
@@ -131,7 +131,7 @@ def rover_legs(row: JsonObject, scale: float) -> list[tuple[float, float, float,
     route = as_list(field(row, "action", "route"))
     bends = len(as_list(route[0])) if route else 0
     stops = [(start, pickup), (pickup, drop)]
-    return [(as_number(leg.get("length")) / scale, straight(a, b) / scale, float(bends) / 2, 0.0) for leg, (a, b) in zip(legs, stops)]
+    return [(as_number(leg.get("length")), straight(a, b), float(bends) / 2, 0.0) for leg, (a, b) in zip(legs, stops)]
 
 
 def fleet_free(row: JsonObject) -> float:
@@ -147,7 +147,7 @@ def heights(row: JsonObject) -> tuple[float, float, float]:
     return as_number(pose[1]), pickup, drop
 
 
-def rover_facts(row: JsonObject, scale: float) -> tuple[float, float, float, float, float, float]:
+def rover_facts(row: JsonObject) -> tuple[float, float, float, float, float, float]:
     legs = [as_object(leg) for leg in as_list(field(row, "quote", "legs"))]
     traffic = as_object(row.get("traffic"))
     crossings = [as_number(leg.get("crossings")) for leg in legs] + [0.0, 0.0]
@@ -173,13 +173,12 @@ def speed_now(row: JsonObject) -> float:
 
 def features_of(row: JsonObject) -> tuple[float, ...]:
     kind = str(field(row, "machine", "kind"))
-    scale = as_number(field(row, "site", "scale"))
-    legs = drone_legs(row) if kind == "drone" else rover_legs(row, scale)
+    legs = drone_legs(row) if kind == "drone" else rover_legs(row)
     first, second = (legs + [(0.0, 0.0, 0.0, 0.0)] * 2)[:2]
     start, pickup, drop = heights(row) if kind == "drone" else (0.0, 0.0, 0.0)
     order = as_object(row.get("order"))
     at = as_number(row.get("at"))
-    ground = rover_facts(row, scale) if kind == "rover" else (0.0,) * 6
+    ground = rover_facts(row) if kind == "rover" else (0.0,) * 6
     values = (
         float(kind == "drone"), float(kind == "rover"),
         first[0], second[0], first[1], second[1], first[2], second[2], first[3], second[3],
@@ -219,11 +218,26 @@ def trip_of(row: JsonObject, place: str, seed: int) -> Trip:
                 targets=targets_of(row), quote=quote_of(row), conditions=conditions_of(row), row=row)
 
 
+MUST_AGREE = ("simulator", "explore")
+
+
+def check_agreement(seen: dict[str, object], meta: JsonObject, path: Path) -> None:
+    if meta.get("units") != "metres" or not isinstance(meta.get("scale"), (int, float)):
+        raise ValueError(f"{path.name} does not say in its header that it is in metres and at what scale; record it again")
+    for key in MUST_AGREE:
+        value = meta.get(key, 0.0 if key == "explore" else None)
+        if key in seen and seen[key] != value:
+            raise ValueError(f"{path.name} has {key} {value!r} where earlier episodes have {seen[key]!r}; keep shards apart")
+        seen[key] = value
+
+
 def load_trips(paths: Iterable[Path]) -> list[Trip]:
     trips: list[Trip] = []
+    seen: dict[str, object] = {}
     for path in sorted(paths):
         episode = read_episode(path)
         meta = as_object(episode.get("meta"))
+        check_agreement(seen, meta, path)
         place = str(meta.get("city") or meta.get("kind"))
         seed = int(as_number(meta.get("seed")))
         trips.extend(trip_of(row, place, seed) for row in training_rows(episode))

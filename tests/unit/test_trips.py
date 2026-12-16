@@ -39,8 +39,9 @@ def with_order(row: JsonObject, identifier: str, **changes: object) -> JsonObjec
     return {**row, "id": identifier, "order": {**as_object(row["order"]), **changes}}
 
 
-def write_episode(path: Path, seed: int, rows: list[JsonObject], place: str = "camp") -> None:
-    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": place, "city": None, "seed": seed},
+def write_episode(path: Path, seed: int, rows: list[JsonObject], place: str = "camp", simulator: str = "a" * 64, explore: float = 0.0) -> None:
+    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": place, "city": None, "seed": seed, "simulator": simulator, "explore": explore,
+                                                     "scale": 1.0, "units": "metres"},
                "decisions": rows, "excluded": {}, "tracks": {}}
     with gzip.open(path, "wt") as handle:
         json.dump(episode, handle)
@@ -104,3 +105,23 @@ def test_several_places_can_be_held_out_together(tmp_path: Path) -> None:
     assert sorted({t.place for t in split.place}) == ["canyon", "coast"]
     assert [(t.place, t.seed) for t in split.train] == [("camp", 1)]
     assert [(t.place, t.seed) for t in split.seeds] == [("camp", 5)]
+
+
+def test_a_shard_that_mixes_simulator_versions_or_exploration_shares_is_refused(tmp_path: Path) -> None:
+    write_episode(tmp_path / "drone-camp-1.json.gz", 1, [drone_row("S1", 30.0, 24.0)])
+    write_episode(tmp_path / "drone-camp-2.json.gz", 2, [drone_row("S1", 30.0, 24.0)], simulator="b" * 64)
+    with pytest.raises(ValueError, match="simulator"):
+        load_trips(tmp_path.glob("*.json.gz"))
+    (tmp_path / "drone-camp-2.json.gz").unlink()
+    write_episode(tmp_path / "drone-camp-3.json.gz", 3, [drone_row("S1", 30.0, 24.0)], explore=0.3)
+    with pytest.raises(ValueError, match="explore"):
+        load_trips(tmp_path.glob("*.json.gz"))
+
+
+def test_a_shard_without_its_scale_and_units_in_the_header_is_refused(tmp_path: Path) -> None:
+    episode = {"schema": "minimac.trips.v1", "meta": {"machine": "drone", "kind": "camp", "city": None, "seed": 1, "simulator": "a" * 64},
+               "decisions": [drone_row("S1", 30.0, 24.0)], "excluded": {}, "tracks": {}}
+    with gzip.open(tmp_path / "drone-camp-1.json.gz", "wt") as handle:
+        json.dump(episode, handle)
+    with pytest.raises(ValueError, match="metres"):
+        load_trips(tmp_path.glob("*.json.gz"))
