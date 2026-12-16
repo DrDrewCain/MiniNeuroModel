@@ -68,7 +68,21 @@ The data is 970 episodes of motion-02. The test set is 317,198 rows from Boston,
   - R1 on all episodes: 8,500 to 12,250 steps;
   - R2 on all episodes: 6,500 to 11,500 steps;
   - R1 and R2 on a third: 4,750 to 7,750 steps.
-- **Verdict.** R2 beats R1 on no judged measure. Pooled, on all of the episodes, it is worse on four of the six: blocked and progress at 3 s, and blocked and progress at 5 s. **The latent does not earn its place. The direct head is what we build on, and the latent stays a research arm.**
+- **Verdict.** R2 beats R1 on no judged measure. Pooled, on all of the episodes, it is worse on four of the six: blocked and progress at 3 s, and blocked and progress at 5 s. **In this set-up the latent added nothing, and the direct head is what we build on for these forecasts.**
+- **How far the verdict reaches** (added 2026-12-16):
+  - R2's head was given the whole raw row as well as the latent: it reads `linear(row) + mlp(row, latent, rollouts)`. So the latent could only add to an input that already held everything the encoder saw.
+  - There were 1,001,506 labelled rows. With that many labels, a direct head leaves little for a latent to supply.
+  - The row is already a hand-made summary of the scene: speeds, the nearest eight bodies, crossings and free cells, as the simulator measures them.
+  - The encoder was small: two layers of 256 and 64 latent values. It was trained together with the labelled loss, and its own rank and present were never measured. Trained alone in collapse-02, the same encoder never became healthy: the best variants reached a present of 0.53 to 0.66, against 0.82 from the raw inputs.
+  - It is not MiniMac's hidden space.
+  - So the test says nothing about four cases:
+    - a healthy latent;
+    - few labels;
+    - inputs with no hand-made row, such as a camera;
+    - MiniMac's hidden state.
+
+    The test for the first two is planned in `latent-few-labels.md`.
+  - The rule fixed before the runs (above) also said that the latent stays a research arm. That went further than this test can show, and it is withdrawn.
 - **R1 against the opponents.** R1 still beats the ridge, constant velocity and R0abs on blocked, progress and close at 3 s. That holds pooled, in each of the four cities, and on a third of the episodes.
 - **Longer training of R1.** Against 4,000 steps it improved a little: stops at 1 s .0152 to .0147, progress at 8 s 1.66 to 1.63 m, close at 3 s .0100 to .0096.
 - **Crowded and clear.** Against constant velocity, R1 removes 47 to 74% of the error where a body is within 20 m, and 46 to 65% where none is. Close is the exception on clear pavements: there it is level, because almost nothing comes within 1 m.
