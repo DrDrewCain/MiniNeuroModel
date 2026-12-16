@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync,existsSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {cityArea,streetGraph,streetLevelOf,drawnSolids,insideRings,railPillars,mergePieces} from "../../scripts/city_layer.js";
-import {groundObstacles,groundNetwork,groundShapes,groundRoute,nearestSpot,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround,GROUND_KINDS,GROUND_MODELS} from "../../scripts/ground.js";
+import {readCity} from "./city_file.mjs";
+import {groundObstacles,groundNetwork,groundShapes,groundRoute,nearestSpot,createGroundFleet,deliveryTargets,chaseView,CHASE,groundLayer,streetLife,streetFleet,dockApron,roverDispatch,cityGround,trainCrossings,GROUND_KINDS,GROUND_MODELS} from "../../scripts/ground.js";
 import {kerbFinder} from "../../scripts/kerb.js";
 import {chooseVehicle} from "../../scripts/dispatch.js";
 import {cityLife,walkOpen} from "../../scripts/city_life.js";
@@ -149,6 +150,143 @@ test("every point a rover drives lies on a mapped street or footpath",()=>{
     if(!ok)off.push([+x.toFixed(2),+z.toFixed(2)]);
   }
   assert.deepEqual({off:off.slice(0,5),count:off.length},{off:[],count:0});
+});
+
+function streetSet(ways,scale=.25){
+  const nodes=[],edges=[];
+  for(const [i,w] of ways.entries()){
+    const points=(w.points??[[0,i*20],[100,i*20]]).map(([x,z])=>[x*scale,z*scale]);
+    const from=w.from??nodes.push({id:nodes.length,x:points[0][0],z:points[0][1]})-1;
+    const to=w.to??nodes.push({id:nodes.length,x:points.at(-1)[0],z:points.at(-1)[1]})-1;
+    const kind=w.kind??(["footway","sidewalk","crossing","path","pedestrian","cycleway"].includes(w.class)?"path":"road");
+    edges.push({edge:edges.length,from,to,class:w.class,kind,width:(w.width??8)*scale,layer:0,deck:0,oneway:Boolean(w.oneway),points,length:points.slice(1).reduce((t,q,k)=>t+Math.hypot(q[0]-points[k][0],q[1]-points[k][1]),0),...(w.foot?{foot:w.foot}:{})});
+  }
+  return {scale,graph:{nodes,edges}};
+}
+
+test("a walker may walk at the edge of a street as the map allows: small streets unless walking is forbidden, tertiary and secondary unless the map says there is no pavement, primary only where it says there is one, never where the pavement is its own way, never on cycleways or trunk roads, and rovers are unchanged",()=>{
+  const feet=[undefined,"both","left","right","none","separate","no"];
+  const classes=["living_street","residential","service","unclassified","tertiary","tertiary_link","secondary","secondary_link","primary","primary_link","cycleway","trunk","footway"];
+  const ways=classes.flatMap(cls=>feet.map(foot=>({class:cls,foot})));
+  const {scale,graph}=streetSet(ways),obstacles=groundObstacles();
+  const walker=new Set(groundNetwork(graph,{obstacles,scale,kind:"walker"}).edges.map(e=>e.source));
+  const rover=new Set(groundNetwork(graph,{obstacles,scale,kind:"rover"}).edges.map(e=>e.source));
+  const expect=(cls,foot)=>{
+    if(foot==="no")return false;
+    if(["living_street","footway"].includes(cls))return true;
+    if(foot==="separate")return false;
+    if(["residential","service","unclassified"].includes(cls))return true;
+    if(["tertiary","tertiary_link","secondary","secondary_link"].includes(cls))return foot!=="none";
+    if(["primary","primary_link"].includes(cls))return ["both","left","right"].includes(foot);
+    return false;
+  };
+  const wrong=ways.map((w,k)=>({...w,walker:walker.has(k),rover:rover.has(k)})).filter(w=>w.walker!==expect(w.class,w.foot)||w.rover!==(w.class!=="trunk"));
+  assert.deepEqual(wrong,[]);
+});
+
+test("a walker at a street edge keeps to its own right in each direction, walks a one-way street only with the flow as a rover drives it, and prefers a mapped pavement to the street beside it",()=>{
+  const {scale,graph}=streetSet([{class:"residential",foot:"left"},{class:"residential"},{class:"residential",oneway:true}]);
+  const obstacles=groundObstacles(),net=groundNetwork(graph,{obstacles,scale,kind:"walker"}),rover=groundNetwork(graph,{obstacles,scale,kind:"rover"});
+  const side=(n,source)=>{const e=n.edges.find(x=>x.source===source);return e.lanes.map(set=>Math.sign(set[0][Math.floor(set[0].length/2)][1]-e.points[0][1]));};
+  assert.deepEqual(side(net,0),[1,-1],"a named pavement side does not move the walker inside the carriageway");
+  assert.deepEqual(side(net,1),[1,-1],"each direction keeps to its own right");
+  assert.deepEqual(side(net,1),side(rover,1));
+  assert.deepEqual(net.edges.find(e=>e.source===2).valid,[true,false]);
+  assert.deepEqual(rover.edges.find(e=>e.source===2).valid,[true,false]);
+  const pair=streetSet([{class:"residential",points:[[0,0],[100,0]]},{class:"sidewalk",points:[[0,0],[50,1],[100,0]],from:0,to:1}]);
+  const walkNet=groundNetwork(pair.graph,{obstacles,scale:pair.scale,kind:"walker"});
+  const from=nearestSpot(walkNet,0,0),to=nearestSpot(walkNet,100*pair.scale,0);
+  const route=groundRoute(walkNet,from,to),inner=route?route.points.filter(p=>p[0]>10*pair.scale&&p[0]<90*pair.scale):[];
+  assert.ok(inner.length>0&&inner.every(p=>p[1]>=-1e-9&&p[1]<=pair.scale+1e-9),"walked at "+inner.map(p=>(p[1]/pair.scale).toFixed(1)).join(",")+" m off the street's line");
+});
+
+function busLoop(bottom,kind,seed){
+  const scale=.25,nodes=[],edges=[];
+  const node=(x,z)=>{const k=nodes.findIndex(n=>Math.abs(n.x-x*scale)<1e-9&&Math.abs(n.z-z*scale)<1e-9);return k>=0?k:nodes.push({id:nodes.length,x:x*scale,z:z*scale})-1;};
+  const way=(cls,pts,{width=8,oneway=false}={})=>{
+    const points=pts.map(([x,z])=>[x*scale,z*scale]);
+    edges.push({edge:edges.length,from:node(...pts[0]),to:node(...pts.at(-1)),class:cls,kind:cls==="footway"?"path":"road",width:width*scale,layer:0,deck:0,oneway,points,length:points.slice(1).reduce((t,q,k)=>t+Math.hypot(q[0]-points[k][0],q[1]-points[k][1]),0)});
+  };
+  const xs=bottom.oneway?[300,220,20,0]:[0,20,220,300];
+  for(let i=1;i<xs.length;i++)way("residential",[[xs[i-1],0],[xs[i],0]],bottom);
+  way("residential",[[300,0],[300,60]]);way("residential",[[300,60],[0,60]]);way("residential",[[0,60],[0,0]]);
+  way("footway",[[20,-30],[20,0]],{width:2});way("footway",[[220,0],[220,-30]],{width:2});
+  const graph={nodes,edges},net=groundNetwork(graph,{obstacles:groundObstacles(),scale,kind});
+  let life=null;
+  const fleet=streetFleet(net,()=>life,{home:[20*scale,-25*scale],count:1,seed});
+  life=cityLife(graph,{scale,seed,cars:[["bus",1,12,1.44]],people:0});
+  const [guest]=fleet.vehicles;
+  assert.equal(guest.assign({to:{name:"Drop",x:220*scale,z:-25*scale}}),true);
+  let last=guest.pose(),standing=0,longest=0,carMoved=0,t=0;
+  for(;t<1500&&guest.state!=="drop";t+=.1){
+    life.focusOn([guest.pose()]);life.share(fleet.poses);
+    const before=life.cars.filter(c=>c.way).map(c=>[c,c.pose.x,c.pose.z]);
+    life.step(.1);fleet.step(.1);
+    const p=guest.pose(),moved=Math.hypot(p.x-last.x,p.z-last.z)>1e-9;last=p;
+    let held=false;
+    for(const [c,x,z] of before){
+      const step=Math.hypot(c.pose.x-x,c.pose.z-z);carMoved+=step;
+      if(!c.way||step>1e-9)continue;
+      const dx=p.x-c.pose.x,dz=p.z-c.pose.z,cs=Math.cos(c.pose.yaw),sn=Math.sin(c.pose.yaw),along=dx*cs+dz*sn;
+      if(along>0&&Math.hypot(Math.max(0,along-c.length/2),Math.max(0,Math.abs(-dx*sn+dz*cs)-c.half))<scale)held=true;
+    }
+    standing=held&&!moved?standing+.1:0;
+    longest=Math.max(longest,standing);
+  }
+  return {state:guest.state,longest:+longest.toFixed(1),seconds:+t.toFixed(0),carMetres:Math.round(carMoved/scale)};
+}
+
+test("a walker at a street edge never stands holding a car longer than a rover does on the same errand: a bus laps a loop while each walks its street, on two-way streets with the flow and on a one-way street it must walk around",()=>{
+  const rows=[];
+  for(const bottom of [{width:8},{width:6},{width:4,oneway:true}])for(const seed of [1,2]){
+    const rover=busLoop(bottom,"rover",seed),walker=busLoop(bottom,"walker",seed);
+    rows.push({bottom,seed,rover,walker});
+  }
+  const late=rows.filter(r=>r.rover.state!=="drop"||r.walker.state!=="drop");
+  assert.deepEqual(late,[],"errands not done");
+  const worse=rows.filter(r=>r.walker.longest>r.rover.longest+1e-9);
+  assert.deepEqual(worse,[],JSON.stringify(rows));
+});
+
+const kyiv=readCity("kyiv"),kyivArea=kyiv.areas[0];
+const [kx0,kz0,kx1,kz1]=kyivArea.box,kcx=Math.round((kx0+kx1)/2),kcz=Math.round((kz0+kz1)/2);
+const kline=(...points)=>points.map(([x,z])=>[Math.round((kcx+x)*10),Math.round((kcz+z)*10)]).flatMap(([x,z],i,all)=>i?[x-all[i-1][0],z-all[i-1][1]]:[x,z]);
+const railArea=parts=>cityArea({...kyiv,areas:[{...kyivArea,buildings:[],parts:[],roads:[],paths:[],rail:[],water:[],waterways:[],green:[],surfaces:[],land:[],rows:[],trees:[],landmarks:[],places:[],stations:[],...parts},...kyiv.areas.slice(1)]},0);
+const raisedLine=c=>[{id:"w1",c,g:kline([-400,0],[-20,0])},{id:"w2",c,e:1,b:1,l:1,y:5,g:kline([-20,0],[20,0])},{id:"w3",c,g:kline([20,0],[400,0])}];
+const underIt={id:"w10",c:"residential",w:10,g:kline([0,-60],[0,60])},overIt={id:"w12",c:"residential",w:8,b:1,l:2,g:kline([10,-60],[10,60])};
+
+test("ground machines refuse a street where a running train line comes down to it at the same level, and keep streets that pass over or under it, or that cross a line no train runs on",()=>{
+  const refusedIn=area=>{
+    const graph=streetGraph(area),crossings=trainCrossings(area);
+    return ["rover","walker"].map(kind=>{
+      const kept=new Set(groundNetwork(graph,{obstacles:groundObstacles(),scale:area.scale,kind,crossings}).edges.map(e=>graph.edges.find(g=>g.edge===e.source).id));
+      return [...new Set(graph.edges.map(e=>e.id))].filter(id=>!kept.has(id)).sort();
+    });
+  };
+  const level=railArea({rail:raisedLine("subway"),roads:[underIt,overIt,{id:"w11",c:"residential",w:8,g:kline([40,-60],[40,60])}]});
+  assert.deepEqual(trainCrossings(level).map(c=>[c.street,c.rail]),[["w10","w2"]]);
+  assert.deepEqual(refusedIn(level),[["w10"],["w10"]]);
+  const roomy=railArea({rail:raisedLine("subway"),roads:[underIt,overIt,{id:"w11",c:"residential",w:8,g:kline([70,-60],[70,60])}]});
+  assert.deepEqual(trainCrossings(roomy),[]);
+  assert.deepEqual(refusedIn(roomy),[[],[]]);
+  const noTrains=railArea({rail:raisedLine("rail"),roads:[underIt,overIt,{id:"w11",c:"residential",w:8,g:kline([40,-60],[40,60])}]});
+  assert.deepEqual(trainCrossings(noTrains),[]);
+  assert.deepEqual(refusedIn(noTrains),[[],[]]);
+});
+
+test("a walker on a street with no pavement is drawn at the street's edge, never in the middle of the road",()=>{
+  const {scale,graph}=streetSet([{class:"residential",points:[[0,0],[200,0]],width:8},{class:"footway",points:[[0,-30],[0,0]],to:0,width:2}]);
+  const net=groundNetwork(graph,{obstacles:groundObstacles(),scale,kind:"walker"});
+  const fleet=createGroundFleet(net,{home:[0,-20*scale],count:1,seed:1,charge:100}),[walker]=fleet.vehicles;
+  assert.equal(walker.assign({to:{name:"End",x:190*scale,z:0}}),true);
+  const edge=(8/2-GROUND_KINDS.walker.inset)*scale,middle=[];
+  for(let t=0;t<600&&walker.state!=="drop";t+=.25){
+    fleet.step(.25);
+    const p=walker.pose();
+    if(p.x>20*scale&&p.x<170*scale)middle.push(Math.abs(p.z));
+  }
+  assert.ok(middle.length>100,"walked "+middle.length+" steps along the street");
+  assert.ok(middle.every(z=>Math.abs(z-edge)<1e-6),"off the edge by up to "+Math.max(...middle.map(z=>Math.abs(z-edge)))/scale+" m");
 });
 
 function riverBanks(scale=.25){
