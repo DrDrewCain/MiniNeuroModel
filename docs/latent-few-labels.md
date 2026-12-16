@@ -34,7 +34,7 @@ The question: an encoder trained only by watching, with no labels, predicts its 
   - The new cities are never used.
 - **Length.**
   - The cap is 4,000 steps, with a batch of 512.
-  - The held-back prediction loss is checked every 250 steps, and training stops after 6 checks without improvement.
+  - The held-back loss is checked every 250 steps, and training stops after 6 checks without improvement. As built, the check used the whole loss: prediction plus λ times SIGReg, not prediction alone (see the result).
   - That is about two heavy chunks per setting.
 - **Healthy means both of these:**
   - **rank:** the effective rank of the latent, on 20,000 held-back rows, is at least 16;
@@ -164,7 +164,10 @@ They show what a head from 20 labels is up against.
 - **Long text, counted on 1,000 training rows.**
   - Median 170 tokens, 99th percentile 312, at most 338.
   - 50 of the 1,000 rows (5%) go over 256, all of them crowded moments with many bodies. Bodies come last, nearest first.
-  - **Proposed rule:** a text over 256 tokens is cut to its first 256, which drops only the farthest bodies. In those rows, "raw, exactly the same facts" marks the same bodies as absent, so the facts stay identical. The number of rows cut is reported.
+  - **Proposed rule, for the coordinator to accept or replace:** while a text is over 256 tokens, its farthest body is dropped whole, then the next farthest, and so on.
+    - In those rows, "raw, exactly the same facts" marks the same bodies as absent, so the facts stay identical.
+    - This drops facts in about 5% of rows, against the instruction to cut rows before facts.
+    - The number of rows and bodies dropped is reported.
   - A more compact wording still had 3% over 256, so wording alone does not solve it.
   - **Example:** "Rover to pickup. Speed 1.8, accel 0, turn 0, pace 1. Before: 1.8 at 1, 1.8 at 1, 1.8 at 1. Charge 82, load 0. Goal 20 ahead, 32 side, 86 left. Path 2 0, 5 0, 10 0, 20 1. No crossing. Free 10 10 10 10 10 10 10 10. People 1, cars 0, machines 3. Machine -12.1 ahead, side -0.9, moving 0 0. Machine -13.9 ahead, side -0.9, moving 0 0. Machine -15.7 ahead, side -0.9, moving 0 0. Person 19.7 ahead, side 1, moving 0 0."
 - **Short text, counted on the same rows.**
@@ -223,7 +226,7 @@ Others go first, and each chunk is under four minutes.
 
 - **Total.** At most about 35 chunks, a little over two hours of the heavy lane.
 - **Memory.** Encoder training holds the training frames in memory, about 2.3 GB, as the readout runs did.
-- **Disk.** Under 100 MB of new files.
+- **Disk.** As built, `data/latent-01` holds 2.2 GB, almost all of it `train-frames.npy`, an uncompressed copy of the training frames that the encoder reads from disk. It rebuilds in about 8 s, so it can be removed between runs. The disk is 99% full.
 
 ## Afterwards
 
@@ -243,7 +246,9 @@ These were agreed with the coordinator on 2026-12-16, before anything ran:
 
 ## Changes after a run
 
-None yet.
+Written after the encoder runs, and independent of their result:
+- **MiniMac's two texts:** the coordinator's correction of the 64-token limit, the token counts, and the proposed rule for texts over 256 tokens.
+- **Two corrections to the plan's own text:** the length of a setting was one heavy piece, not two; and the check loss was the whole loss, not the prediction loss alone.
 
 ## Result of the encoder settings (2026-12-16)
 
@@ -288,7 +293,9 @@ None yet.
   | Distance to the crossing | 0.70 | 0.71 | 0.95 |
 
   The free distance ahead suffers most.
-- **Every run stopped at the 4,000-step cap.** In each one, the held-back loss had improved at the last check or the one before. One heavy chunk ran 4,000 steps in about 130 s, so seven settings reached the cap in one piece, not the two the plan expected; width 512 needed two. The plan fixed the cap and did not allow length to be chosen, so no longer run was made.
+- **Every run stopped at the 4,000-step cap.** In each one, the held-back loss had improved at the last check or the one before.
+  - That loss is the whole loss, prediction plus λ times SIGReg, and its SIGReg part grows with the 20,000 check rows. At λ = 0.05, 0.2 and 0.5 the best values were 2.8, 6.7 and 12.7, so the regulariser dominates it.
+  - The prediction part was not recorded on its own. "Still improving" may therefore mean mostly that the latent was still growing more Gaussian, not that it was still learning to predict. One heavy chunk ran 4,000 steps in about 130 s, so seven settings reached the cap in one piece, not the two the plan expected; width 512 needed two. The plan fixed the cap and did not allow length to be chosen, so no longer run was made.
 
 **Possible reasons, not tested.**
 - The objective keeps what helps it predict its own next latent. Free distance and counts change quickly with little warning, so they may be what it drops first.
@@ -296,9 +303,24 @@ None yet.
 - The runs are short: 4,000 steps of 512 rows is about 2.4 passes over the training rows.
 - The probe is linear. A latent can hold a fact that a linear probe cannot read.
 
-**What the coordinator decides next.** Some of the reasons above can be told apart cheaply, on training episodes only:
-- the same eight settings with a longer cap (each extra 4,000 steps is one chunk);
+**The same setting scored higher before.** Context 4, latent 64 and λ = 0.05 reached a present of 0.53 to 0.55 in collapse-02, against 0.397 here. Three known differences were not followed up:
+- in collapse-02 the predictor was given future paces;
+- the data was different;
+- the run length was different.
+
+**What the coordinator decides next.** These checks need no training, use no setting, and use training episodes only. They come first, because they show whether 0.9 of raw could be reached at these widths at all:
+- present for a PCA of the raw row to 64 and to 128 columns;
+- present for the raw anchor frame alone, 96 columns.
+
+**What each answer would mean.**
+- If PCA to 64 clears 0.719, the objective throws away what a plain linear cut keeps.
+- If it does not, no 64-wide setting could ever have passed.
+- The context-1, latent-128 setting is wider than its 96 inputs, yet it reaches 0.58 (untrained 0.60). So the anchor-frame number matters most.
+
+**Further possible checks, also on training episodes only:**
+- the prediction loss recorded on its own;
 - a probe on the route facts, to see where the spread went;
-- a nonlinear probe beside the linear one.
+- a nonlinear probe beside the linear one;
+- a longer cap, which the point above about the loss weakens.
 
 None of these was run. The plan allowed eight settings, and they have been used.
