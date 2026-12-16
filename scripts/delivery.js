@@ -106,6 +106,35 @@ function parcelFrom(point,random){
   return parcelKinds.find(kind=>kind.name===name);
 }
 
+export const STANDARD_ALLOWANCE=730,STANDARD_PACE=1;
+export const standardParcels=Object.freeze([["delivery_carton_small",.4],["delivery_pharmacy_tote",.4],["delivery_food_bag",.1],["delivery_pizza_stack",.1]]);
+
+function weightedParcel(random){
+  let left=random();
+  const [name]=standardParcels.slice(0,-1).find(([,weight])=>(left-=weight)<0)??standardParcels.at(-1);
+  return parcelKinds.find(kind=>kind.name===name);
+}
+
+export function createStandardStream(site,{seed=1,allowance=STANDARD_ALLOWANCE,pause=[20,60]}={}){
+  const pickups=(site.points??[]).filter(point=>point.role==="pickup");
+  const drops=(site.points??[]).filter(point=>point.role==="drop");
+  const random=seededRandom((seed^0x5bd1e995)>>>0),perMetre=site.city?.scale??1;
+  let readyAt=null,count=0;
+  function next(clock,room,able){
+    if(!pickups.length||!drops.length||room<=0){readyAt=null;return null;}
+    readyAt??=clock+pause[0]+(pause[1]-pause[0])*random();
+    if(clock<readyAt)return null;
+    readyAt=null;
+    const from=pickups[Math.floor(random()*pickups.length)],to=drops[Math.floor(random()*drops.length)];
+    const parcel=weightedParcel(random),metres=Math.hypot(to.x-from.x,to.z-from.z)/perMetre;
+    const order={id:"T"+(count+1),kind:"deliver",tier:"standard",from,to,parcel,payload:parcel.kg,due:Math.round(clock+allowance+metres/STANDARD_PACE)};
+    if(!able(order))return null;
+    count++;
+    return order;
+  }
+  return {next,get placed(){return count;}};
+}
+
 export function createOrderStream(site,{seed=1,every=30,first=6,open=3}={}){
   const pickups=(site.points??[]).filter(point=>point.role==="pickup");
   const drops=(site.points??[]).filter(point=>point.role==="drop");

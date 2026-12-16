@@ -39,7 +39,7 @@ const afterVisit={
 };
 
 export function describeEvent(row){
-  const d="D"+row.drone;
+  const d="D"+row.drone,who=row.vehicle??d;
   switch(row.event){
     case "ready":return row.place+" · "+row.fleet+" drones";
     case "assignment":return row.objective+" · Pass "+row.pass;
@@ -58,13 +58,13 @@ export function describeEvent(row){
     case "bay":return d+" at "+row.charge+"%, a bay is free at "+row.charger+", landing";
     case "charged":return d+" charged to "+row.charge+"%, back to work";
     case "dispatch":return (row.vehicle??d)+" sent · "+row.command+(row.passed?.length?" · "+row.passed[0]:"");
-    case "order":return "New order · "+row.command+" from "+row.from;
-    case "pickup":return d+" collected · "+row.command+" from "+row.from;
-    case "delivered":return d+" delivered · "+row.command+" in "+Math.round(row.seconds)+" s, "+Math.round(row.distance)+" m, "+row.energy.toFixed(1)+"% charge";
-    case "failed":return d+" could not finish · "+row.command+" · "+row.reason;
+    case "order":return "New order · "+(row.tier==="standard"?"standard · ":"")+row.command+" from "+row.from;
+    case "pickup":return who+" collected · "+row.command+" from "+row.from;
+    case "delivered":return who+" delivered · "+row.command+" in "+Math.round(row.seconds)+" s, "+Math.round(row.distance)+" m, "+row.energy.toFixed(1)+"% charge";
+    case "failed":return who+" could not finish · "+row.command+" · "+row.reason;
     case "waiting":return row.command+" waits · "+row.message;
     case "retrying":return (row.drone?d+" has no safe route there yet":"No safe route for that change yet")+", trying again · "+row.message;
-    case "released":return (row.reason?d+" "+row.reason:d+" had not reached the pickup after "+Math.round(row.waited)+" s")+" · "+row.command+" offered to another machine";
+    case "released":return (row.vehicle?row.reason:row.reason?d+" "+row.reason:d+" had not reached the pickup after "+Math.round(row.waited)+" s")+" · "+row.command+" offered to another machine";
     case "finished":return d+" done at "+row.command+(afterVisit[row.then]?.(row)??"");
     case "cancelled":return "Called off · "+row.command+" · "+row.reason;
     case "superseded":return "Replaced · "+row.command+" by "+row.by+(row.drone?" · "+d+" freed":"");

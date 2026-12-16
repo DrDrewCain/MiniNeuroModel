@@ -76,6 +76,23 @@ function rank(offer,order){
   return soonest(order)?offer.features.seconds:offer.value;
 }
 
+export const deliveryChoice="frugal";
+
+export const whPerKm=Object.freeze({drone:60,rover:25,walker:75,android:90});
+
+export function wattHours(vehicle,percent){
+  return percent/100*vehicle.rangeKm*(vehicle.whPerKm??whPerKm[vehicle.kind]);
+}
+
+export function onTime(offer){
+  return !(offer.features.slack<0);
+}
+
+function frugalBetter(offer,best){
+  if(onTime(offer)!==onTime(best))return onTime(offer);
+  return onTime(offer)?offer.wh<best.wh:offer.features.seconds<best.features.seconds;
+}
+
 function slackOf(order,seconds){
   return Number.isFinite(order.due)?order.due-(order.at??0)-seconds:null;
 }
@@ -89,6 +106,7 @@ function shortOf(vehicle,legs){
 export function bid(vehicle,order){
   const base={vehicle:vehicle.id,kind:vehicle.kind,nearness:nearness(vehicle,order.from??order.to)};
   if((order.payload??0)>vehicle.payload)return {...base,value:Infinity,cause:"payload",reason:vehicle.id+" cannot carry "+order.payload+" kg"};
+  if(vehicle.carries&&order.parcel&&!vehicle.carries.includes(order.parcel.name))return {...base,value:Infinity,cause:"parcel",reason:vehicle.id+" does not carry the "+order.parcel.label};
   const legs=legsOf(vehicle,order);
   if(!legs)return {...base,value:Infinity,cause:"route",reason:vehicle.id+" has no way there"};
   const short=shortOf(vehicle,legs);
@@ -97,10 +115,10 @@ export function bid(vehicle,order){
   if(short)return {...base,value:Infinity,cause:"charge",reason:short,features,legs};
   const w=bidWeights;
   const value=features.seconds+w.energy*features.energy+w.climb*features.climb+w.load*features.load+w.wind*features.wind;
-  return {...base,value,features,legs};
+  return {...base,value,features,legs,wh:wattHours(vehicle,features.energy)};
 }
 
-export function chooseVehicle(vehicles,order){
+function pickWithin(vehicles,order){
   const free=vehicles.filter(vehicle=>!vehicle.busy).map(vehicle=>({vehicle,floor:lowestPossible(vehicle,order)})).sort((a,b)=>a.floor-b.floor);
   const bids=[];
   let best=null;
@@ -110,14 +128,32 @@ export function chooseVehicle(vehicles,order){
     bids.push(offer);
     if(Number.isFinite(offer.value)&&(!best||rank(offer,order)<rank(best,order)))best=offer;
   }
-  if(best){
-    const passed=bids.filter(offer=>!Number.isFinite(offer.value)&&offer.nearness<best.nearness).map(offer=>({vehicle:offer.vehicle,reason:offer.reason}));
-    return {vehicle:free.find(entry=>entry.vehicle.id===best.vehicle).vehicle,bid:best,bids,passed};
-  }
-  if(!vehicles.length||!free.length)return {vehicle:null,bids,passed:[],reason:"Every vehicle is busy or charging"};
+  return {vehicle:best&&free.find(entry=>entry.vehicle.id===best.vehicle).vehicle,bid:best,bids};
+}
+
+function placed({vehicle,bid:best,bids}){
+  const passed=bids.filter(offer=>!Number.isFinite(offer.value)&&offer.nearness<best.nearness).map(offer=>({vehicle:offer.vehicle,reason:offer.reason}));
+  return {vehicle,bid:best,bids,passed};
+}
+
+function unplaced(vehicles,bids){
+  if(!vehicles.length||vehicles.every(vehicle=>vehicle.busy))return {vehicle:null,bids,passed:[],reason:"Every vehicle is busy or charging"};
   const reachable=bids.filter(offer=>offer.features);
   if(!reachable.length)return {vehicle:null,bids,passed:[],reason:"No vehicle has a way there from where it is"};
   const closest=reachable.reduce((a,b)=>b.legs.at(-1).spare-total(b.legs.slice(0,-1),"energy")>a.legs.at(-1).spare-total(a.legs.slice(0,-1),"energy")?b:a);
   const short=total(closest.legs.slice(0,-1),"energy")-closest.legs.at(-1).spare;
   return {vehicle:null,bids,passed:[],reason:"Waiting for charge: the best placed "+closest.kind+", "+closest.vehicle+(closest.features.charge===null?"":" at "+percent(closest.features.charge))+", is "+percent(short)+" short of "+(closest.kind==="drone"?"flying":"going")+" there and back to a charger"};
+}
+
+function frugalAcrossKinds(vehicles,order){
+  const picks=[...new Set(vehicles.map(vehicle=>vehicle.kind))].map(kind=>pickWithin(vehicles.filter(vehicle=>vehicle.kind===kind),order));
+  const bids=picks.flatMap(pick=>pick.bids),offered=picks.filter(pick=>pick.vehicle);
+  if(!offered.length)return unplaced(vehicles,bids);
+  return placed({...offered.reduce((best,pick)=>frugalBetter(pick.bid,best.bid)?pick:best),bids});
+}
+
+export function chooseVehicle(vehicles,order,choice=deliveryChoice){
+  if(choice==="frugal"&&order.kind==="deliver")return frugalAcrossKinds(vehicles,order);
+  const pick=pickWithin(vehicles,order);
+  return pick.vehicle?placed(pick):unplaced(vehicles,pick.bids);
 }

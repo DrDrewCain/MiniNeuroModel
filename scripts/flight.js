@@ -1,4 +1,4 @@
-import {chooseVehicle} from "./dispatch.js";
+import {chooseVehicle,onTime,wattHours} from "./dispatch.js";
 import {hoverOver} from "./delivery.js";
 export const parcels = [
   ["red",0xe13a39,45], ["blue",0x2471ef,114], ["green",0x27bc78,153],
@@ -1515,6 +1515,10 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   let orders=0,clock=0,heard=null;
   function book(event){ledger?.record({...event,at:thousandths(clock)});}
   function where(point){return {name:point.name,x:thousandths(point.x),z:thousandths(point.z)};}
+  function enrol(vehicle){
+    if(!ledger)return {accepted:true};
+    return ledger.enrol?.({id:vehicle.id,kind:vehicle.kind})??{accepted:false,reason:"The ledger did not enrol "+vehicle.id+", so it cannot join the fleet"};
+  }
   let slots=null,spentAt=null,waiting=[],stalled=false,surveyStalled=false;
   const pinGap=1.3,standReach=[3,4.5,6,8],clickHold=6;
   const freed=new Set();
@@ -1909,19 +1913,81 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     errands.set(i,job);pinErrand(i,job);asked.delete(i);
     return {recalled};
   }
-  const fleetVehicles=poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:cruiseSpeed,payload:droneLift,range:energy?.range??Infinity,index:i,
+  const perMetre=space.site.city?.scale??1;
+  const fleetVehicles=poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:cruiseSpeed,payload:droneLift,range:energy?.range??Infinity,index:i,rangeKm:energy?energy.range/perMetre/1000:0,
     pose:()=>({x:poses[i].x,y:poses[i].y,z:poses[i].z,yaw:poses[i].yaw}),
     routeTo:(point,from=poses[i])=>droneRoute(i,point,from),
     assign:job=>sendErrand(i,job),
     get busy(){return errands.has(i)||i===lock?.index||asked.has(i);},
     get charging(){return energy?.recharging(i)??false;},
     get charge(){return energy?energy.charge(i):undefined;}}));
-  const guests=[];
+  const guests=[],guestJobs=new Map(),declinedBy=new WeakMap();
+  function guestOf(machine,kerb){
+    const street=point=>({x:point.x,z:point.z,stop:kerb(point.x,point.z)});
+    const guest={id:machine.id,kind:machine.kind,speed:machine.speed,payload:machine.payload,rangeKm:machine.range/perMetre/1000,whPerKm:machine.whPerKm,carries:machine.carries,
+      pose:()=>machine.pose(),
+      get busy(){return machine.busy;},
+      get charge(){return machine.charge;},
+      routeTo(point,from){
+        const to=street(point);
+        return to.stop?machine.routeTo(to,street(from)):null;
+      },
+      assign:job=>handTo(guest,machine,job,street)};
+    return guest;
+  }
+  function handTo(guest,machine,job,street){
+    const from={name:job.from.name,...street(job.from.set)},to={name:job.to.name,...street(job.to.set)};
+    const kerb={pickup:thousandths(from.stop.metres),drop:thousandths(to.stop.metres)};
+    if(!machine.assign({id:job.id,kind:job.kind,from,to,payload:job.payload,parcel:job.parcel,at:job.placedAt,due:job.due},toldFor(guest,job,kerb)))return false;
+    guestJobs.set(guest.id,job);
+    return true;
+  }
+  function toldFor(guest,job,kerb){
+    return {
+      arrived(){},
+      pickup(){collected(guest.id,job,kerb.pickup);},
+      delivered(done){handedOver(guest,job,done,kerb.drop);},
+      failed(reason){guestFailed(guest.id,job,reason);}
+    };
+  }
+  function collected(vehicle,job,kerb){
+    job.stage="drop";job.carrying=true;
+    book({type:"pickup",id:job.id,vehicle,kerb});
+    log("pickup",{vehicle,command:job.label,from:job.from.name,kerb});
+  }
+  function handedOver(guest,job,{distance,energy:spent},kerb){
+    const vehicle=guest.id,wh=thousandths(wattHours(guest,spent));
+    guestJobs.delete(vehicle);
+    job.carrying=false;
+    setDown(job);
+    book({type:"delivered",id:job.id,vehicle,distance:thousandths(distance),energy:thousandths(spent),wh,kerb});
+    log("delivered",{vehicle,command:job.label,to:job.to.name,distance:thousandths(distance),energy:thousandths(spent),wh,seconds:thousandths(clock-job.placedAt),kerb});
+  }
+  function guestFailed(vehicle,job,reason){
+    guestJobs.delete(vehicle);
+    if(job.carrying){
+      book({type:"failed",id:job.id,vehicle,reason});
+      log("failed",{vehicle,command:job.label,reason});
+      return;
+    }
+    declinedBy.set(job,new Set([...(declinedBy.get(job)??[]),vehicle]));
+    log("released",{vehicle,command:job.label,waited:thousandths(clock-job.assignedAt),reason});
+    attempt(()=>{if(assignErrand(job)?.kind==="drone")retask();});
+  }
+  function openOf(tier){
+    return [...errands.values(),...waiting,...guestJobs.values()].filter(job=>job.kind==="deliver"&&job.tier===tier).length;
+  }
+  function guestWords(){
+    return [...guestJobs].map(([vehicle,job])=>vehicle+" keeps its delivery of the "+job.parcel.label+" to "+job.to.name+".");
+  }
+  function biddersFor(job){
+    return [...fleetVehicles,...(job.kind==="deliver"?guests:[])];
+  }
   function featuresOf(offer){
     return Object.fromEntries(Object.entries(offer.features??{}).map(([key,value])=>[key,typeof value==="number"&&Number.isFinite(value)?thousandths(value):value]));
   }
-  const passedFor={payload:"cannot carry it",route:"no way there",charge:"short of charge"};
-  function whyPassed(vehicle,offer,wanted){
+  const passedFor={payload:"cannot carry it",parcel:"does not carry it",route:"no way there",charge:"short of charge"};
+  function whyPassed(vehicle,offer,wanted,best){
     const job=vehicle.kind==="drone"?errands.get(vehicle.index):null;
     if(job?.kind==="deliver")return "on a delivery";
     if(job)return "on another errand";
@@ -1929,17 +1995,21 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     if(vehicle.kind==="drone"&&asked.has(vehicle.index))return "charging as you asked";
     if(vehicle.busy)return "busy";
     if(offeredNot(vehicle,wanted))return "charging, "+Math.round(vehicle.charge)+"%";
+    if(wanted.tier==="standard"&&vehicle.kind==="drone"&&best.kind!=="drone")return "kept for ground machines";
     if(offer&&!Number.isFinite(offer.value))return passedFor[offer.cause]??"cannot take it";
-    return offer?"slower trip":"not priced, slower to reach";
+    if(!offer)return "not priced, slower to reach";
+    if(wanted.kind!=="deliver"||vehicle.kind===best.kind)return "slower trip";
+    if(onTime(best)&&!onTime(offer))return "would miss the due time";
+    return onTime(offer)&&offer.wh>=best.wh?"uses more energy":"slower trip";
   }
   function offeredNot(vehicle,job){
     return job.kind==="click"&&Boolean(vehicle.charging);
   }
   function passedOver(pick,taker,job){
     const point=job.point,reach=vehicle=>distance(vehicle.pose(),point),limit=reach(taker),states=energy?energy.snapshot(poses).drones:[];
-    return [...fleetVehicles,...guests].filter(vehicle=>vehicle!==taker&&reach(vehicle)<limit).map(vehicle=>{
+    return biddersFor(job).filter(vehicle=>vehicle!==taker&&reach(vehicle)<limit).map(vehicle=>{
       const charging=vehicle.kind==="drone"&&Boolean(states[vehicle.index])&&states[vehicle.index]!=="working";
-      return {vehicle:vehicle.id,distance:thousandths(reach(vehicle)),why:whyPassed(vehicle,pick.bids.find(offer=>offer.vehicle===vehicle.id),job),
+      return {vehicle:vehicle.id,distance:thousandths(reach(vehicle)),why:whyPassed(vehicle,pick.bids.find(offer=>offer.vehicle===vehicle.id),job,pick.bid),
         charge:Number.isFinite(vehicle.charge)?Math.round(vehicle.charge):null,charging};
     });
   }
@@ -1962,24 +2032,36 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   function requestedOf(job){
     return job.asked&&distance(job.asked,job.point)>1e-6?{requested:xyz(job.asked)}:{};
   }
+  function pickFor(job,legs,turnedDown){
+    const among=bidders=>chooseVehicle(bidders.filter(vehicle=>!turnedDown.has(vehicle.id)&&!offeredNot(vehicle,job)),{id:job.id,kind:job.kind,...legs,payload:job.payload??0,parcel:job.parcel,due:job.due,at:clock});
+    if(job.tier!=="standard")return among(biddersFor(job));
+    const ground=among(guests);
+    return ground.vehicle&&onTime(ground.bid)?ground:among(biddersFor(job));
+  }
   function assignErrand(job,without=null){
     const legs=job.kind==="deliver"&&job.stage==="pickup"?{from:job.point,to:hoverOver(space,job.to.set)}:{to:job.point};
-    const offered=[...fleetVehicles,...guests].filter(vehicle=>vehicle.id!==without&&!offeredNot(vehicle,job));
-    const pick=chooseVehicle(offered,{id:job.id,kind:job.kind,...legs,payload:job.payload??0,due:job.due,at:clock});
-    if(!pick.vehicle){
-      job.reason=pick.reason;
-      if(!waiting.includes(job)){waiting.push(job);log("waiting",{id:job.id??null,command:job.label,message:pick.reason});}
-      return null;
+    const turnedDown=new Set([without,...(declinedBy.get(job)??[])]);
+    for(;;){
+      const pick=pickFor(job,legs,turnedDown);
+      if(!pick.vehicle){
+        job.reason=pick.reason;
+        if(!waiting.includes(job)){waiting.push(job);log("waiting",{id:job.id??null,command:job.label,message:pick.reason});}
+        return null;
+      }
+      const result=pick.vehicle.assign(job);
+      if(result===false){turnedDown.add(pick.vehicle.id);continue;}
+      return dispatched(job,pick,result);
     }
+  }
+  function dispatched(job,pick,result){
     waiting=waiting.filter(other=>other!==job);
     job.passed=pick.passed.map(p=>p.reason);
     job.assignedAt=clock;job.patience=60+3*pick.bid.features.seconds;
     const vehicle=pick.vehicle,drone=vehicle.kind==="drone"?vehicle.index:-1;
-    const result=vehicle.assign(job);
     const bids=pick.bids.map(offer=>({vehicle:offer.vehicle,value:Number.isFinite(offer.value)?thousandths(offer.value):null,reason:offer.reason??null}));
     log("dispatch",{id:job.id??null,vehicle:vehicle.id,drone:drone>=0?drone+1:null,command:job.label,from:xyz(vehicle.pose()),to:xyz(job.point),...requestedOf(job),route:thousandths(pick.bid.features.length),
-      bid:{value:thousandths(pick.bid.value),...featuresOf(pick.bid)},bids,passed:job.passed,nearer:passedOver(pick,vehicle,job),recalled:result?.recalled??false,charge:drone>=0&&energy?Math.round(energy.charge(drone)):null});
-    if(job.id&&job.holder!==vehicle.id)book({type:"assigned",id:job.id,vehicle:vehicle.id,bid:{value:thousandths(pick.bid.value),features:featuresOf(pick.bid)}});
+      bid:{value:thousandths(pick.bid.value),...featuresOf(pick.bid)},wh:thousandths(pick.bid.wh),bids,passed:job.passed,nearer:passedOver(pick,vehicle,job),recalled:result?.recalled??false,charge:drone>=0&&energy?Math.round(energy.charge(drone)):null});
+    if(job.id&&job.holder!==vehicle.id)book({type:"assigned",id:job.id,vehicle:vehicle.id,bid:{value:thousandths(pick.bid.value),features:featuresOf(pick.bid)},wh:thousandths(pick.bid.wh)});
     job.holder=vehicle.id;
     return vehicle;
   }
@@ -2042,8 +2124,9 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   function obey(next){
     const carriers=poses.map((_,i)=>i).filter(i=>carrying(i));
     attempt(()=>start(next));
-    if(next.type==="stop"||next.type==="resume"||!carriers.length)return null;
-    return carriers.map(carryingWords).join(" ");
+    if(next.type==="stop"||next.type==="resume")return null;
+    const words=[...carriers.map(carryingWords),...guestWords()];
+    return words.length?words.join(" "):null;
   }
   function addressed(next){
     const drones=next.drones==="all"?poses.map((_,i)=>i):next.drones;
@@ -2139,8 +2222,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     if(stage==="pickup"&&!job.carrying&&t>=winchDown)job.carrying=true;
     if(stage==="drop"&&job.carrying&&t>=winchDown){
       job.carrying=false;
-      dropped.push({parcel:job.parcel.name,h:job.parcel.h,at:{...job.to.set},clock});
-      if(dropped.length>8)dropped.shift();
+      setDown(job);
     }
     if(t<winchDown+winchUp)return;
     job.winch=null;
@@ -2152,11 +2234,15 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
       retask();
       return;
     }
-    const spentEnergy=energy?thousandths(energy.used[index]-job.spentAt):0,distance=thousandths(job.distance);
-    book({type:"delivered",id:job.id,vehicle,distance,energy:spentEnergy});
-    log("delivered",{drone:index+1,command:job.label,to:job.to.name,distance,energy:spentEnergy,seconds:thousandths(clock-job.placedAt)});
+    const spentEnergy=energy?thousandths(energy.used[index]-job.spentAt):0,distance=thousandths(job.distance),wh=thousandths(wattHours(fleetVehicles[index],spentEnergy));
+    book({type:"delivered",id:job.id,vehicle,distance,energy:spentEnergy,wh});
+    log("delivered",{drone:index+1,command:job.label,to:job.to.name,distance,energy:spentEnergy,wh,seconds:thousandths(clock-job.placedAt)});
     errands.delete(index);pins.delete(index);
     retask();
+  }
+  function setDown(job){
+    dropped.push({parcel:job.parcel.name,h:job.parcel.h,at:{...job.to.set},clock});
+    if(dropped.length>8)dropped.shift();
   }
   function deliveryStatus(index,job){
     const name="D"+(index+1),parcel=job.parcel.label;
@@ -2248,17 +2334,23 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
   return {
     tick:dt=>attempt(()=>{clock+=dt;advance(dt);watchErrands(dt);if(energy)energize(dt);}),observe,status,stop:hold,
     deliver(order){
-      const job={id:order.id,kind:"deliver",label:capitalFirst(order.parcel.label)+" to "+order.to.name,from:order.from,to:order.to,parcel:order.parcel,
+      const job={id:order.id,kind:"deliver",tier:order.tier??"express",label:capitalFirst(order.parcel.label)+" to "+order.to.name,from:order.from,to:order.to,parcel:order.parcel,
         payload:order.payload??order.parcel.kg,due:order.due,stage:"pickup",point:hoverOver(space,order.from.set),placedAt:clock,distance:0,carrying:false,winch:null};
       if(!space.safe(job.point.x,job.point.y,job.point.z))return "No safe hover over "+order.from.name;
-      book({type:"order",id:job.id,kind:"deliver",from:where(order.from),to:where(order.to),due:order.due});
-      log("order",{id:job.id,command:job.label,from:order.from.name,to:order.to.name,parcel:order.parcel.name});
+      book({type:"order",id:job.id,kind:"deliver",from:where(order.from),to:where(order.to),due:order.due,tier:job.tier});
+      log("order",{id:job.id,command:job.label,from:order.from.name,to:order.to.name,parcel:order.parcel.name,tier:job.tier});
       attempt(()=>{if(assignErrand(job)?.kind==="drone")retask();});
       return null;
     },
     get clock(){return clock;},
     get dropped(){return dropped.map(item=>({...item,at:{...item.at}}));},
-    get openDeliveries(){return [...errands.values(),...waiting].filter(job=>job.kind==="deliver").length;},
+    get openDeliveries(){return openOf("express");},
+    get standardRoom(){return guests.filter(guest=>!guest.busy).length-waiting.filter(job=>job.tier==="standard").length;},
+    ableFor(order){
+      const pick=chooseVehicle(guests,{id:order.id,kind:"deliver",from:hoverOver(space,order.from.set),to:hoverOver(space,order.to.set),payload:order.payload,parcel:order.parcel,due:order.due,at:clock});
+      return Boolean(pick.vehicle)&&onTime(pick.bid);
+    },
+    get standing(){return [...guestJobs.values()].filter(job=>!job.carrying).map(job=>({parcel:job.parcel.name,h:job.parcel.h,at:{...job.from.set},clock}));},
     send(text){
       let next;
       try{ next=command(space,poses[0],text); }
@@ -2324,9 +2416,10 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     get scanning(){return state.kind==="scan";},
     get velocities(){return velocities.map(v=>({...v}));},
     get vehicles(){return [...fleetVehicles,...guests];},
-    join(vehicle){
-      const enrolled=ledger?.enrol?.({id:vehicle.id,kind:vehicle.kind})??{accepted:true};
-      if(enrolled.accepted&&!guests.some(other=>other.id===vehicle.id))guests.push(vehicle);
+    join(vehicle,kerb){
+      if(!(vehicle.range>0))return {accepted:false,reason:vehicle.id+" gives no range, so its watt-hours cannot be priced"};
+      const enrolled=enrol(vehicle);
+      if(enrolled.accepted&&!guests.some(other=>other.id===vehicle.id))guests.push(guestOf(vehicle,kerb));
       return enrolled;
     },
     get errands(){return [...errands].map(([index,job])=>({index,id:job.id??null,point:{...job.point},label:job.label,arrived:job.arrived,kind:job.kind,
