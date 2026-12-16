@@ -71,6 +71,26 @@ function fakeWorker(){
   return worker;
 }
 
+test("the page's model client says when its status changes, so an open card is redrawn, and only then",()=>{
+  const worker=fakeWorker(),changes=[];
+  const model=startModel({worker:()=>worker,timer:()=>0,cancel:()=>{},onChange:status=>changes.push(status.state+" "+status.bytes)});
+  worker.say({type:"progress",bytes:7_300_000,experts:0,expertTotal:101});
+  worker.say({type:"progress",bytes:7_300_000,experts:0,expertTotal:101});
+  worker.say({type:"ready",bytes:37_300_000,experts:0,expertTotal:101});
+  worker.say({type:"predicted",key:9});
+  worker.say({type:"error",message:"MiniMac-13 shard mismatch expert-0-1.bin",bytes:37_300_000,experts:0,expertTotal:101});
+  worker.say({type:"progress",bytes:50_000_000,experts:1,expertTotal:101});
+  assert.deepEqual(changes,["loading 7300000","ready 37300000","failed 37300000"]);
+  assert.equal(model.status().state,"failed");
+  const crashed=fakeWorker(),seen=[];
+  startModel({worker:()=>crashed,onChange:status=>seen.push(status.reason)});
+  crashed.onerror();
+  assert.deepEqual(seen,["the model worker stopped"]);
+  const thrown=fakeWorker(),calm=startModel({worker:()=>thrown,onChange:()=>{throw Error("drawing failed");}});
+  thrown.say({type:"ready",bytes:1,experts:0,expertTotal:101});
+  assert.equal(calm.status().state,"ready");
+});
+
 test("the page's model client reports megabytes read, experts in memory and the time to ready, asks for warm-up once ready, and stops listening after a failure",()=>{
   let now=1000;
   const timers=[];

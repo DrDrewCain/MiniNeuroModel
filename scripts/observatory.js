@@ -372,6 +372,7 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
       current = null;
       if (!root.hidden) { attach(); render(); }
     },
-    render
+    render,
+    refresh: schedule
   };
 }

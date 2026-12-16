@@ -2037,7 +2037,7 @@ await initialWorld();
 if (params.get("patrol")==="1") startPatrol();
 world.start();
 requestAnimationFrame(frame);
-if(modelChoice.on&&droneModule&&!startGround)import("/fleet_inference.js").then(m=>{fleetModel=m.startModel();},()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};});
+if(modelChoice.on&&droneModule&&!startGround)import("/fleet_inference.js").then(m=>{fleetModel=m.startModel({onChange:()=>lab.observatory.refresh()});},()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};lab.observatory.refresh();});
 if(!staticFleet)setTimeout(pollLibrary, 4000);
 if (!staticFleet&&params.get("check")) runCheck(params.get("check"))();
 if (!staticFleet&&params.get("snap")) {
