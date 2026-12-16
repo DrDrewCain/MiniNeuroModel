@@ -33,7 +33,7 @@ def export(directory: Path, output: Path) -> None:
         if hashlib.file_digest(stream, "sha256").hexdigest() != CHECKPOINT:
             raise ValueError("Expected the MiniMac-13 checkpoint")
     model = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
-    state = model["model_state_dict"]
+    state: dict[str, torch.Tensor] = model["model_state_dict"]
     counts = model["config"]["expert_counts"]
     if not torch.equal(state.pop("lm_head.weight"), state["token_embedding.weight"]):
         raise ValueError("Expected tied embeddings")

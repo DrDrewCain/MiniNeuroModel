@@ -5,7 +5,6 @@ import gzip
 import json
 import re
 import shutil
-from typing import cast
 from hashlib import sha256
 from pathlib import Path
 
@@ -57,11 +56,16 @@ def export(output: Path) -> None:
 
     sites = catalogue()
     (output / "sites.json").write_text(json.dumps(sites))
-    for row in cast(list[dict], sites["kinds"]):
-        kind = row["kind"]
+    kinds = sites["kinds"]
+    if not isinstance(kinds, list):
+        raise ValueError("Site catalogue has no kinds")
+    for row in kinds:
+        kind, sizes = (row.get("kind"), row.get("sizes")) if isinstance(row, dict) else (None, None)
+        if not isinstance(kind, str) or not isinstance(sizes, list):
+            raise ValueError("Malformed site catalogue row")
         directory = output / "sites" / kind
         directory.mkdir(parents=True)
-        for size in row["sizes"]:
+        for size in sizes:
             for variant in range(3):
                 raw = site(f"kind={kind}&seed={7200+variant}&size={size}")
                 if not raw:

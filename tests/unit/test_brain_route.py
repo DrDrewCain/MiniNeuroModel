@@ -3,7 +3,7 @@ import os
 import socket
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -79,7 +79,7 @@ def raw(port: int, target: bytes) -> tuple[int, bytes]:
     return int(received.split(b" ", 2)[1]), received
 
 
-def opened_during(send) -> tuple[int, bytes, list[Path]]:
+def opened_during(send: Callable[[], tuple[int, bytes]]) -> tuple[int, bytes, list[Path]]:
     OPENED.clear()
     RECORDING.set()
     try:
