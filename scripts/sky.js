@@ -195,6 +195,123 @@ export const visibilityFor = density => 3.912 / (density * profile(1.5) + FOG.cl
 
 const weatherTime = (place, tick) => place.start + tick * TICK_SECONDS * SKY_RATE * 1000;
 
+export const AIR_SCALE = Object.freeze({wind: 4, metres: 4, gust: 1.5, rain: 8, snow: 2, clearView: 20000, fogView: 1000, gustMs: 15000, ease: 60000, every: 600000});
+const WMO = new Set([0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]);
+const RANGES = Object.freeze({temperature: [-90, 60], humidity: [0, 1], windSpeed: [0, 120], windGust: [0, 120], windFrom: [0, 360], rain: [0, 300], snow: [0, 30], cloud: [0, 1]});
+const CREDIT = Object.freeze({text: "CC BY 4.0", href: "https://open-meteo.com/"});
+
+const codeKind = code => code >= 95 ? "thunder" : code >= 85 ? "snow" : code >= 80 ? "rain" : code >= 71 ? "snow" : code >= 61 ? "rain" : code >= 51 ? "drizzle" : code >= 45 ? "fog" : "dry";
+const FLOOR = Object.freeze({drizzle: {rain: 0.2}, rain: {rain: 0.35}, thunder: {rain: 0.8}, snow: {snow: 0.3}, fog: {fog: 0.75}});
+
+const DRAWN = Object.freeze({clear: fogFor({fog: 0, rain: 0, snow: 0}), thick: fogFor({fog: 1, rain: 1, snow: 1})});
+const extinction = metres => AIR_SCALE.metres * 3.912 / metres;
+
+export const airVisibility = density => AIR_SCALE.metres * 3.912 / (extinction(AIR_SCALE.clearView) + (density - DRAWN.clear) * profile(1.5));
+
+export const densityForAir = metres => Math.min(DRAWN.thick, Math.max(DRAWN.clear,
+  DRAWN.clear + (extinction(metres) - extinction(AIR_SCALE.clearView)) / profile(1.5)));
+
+const fogFromVisibility = (visibility, rain, snow) => clamp01((densityForAir(visibility) - fogFor({fog: 0, rain, snow})) / FOG.peak);
+
+function liveCondition(kind, sky, visibility) {
+  if (kind === "snow") return ["snow", sky.snow];
+  if (kind === "rain" || kind === "drizzle" || kind === "thunder" || sky.rain >= 0.1) return ["rain", sky.rain];
+  if (sky.snow >= 0.1) return ["snow", sky.snow];
+  if (kind === "fog" || (visibility !== null && visibility < AIR_SCALE.fogView)) return ["fog", sky.fog];
+  if (sky.speed >= 9) return ["wind", clamp01((sky.speed - 5) / 7)];
+  if (sky.cloud >= 0.7) return ["overcast", clamp01((sky.cloud - 0.35) / 0.65)];
+  return ["clear", clamp01(1 - sky.cloud / 0.35)];
+}
+
+export function liveSky(reading) {
+  const kind = codeKind(reading.code), floor = FLOOR[kind] ?? {};
+  const rain = Math.max(clamp01(Math.sqrt(reading.rain / AIR_SCALE.rain)), floor.rain ?? 0);
+  const snow = Math.max(clamp01(Math.sqrt(reading.snow / AIR_SCALE.snow)), floor.snow ?? 0);
+  const fog = reading.visibility === null ? floor.fog ?? 0 : fogFromVisibility(reading.visibility, rain, snow);
+  const toward = (reading.windFrom + 180) * RAD;
+  const sky = {cloud: reading.cloud, fog, rain, snow, speed: reading.windSpeed, gust: Math.max(reading.windGust, reading.windSpeed), toward: [Math.sin(toward), -Math.cos(toward)]};
+  const [condition, intensity] = liveCondition(kind, sky, reading.visibility);
+  return {condition, intensity, ...sky};
+}
+
+const inRange = (value, [low, high]) => typeof value === "number" && Number.isFinite(value) && value >= low && value <= high;
+
+function liveEntry(answer) {
+  if (!answer || (answer.source !== "live" && answer.source !== "stale") || !Number.isFinite(answer.observed)) return null;
+  const r = answer.reading;
+  if (!r || !Object.entries(RANGES).every(([key, range]) => inRange(r[key], range))) return null;
+  if (!WMO.has(r.code) || typeof r.thunder !== "boolean" || typeof r.freezing !== "boolean") return null;
+  if (r.visibility !== null && !inRange(r.visibility, [0, 100000])) return null;
+  const reading = {temperature: r.temperature, windSpeed: r.windSpeed, windGust: r.windGust, windFrom: r.windFrom, rain: r.rain, snow: r.snow,
+    cloud: r.cloud, visibility: r.visibility, code: r.code, thunder: r.thunder, freezing: r.freezing};
+  return {source: answer.source, observed: answer.observed, reading};
+}
+
+function liveGround(previous, sky, reading, elapsed) {
+  const wetTarget = (sky.rain + 0.4 * sky.snow) * 2.5 / 1.2, coverTarget = sky.snow * 2.5;
+  if (!previous) return {wet: clamp01(0.5 * wetTarget), snowCover: clamp01(0.5 * coverTarget)};
+  const melt = reading.temperature <= 0 ? 48 * HOUR : 5 * HOUR / (1 + reading.temperature / 4);
+  return {wet: clamp01(wetTarget + (previous.wet - wetTarget) * Math.exp(-elapsed / (2.5 * HOUR))),
+    snowCover: clamp01(coverTarget + (previous.snowCover - coverTarget) * Math.exp(-elapsed / melt))};
+}
+
+export function nextLive(previous, answer, now) {
+  const entry = liveEntry(answer);
+  if (!entry) return null;
+  if (previous && previous.to.observed === entry.observed) return previous.to.source === entry.source ? previous : {...previous, to: {...previous.to, source: entry.source}};
+  const sky = liveSky(entry.reading), elapsed = previous ? Math.max(0, entry.observed - previous.to.observed) : 0;
+  return {from: previous?.to ?? null, to: {...entry, sky, ground: liveGround(previous?.to.ground ?? null, sky, entry.reading, elapsed)}, since: now};
+}
+
+export function liveWeatherWanted(params, webdriver) {
+  const asked = params.get("weather");
+  if (asked === "sim") return false;
+  if (asked === "live") return true;
+  return !params.has("check") && !webdriver;
+}
+
+const clockText = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+
+export function weatherCredit(live) {
+  if (!live) return {text: "Weather: simulated", link: null};
+  const time = clockText(live.to.observed);
+  return {text: live.to.source === "stale" ? "Weather: last reading " + time + ", Open-Meteo" : "Weather: live, Open-Meteo, " + time, link: {...CREDIT}};
+}
+
+function liveNow(place, now) {
+  const {from, to, since} = place.live, a = from ?? to, t = from ? smooth(0, AIR_SCALE.ease, now - since) : 1;
+  const sky = key => mix(a.sky[key], to.sky[key], t), read = key => mix(a.reading[key], to.reading[key], t);
+  const speed = sky("speed"), gust = sky("gust"), way = [mix(a.sky.toward[0], to.sky.toward[0], t), mix(a.sky.toward[1], to.sky.toward[1], t)];
+  const length = Math.hypot(...way) || 1, toward = [way[0] / length, way[1] / length];
+  const gusting = speed + (gust - speed) * noise(hashOf(place.seed, "live-gust"), now / AIR_SCALE.gustMs);
+  const shown = t < 0.5 ? a.sky : to.sky;
+  const weather = {condition: shown.condition, intensity: shown.intensity, cloud: sky("cloud"), fog: sky("fog"), rain: sky("rain"), snow: sky("snow"),
+    wind: [toward[0] * gusting / AIR_SCALE.wind, toward[1] * gusting / AIR_SCALE.wind]};
+  const ground = {wet: mix(a.ground.wet, to.ground.wet, t), snowCover: mix(a.ground.snowCover, to.ground.snowCover, t)};
+  const visibility = a.reading.visibility !== null && to.reading.visibility !== null ? read("visibility") : to.reading.visibility;
+  return {weather, ground, fogDensity: visibility === null ? null : densityForAir(visibility), air: {source: to.source, observedAt: to.observed, temperature: read("temperature"), windSpeed: speed, windGust: gust, windToward: toward,
+    rain: read("rain"), snow: read("snow"), visibility, thunder: to.reading.thunder, freezing: to.reading.freezing}};
+}
+
+function seededTemperature(place, state, at) {
+  const size = Math.abs(place.lat), hemisphere = place.lat >= 0 ? 1 : -1;
+  const day = (state.ms - Date.UTC(new Date(state.ms).getUTCFullYear(), 0, 1)) / 86400000;
+  const season = -0.3 * size * Math.cos(TAU * (day - 20) / 365.25) * hemisphere;
+  const diurnal = 4 * (1 - 0.6 * state.cloud) * Math.cos(TAU * (state.hour - 15) / 24);
+  const wobble = 3 * (noise(hashOf(place.seed, "temperature"), at / (6 * HOUR)) - 0.5);
+  const temperature = 28 - 0.42 * size + season + diurnal - 2 * state.rain + wobble;
+  if (state.snow > 0.05) return Math.min(temperature, 0.5);
+  if (state.rain > 0.05) return Math.max(temperature, 1.5);
+  return temperature;
+}
+
+function seededAir(state, place, at) {
+  const speed = Math.hypot(...state.wind) * AIR_SCALE.wind, temperature = seededTemperature(place, state, at);
+  return {source: "simulated", observedAt: state.ms, temperature, windSpeed: speed, windGust: AIR_SCALE.gust * speed,
+    windToward: speed > 0 ? state.wind.map(v => v * AIR_SCALE.wind / speed) : [1, 0], rain: AIR_SCALE.rain * state.rain ** 2, snow: AIR_SCALE.snow * state.snow ** 2,
+    visibility: airVisibility(state.fogDensity), thunder: state.rain >= 0.6, freezing: temperature <= 0, wet: state.wet, snowCover: state.snowCover};
+}
+
 const solarHour = (lon, ms) => ((ms / HOUR + lon / 15) % 24 + 24) % 24;
 
 const SHOWN = Object.freeze({
@@ -210,11 +327,13 @@ export function skyState(place, tick, pin = null) {
   const ms = pin?.hour != null ? atHour(place.lon, shown, pin.hour) : shown;
   const sun = solarPosition(place.lat, place.lon, ms);
   const s = Math.sin(sun.elevation);
-  const weather = pin?.condition ? pinned(pin) : weatherAt(place.seed, place.lat, at, now);
-  const soil = pin?.condition ? {wet: pin.condition === "rain" ? pin.intensity ?? 1 : 0, snowCover: pin.condition === "snow" ? pin.intensity ?? 1 : 0} : ground(place.seed, place.lat, at, now);
-  const fogDensity = fogFor(weather);
-  return {ms, hour: solarHour(place.lon, ms), sun: {...sun, dir: sunVector(sun)}, daylight: smooth(-0.1, 0.17, s), night: 1 - smooth(-0.17, 0.03, s), ...weather, ...soil,
+  const live = pin?.condition || !place.live ? null : liveNow(place, now);
+  const weather = pin?.condition ? pinned(pin) : live ? live.weather : weatherAt(place.seed, place.lat, at, now);
+  const soil = pin?.condition ? {wet: pin.condition === "rain" ? pin.intensity ?? 1 : 0, snowCover: pin.condition === "snow" ? pin.intensity ?? 1 : 0} : live ? live.ground : ground(place.seed, place.lat, at, now);
+  const fogDensity = live?.fogDensity ?? fogFor(weather);
+  const state = {ms, hour: solarHour(place.lon, ms), sun: {...sun, dir: sunVector(sun)}, daylight: smooth(-0.1, 0.17, s), night: 1 - smooth(-0.17, 0.03, s), ...weather, ...soil,
     flash: strike(place.seed, at, weather.rain), fogDensity, visibility: visibilityFor(fogDensity), glow: place.glow ?? 1};
+  return {...state, air: live ? {...live.air, visibility: live.air.visibility ?? airVisibility(state.fogDensity), wet: state.wet, snowCover: state.snowCover} : seededAir(state, place, at)};
 }
 
 function pinned({condition, intensity = 1}) {
@@ -246,7 +365,7 @@ export function skyColours(state) {
 
 export function exposedWeather(state) {
   return {condition: state.condition, intensity: state.intensity, wind: [state.wind[0], state.wind[1]], visibility: state.visibility,
-    daylight: state.daylight, wet: state.wet, readingRange: readingRange(state, READ_HEIGHT)};
+    daylight: state.daylight, wet: state.wet, readingRange: readingRange(state, READ_HEIGHT), air: state.air};
 }
 
 export function windDrift(pose, wind, dt) {
