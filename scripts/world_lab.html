@@ -273,7 +273,7 @@ function refreshInventory(){
   inventorySummary(inventory);
 }
 const $ = id => document.getElementById(id);
-const params = new URLSearchParams(location.search || location.hash.slice(1));
+const params = new URLSearchParams(location.search);
 const put = (id, text) => { if($(id).textContent!==text)$(id).textContent=text; };
 const startGround=params.get("vehicle")==="rover" || params.has("check") || params.has("patrol");
 const randomSeed=()=>crypto.getRandomValues(new Uint32Array(1))[0]>>>1;
