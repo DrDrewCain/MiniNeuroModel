@@ -19,7 +19,7 @@ from torch import nn
 from src.world.heads import PENALTIES, Scaler, ridge_weights
 from src.world.jepa import Encoder, Predictor, sigreg, unit_directions
 from src.world.motion import input_columns, load_motion
-from src.world.readouts import BINARY, CONTEXT, HORIZONS, TARGETS, Table, brier, episode_block, judge, rank_score, target_index
+from src.world.readouts import AHEAD, BINARY, CONTEXT, HORIZONS, TARGETS, Table, brier, episode_block, judge, rank_score, target_index
 from src.world.trips import Matrix
 
 HELD = ("boston", "kyiv", "mexico-city", "sydney")
@@ -41,6 +41,7 @@ class Data:
     seeds: np.ndarray
     episodes: np.ndarray
     speed_column: int
+    pace_column: int
 
     def inputs(self, rows: np.ndarray) -> Matrix:
         out: Matrix = np.concatenate([self.frames[rows, :CONTEXT].reshape(len(rows), -1).astype(np.float64), self.paces[rows]], axis=1)
@@ -327,13 +328,21 @@ def check_score(run: Run, data: Data, check: np.ndarray) -> float:
 
 
 PATIENCE = 6
+CHECK_ROWS = 20000
+
+
+def check_rows(data: Data, rows: np.ndarray, size: int = CHECK_ROWS) -> np.ndarray:
+    held: np.ndarray = rows[validation(data, rows)]
+    if len(held) <= size:
+        return held
+    picked: np.ndarray = np.sort(np.random.default_rng(0).choice(held, size=size, replace=False))
+    return picked
 
 
 def train_piece(run: Run, data: Data, rows: np.ndarray, budget: float, checkpoint: Path, max_steps: int = 30000, batch: int = 512, every: int = 250,
                 began: float | None = None) -> bool:
     start = time.monotonic() if began is None else began
-    held = validation(data, rows)
-    train, check = rows[~held], rows[held][:20000]
+    train, check = rows[~validation(data, rows)], check_rows(data, rows)
     if len(check) == 0:
         check = train[:2000]
     if run.step == 0 and math.isinf(run.best):
@@ -372,10 +381,11 @@ def cache_episode(path: Path, out: Path) -> dict[str, object]:
     place = motion.sequences[0].place
     every = TEST_EVERY if place in HELD else TRAIN_EVERY
     blocks = [episode_block(seq.rows, motion.fields, motion.privileged, every) for seq in motion.sequences]
-    speed_column = input_columns(motion.fields, motion.privileged).index(motion.fields.index("speed"))
+    columns = input_columns(motion.fields, motion.privileged)
+    speed_column, pace_column = columns.index(motion.fields.index("speed")), columns.index(motion.fields.index("pace"))
     np.savez_compressed(out.with_suffix(".tmp.npz"), frames=np.concatenate([b.frames for b in blocks]), paces=np.concatenate([b.paces for b in blocks]),
              targets=np.concatenate([b.targets for b in blocks]), baselines=np.concatenate([b.baselines for b in blocks]),
-             city=np.array(place), seed=np.array(motion.sequences[0].seed), speed_column=np.array(speed_column))
+             city=np.array(place), seed=np.array(motion.sequences[0].seed), speed_column=np.array(speed_column), pace_column=np.array(pace_column))
     out.with_suffix(".tmp.npz").replace(out)
     return {"episode": path.name, "anchors": int(sum(len(b.anchors) for b in blocks))}
 
@@ -399,19 +409,38 @@ def cache_all(source: Path, cache: Path, budget: float) -> dict[str, object]:
     return {"made": made, "unreadable": broken, "left": left}
 
 
-def load_data(cache: Path, held: bool, share: float = 1.0) -> Data:
-    paths = sorted(cache.glob("rover-*.npz"))
-    opened = {p.stem: np.load(p) for p in paths}
-    wanted = [name for name, z in opened.items() if (str(z["city"]) in HELD) == held]
+def paces_known_now(frames: np.ndarray, pace_column: int) -> Matrix:
+    now: Matrix = np.repeat(frames[:, CONTEXT - 1, pace_column].astype(np.float64)[:, None], AHEAD, axis=1)
+    return now
+
+
+CACHED = ("frames", "paces", "targets", "baselines", "city", "seed", "speed_column", "pace_column")
+
+
+def city_of(path: Path) -> str:
+    with np.load(path) as z:
+        return str(z["city"])
+
+
+def read_cached(path: Path) -> dict[str, np.ndarray]:
+    with np.load(path) as z:
+        return {name: z[name] for name in CACHED}
+
+
+def load_data(cache: Path, held: bool, share: float = 1.0, paces: str = "now") -> Data:
+    paths = {p.stem: p for p in sorted(cache.glob("rover-*.npz"))}
+    wanted = [name for name, path in paths.items() if (city_of(path) in HELD) == held]
     if not held:
         wanted = chosen_episodes(wanted, share)
-    parts = [opened[name] for name in wanted]
+    parts = [read_cached(paths[name]) for name in wanted]
     sizes = [len(z["targets"]) for z in parts]
-    return Data(frames=np.concatenate([z["frames"] for z in parts]), paces=np.concatenate([z["paces"] for z in parts]),
+    frames, pace_column = np.concatenate([z["frames"] for z in parts]), int(parts[0]["pace_column"])
+    return Data(frames=frames, paces=np.concatenate([z["paces"] for z in parts]) if paces == "future" else paces_known_now(frames, pace_column),
                 targets=np.concatenate([z["targets"] for z in parts]), baselines=np.concatenate([z["baselines"] for z in parts]),
                 cities=np.concatenate([np.full(n, str(z["city"])) for z, n in zip(parts, sizes, strict=True)]),
                 seeds=np.concatenate([np.full(n, int(z["seed"])) for z, n in zip(parts, sizes, strict=True)]),
-                episodes=np.concatenate([np.full(n, name) for name, n in zip(wanted, sizes, strict=True)]), speed_column=int(parts[0]["speed_column"]))
+                episodes=np.concatenate([np.full(n, name) for name, n in zip(wanted, sizes, strict=True)]), speed_column=int(parts[0]["speed_column"]),
+                pace_column=pace_column)
 
 
 def write(path: Path, value: object) -> None:
@@ -419,42 +448,43 @@ def write(path: Path, value: object) -> None:
     path.with_suffix(".tmp").replace(path)
 
 
-def ridge_step(cache: Path, out: Path, share_name: str) -> dict[str, object]:
-    train = load_data(cache, held=False, share=SHARES[share_name])
+def ridge_step(cache: Path, out: Path, share_name: str, paces: str) -> dict[str, object]:
+    train = load_data(cache, held=False, share=SHARES[share_name], paces=paces)
     rows = np.arange(len(train.targets))
     fitted = fit_chunked_ridge(train, rows)
     np.savez(out / f"ridge-{share_name}.npz", weights=fitted.weights, x_mean=fitted.inputs.mean, x_scale=fitted.inputs.scale,
              y_mean=fitted.targets.mean, y_scale=fitted.targets.scale, penalty=np.array(fitted.penalty))
-    test = load_data(cache, held=True)
+    test = load_data(cache, held=True, paces=paces)
     test_rows = np.arange(len(test.targets))
-    result: dict[str, object] = {"arm": "R0", "share": share_name, "penalty": fitted.penalty, "train_rows": len(rows), "test_rows": len(test_rows),
+    result: dict[str, object] = {"arm": "R0", "share": share_name, "paces": paces, "penalty": fitted.penalty, "train_rows": len(rows), "test_rows": len(test_rows),
                                  "train_episodes": len(set(train.episodes.tolist())), **measure(ridge_predictions(fitted, test, test_rows), test, test_rows)}
     write(out / f"R0-{share_name}.json", result)
     if share_name == "all":
         speed = top_speed(train, rows)
-        write(out / "CV.json", {"arm": "CV", "top_speed": speed, **measure(cv_predictions(test, test_rows, speed), test, test_rows)})
+        write(out / "CV.json", {"arm": "CV", "paces": paces, "top_speed": speed, **measure(cv_predictions(test, test_rows, speed), test, test_rows)})
     return {"arm": "R0", "share": share_name, "penalty": fitted.penalty, "train_rows": len(rows), "test_rows": len(test_rows)}
 
 
 def load_ridge(out: Path, share_name: str) -> Fitted:
-    z = np.load(out / f"ridge-{share_name}.npz")
-    return Fitted(weights=z["weights"], inputs=Scaler(mean=z["x_mean"], scale=z["x_scale"]), targets=Scaler(mean=z["y_mean"], scale=z["y_scale"]),
-                  penalty=float(z["penalty"]))
+    with np.load(out / f"ridge-{share_name}.npz") as z:
+        return Fitted(weights=z["weights"], inputs=Scaler(mean=z["x_mean"], scale=z["x_scale"]), targets=Scaler(mean=z["y_mean"], scale=z["y_scale"]),
+                      penalty=float(z["penalty"]))
 
 
-def arm_step(cache: Path, out: Path, arm: str, share_name: str, seed: int, budget: float, began: float, steps: int) -> dict[str, object]:
+def arm_step(cache: Path, out: Path, arm: str, share_name: str, seed: int, budget: float, began: float, steps: int, paces: str) -> dict[str, object]:
     result_path = out / f"{arm}-{share_name}-s{seed}.json"
     if result_path.exists():
         return {"arm": arm, "share": share_name, "seed": seed, "done": True}
-    train = load_data(cache, held=False, share=SHARES[share_name])
+    train = load_data(cache, held=False, share=SHARES[share_name], paces=paces)
     rows = np.arange(len(train.targets))
     checkpoint = out / f"{arm}-{share_name}-s{seed}.pt"
     run = load_or_fresh(arm, train, rows, load_ridge(out, share_name), seed, checkpoint)
     if not train_piece(run, train, rows, budget, checkpoint, max_steps=steps, began=began):
         return {"arm": arm, "share": share_name, "seed": seed, "paused_at": run.step, "best": run.best}
-    test = load_data(cache, held=True)
+    test = load_data(cache, held=True, paces=paces)
     test_rows = np.arange(len(test.targets))
-    write(result_path, {"arm": arm, "share": share_name, "seed": seed, "steps": run.step, "best_check": run.best, **measure(run_predictions(run, test, test_rows), test, test_rows)})
+    ended = "patience" if run.since >= PATIENCE else "cap"
+    write(result_path, {"arm": arm, "share": share_name, "seed": seed, "paces": paces, "steps": run.step, "ended": ended, "best_check": run.best, **measure(run_predictions(run, test, test_rows), test, test_rows)})
     return {"arm": arm, "share": share_name, "seed": seed, "steps": run.step, "done": True}
 
 
@@ -522,7 +552,8 @@ def summary(out: Path) -> dict[str, object]:
     groups: dict[str, list[Result]] = {}
     for r in results:
         groups.setdefault(f"{r.get('arm')}-{r.get('share', '')}", []).append(r)
-    return {"means": {name: {"runs": len(rs), **mean_row(rs, "pooled")} for name, rs in sorted(groups.items())},
+    return {"means": {name: {"runs": [[r.get("seed"), r.get("steps"), r.get("ended")] for r in rs], **mean_row(rs, "pooled")} for name, rs in sorted(groups.items())},
+            "means_by_city": {city: {name: mean_row(rs, city) for name, rs in sorted(groups.items())} for city in cities},
             "verdicts": {"pooled": verdicts(results, "pooled")} | {city: verdicts(results, city) for city in cities},
             "curve": {share: verdicts(results, "pooled", share) for share in SHARES}}
 
@@ -550,6 +581,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--seed", type=int, default=1)
     cli.add_argument("--budget", type=float, default=200.0)
     cli.add_argument("--steps", type=int, default=4000)
+    cli.add_argument("--paces", choices=("now", "future"), default="now")
     return cli
 
 
@@ -562,12 +594,12 @@ def main() -> None:
         print(json.dumps(cache_all(args.data, args.cache, args.budget)), flush=True)
         return
     if args.step == "ridge":
-        print(json.dumps(ridge_step(args.cache, args.out, args.share)), flush=True)
+        print(json.dumps(ridge_step(args.cache, args.out, args.share, args.paces)), flush=True)
         return
     if args.step == "summary":
         print(json.dumps(summary(args.out), indent=1), flush=True)
         return
-    print(json.dumps(arm_step(args.cache, args.out, args.arm, args.share, args.seed, args.budget, began, args.steps)), flush=True)
+    print(json.dumps(arm_step(args.cache, args.out, args.arm, args.share, args.seed, args.budget, began, args.steps, args.paces)), flush=True)
 
 
 if __name__ == "__main__":

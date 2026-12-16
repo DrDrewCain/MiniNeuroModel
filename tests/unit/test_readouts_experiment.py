@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import gzip
+import json
+import resource
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from scripts.readouts_experiment import (Data, chosen_episodes, cv_predictions, fit_chunked_ridge, load_or_fresh, measure, readout_table, ridge_predictions, run_predictions,
-                                        train_piece, verdicts)
+from scripts.readouts_experiment import (Data, cache_all, check_rows, chosen_episodes, cv_predictions, fit_chunked_ridge, load_data, load_or_fresh, measure, readout_table,
+                                        ridge_predictions, run_predictions, train_piece, verdicts)
 from src.world.heads import fit_scaler, ridge_weights
 from src.world.readouts import HORIZONS, TARGETS, target_index
 
@@ -27,7 +31,8 @@ def synthetic(n: int, seed: int, width: int = 6) -> Data:
     baselines[:, 0] = rng.uniform(0, 0.2, size=n)
     cities = np.array(["alpha" if i % 2 else "beta" for i in range(n)])
     seeds = np.arange(n) % 10
-    return Data(frames=frames, paces=paces, targets=targets, baselines=baselines, cities=cities, seeds=seeds, episodes=np.array([f"e{i % 20}" for i in range(n)]), speed_column=0)
+    return Data(frames=frames, paces=paces, targets=targets, baselines=baselines, cities=cities, seeds=seeds, episodes=np.array([f"e{i % 20}" for i in range(n)]), speed_column=0,
+                pace_column=1)
 
 
 def test_the_ridge_built_from_chunks_matches_the_ridge_solved_at_once() -> None:
@@ -121,3 +126,49 @@ def test_a_run_starts_at_the_ridge_and_keeps_it_when_training_only_makes_validat
         group["lr"] = 50.0
     assert train_piece(run, data, rows, budget=60.0, checkpoint=tmp_path / "run.pt", max_steps=30, batch=64, every=10)
     assert np.allclose(run_predictions(run, data, rows), start, atol=1e-6, equal_nan=True)
+
+
+SENSED = ("t", "speed", "heading", "stage", "pace", "goal_left", "crossing_change",
+          *[f"n{j}_{p}" for j in range(8) for p in ("kind", "f", "s", "vf", "vs")])
+
+
+def write_episode(folder: Path, city: str, seed: int) -> None:
+    rows = np.zeros((40, len(SENSED)))
+    rows[:, SENSED.index("t")] = np.arange(40)
+    rows[:, SENSED.index("stage")] = 1
+    rows[:, SENSED.index("speed")] = 1.5
+    rows[:, SENSED.index("pace")] = np.where(np.arange(40) % 3 == 0, 0.5, 1.0)
+    episode = {"meta": {"units": "metres", "senseFields": list(SENSED), "sensePrivileged": ["crossing_change"], "city": city, "seed": seed},
+               "motion": {"r1": rows.tolist()}}
+    with gzip.open(folder / f"rover-{city}-{seed}.json.gz", "wt") as handle:
+        json.dump(episode, handle)
+
+
+def test_the_cache_loads_back_without_holding_a_file_open_per_episode_and_without_future_paces(tmp_path: Path) -> None:
+    source, cache = tmp_path / "source", tmp_path / "cache"
+    source.mkdir()
+    for seed in range(1, 41):
+        write_episode(source, "alpha", seed)
+    write_episode(source, "boston", 1)
+    assert cache_all(source, cache, budget=120.0) == {"made": 41, "unreadable": [], "left": 0}
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (40, hard))
+    try:
+        train = load_data(cache, held=False)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    assert set(train.cities.tolist()) == {"alpha"} and len(set(train.episodes.tolist())) == 40
+    now = train.frames[:, 3, train.pace_column].astype(np.float64)
+    assert np.allclose(train.paces, now[:, None] * np.ones((1, 8)))
+    future = load_data(cache, held=True, paces="future")
+    assert set(future.cities.tolist()) == {"boston"}
+    assert not np.allclose(future.paces, future.paces[:, :1])
+
+
+def test_the_rows_that_decide_early_stopping_come_from_every_training_city() -> None:
+    data = replace(synthetic(4000, 8), seeds=(np.arange(4000) // 2) % 10)
+    ordered = np.argsort(data.cities, kind="stable")
+    picked = check_rows(data, ordered, size=200)
+    assert len(picked) == 200 and set(data.cities[picked].tolist()) == {"alpha", "beta"}
+    assert np.all(data.seeds[picked] % 7 == 3)
+    assert np.array_equal(picked, check_rows(data, ordered, size=200))
