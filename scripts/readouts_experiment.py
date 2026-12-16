@@ -19,7 +19,7 @@ from torch import nn
 from src.world.heads import PENALTIES, Scaler, ridge_weights
 from src.world.jepa import Encoder, Predictor, sigreg, unit_directions
 from src.world.motion import input_columns, load_motion
-from src.world.readouts import AHEAD, BINARY, CONTEXT, HORIZONS, TARGETS, Table, brier, episode_block, judge, rank_score, target_index
+from src.world.readouts import AHEAD, BINARY, CONTEXT, HORIZONS, TARGETS, Table, brier, episode_block, judge, nearest_at_anchor, rank_score, target_index
 from src.world.trips import Matrix
 
 HELD = ("boston", "kyiv", "mexico-city", "sydney")
@@ -29,6 +29,7 @@ LAMBDA = 0.05
 LATENT = 64
 REGULAR = len(TARGETS) - 1
 ARRIVE = target_index("arrive")
+SENSE_RADIUS_M = 20.0
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,17 @@ def measure(predicted: Matrix, data: Data, rows: np.ndarray) -> Measured:
     truth, cities = data.targets[rows], data.cities[rows]
     return {"pooled": readout_scores(predicted, truth),
             "by_city": {str(city): readout_scores(predicted[cities == city], truth[cities == city]) for city in sorted(set(cities.tolist()))}}
+
+
+class Part(TypedDict):
+    rows: int
+    arms: dict[str, list[Scores]]
+
+
+def by_surroundings(predicted: dict[str, list[Matrix]], data: Data, rows: np.ndarray, nearest: np.ndarray) -> dict[str, Part]:
+    crowded = nearest[rows] <= SENSE_RADIUS_M
+    return {part: Part(rows=int(mask.sum()), arms={arm: [measure(p[mask], data, rows[mask])["pooled"] for p in runs] for arm, runs in predicted.items()})
+            for part, mask in (("crowded", crowded), ("clear", ~crowded))}
 
 
 def chosen_episodes(names: list[str], share: float) -> list[str]:
@@ -348,6 +360,7 @@ def train_piece(run: Run, data: Data, rows: np.ndarray, budget: float, checkpoin
         check = train[:2000]
     if run.step == 0 and math.isinf(run.best):
         run.best, run.best_state = check_score(run, data, check), copy.deepcopy(run.model.state_dict())
+    run.done = run.step >= max_steps or run.since >= PATIENCE
     while not run.done:
         if time.monotonic() - start > budget:
             save(run, checkpoint)
@@ -489,6 +502,22 @@ def arm_step(cache: Path, out: Path, arm: str, share_name: str, seed: int, budge
     return {"arm": arm, "share": share_name, "seed": seed, "steps": run.step, "done": True}
 
 
+def trained_run(arm: str, data: Data, rows: np.ndarray, ridge: Fitted, seed: int, checkpoint: Path) -> Run:
+    if not checkpoint.exists():
+        raise FileNotFoundError(f"{checkpoint} was never trained")
+    return load_or_fresh(arm, data, rows, ridge, seed, checkpoint)
+
+
+def surroundings_step(cache: Path, out: Path, source: Path, share_name: str) -> dict[str, object]:
+    test = load_data(cache, held=True, paces="now")
+    rows = np.arange(len(test.targets))
+    motion = load_motion(sorted(source.glob("rover-*.json.gz"))[:1])
+    nearest = nearest_at_anchor(test.frames, motion.fields, motion.privileged)
+    ridge, top_speed = load_ridge(out, share_name), float(json.loads((out / "CV.json").read_text())["top_speed"])
+    learned = [run_predictions(trained_run("R1", test, rows, ridge, seed, out / f"R1-{share_name}-s{seed}.pt"), test, rows) for seed in (1, 2, 3)]
+    return {"share": share_name, "sense_radius_m": SENSE_RADIUS_M, "parts": by_surroundings({"CV": [cv_predictions(test, rows, top_speed)], "R1": learned}, test, rows, nearest)}
+
+
 READOUTS = {"blocked": ("stop", "brier"), "progress": ("progress", "mae"), "close": ("close", "brier")}
 Result = dict[str, object]
 
@@ -577,7 +606,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--data", type=Path, default=Path("data/motion-02"))
     cli.add_argument("--cache", type=Path, default=Path("data/readouts-01/cache"))
     cli.add_argument("--out", type=Path, default=Path("data/readouts-01"))
-    cli.add_argument("--step", choices=("cache", "ridge", "arm", "summary"), required=True)
+    cli.add_argument("--step", choices=("cache", "ridge", "arm", "summary", "surroundings"), required=True)
     cli.add_argument("--arm", choices=("R0abs", "R1", "R2"), default="R1")
     cli.add_argument("--share", choices=tuple(SHARES), default="all")
     cli.add_argument("--seed", type=int, default=1)
@@ -600,6 +629,9 @@ def main() -> None:
         return
     if args.step == "summary":
         print(json.dumps(summary(args.out), indent=1), flush=True)
+        return
+    if args.step == "surroundings":
+        print(json.dumps(surroundings_step(args.cache, args.out, args.data, args.share), indent=1), flush=True)
         return
     print(json.dumps(arm_step(args.cache, args.out, args.arm, args.share, args.seed, args.budget, began, args.steps, args.paces)), flush=True)
 

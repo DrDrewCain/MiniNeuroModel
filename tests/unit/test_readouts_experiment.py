@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from scripts.readouts_experiment import (Data, cache_all, check_rows, chosen_episodes, cv_predictions, fit_chunked_ridge, load_data, load_or_fresh, measure, readout_table,
-                                        ridge_predictions, run_predictions, step_once, train_piece, verdicts)
+from scripts.readouts_experiment import (PATIENCE, Data, by_surroundings, cache_all, check_rows, chosen_episodes, cv_predictions, fit_chunked_ridge, load_data, load_or_fresh,
+                                        measure, readout_table, ridge_predictions, run_predictions, step_once, train_piece, verdicts)
 from src.world.heads import fit_scaler, ridge_weights
 from src.world.readouts import HORIZONS, TARGETS, target_index
 
@@ -95,6 +95,39 @@ def test_a_training_run_stops_inside_its_budget_and_resumes_where_it_left_off(tm
     assert again.step == 40
     latent = load_or_fresh("R2", data, rows, ridge, seed=5, checkpoint=tmp_path / "latent.pt")
     assert train_piece(latent, data, rows, budget=60.0, checkpoint=tmp_path / "latent.pt", max_steps=20, batch=64, every=10)
+
+
+def test_a_run_stopped_at_the_cap_goes_on_when_the_cap_is_raised_and_one_stopped_by_patience_does_not(tmp_path: Path) -> None:
+    data = synthetic(800, 4)
+    rows = np.arange(800)
+    ridge = fit_chunked_ridge(data, rows, chunk=200)
+    checkpoint = tmp_path / "run.pt"
+    run = load_or_fresh("R1", data, rows, ridge, seed=5, checkpoint=checkpoint)
+    assert train_piece(run, data, rows, budget=60.0, checkpoint=checkpoint, max_steps=20, batch=64, every=10)
+    longer = load_or_fresh("R1", data, rows, ridge, seed=5, checkpoint=checkpoint)
+    assert longer.done and longer.since < PATIENCE
+    assert train_piece(longer, data, rows, budget=60.0, checkpoint=checkpoint, max_steps=40, batch=64, every=10)
+    assert longer.step == 40
+    patient = load_or_fresh("R1", data, rows, ridge, seed=5, checkpoint=checkpoint)
+    patient.since = PATIENCE
+    assert train_piece(patient, data, rows, budget=60.0, checkpoint=checkpoint, max_steps=80, batch=64, every=10)
+    assert patient.step == 40, "a run that patience ended stays ended"
+
+
+def test_the_test_rows_split_into_crowded_and_clear_moments_score_each_part_on_its_own_rows() -> None:
+    data = synthetic(400, 6)
+    rows = np.arange(400)
+    nearest = np.where(rows % 3 == 0, 8.0, np.inf)
+    nearest[1] = 20.0
+    nearest[2] = 20.5
+    guess = data.targets.copy()
+    guess[:, target_index("stop_3")] = 0.5
+    split = by_surroundings({"perfect": [data.targets.copy()], "guess": [guess, data.targets.copy()]}, data, rows, nearest)
+    crowded = (rows % 3 == 0) | (rows == 1)
+    assert split["crowded"]["rows"] == int(crowded.sum()) and split["clear"]["rows"] == int((~crowded).sum())
+    assert split["crowded"]["arms"]["perfect"][0]["stop_3"]["brier"] == 0.0
+    assert split["clear"]["arms"]["guess"][0] == measure(guess[~crowded], data, rows[~crowded])["pooled"]
+    assert len(split["crowded"]["arms"]["guess"]) == 2
 
 
 def result(arm: str, seed: int, stop: float, progress: float, close: float, city: str = "alpha") -> dict[str, object]:

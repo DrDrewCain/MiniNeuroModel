@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .motion import MOVING_STAGES, frame_inputs
+from .motion import MOVING_STAGES, NEIGHBOUR_KINDS, STAGES, frame_inputs, input_columns
 from .trips import Matrix
 
 HORIZONS = (1, 2, 3, 5, 8)
@@ -36,6 +36,17 @@ def nearest_body(rows: Matrix, fields: Sequence[str]) -> np.ndarray:
     s = rows[:, [fields.index(f"n{j}_s") for j in range(SLOTS)]]
     distance = np.where(kinds > 0, np.hypot(f, s), np.inf)
     out: np.ndarray = distance.min(axis=1)
+    return out
+
+
+def nearest_at_anchor(frames: np.ndarray, fields: Sequence[str], privileged: Sequence[str]) -> np.ndarray:
+    columns = input_columns(fields, privileged)
+    at = frames[:, CONTEXT - 1].astype(np.float64)
+    f = at[:, [columns.index(fields.index(f"n{j}_f")) for j in range(SLOTS)]]
+    s = at[:, [columns.index(fields.index(f"n{j}_s")) for j in range(SLOTS)]]
+    first = len(columns) + STAGES
+    present = np.stack([at[:, first + j * NEIGHBOUR_KINDS: first + (j + 1) * NEIGHBOUR_KINDS].max(axis=1) > 0.5 for j in range(SLOTS)], axis=1)
+    out: np.ndarray = np.where(present, np.hypot(f, s), np.inf).min(axis=1)
     return out
 
 

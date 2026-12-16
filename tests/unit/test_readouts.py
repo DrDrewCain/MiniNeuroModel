@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from src.world.readouts import (HORIZONS, TARGETS, anchor_rows, baseline_columns, brier, episode_block, judge, rank_score, readout_targets,
-                                target_index)
+from src.world.readouts import (HORIZONS, TARGETS, anchor_rows, baseline_columns, brier, episode_block, judge, nearest_at_anchor, nearest_body, rank_score,
+                                readout_targets, target_index)
 
 FIELDS = ("t", "speed", "heading", "stage", "pace", "goal_left", "crossing_change",
           *[f"n{j}_{p}" for j in range(8) for p in ("kind", "f", "s", "vf", "vs")])
@@ -96,6 +96,20 @@ def test_an_episode_block_keeps_windows_from_three_seconds_back_to_eight_ahead_w
     assert np.allclose(block.paces[0], rows[11:19, column("pace")], atol=1e-6)
     assert block.targets.shape == (3, len(TARGETS))
     assert block.baselines.shape[0] == 3
+
+
+def test_the_nearest_body_read_back_from_a_cached_anchor_frame_matches_the_raw_rows() -> None:
+    rows = rows_for(40)
+    rows[10, [column("n0_kind"), column("n0_f"), column("n0_s")]] = [3, 12.0, 9.0]
+    rows[10, [column("n3_kind"), column("n3_f"), column("n3_s")]] = [2, 6.0, 8.0]
+    rows[20, [column("n1_kind"), column("n1_f"), column("n1_s")]] = [0, 1.0, 1.0]
+    rows[30, [column("n7_kind"), column("n7_f"), column("n7_s")]] = [1, -19.0, 3.0]
+    block = episode_block(rows, FIELDS, ("crossing_change",), every=10)
+    found = nearest_at_anchor(block.frames, FIELDS, ("crossing_change",))
+    assert np.isclose(found[0], 10.0)
+    assert np.isinf(found[1]), "a slot of kind zero holds nobody"
+    assert np.isclose(found[2], np.hypot(19.0, 3.0), atol=0.02)
+    assert np.allclose(found, nearest_body(rows, FIELDS)[block.anchors], atol=0.02)
 
 
 def test_brier_and_rank_score_on_known_cases() -> None:
