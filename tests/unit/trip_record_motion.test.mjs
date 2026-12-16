@@ -14,6 +14,7 @@ test("sensing records each rover once a second as it could sense itself and its 
   assert.equal(sensed.meta.scale,.25);
   assert.equal(sensed.meta.units,"metres");
   assert.deepEqual(sensed.meta.sensePrivileged,["crossing_change"]);
+  assert.equal(sensed.meta.openOrders,3,"the order stream may hold as many open orders as there are rovers, so no rover sits idle for want of one");
   for(const rows of Object.values(sensed.motion)){
     assert.ok(rows.length>=1500);
     rows.forEach((row,k)=>{

@@ -7,14 +7,25 @@ import {droneWorld,recordDrones,roverWorld,recordRovers,trainingRows} from "./tr
 import {placeFor} from "./sky.js";
 
 const root=new URL("../",import.meta.url);
-const SIMULATOR_FILES=["flight.js","dispatch.js","delivery.js","energy.js","ground.js","city_life.js","city_layer.js","sky.js","living_world.js","trip_record.js","rover_sense.js"];
+const IMPORTED=/(?:from|import)\s*\(?\s*"\.\/([A-Za-z0-9_]+\.js)"/g;
 
 const readJson=path=>JSON.parse(readFileSync(new URL(path,root)));
 const cityLayer=slug=>JSON.parse(gunzipSync(readFileSync(new URL("assets/cities/"+slug+".json.gz",root))));
 
+export function simulatorFiles(entry="trip_record.js"){
+  const seen=new Set(),queue=[entry];
+  while(queue.length){
+    const name=queue.pop();
+    if(seen.has(name))continue;
+    seen.add(name);
+    for(const match of readFileSync(new URL("scripts/"+name,root),"utf8").matchAll(IMPORTED))queue.push(match[1]);
+  }
+  return [...seen].sort();
+}
+
 export function simulatorDigest(){
   const hash=createHash("sha256");
-  for(const name of SIMULATOR_FILES)hash.update(name).update(readFileSync(new URL("scripts/"+name,root)));
+  for(const name of simulatorFiles())hash.update(name).update(readFileSync(new URL("scripts/"+name,root)));
   return hash.digest("hex");
 }
 

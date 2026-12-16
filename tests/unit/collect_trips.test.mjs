@@ -4,7 +4,7 @@ import {mkdtempSync,readdirSync,readFileSync,statSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {gunzipSync} from "node:zlib";
-import {episodePlan,collect,episodeName,deadline} from "../../scripts/collect_trips.js";
+import {episodePlan,collect,episodeName,deadline,simulatorFiles} from "../../scripts/collect_trips.js";
 
 test("the plan names every episode once, drones over kinds and cities, rovers over cities only",()=>{
   const plan=episodePlan({machine:"drone",kinds:["camp","coast"],cities:["boston"],seeds:[1,2],seconds:60});
@@ -62,4 +62,10 @@ test("a deadline given as a clock time is the next time the clock shows it",()=>
 test("a slow city can be given fewer seeds than the rest",()=>{
   const plan=episodePlan({machine:"rover",cities:["boston","cairo"],seeds:[1,2,3],seconds:60,bySeed:true,caps:{cairo:1}});
   assert.deepEqual(plan.map(episodeName),["rover-boston-1","rover-cairo-1","rover-boston-2","rover-boston-3"]);
+});
+
+test("the simulator digest covers every module the recorder imports, directly or not",()=>{
+  const files=simulatorFiles();
+  for(const name of ["trip_record.js","rover_sense.js","ground.js","city_life.js","city_motion.js","people.js","field_detail.js","city_landmarks.js","flight.js","dispatch.js"])assert.ok(files.includes(name),name+" is missing from "+files.join(","));
+  assert.deepEqual(files,[...files].sort());
 });
