@@ -3,6 +3,7 @@
 This is the original, procedurally built 3D kit for the robot lab. Every model comes from a Blender Python
 builder in `assets/blender/families/`. The kit is `assets/blender/minimac_kit.py` and the driver is
 `assets/blender/build_models.py`. The Lake Synevyr builder uses a local shoreline extract. All models are built locally.
+The two Unitree G1 humanoids are built from a third-party robot description; see [Credits](#credits).
 
 ## Build, test, view
 
@@ -535,6 +536,81 @@ stays in range, no vertex goes below the ground, and no walker vertex enters the
 5 mm). `test_walker_seat_holds_its_parcels_clear_of_the_walls` checks the seated parcels at rest, and checks that
 the large carton would not fit.
 
+## Unitree G1 (`families/open_g1.py`)
+
+Two humanoids built from Unitree's G1 description in MuJoCo Menagerie (see [Credits](#credits)). The family reads
+`data/assets/mujoco_menagerie/unitree_g1/g1.xml` and its STL meshes, poses the joints, and decimates each link to
+a per-part triangle target for each tier. Without those raw files the family has no specs: a partial build leaves
+the published entries alone, but a full build prunes them. `python3 assets/blender/import_open.py` prints
+`ready` or `not downloaded` for the source.
+
+Both stand 1.323 m tall on their soles. The origin is on the ground under the pelvis, the front is +x and the
+left is −z. Each whole is category `robot`, theme `open`, with a far budget of 900.
+
+| Model | What it is | Box x, y, height |
+| --- | --- | --- |
+| `unitree_g1` | The G1 as imported, in the source's metal and black. The elbows are bent 1.28 rad and the shoulders rolled out 0.2 rad. The Unitree logo is on the hero tier only. | 0.2294, 0.5143, 1.323 |
+| `g1_courier` | The G1 in its zero pose, forearms forward, carrying an open fleet tote. It has no Unitree logo. | 0.5377, 0.408, 1.323 |
+
+The courier's additions are ours, in model space:
+
+| Point | Model space (x, y, z) |
+| --- | --- |
+| Tote | Open, fleet cobalt (`#2f5fb3`) with a graphite rim and a white band on each side. Box x 0.095 to 0.455, z ±0.20, y 0.957 to 1.147. The far tier is a solid box. |
+| Runners | Eight graphite feet, x 0.10 to 0.145 and 0.395 to 0.44, at \|z\| 0.092 to 0.100 and 0.186 to 0.194, standing on y 0.823. A rubber pad joins each pair, x 0.10 to 0.44, from y 0.952 up to the tote floor. The hands sit in the channel under the pad. No runners on the far tier. |
+| Front lamp | Warm white bar (`#ffe7a8`, kind `lamp`), x 0.455 to 0.461, z ±0.13, y 1.089 to 1.107. A camera window with a glass lens sits below it at y 1.004 to 1.029. |
+| Tail lamp | Red (`#e3160f`, kind `lamp`) on the back of the torso at x −0.082, z ±0.056, y 1.053 to 1.063, on a graphite housing. |
+| Badge | Three fleet-cobalt chest panes at y 1.046 to 1.079. |
+| Seat | `source.seat` is (0.2750, 0.9673, 0): the parcel's origin (its bottom centre) on the tote floor. |
+| Carries | `source.carries`: `delivery_carton_small` and `delivery_food_bag`. `source.release` is `set_down`. |
+
+| Model | Room / far / hero triangles |
+| --- | --- |
+| `unitree_g1` | 10044 / 692 / 103885 |
+| `unitree_g1_body` | 3779 / 228 / 39919 |
+| `g1_courier` | 10125 / 728 / 104633 |
+| `g1_courier_body` | 3860 / 264 / 40667 |
+| each `*_arm_*` | 1288 to 1290 / 90 to 94 / 15989 to 15991 |
+| each `*_thigh_*` | 695 to 696 / 45 / 5995 to 5996 |
+| each `*_shin_*` | 700 / 50 / 5999 to 6000 |
+| each `*_foot_*` | 448 / 45 / 3998 |
+
+### Parts
+
+Each whole has the nine parts of the people contract (`body`, `arm_l`, `arm_r`, `thigh_l`, `thigh_r`, `shin_l`,
+`shin_r`, `foot_l`, `foot_r`), named `<whole>_<part>`, each a `dressing` entry with variant `part`, family
+`open_g1` and no collision. Each part's `source` is the credit fields plus `{part_of, parent, pivot}`, with its
+geometry stored with the pivot at the origin. A part turns about z at its pivot.
+
+| Part | Parent | Pivot |
+| --- | --- | --- |
+| `body` (pelvis, waist, torso, head; on the courier also the tote and lamps) | the whole | (0, 0.6896, 0) |
+| `thigh_l`, `thigh_r` | `body` | (0, 0.6896, ∓0.0645) |
+| `shin_l`, `shin_r` | `thigh_*` | (0, 0.3530, ∓0.1186) |
+| `foot_l`, `foot_r` | `shin_*` | (0, 0.0530, ∓0.1185) |
+| `arm_l`, `arm_r` | `body` | (0, 1.0841, ∓0.1002) |
+
+The thigh pivot is the hip pitch joint, the shin the knee, the foot the ankle pitch and the arm the shoulder pitch.
+The body pivot is at the hip joints' height.
+
+### Inferred values
+
+Some fields are our estimates, not the maker's figures. Their names end in `_inferred`, and the values are strings:
+
+- `arm_swing_deg_inferred` on each whole: 12 on `unitree_g1`, 0 on `g1_courier`, whose hands hold the tote.
+- `walk_pace_inferred` on each whole: 0.7 m/s.
+- `rated_parcel_kg_inferred` on `g1_courier`: 5.
+
+A static study of the set-down suggests that at 5 kg the courier keeps within 80% of the G1's peak joint torques
+for set-down surfaces 0.65 to 1.10 m high (inferred). The tote lands on its feet, the hands drop 1.5 cm clear of the
+pad and come out of the channels backwards, so the courier steps back at least 0.35 m before it turns. The set-down
+poses used for that study are not in the library.
+
+The nine parts walk and carry but cannot show the set-down: the tote is part of `body`, each arm is one rigid
+part, and there is no waist joint. Showing it would take 13 parts: a separate tote model placed from
+`source.seat`, each arm split at the elbow into an upper arm and a forearm, and the torso split at the waist pitch
+joint of `g1.xml`, with the root pitch applied to the body.
+
 ## Chicago 'L' stair head (`chicago_l_stair_head`, `families/chicago.py`)
 
 A street-to-platform stair for an elevated 'L' station. Four flights of 16 risers switch back inside a riveted
@@ -798,3 +874,24 @@ The tests are in `test_models.py`.
 - **Label sites.** Each label site lies on a lit sign face and covers its letters.
 - **Far tiers.** Every lamp point and label site is still lit in every tier.
 - **Edge module.** It matches the strip's width and top.
+
+## Credits
+
+Most of the library is our own procedural work. The models below are built from third-party files, which stay
+in the git-ignored `data/assets/` folder and are never committed. `assets/open_sources.json` lists each source.
+`assets/NOTICE.open-models.md`, written by `python3 assets/blender/import_open.py`, carries each source's notice
+and its full licence text, and `assets/licences/` holds the licence texts unchanged. Each manifest entry built
+from a source names it in `source` (`title`, `url`, `licence`, `copyright`, `attribution`, `kind: open`).
+
+### Unitree G1
+
+- Entries: `unitree_g1`, `g1_courier` and their eighteen parts, built by `families/open_g1.py`.
+- Source: MuJoCo Menagerie, `unitree_g1/g1.xml` at commit c78175e,
+  https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1.
+- Copyright (c) 2016-2023 HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics"). Used under the BSD 3-Clause
+  licence; the full text is in `assets/licences/unitree_g1.txt` and `assets/NOTICE.open-models.md`.
+- Theirs: the base model, its meshes and its joints. We decimated the meshes for the room and far tiers.
+- Ours: the tote, its runners and pads, the lamps, the chest badge and the fleet livery on `g1_courier`. The
+  courier does not carry the Unitree logo; `unitree_g1` keeps it on the hero tier only.
+- The licence does not allow the Unitree name to be used to endorse or promote our work. It appears here only to
+  credit the source.
