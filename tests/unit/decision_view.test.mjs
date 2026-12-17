@@ -253,9 +253,9 @@ test("one line names the machine, the places and who chose, for the lists that o
 test("the Flight Record's line also says how the trip ended, or that no outcome came",()=>{
   const {record}=decided([machine("D2","drone")],deliver);
   assert.equal(recordLine({decision:record,outcome:null}),"D2 · Jimmy John's to Gateway Center IV · route planner · on the way");
-  assert.equal(recordLine({decision:record,outcome:null},false),"D2 · Jimmy John's to Gateway Center IV · route planner · no outcome recorded");
+  assert.equal(recordLine({decision:record,outcome:null},false),"D2 · Jimmy John's to Gateway Center IV · route planner · no end recorded so far");
   assert.deepEqual(decisionView(record,null).result,["The trip has not ended yet."]);
-  assert.deepEqual(decisionView(record,null,{waiting:false}).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
+  assert.deepEqual(decisionView(record,null,{waiting:false}).result,["No end of the trip has been recorded so far."]);
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:123,energy:4,error:null,taught:false,why:"not read"})}),
     "D2 · Jimmy John's to Gateway Center IV · route planner · took 2\u00a0min\u00a03\u00a0s");
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"})}),

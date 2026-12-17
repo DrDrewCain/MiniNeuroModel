@@ -286,7 +286,7 @@ function unmeasuredEnd(decision,outcome){
 function resultLines(decision,outcome,waiting,answer){
   const said=minimacLine(decision,outcome,answer);
   const lines=said?[said]:[];
-  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
+  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
   const chosen=decision.steps.find(step=>step.option===decision.choice);
   if(outcome.seconds===null)lines.push(unmeasuredEnd(decision,outcome));
   else{
@@ -333,7 +333,7 @@ const ENDS_SAID_AS_KEPT=new Set(["not delivered","called off","given back"]);
 
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
 function endLine(decision,outcome,waiting){
-  if(!outcome)return waiting?"on the way":"no outcome recorded";
+  if(!outcome)return waiting?"on the way":"no end recorded so far";
   if(outcome.seconds!==null)return (isVisit(decision)?"arrived after ":"took ")+duration(outcome.seconds).replace(/ /g,"\u00a0");
   return outcome.why&&ENDS_SAID_AS_KEPT.has(outcome.why)?outcome.why:"ended without a measured time";
 }

@@ -395,8 +395,8 @@ test("an order left on the way by a change of place says the same in the keeper,
   await settle();
   assert.equal(written.length,1,"nothing is made up for a trip that was not seen to end");
   assert.equal(keeper.waiting(entry.decision.id),false);
-  assert.equal(recordLine(entry,false).split(" · ").at(-1),"no outcome recorded");
-  assert.deepEqual(decisionView(entry.decision,null,{waiting:false}).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
+  assert.equal(recordLine(entry,false).split(" · ").at(-1),"no end recorded so far");
+  assert.deepEqual(decisionView(entry.decision,null,{waiting:false}).result,["No end of the trip has been recorded so far."]);
 });
 
 test("an order delivered after a Stop in between says the same in the keeper, the line and the sheet",async()=>{
