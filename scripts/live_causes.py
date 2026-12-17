@@ -84,6 +84,35 @@ def readback(z: np.ndarray, targets: np.ndarray, fit: np.ndarray, test: np.ndarr
     return fact_r2(fit_head(xs[fit], targets[fit], folds).predict(xs[test]), targets[test])
 
 
+BLOCKS = 5
+
+
+def crossed(z: np.ndarray, targets: np.ndarray, keep: np.ndarray) -> np.ndarray:
+    rows = np.where(keep)[0]
+    block = (np.arange(len(rows)) * BLOCKS) // max(len(rows), 1)
+    out = np.full((len(rows), targets.shape[1]), np.nan)
+    for b in range(BLOCKS):
+        fit, test = rows[block != b], rows[block == b]
+        if len(fit) < 10 or len(test) == 0:
+            continue
+        xs = standard(z, np.isin(np.arange(len(z)), fit))
+        inner = (np.arange(len(fit)) * (BLOCKS - 1)) // len(fit)
+        out[block == b] = fit_head(xs[fit], targets[fit], inner).predict(xs[test])
+    return out
+
+
+def crossed_r2(z: np.ndarray, targets: np.ndarray) -> list[float | None]:
+    keep = np.ones(len(z), dtype=bool)
+    return fact_r2(crossed(z, targets, keep), targets)
+
+
+def crossed_probe(z: np.ndarray, truth: np.ndarray, moving: np.ndarray) -> float:
+    predicted = np.clip(crossed(z, truth[:, None], moving)[:, 0], 0.0, 1.0)
+    found = truth[moving]
+    known = ~np.isnan(predicted)
+    return float(np.mean((predicted[known] - found[known]) ** 2))
+
+
 def blocked_probe(z: np.ndarray, truth: np.ndarray, fit: np.ndarray, test: np.ndarray) -> float:
     xs = standard(z, fit)
     folds = (np.arange(fit.sum()) * 5) // fit.sum()
@@ -108,19 +137,23 @@ def latents_for(folder: Path, name: str, rate: float, decode: float, streams: li
 def path_check(streams: list[Stream], states: dict[str, list[np.ndarray]], names: list[str], cold_state: dict[str, object], cold_index: list[int]) -> dict[str, object]:
     r2: dict[str, list[list[float | None]]] = {k: [] for k in states}
     probes: dict[str, list[float]] = {k: [] for k in [*states, "raw"]}
+    crossed_probes: dict[str, list[float]] = {k: [] for k in [*states, "raw"]}
     for s, stream in enumerate(streams):
         scaled, seconds, machines = scaled_moments(stream, cold_state, cold_index[s])
         fit, test = seconds < FIT_END, (seconds >= TEST[0]) & (seconds < TEST[1])
         moving = scored_of(stream.stage, stream.valid)[seconds, machines]
         truth = stream.truths[seconds, machines, 0]
         for key, found in states.items():
-            r2[key].append(readback(found[s], scaled, fit, test))
-            probes[key].append(blocked_probe(found[s], truth, fit & moving, test & moving))
-        probes["raw"].append(blocked_probe(scaled, truth, fit & moving, test & moving))
+            r2[key].append(crossed_r2(found[s], scaled))
+            probes[key].append(blocked_probe(found[s], truth, fit & moving, test & moving) if (test & moving).any() else float("nan"))
+            crossed_probes[key].append(crossed_probe(found[s], truth, moving))
+        probes["raw"].append(blocked_probe(scaled, truth, fit & moving, test & moving) if (test & moving).any() else float("nan"))
+        crossed_probes["raw"].append(crossed_probe(scaled, truth, moving))
     mean_r2 = {k: [float(np.mean([v for v in col if v is not None])) if any(v is not None for v in col) else None for col in zip(*rows, strict=True)]
                for k, rows in r2.items()}
-    return {"names": names, "r2": mean_r2, "blocked_probe": {k: float(np.mean(v)) for k, v in probes.items()},
-            "blocked_probe_each": {k: v for k, v in probes.items()}}
+    return {"names": names, "r2": mean_r2, "r2_each": r2, "blocked_probe": {k: float(np.nanmean(v)) for k, v in probes.items()},
+            "blocked_probe_each": {k: v for k, v in probes.items()}, "blocked_probe_crossed": {k: float(np.mean(v)) for k, v in crossed_probes.items()},
+            "blocked_probe_crossed_each": {k: v for k, v in crossed_probes.items()}}
 
 
 def main() -> None:

@@ -507,3 +507,61 @@ The four held cities are used up for this question. Every run below uses the 12 
   - SIGReg computed on 256 pool moments drawn for it each second, instead of on the batch of 32;
   - a latent of 32 instead of 128.
 - **Against cold as tuned:** the rank at minute 60, the linear probe of blocked on the final latent, and the live Brier.
+
+## The cause checks: results (2026-12-17, 00:15)
+
+**Change after the first run.** The read-back was fixed as: fit on minutes 0 to 50, R² on minutes 50 to 60. In those ten minutes some numbers barely vary, so R² falls to values such as −479 for the goal distance left, and it says nothing about the latent. The read-back and the probe of blocked were therefore redone with five contiguous time blocks over the whole hour: each block is predicted from the other four. The probe as fixed is reported beside it.
+
+**Check 1: the ceiling.** Brier of blocked at 3 s over minutes 30 to 60, the mean of the 12 tuning streams:
+
+| Rate | Labels only | Labels and watching | Raw learning live | Cold (watching only) |
+|---|---|---|---|---|
+| 3e-4 | **0.0336** | 0.0370 | 0.0354 | — |
+| 1e-3 | 0.0351 | **0.0369** | **0.0319** | **0.0446** (μ 0.5) |
+| 3e-3 | 0.0360 | 0.0396 | 0.0329 | — |
+
+Each at its best rate, paired by stream, 95% intervals. Each difference is opponent minus candidate, so positive means the candidate is better.
+- **Labels only against raw:** −0.0017 [−0.0036, −0.0001]. Labels only is worse.
+- **Labels and watching against labels only:** −0.0033 [−0.0050, −0.0016]. Adding watching costs, here.
+- **Labels and watching against raw:** −0.0050 [−0.0069, −0.0030].
+- **Labels only against cold:** +0.0109 [+0.0073, +0.0147].
+- **What this means.** With context 1 the encoder sees exactly raw's 96 numbers. Even trained on the labels themselves, an encoder learning live for an hour does not beat raw learning live on them. So no loss that only watches will, and question 4 cannot be passed in this set-up. Watching added beside the labels makes it worse, not better.
+
+**Check 2: what the path drops.** R² of each scaled sensed number read back linearly from the latent, the mean over the 12 streams. The differences are 95% intervals over the streams.
+
+| Number | Untrained | Cold after an hour | Labels only after an hour | Cold minus untrained | Labels minus untrained |
+|---|---|---|---|---|---|
+| own speed | 0.69 | 0.47 | 0.93 | −0.23 [−0.32, −0.13] | +0.23 [+0.18, +0.29] |
+| own pace | 0.55 | 0.11 | 0.86 | −0.44 [−0.56, −0.32] | +0.31 [+0.25, +0.38] |
+| free space ahead | 0.40 | 0.37 | 0.32 | −0.03 [−0.32, +0.27] | −0.08 [−0.16, −0.01] |
+| people near | 0.78 | 0.85 | 0.78 | +0.07 [+0.03, +0.13] | −0.01 [−0.06, +0.06] |
+| nearest body, distance ahead | 0.48 | 0.35 | 0.69 | −0.12 [−0.23, −0.02] | +0.21 [+0.15, +0.27] |
+| nearest body, side offset | 0.45 | 0.43 | 0.58 | −0.02 [−0.17, +0.16] | +0.13 [+0.00, +0.28] |
+
+- **The untrained path keeps every number only partly.** Of the 96, 93 read back below 0.9, with a median of 0.47. Free space ahead (0.40) and the nearest body's position (0.45 to 0.48) are among the weakest already at the start.
+- **What watching drops.** Over the hour, cold drops 55 numbers by more than 0.1. Most of all, it drops the two that define blocked: own pace (0.55 to 0.11) and own speed (0.69 to 0.47).
+  - The predictor is handed the pace as its action, so the latent has no reason to keep it.
+  - Watching also drops accelerations, turns, the bodies' velocities and the far body slots (n3 to n7). It gains slow, predictable numbers: the crossing's distance (0.65 to 0.86), the stage (0.45 to 0.71) and the goal ahead (0.58 to 0.76).
+- **What the labels keep.** The labels-only encoder raises speed, pace and the nearest body's position, and drops the far bodies.
+- **The probe of blocked,** across the five time blocks:
+  - untrained 0.0509, cold 0.0479, raw 0.0383.
+  - Untrained minus cold: +0.0030 [−0.0002, +0.0068]. Raw minus cold: −0.0096 [−0.0152, −0.0046].
+  - The labels-only encoder scores 0.0254, but it was trained on these same labels across the whole hour, so its probe is optimistic.
+  - As fixed (fit 0 to 50, score 50 to 60): untrained 0.0696, cold 0.0628, labels 0.0356, raw 0.0494.
+
+**Check 3: SIGReg's sample.**
+
+| Variant | Rank at minute 60 (median) | Live Brier, minutes 30 to 60 | Against cold, live | Probe of blocked |
+|---|---|---|---|---|
+| cold as tuned (SIGReg on 32, latent 128) | 35.5 | 0.0446 | — | 0.0479 |
+| SIGReg on 256 moments | 60.7 | 0.0443 | +0.0003 [−0.0011, +0.0016] | 0.0513 |
+| latent 32 | 21.6 of 32 | 0.0455 | −0.0010 [−0.0029, +0.0010] | 0.0521 |
+
+- **A larger sample brings the rank back** (35 to 61). It also brings back the nearest body's distance ahead (+0.14 [+0.04, +0.22] over untrained). But the live Brier is level, and the probe is worse than cold's: −0.0034 [−0.0061, −0.0010].
+- **A narrower latent uses more of its width,** but keeps less (median R² 0.19). Its live Brier is level and its probe worse: −0.0042 [−0.0063, −0.0020].
+- **The narrow rank is not what costs blocked.** What costs it is that watching does not keep own speed and pace.
+
+**Reading.**
+- **Blocked within 3 s is a question about the present frame.** Its definition is own speed under 0.2 m/s while pace asks to move. A learner reading the 96 numbers directly gets there fastest.
+- **Watching, as set up here,** keeps what is predictable over 8 seconds and drops what the predictor is handed (the pace) or what changes fast (own speed, accelerations, the bodies' velocities).
+- **Even the labels cannot make a latent beat raw** in an hour from nothing. So this question cannot show what a world model is worth.
