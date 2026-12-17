@@ -19,7 +19,7 @@ from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
 from src.world.live_scores import waits_in
-from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells, rate_cells, restricted, scored_of, stream_groups, covers
+from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells, rate_cells, restricted, scored_of, stream_groups, covers, count_table
 from src.world.motion import load_motion
 
 LONGEST = 32
@@ -393,6 +393,52 @@ def tries_report(folder: Path, old: Path) -> dict[str, object]:
     return out
 
 
+def signal_of(recordings: Path, city: str) -> np.ndarray:
+    motion = load_motion([recordings / f"rover-{city}-{TUNING_EPISODE}.json.gz"])
+    column = motion.fields.index("crossing_signal")
+    found: np.ndarray = np.stack([seq.rows[:SECONDS, column] > 0.5 for seq in motion.sequences], axis=1)
+    return found
+
+
+def table_forecasts(folder: Path, recordings: Path, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> np.ndarray:
+    found = [count_table(np.load(closed_path(folder, c)), signal_of(recordings, c), np.nan_to_num(truths[c][..., 0]), scored[c]) for c in kept]
+    stacked: np.ndarray = np.stack(found)[..., None]
+    return stacked
+
+
+def readout_curve(forecasts: np.ndarray, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], signal: dict[str, np.ndarray],
+                  closed: dict[str, np.ndarray]) -> dict[int, dict[str, float]]:
+    out = {}
+    for count in range(10, 24):
+        picked = [(forecasts[k][..., 0][m], truths[c][..., 0][m]) for k, c in enumerate(kept)
+                  for m in [scored[c] & signal[c] & (closed[c] == count) & (np.arange(SECONDS)[:, None] >= TUNING_WINDOW[0]) & (np.arange(SECONDS)[:, None] < TUNING_WINDOW[1])]]
+        given, opened = np.concatenate([p for p, _ in picked]), np.concatenate([o for _, o in picked])
+        if len(given):
+            out[count] = {"moments": int(len(given)), "opened": float(opened.mean()), "forecast": float(given.mean())}
+    return out
+
+
+def table_report(folder: Path, old: Path, recordings: Path) -> dict[str, object]:
+    kept, truths, scored = event_inputs(folder, old, EVENTS[1])
+    table = rate_cells(table_forecasts(folder, recordings, kept, truths, scored), [(c, 0.0) for c in kept], kept, truths, scored)
+    raw = raw_grid(folder, kept, truths, scored)
+    oracle = run_cells(folder, f"{run_name(EVENTS[1], 1)}-oracle", kept, truths, scored)
+    plain = plain_cells(kept, truths, scored)
+    gaps = per_stream(table, raw[32], kept)
+    setup = json.loads((folder / "runs" / f"{run_name(EVENTS[1], 1)}-oracle" / "setup.json").read_text())
+    rate = best_rate(oracle, np.ones(len(kept), dtype=bool))
+    order = {(s["city"], s["rate"]): k for k, s in enumerate(setup["starts"])}
+    saved = np.load(folder / "runs" / f"{run_name(EVENTS[1], 1)}-oracle" / "forecasts.npy").astype(np.float64)
+    picked = np.stack([saved[order[(c, rate)]] for c in kept])
+    signal = {c: signal_of(recordings, c) for c in kept}
+    closed = {c: np.load(closed_path(folder, c)) for c in kept}
+    return {"table_brier": mean_of(table), "oracle_brier": mean_of(oracle), "plain_rate": float(np.nanmean(plain[0.0])),
+            "table_against_32s": against(table, raw[32], DRAWS, 0), "table_against_oracle": against(table, oracle, DRAWS, 0),
+            "table_wins_against_32s": int(sum(v < 0 for v in gaps.values())), "per_stream_table": {c: float(v) for c, v in zip(kept, table[0.0], strict=True)},
+            "oracle_rate": rate, "oracle_curve": readout_curve(picked, kept, truths, scored, signal, closed),
+            "table_curve": readout_curve(table_forecasts(folder, recordings, kept, truths, scored), kept, truths, scored, signal, closed)}
+
+
 def checks_report(folder: Path, old: Path) -> dict[str, object]:
     kept, truths, scored = event_inputs(folder, old, EVENTS[1])
     raw = raw_grid(folder, kept, truths, scored)
@@ -417,7 +463,7 @@ def checks_report(folder: Path, old: Path) -> dict[str, object]:
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
     cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks", "chrono",
-                                        "chrono-untrained", "jepa", "jepa-full", "score-tries"), required=True)
+                                        "chrono-untrained", "jepa", "jepa-full", "score-tries", "table"), required=True)
     cli.add_argument("--group", type=int, default=0)
     cli.add_argument("--groups", type=int, default=4)
     cli.add_argument("--part", type=int, default=0)
@@ -457,6 +503,9 @@ def main() -> None:
         result = jepa_step(args.folder, args.old, args.jepa, args.budget)
     elif args.step == "jepa-full":
         result = jepa_full_step(args.folder, args.old, args.jepa, args.group, args.groups, tuple(args.rates), args.budget, args.part, args.parts)
+    elif args.step == "table":
+        result = table_report(args.folder, args.old, args.recordings)
+        (args.folder / "table.json").write_text(json.dumps(result, indent=1) + "\n")
     elif args.step == "score-tries":
         result = tries_report(args.folder, args.old)
         (args.folder / "tries.json").write_text(json.dumps(result, indent=1) + "\n")

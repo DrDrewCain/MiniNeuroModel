@@ -5,7 +5,7 @@ import pytest
 
 from src.world.live_streams import Stream
 from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
-                                   rate_cells, restricted, scored_of, stream_groups, covers)
+                                   rate_cells, restricted, scored_of, stream_groups, covers, count_table)
 
 
 def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
@@ -108,3 +108,26 @@ def test_covers_needs_every_kept_stream_at_every_rate_exactly_once() -> None:
     assert covers(whole, kept, rates)
     assert not covers(whole[:3], kept, rates)
     assert not covers(whole + [("a", 1e-4)], kept, rates)
+
+
+def test_the_count_table_forecasts_the_smoothed_share_seen_so_far_for_its_key_and_learns_a_moment_only_8_seconds_later() -> None:
+    seconds = 24
+    counts = np.zeros((seconds, 2), dtype=np.int64)
+    counts[:, 0], counts[:, 1] = 3, 5
+    signal = np.ones((seconds, 2), dtype=bool)
+    signal[:, 1] = False
+    truths = np.zeros((seconds, 2))
+    truths[::2, 0] = 1.0
+    pooled = np.ones((seconds, 2), dtype=bool)
+    pooled[:, 1] = np.arange(seconds) >= 6
+    found = count_table(counts, signal, truths, pooled, weight=1.0)
+    assert np.allclose(found[:8, 0], 0.5) and np.allclose(found[6:8, 1], 0.5)
+    assert np.isnan(found[:6, 1]).all()
+    assert found[8, 0] == 1.0
+    assert np.isclose(found[10, 0], (2 + 2 / 3) / (3 + 1)) and np.isclose(found[10, 1], 2 / 3)
+    assert np.isclose(found[16, 1], (5 / 12) / (3 + 1))
+    changed = truths.copy()
+    changed[12:] = 1 - changed[12:]
+    again = count_table(counts, signal, changed, pooled, weight=1.0)
+    assert np.array_equal(np.nan_to_num(found[:20], nan=-9.0), np.nan_to_num(again[:20], nan=-9.0))
+    assert not np.allclose(found[20:, 0], again[20:, 0])

@@ -79,3 +79,21 @@ def restricted(cells: dict[float, np.ndarray], rates: tuple[float, ...]) -> dict
 
 def covers(starts: list[tuple[str, float]], kept: list[str], rates: tuple[float, ...]) -> bool:
     return sorted(starts) == sorted((city, rate) for city in kept for rate in rates)
+
+
+def count_table(counts: np.ndarray, signal: np.ndarray, truths: np.ndarray, pooled: np.ndarray, weight: float = 1.0, lag: int = 8,
+                cap: int = 32) -> np.ndarray:
+    sums, nums = np.zeros((2, cap + 1)), np.zeros((2, cap + 1))
+    out = np.full(truths.shape, np.nan)
+    keys = signal.astype(np.int64), np.minimum(counts, cap).astype(np.int64)
+    for t in range(len(truths)):
+        if t >= lag:
+            seen = np.flatnonzero(pooled[t - lag])
+            np.add.at(sums, (keys[0][t - lag, seen], keys[1][t - lag, seen]), truths[t - lag, seen])
+            np.add.at(nums, (keys[0][t - lag, seen], keys[1][t - lag, seen]), 1.0)
+        total = nums.sum()
+        rate = sums.sum() / total if total else 0.5
+        now = np.flatnonzero(pooled[t])
+        key = keys[0][t, now], keys[1][t, now]
+        out[t, now] = (sums[key] + weight * rate) / (nums[key] + weight)
+    return out
