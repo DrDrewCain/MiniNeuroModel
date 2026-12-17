@@ -5,7 +5,7 @@ import pytest
 
 from src.world.live_streams import Stream
 from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
-                                   rate_cells, restricted, scored_of, stream_groups, covers, count_table)
+                                   rate_cells, restricted, scored_of, stream_groups, covers, count_table, pick_early, cells_in)
 
 
 def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
@@ -131,3 +131,21 @@ def test_the_count_table_forecasts_the_smoothed_share_seen_so_far_for_its_key_an
     again = count_table(counts, signal, changed, pooled, weight=1.0)
     assert np.array_equal(np.nan_to_num(found[:20], nan=-9.0), np.nan_to_num(again[:20], nan=-9.0))
     assert not np.allclose(found[20:, 0], again[20:, 0])
+
+
+def test_pick_early_takes_the_lowest_mean_and_on_a_tie_the_lower_rate() -> None:
+    assert pick_early({3e-4: np.array([0.2, 0.3]), 1e-4: np.array([0.3, 0.3]), 1e-3: np.array([0.1, np.nan])}) == 1e-3
+    assert pick_early({(1e-4, 3e-4): np.array([0.2]), (3e-5, 1e-3): np.array([0.2]), (1e-4, 1e-4): np.array([0.25])}) == (3e-5, 1e-3)
+    assert pick_early({3e-3: np.array([0.2]), 1e-4: np.array([0.2])}) == 1e-4
+
+
+def test_cells_in_scores_each_key_per_stream_inside_the_window_only() -> None:
+    truths = {"a": np.zeros((10, 1, 1)), "b": np.ones((10, 1, 1))}
+    scored = {"a": np.ones((10, 1), dtype=bool), "b": np.ones((10, 1), dtype=bool)}
+    forecasts = np.zeros((2, 10, 1, 1))
+    forecasts[0, :5], forecasts[0, 5:] = 0.5, 1.0
+    forecasts[1, :5], forecasts[1, 5:] = 0.5, 0.0
+    starts = [("a", (1e-4, 3e-4)), ("b", (1e-4, 3e-4))]
+    early = cells_in(forecasts, starts, ["a", "b"], truths, scored, (0, 5))
+    late = cells_in(forecasts, starts, ["a", "b"], truths, scored, (5, 10))
+    assert np.allclose(early[(1e-4, 3e-4)], [0.25, 0.25]) and np.allclose(late[(1e-4, 3e-4)], [1.0, 1.0])

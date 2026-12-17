@@ -8,8 +8,8 @@ import pytest
 import torch
 
 from src.world.jepa import effective_rank
-from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, final_weights, health_of, layers, load_learner, mlp, picks,
-                                    readout_loss_only, save_learner, stream_set, watch_until)
+from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, final_weights, health_of, latent_scaled, layers, load_learner,
+                                    mlp, note_latents, picks, readout_loss_only, readout_of, save_learner, stream_set, tent_features, watch_until)
 from src.world.live_streams import EVENTS, Stream, episode_events, episode_stream
 from src.world.motion import MOVING_STAGES
 from tests.unit.test_live_streams import FIELDS, episode
@@ -300,3 +300,81 @@ def test_the_frozen_encoder_readout_is_the_same_with_or_without_training_its_pre
         forecasts.append(np.nan_to_num(learner.forecasts, nan=-9.0))
     assert np.isfinite(forecasts[0]).all() and (forecasts[0] != -9.0).any()
     assert np.allclose(forecasts[0], forecasts[1], atol=1e-12)
+
+
+def test_the_encoder_and_the_readout_each_learn_at_their_own_rate() -> None:
+    found = event_streams([1, 2], 50, 0)
+    config = replace(small("latent", found), context=6, measures=(EVENTS[0],), watch=False, through=True)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [0.0, 3e-3], [0.0, 0.0], readout_rates=[3e-3, 0.0])
+    before = {k: v.detach().clone() for k, v in learner.params.items()}
+    watch_until(learner, data, 40, budget=1e9)
+    for name, value in learner.params.items():
+        moved = [not torch.equal(value.detach()[s], before[name][s]) for s in (0, 1)]
+        assert moved == ([True, False] if name.startswith("readout") else [False, True]), name
+
+
+def test_noted_latents_give_their_running_mean_and_spread_to_the_scaling() -> None:
+    found = event_streams([1], 40, 0)
+    config = replace(small("frozen", found), context=6, measures=(EVENTS[0],), scale_latent=True)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1], [3e-3], [0.0])
+    generator = torch.Generator().manual_seed(4)
+    first, second = torch.randn(1, 4, config.latent, generator=generator, dtype=torch.float64), torch.randn(1, 4, config.latent, generator=generator, dtype=torch.float64) * 3
+    note_latents(learner, first)
+    note_latents(learner, second)
+    both = torch.cat([first, second], dim=1)[0].numpy()
+    probe = torch.randn(1, 2, config.latent, generator=generator, dtype=torch.float64)
+    expected = (probe[0].numpy() - both.mean(axis=0)) / both.std(axis=0)
+    assert learner.latent_seen == 8
+    assert np.allclose(latent_scaled(learner, probe)[0].numpy(), expected, atol=1e-10)
+
+
+def test_a_scaled_latent_learner_notes_every_machine_at_every_forecast_second() -> None:
+    found = event_streams([1, 2], 40, 0)
+    config = replace(small("frozen", found), context=6, measures=(EVENTS[0],), scale_latent=True)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [3e-3, 3e-3], [0.0, 0.0])
+    watch_until(learner, data, 30, budget=1e9)
+    forecast_seconds = int(data.valid[:, :30].any(axis=(0, 2)).sum())
+    assert learner.latent_seen == forecast_seconds * data.host.shape[2]
+    assert learner.latent_total.shape == (2, config.latent) and np.isfinite(learner.latent_squares).all()
+
+
+def test_tent_features_split_each_number_into_fixed_tents_that_sum_to_one_and_hold_beyond_the_ends() -> None:
+    x = torch.tensor([[[-5.0, -3.0, 0.1], [0.55, 2.9, 7.0]]], dtype=torch.float64)
+    found = tent_features(x, 12)
+    assert found.shape == (1, 2, 36)
+    per = found.reshape(1, 2, 3, 12)
+    assert torch.allclose(per.sum(dim=-1), torch.ones(1, 2, 3, dtype=torch.float64))
+    assert torch.equal(per[0, 0, 0], per[0, 0, 1]) and torch.equal(per[0, 1, 2], tent_features(torch.full((1, 1, 1), 3.0, dtype=torch.float64), 12)[0, 0])
+    assert int((per > 0).sum(dim=-1).max()) <= 2
+
+
+def test_with_tents_the_readout_adds_a_learned_weight_per_tent_to_the_small_network() -> None:
+    found = event_streams([1, 2], 40, 0)
+    config = replace(small("raw", found), context=2, measures=(EVENTS[0],), tents=12)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [3e-3, 3e-3], [0.0, 0.0])
+    features = torch.randn(2, 3, 2 * config.frame, generator=torch.Generator().manual_seed(2), dtype=torch.float64)
+    expected = mlp(layers(learner.params, "readout"), features) + mlp(layers(learner.params, "tents"), tent_features(features, 12))
+    assert torch.allclose(readout_of(learner, features), expected, atol=1e-12)
+    watch_until(learner, data, 35, budget=1e9)
+    assert learner.steps["tents"].max() > 0 and np.array_equal(learner.steps["tents"], learner.steps["readout"])
+
+
+def test_a_run_with_every_new_option_cut_into_pieces_and_resumed_equals_one_uncut_run(tmp_path: Path) -> None:
+    found = event_streams([1, 2], 50, 0)
+    config = replace(small("latent", found), context=6, measures=(EVENTS[0],), scale_latent=True, tents=4, decode_now=True)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    whole = create_learner(config, data, [1, 2], [1e-3, 3e-4], [0.5, 0.5], readout_rates=[3e-3, 1e-3])
+    watch_until(whole, data, 45, budget=1e9)
+    part = create_learner(config, data, [1, 2], [1e-3, 3e-4], [0.5, 0.5], readout_rates=[3e-3, 1e-3])
+    watch_until(part, data, 25, budget=1e9)
+    save_learner(part, tmp_path / "piece")
+    resumed = load_learner(tmp_path / "piece", data)
+    watch_until(resumed, data, 45, budget=1e9)
+    assert np.array_equal(np.nan_to_num(whole.forecasts, nan=-9.0), np.nan_to_num(resumed.forecasts, nan=-9.0))
+    assert resumed.latent_seen == whole.latent_seen and torch.equal(resumed.readout_rates, whole.readout_rates)
+    for name in whole.params:
+        assert torch.equal(whole.params[name], resumed.params[name])

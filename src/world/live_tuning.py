@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from typing import TypeVar
+
 import numpy as np
 
 from .live_scores import best_rate, compared, plain_rate, waits_in, window_errors
 from .live_streams import Stream
 from .motion import MOVING_STAGES
 
+Key = TypeVar("Key", float, tuple[float, float])
 TUNING_CITIES = ("amsterdam", "bangkok", "barcelona", "beijing", "berlin", "cairo", "chicago-downtown", "hong-kong", "las-vegas", "los-angeles", "miami", "moscow")
 MORE_CITIES = ("munich", "new-york", "rome", "san-diego", "san-francisco", "san-jose", "seattle", "shanghai", "singapore", "toronto", "vancouver", "washington")
 CITIES = TUNING_CITIES + MORE_CITIES
@@ -36,12 +39,23 @@ def kept_streams(event: str, scored: dict[str, np.ndarray]) -> list[str]:
 
 def rate_cells(forecasts: np.ndarray, starts: list[tuple[str, float]], kept: list[str], truths: dict[str, np.ndarray],
                scored: dict[str, np.ndarray]) -> dict[float, np.ndarray]:
-    found: dict[float, dict[str, float]] = {}
-    for k, (city, rate) in enumerate(starts):
+    return cells_in(forecasts, starts, kept, truths, scored, TUNING_WINDOW)
+
+
+def cells_in(forecasts: np.ndarray, starts: list[tuple[str, Key]], kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
+             window: tuple[int, int]) -> dict[Key, np.ndarray]:
+    found: dict[Key, dict[str, float]] = {}
+    for k, (city, key) in enumerate(starts):
         if city in kept:
-            error = window_errors(forecasts[k: k + 1], truths[city][None], scored[city][None], *TUNING_WINDOW, 0)[0]
-            found.setdefault(rate, {})[city] = float(error)
-    return {rate: np.array([errors[c] for c in kept]) for rate, errors in found.items()}
+            error = window_errors(forecasts[k: k + 1], truths[city][None], scored[city][None], *window, 0)[0]
+            found.setdefault(key, {})[city] = float(error)
+    return {key: np.array([errors[c] for c in kept]) for key, errors in found.items()}
+
+
+def pick_early(cells: dict[Key, np.ndarray]) -> Key:
+    scores = {key: float(np.nanmean(errors)) for key, errors in cells.items()}
+    lowest = min(scores.values())
+    return min(key for key, score in scores.items() if score == lowest)
 
 
 def plain_cells(kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[float, np.ndarray]:

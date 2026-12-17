@@ -20,7 +20,9 @@ BETAS = (0.9, 0.999)
 EPS = 1e-8
 HEALTH_POOL = 1024
 DIRECTION_SEED = 7_000_000
-PARTS = ("encoder", "predictor", "decoder", "readout")
+PARTS = ("encoder", "predictor", "decoder", "readout", "tents")
+READOUT_PARTS = ("readout", "tents")
+TENT_REACH = 3.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class Config:
     sigreg_batch: int = 0
     measures: tuple[str, ...] = MEASURES
     decode_now: bool = False
+    tents: int = 0
+    scale_latent: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class Learner:
     config: Config
     seeds: list[int]
     rates: torch.Tensor
+    readout_rates: torch.Tensor
     decodes: torch.Tensor
     params: dict[str, torch.Tensor]
     fixed: dict[str, torch.Tensor]
@@ -74,6 +79,9 @@ class Learner:
     forecasts: np.ndarray
     health: list[dict[str, object]]
     next_second: int
+    latent_total: np.ndarray
+    latent_squares: np.ndarray
+    latent_seen: int
 
 
 def chances_of(measures: tuple[str, ...]) -> list[int]:
@@ -101,7 +109,10 @@ def stream_set(streams: list[Stream], dtype: torch.dtype, device: torch.device, 
 
 def layer_sizes(config: Config, decoding: bool) -> dict[str, list[int]]:
     inputs = config.context * config.frame
-    sizes = {"readout": [inputs if config.kind == "raw" else config.latent, config.readout, len(config.measures)]}
+    read = inputs if config.kind == "raw" else config.latent
+    sizes = {"readout": [read, config.readout, len(config.measures)]}
+    if config.tents:
+        sizes["tents"] = [read * config.tents, len(config.measures)]
     if config.kind != "raw":
         sizes["encoder"] = [inputs, config.width, config.width, config.latent]
     if config.kind == "latent" and config.watch:
@@ -132,7 +143,7 @@ def initial(sizes: dict[str, list[int]], seeds: list[int], dtype: torch.dtype, d
     return out
 
 
-def create_learner(config: Config, data: StreamSet, seeds: list[int], rates: list[float], decodes: list[float]) -> Learner:
+def create_learner(config: Config, data: StreamSet, seeds: list[int], rates: list[float], decodes: list[float], readout_rates: list[float] | None = None) -> Learner:
     if config.measures != data.measures:
         raise ValueError("the learner and the streams ask different measures")
     if data.first < config.context - 1:
@@ -142,11 +153,13 @@ def create_learner(config: Config, data: StreamSet, seeds: list[int], rates: lis
     learned = {k: v for k, v in weights.items() if not (config.kind == "frozen" and k.startswith("encoder"))}
     fixed = {k: v for k, v in weights.items() if k not in learned}
     starts, features = data.host.shape[0], data.host.shape[3]
-    return Learner(config=config, seeds=list(seeds), rates=torch.tensor(rates, dtype=dtype, device=device), decodes=torch.tensor(decodes, dtype=dtype, device=device),
+    return Learner(config=config, seeds=list(seeds), rates=torch.tensor(rates, dtype=dtype, device=device),
+                   readout_rates=torch.tensor(rates if readout_rates is None else readout_rates, dtype=dtype, device=device), decodes=torch.tensor(decodes, dtype=dtype, device=device),
                    params={k: v.requires_grad_(True) for k, v in learned.items()}, fixed=fixed, first={k: torch.zeros_like(v) for k, v in learned.items()},
                    second={k: torch.zeros_like(v) for k, v in learned.items()}, steps={p: np.zeros(starts, dtype=np.int64) for p in PARTS},
                    total=np.zeros((starts, features)), squares=np.zeros((starts, features)), seen=0,
-                   forecasts=np.full(data.valid.shape + (len(config.measures),), np.nan, dtype=np.float32), health=[], next_second=0)
+                   forecasts=np.full(data.valid.shape + (len(config.measures),), np.nan, dtype=np.float32), health=[], next_second=0,
+                   latent_total=np.zeros((starts, config.latent)), latent_squares=np.zeros((starts, config.latent)), latent_seen=0)
 
 
 def adam_update(param: torch.Tensor, grad: torch.Tensor, first: torch.Tensor, second: torch.Tensor, rate: torch.Tensor, steps: np.ndarray,
@@ -249,13 +262,41 @@ def decode_loss(learner: Learner, z: torch.Tensor, predicted: torch.Tensor, wind
     return out
 
 
+def tent_features(x: torch.Tensor, count: int) -> torch.Tensor:
+    centres = torch.linspace(-TENT_REACH, TENT_REACH, count, dtype=x.dtype, device=x.device)
+    width = 2 * TENT_REACH / (count - 1)
+    held = x.clamp(-TENT_REACH, TENT_REACH).unsqueeze(-1)
+    return torch.relu(1 - (held - centres).abs() / width).reshape(x.shape[0], x.shape[1], -1)
+
+
+def note_latents(learner: Learner, z: torch.Tensor) -> None:
+    found = z.detach().double().cpu().numpy()
+    learner.latent_total += found.sum(axis=1)
+    learner.latent_squares += (found ** 2).sum(axis=1)
+    learner.latent_seen += found.shape[1]
+
+
+def latent_scaled(learner: Learner, z: torch.Tensor) -> torch.Tensor:
+    mean, spread = scale_of(learner.latent_total, learner.latent_squares, learner.latent_seen, z.device, z.dtype)
+    return (z - mean[:, None, :]) / spread[:, None, :]
+
+
+def readout_of(learner: Learner, features: torch.Tensor) -> torch.Tensor:
+    config = learner.config
+    x = latent_scaled(learner, features) if config.scale_latent and config.kind != "raw" else features
+    out = mlp(layers(learner.params, "readout"), x)
+    if config.tents:
+        out = out + mlp(layers(learner.params, "tents"), tent_features(x, config.tents))
+    return out
+
+
 def progress_now(data: StreamSet, second: int, like: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return torch.tensor(data.progress_mean[:, second], dtype=like.dtype, device=like.device), torch.tensor(data.progress_spread[:, second], dtype=like.dtype,
                                                                                                          device=like.device)
 
 
 def readout_losses(learner: Learner, data: StreamSet, window: torch.Tensor, truths: torch.Tensor, second: int) -> torch.Tensor:
-    out = mlp(layers(learner.params, "readout"), features_of(learner, inputs_at(window, learner.config.context, 0)))
+    out = readout_of(learner, features_of(learner, inputs_at(window, learner.config.context, 0)))
     mean, spread = progress_now(data, second, out)
     chances, progress_columns = chances_of(learner.config.measures), progress_of(learner.config.measures)
     chance = (torch.sigmoid(out[..., chances]) - truths[..., chances]) ** 2
@@ -307,11 +348,12 @@ def learn(learner: Learner, data: StreamSet, second: int) -> None:
             part = name.split(".")[0]
             active = part_active(learner.config, part, watching, reading)
             grad = value.grad if value.grad is not None else torch.zeros_like(value)
-            value.copy_(adam_update(value.detach(), grad, learner.first[name], learner.second[name], learner.rates, learner.steps[part], active))
+            rates = learner.readout_rates if part in READOUT_PARTS else learner.rates
+            value.copy_(adam_update(value.detach(), grad, learner.first[name], learner.second[name], rates, learner.steps[part], active))
 
 
 def part_active(config: Config, part: str, watching: np.ndarray, reading: np.ndarray) -> np.ndarray:
-    if part == "readout" or (part == "encoder" and not config.watch):
+    if part in READOUT_PARTS or (part == "encoder" and not config.watch):
         return reading
     return watching
 
@@ -338,7 +380,10 @@ def forecast(learner: Learner, data: StreamSet, second: int) -> None:
     mean, spread = scale_now(learner, data.frames.device, data.frames.dtype)
     window = data.frames[:, second - context + 1: second + 1].permute(0, 2, 1, 3)
     flat = ((window - mean[:, None, None, :]) / spread[:, None, None, :]).reshape(window.shape[0], window.shape[1], -1)
-    out = mlp(layers(learner.params, "readout"), features_of(learner, flat))
+    features = features_of(learner, flat)
+    if learner.config.scale_latent and learner.config.kind != "raw":
+        note_latents(learner, features)
+    out = readout_of(learner, features)
     centre, scale = progress_now(data, second, out)
     chances, progress_columns = chances_of(learner.config.measures), progress_of(learner.config.measures)
     values = out.clone()
@@ -411,11 +456,12 @@ def final_weights(learner: Learner, picked: list[int]) -> dict[str, torch.Tensor
 
 def save_learner(learner: Learner, path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
-    state = {"config": asdict(learner.config), "seeds": learner.seeds, "rates": learner.rates.cpu(), "decodes": learner.decodes.cpu(),
+    state = {"config": asdict(learner.config), "seeds": learner.seeds, "rates": learner.rates.cpu(), "readout_rates": learner.readout_rates.cpu(), "decodes": learner.decodes.cpu(),
              "params": {k: v.detach().cpu() for k, v in learner.params.items()}, "fixed": {k: v.cpu() for k, v in learner.fixed.items()},
              "first": {k: v.cpu() for k, v in learner.first.items()}, "second": {k: v.cpu() for k, v in learner.second.items()},
              "steps": {k: v.tolist() for k, v in learner.steps.items()}, "total": learner.total, "squares": learner.squares, "seen": learner.seen,
-             "health": json.dumps(learner.health), "next_second": learner.next_second}
+             "health": json.dumps(learner.health), "next_second": learner.next_second, "latent_total": learner.latent_total, "latent_squares": learner.latent_squares,
+             "latent_seen": learner.latent_seen}
     torch.save(state, path / "state.tmp")
     np.save(path / "forecasts.tmp.npy", learner.forecasts)
     (path / "forecasts.tmp.npy").replace(path / "forecasts.npy")
@@ -429,9 +475,14 @@ def load_learner(path: Path, data: StreamSet) -> Learner:
     def moved(found: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         return {k: v.to(dtype=dtype, device=device) for k, v in found.items()}
 
-    return Learner(config=Config(**state["config"]), seeds=list(state["seeds"]), rates=state["rates"].to(dtype=dtype, device=device),
+    config = Config(**state["config"])
+    starts = len(state["seeds"])
+    return Learner(config=config, seeds=list(state["seeds"]), rates=state["rates"].to(dtype=dtype, device=device),
+                   readout_rates=state.get("readout_rates", state["rates"]).to(dtype=dtype, device=device),
                    decodes=state["decodes"].to(dtype=dtype, device=device), params={k: v.requires_grad_(True) for k, v in moved(state["params"]).items()},
                    fixed=moved(state["fixed"]), first=moved(state["first"]), second=moved(state["second"]),
                    steps={k: np.array(v, dtype=np.int64) for k, v in state["steps"].items()}, total=np.asarray(state["total"]),
                    squares=np.asarray(state["squares"]), seen=int(state["seen"]), forecasts=np.load(path / "forecasts.npy"),
-                   health=list(json.loads(state["health"])), next_second=int(state["next_second"]))
+                   health=list(json.loads(state["health"])), next_second=int(state["next_second"]),
+                   latent_total=np.asarray(state.get("latent_total", np.zeros((starts, config.latent)))),
+                   latent_squares=np.asarray(state.get("latent_squares", np.zeros((starts, config.latent)))), latent_seen=int(state.get("latent_seen", 0)))
