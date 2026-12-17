@@ -15,7 +15,8 @@ from src.world.live_memory import MemoryConfig, create_memory_learner, load_memo
 from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
-from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, plain_cells, rate_cells, scored_of
+from src.world.live_scores import waits_in
+from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells, rate_cells, scored_of
 from src.world.motion import load_motion
 
 LONGEST = 32
@@ -243,7 +244,9 @@ def event_report(folder: Path, old: Path, event: str) -> dict[str, object]:
     kept, truths, scored = event_inputs(folder, old, event)
     cells = {context: run_cells(folder, run_name(event, context), kept, truths, scored) for context in CONTEXTS}
     plain = plain_cells(kept, truths, scored)
-    return {"streams_kept": kept, "brier": {f"c{c}": mean_of(cells[c]) for c in CONTEXTS}, "plain_rate": float(np.nanmean(plain[0.0])),
+    return {"streams_kept": kept, "waits": {c: int(waits_in(scored[c][None], TUNING_WINDOW)[0]) for c in CITIES},
+            "per_stream_c32_minus_c1": per_stream(cells[32], cells[1], kept), "brier": {f"c{c}": mean_of(cells[c]) for c in CONTEXTS},
+            "plain_rate": float(np.nanmean(plain[0.0])),
             "c32_vs_c1": against(cells[32], cells[1], DRAWS, 0), "c32_vs_c4": against(cells[32], cells[4], DRAWS, 0),
             "c4_vs_c1": against(cells[4], cells[1], DRAWS, 0), "c1_vs_plain": against(cells[1], plain, DRAWS, 0)}
 
@@ -261,6 +264,46 @@ def labels_pairs(folder: Path, kept: list[str], truths: dict[str, np.ndarray], s
 
 def best_pair(pairs: dict[str, np.ndarray]) -> str:
     return min(pairs, key=lambda k: float(np.nanmean(pairs[k])))
+
+
+def pairs_of(folder: Path, pattern: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    found = {}
+    for run in sorted((folder / "runs").glob(pattern)):
+        if not (run / "forecasts.npy").exists():
+            continue
+        readout = float(json.loads((run / "setup.json").read_text())["readout_rate"])
+        for memory_rate, errors in run_cells(folder, run.name, kept, truths, scored).items():
+            found[f"readout {readout:g}, memory {memory_rate:g}"] = errors
+    return found
+
+
+def interval(candidate: np.ndarray, opponent: np.ndarray) -> dict[str, object]:
+    return compared(candidate, opponent, ["streams"] * len(candidate), 0.95, DRAWS, 0)
+
+
+def best_cells(cells: dict[float, np.ndarray]) -> np.ndarray:
+    return cells[best_rate(cells, np.ones(len(next(iter(cells.values()))), dtype=bool))]
+
+
+def tries_report(folder: Path, old: Path) -> dict[str, object]:
+    kept, truths, scored = event_inputs(folder, old, EVENTS[1])
+    raw = raw_grid(folder, kept, truths, scored)
+    plain = plain_cells(kept, truths, scored)
+    opponents = {"plain_rate": best_cells(plain), "numbers_alone": best_cells(raw[1]), "numbers_32s": best_cells(raw[32])}
+    out: dict[str, object] = {"streams": kept}
+    pairs = pairs_of(folder, f"{EVENTS[1]}-memory-chrono-r*", kept, truths, scored)
+    if pairs and (folder / "runs" / f"{EVENTS[1]}-memory-chrono-untrained" / "forecasts.npy").exists():
+        chosen = best_pair(pairs)
+        untrained = run_cells(folder, f"{EVENTS[1]}-memory-chrono-untrained", kept, truths, scored)
+        out["try_1"] = {"brier": {k: float(np.nanmean(v)) for k, v in pairs.items()}, "untrained": mean_of(untrained), "best": chosen,
+                        "against": {**{o: interval(pairs[chosen], v) for o, v in opponents.items()}, "untrained": interval(pairs[chosen], best_cells(untrained))}}
+    jepa = {v: run_cells(folder, f"{EVENTS[1]}-jepa-{v}", kept, truths, scored) for v in JEPA_VARIANTS if (folder / "runs" / f"{EVENTS[1]}-jepa-{v}" / "forecasts.npy").exists()}
+    if "candidate" in jepa:
+        grids = {"plain_rate": plain, "numbers_alone": raw[1], "numbers_32s": raw[32], **({"untrained_frozen": jepa["frozen"]} if "frozen" in jepa else {})}
+        out["try_2"] = {"brier": {v: mean_of(c) for v, c in jepa.items()},
+                        "candidate": {o: against(jepa["candidate"], g, DRAWS, 0) for o, g in grids.items()},
+                        **({"labels": {o: against(jepa["labels"], g, DRAWS, 0) for o, g in grids.items()}} if "labels" in jepa else {})}
+    return out
 
 
 def checks_report(folder: Path, old: Path) -> dict[str, object]:
@@ -287,7 +330,7 @@ def checks_report(folder: Path, old: Path) -> dict[str, object]:
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
     cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks", "chrono",
-                                        "chrono-untrained", "jepa"), required=True)
+                                        "chrono-untrained", "jepa", "score-tries"), required=True)
     cli.add_argument("--jepa", choices=tuple(JEPA_VARIANTS), default="candidate")
     cli.add_argument("--readout-rate", type=float, default=3e-4)
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
@@ -320,6 +363,9 @@ def main() -> None:
         result = chrono_untrained_step(args.folder, args.old, args.budget)
     elif args.step == "jepa":
         result = jepa_step(args.folder, args.old, args.jepa, args.budget)
+    elif args.step == "score-tries":
+        result = tries_report(args.folder, args.old)
+        (args.folder / "tries.json").write_text(json.dumps(result, indent=1) + "\n")
     elif args.step == "score-checks":
         result = checks_report(args.folder, args.old)
         (args.folder / "checks.json").write_text(json.dumps(result, indent=1) + "\n")
