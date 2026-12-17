@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from src.world.live_streams import (FIRST, MEASURES, Stream, batch_moments, episode_stream, pool_counts, progress_stats, running_scale, switched_stream)
+from src.world.live_streams import (EVENTS, FIRST, MEASURES, Stream, batch_moments, crossing_opens, episode_events, episode_stream, pool_counts, progress_stats,
+                                    running_scale, switched_stream)
 from src.world.motion import frame_inputs
 from src.world.readouts import AHEAD, baseline_columns, readout_targets, target_index
 
 SLOT_FIELDS = tuple(f"n{j}_{v}" for j in range(8) for v in ("kind", "f", "s", "vf", "vs"))
-FIELDS = ("t", "heading", "stage", "speed", "accel", "turn", "pace", "crossing_change", "free_0") + SLOT_FIELDS
+FIELDS = ("t", "heading", "stage", "speed", "accel", "turn", "pace", "crossing_m", "crossing_signal", "crossing_open", "crossing_change", "free_0") + SLOT_FIELDS
 
 
 def machine_rows(rng: np.random.Generator, seconds: int) -> np.ndarray:
@@ -17,6 +18,9 @@ def machine_rows(rng: np.random.Generator, seconds: int) -> np.ndarray:
     rows[:, FIELDS.index("speed")] = np.abs(rng.normal(1.0, 0.8, seconds))
     rows[:, FIELDS.index("pace")] = rng.integers(0, 2, seconds)
     rows[:, FIELDS.index("free_0")] = rng.uniform(0, 10, seconds)
+    rows[:, FIELDS.index("crossing_m")] = np.where(rng.random(seconds) < 0.3, 99.0, rng.uniform(0, 40, seconds))
+    rows[:, FIELDS.index("crossing_signal")] = 1.0
+    rows[:, FIELDS.index("crossing_open")] = rng.integers(0, 2, seconds)
     for j in range(8):
         rows[:, FIELDS.index(f"n{j}_kind")] = rng.integers(0, 4, seconds)
         for v in ("f", "s", "vf", "vs"):
@@ -108,3 +112,50 @@ def test_progress_is_scaled_by_the_moving_moments_already_in_the_pool() -> None:
     values = truths[pool]
     assert np.allclose(mean[20], values[:, 2:4].mean(0)) and np.allclose(spread[20], values[:, 2:4].std(0))
     assert np.array_equal(mean[5], [0.0, 0.0]) and np.array_equal(spread[5], [1.0, 1.0])
+
+
+def crossing_rows(distance: list[float], opened: list[int]) -> np.ndarray:
+    rows = np.zeros((len(distance), len(FIELDS)))
+    rows[:, FIELDS.index("crossing_m")] = distance
+    rows[:, FIELDS.index("crossing_open")] = opened
+    return rows
+
+
+def test_a_closed_crossing_ahead_opens_when_it_is_seen_open_or_left_behind_within_five_seconds() -> None:
+    seen = crossing_rows([20, 15, 10, 6, 3, 1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
+    found = crossing_opens(seen, FIELDS)
+    assert found.tolist()[:8] == [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] and np.isnan(found[8:]).all()
+    passed = crossing_rows([12, 8, 4, 1, 0, 0, 0, 0, 99, 99, 99, 99, 99, 99], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    found = crossing_opens(passed, FIELDS)
+    assert found.tolist()[:8] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    assert np.isnan(found[8:]).all()
+
+
+def test_a_crossing_replaced_away_from_the_line_leaves_the_question_unasked_and_far_or_open_crossings_are_not_asked() -> None:
+    rerouted = crossing_rows([25, 22, 19, 16, 28, 26, 24, 22, 20, 18, 16, 14], [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1])
+    found = crossing_opens(rerouted, FIELDS)
+    assert np.isnan(found[:4]).all()
+    unasked = crossing_rows([45, 40, 35, 31, 25, 20, 99, 99, 10, 5, 5, 5, 5, 5, 5], [0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    found = crossing_opens(unasked, FIELDS)
+    assert np.isnan(found[[0, 1, 2, 3, 4, 5, 6, 7]]).all() and found[8] == 0.0 and np.isnan(found[-5:]).all()
+
+
+def test_the_event_truths_are_blocked_within_eight_seconds_and_the_crossing_opening_cut_to_the_episode() -> None:
+    rows = episode(3, 60)
+    events = episode_events(rows, FIELDS, 60)
+    assert EVENTS == ("stop_8", "opens_5") and events.shape == (60, 4, 2)
+    for m, table in enumerate(rows):
+        cut = table[:60]
+        assert np.array_equal(events[:, m, 0], readout_targets(cut, FIELDS)[:, target_index("stop_8")], equal_nan=True)
+        assert np.array_equal(events[:, m, 1], crossing_opens(cut, FIELDS), equal_nan=True)
+
+
+def test_progress_stats_follow_the_columns_asked_for_and_none_when_none_are_asked() -> None:
+    valid = np.ones((20, 1), dtype=bool)
+    truths = np.arange(40, dtype=float).reshape(20, 1, 2)
+    stream = Stream(frames=np.zeros((20, 1, 3), dtype=np.float32), truths=truths, baselines=truths, stage=np.ones((20, 1), dtype=int), pace=np.zeros((20, 1)),
+                    valid=valid)
+    mean, spread = progress_stats(stream, (1,))
+    assert mean.shape == (20, 1) and np.isclose(mean[12, 0], truths[: 12 - AHEAD + 1, 0, 1].mean())
+    empty_mean, empty_spread = progress_stats(stream, ())
+    assert empty_mean.shape == (20, 0) and empty_spread.shape == (20, 0)

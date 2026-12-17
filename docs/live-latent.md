@@ -571,6 +571,9 @@ Each at its best rate, paired by stream, 95% intervals. Each difference is oppon
 - **A longer past.** The frame says that a crossing is closed, not for how long. The light's timing is hidden (`crossing_change` is never read), but its past shows in the stream.
   - In episode 3 of six tuning cities there are 2,105 moments with a closed crossing within 30 m. The share that opens within 5 s is 0.42 when it has been closed for under 5 s, 0.11 at 5 to 15 s, and 0.65 at 15 to 30 s.
   - This is a rough count: "closed so far" restarts whenever the crossing's distance jumps.
+  - **Corrected on 2026-12-17: this count was wrong in two ways.** The corrected numbers are in "Step 1" below.
+    - It left out the waits at the line (distance 0).
+    - Its label missed openings that came between two recorded seconds when the machine drove straight through. In those cases the next row already shows the next crossing.
   - The same goes for how long a body ahead has stood still, and for the machine's own recent stops.
   - For blocked within 3 s the past adds little: context 4 did not help cold in tuning, and raw learning live on one second already beats constant velocity.
 - **The other machines.** One learner serves four machines, but each frame holds only what its own machine senses. What another machine saw further along a shared route is in no frame. A latent could only know it by reading the other machines' frames at the same second.
@@ -599,3 +602,113 @@ Each at its best rate, paired by stream, 95% intervals. Each difference is oppon
     - the held runs' `state.pt` files (about 1.3 GB; the forecasts are kept);
     - the tuning and cause runs' `state.pt` files (about 0.5 GB).
   - Nothing was deleted. My own temporary files are scripts of under 1 MB.
+
+## Step 1: does the past help? (fixed 2026-12-17, 00:30, before the runs)
+
+The coordinator accepted that question 4 cannot be passed on blocked within 3 s with one second of context. That result stays above as a failure.
+- Step 1 asks whether 32 seconds of the past beat one second, on two events, with raw learning live, on tuning streams only.
+- If 32 seconds do not beat one by an interval above zero, this line stops.
+
+### The two events, from the stream alone
+
+- **Blocked within 8 s.** The simulator's `stop_8`: a forced stop (speed under 0.2 m/s while pace asks to move) in the next 8 seconds. It is asked at every moving moment.
+- **The crossing ahead opens within 5 s.**
+  - **When it is asked:** when the crossing ahead is closed and within 30 m.
+  - **Answer 1:** within the next five recorded seconds the crossing is seen open, or it is left behind. Left behind means the distance to the crossing ahead was under 2 m and then rose by more than 2 m, so the machine crossed. Only an open crossing can be crossed.
+  - **Not asked:** if the crossing ahead changes while the machine is 2 m or more from it (a new route), the question about the old crossing has no answer.
+  - **Answer 0:** otherwise.
+  - **A check, not an input.** On signalised crossings, the label agrees with the simulator's hidden time to the next change (`crossing_change` ≤ 5) at every one of the 14,738 signalised moments scored below.
+    - The hidden field is used for this check only. It is not a label and not an input.
+    - No moment ended up not asked.
+- **What the frame shows.** It shows the crossing's distance, whether it is signalised, and whether it is open now. It does not show for how long the crossing has been closed.
+  - On these streams, the share that opens within 5 s by seconds closed so far is:
+
+    | Closed so far | Share opening within 5 s | Moments |
+    |---|---|---|
+    | under 5 s | 0.25 | 4,070 |
+    | 5 to 10 s | 0.055 | 3,409 |
+    | 10 to 15 s | 0.054 | 3,501 |
+    | 15 to 20 s | 0.63 | 3,625 |
+    | 20 to 25 s | 0.996 | 1,455 |
+
+  - The closed phase of a signalised crossing lasts about 22 s. So the past of the stream holds most of the answer, and one second holds little of it.
+
+### Streams
+
+- **The 12 tuning streams** (episode 3 of amsterdam, bangkok, barcelona, beijing, berlin, cairo, chicago-downtown, hong-kong, las-vegas, los-angeles, miami, moscow).
+- **Twelve more streams:** episode 3 of munich, new-york, rome, san-diego, san-francisco, san-jose, seattle, shanghai, singapore, toronto, vancouver and washington.
+  - Twelve streams gave wide intervals last time, and the crossing event is concentrated in a few of them.
+  - Seoul is left out: its episode 3 has no moving moment in minutes 30 to 60.
+  - Mumbai, Paris, São Paulo and Tokyo are kept for the final run, and the four held cities are used up.
+- **Counts per stream in minutes 30 to 60.** A wait is a run of consecutive asked seconds of one machine. Blocked moments are moving moments.
+
+  | Stream | Crossing waits | Crossing moments | Opens within 5 s | Blocked moments | Blocked within 8 s |
+  |---|---|---|---|---|---|
+  | amsterdam | 15 | 222 | 0.32 | 5,948 | 0.087 |
+  | bangkok | 28 | 365 | 0.32 | 5,769 | 0.097 |
+  | barcelona | 33 | 111 | 0.97 | 6,242 | 0.082 |
+  | beijing | 4 | 10 | 1.00 | 2,164 | 0.041 |
+  | berlin | 85 | 932 | 0.35 | 6,610 | 0.151 |
+  | cairo | 0 | 0 | | 354 | 0.088 |
+  | chicago-downtown | 79 | 1,428 | 0.28 | 6,427 | 0.195 |
+  | hong-kong | 27 | 370 | 0.31 | 4,029 | 0.175 |
+  | las-vegas | 43 | 431 | 0.41 | 4,645 | 0.151 |
+  | los-angeles | 47 | 332 | 0.52 | 6,625 | 0.095 |
+  | miami | 64 | 921 | 0.30 | 6,972 | 0.191 |
+  | moscow | 7 | 36 | 0.86 | 5,888 | 0.043 |
+  | munich | 8 | 97 | 0.36 | 6,573 | 0.147 |
+  | new-york | 83 | 1,456 | 0.30 | 6,913 | 0.210 |
+  | rome | 26 | 291 | 0.34 | 6,152 | 0.101 |
+  | san-diego | 98 | 1,704 | 0.28 | 6,633 | 0.275 |
+  | san-francisco | 80 | 1,313 | 0.28 | 6,933 | 0.219 |
+  | san-jose | 48 | 535 | 0.37 | 6,635 | 0.132 |
+  | seattle | 88 | 1,179 | 0.32 | 6,167 | 0.211 |
+  | shanghai | 51 | 226 | 0.62 | 6,047 | 0.132 |
+  | singapore | 4 | 28 | 0.39 | 1,551 | 0.141 |
+  | toronto | 76 | 1,371 | 0.26 | 6,660 | 0.246 |
+  | vancouver | 106 | 1,598 | 0.30 | 6,860 | 0.261 |
+  | washington | 72 | 1,110 | 0.30 | 6,678 | 0.228 |
+
+- **Which streams count.**
+  - The unit is the stream. Seconds within one wait are near copies of each other, so they are not independent.
+  - **The crossing event** counts only streams with at least 10 waits in minutes 30 to 60. That leaves 19 streams, 9 of them tuning streams. The limit was chosen on these counts only.
+  - **Blocked within 8 s** counts all 24 streams.
+
+### The runs
+
+- **Learner.** Raw learning live as before: one hidden layer of 64, per-start AdamW, batches of 32 (the four newest moments, then draws from the pool).
+- **One learner per event.** Each readout draws only from its own event's asked moments, so the 6,000 blocked moments in a stream do not swamp a few hundred crossing moments.
+- **Context.** 1, 4 and 32 seconds of the 96 numbers.
+  - All three learn from, and are scored on, the same moments: second 31 onward, so that 32 seconds are always behind.
+  - The same seeds give the same draws, so only the window differs.
+- **Rates.** 3e-4, 1e-3 and 3e-3 for every context.
+  - All nine cells are reported.
+  - The main line takes each context at its best rate by mean Brier in minutes 30 to 60. The matched-rate comparisons are reported beside it.
+- **Score.**
+  - The Brier score in minutes 30 to 60 (seconds 1800 to 3591), as each stream's mean over its asked moments.
+  - The interval is a 95% bootstrap over streams, with 10,000 draws.
+  - The two events are reported separately. The plain rate (each stream's running share so far) is shown beside them.
+- **Rule.** For each event, step 1 holds if 32 seconds beat one second with the 95% interval above zero.
+  - Step 2 runs only on an event where step 1 holds.
+  - If it holds for neither event, this line stops here.
+
+### What I expect, written before the runs
+
+- **A ceiling, not a forecast.** It is a lookup of the share that opens, fitted on the other cities and tested on each city in turn.
+  - **One second:** keyed by signalised or not and by distance band (under 2 m, 2 to 10 m, 10 to 30 m). Mean Brier 0.180.
+  - **32 seconds:** the same keys plus seconds closed so far, up to 31. Mean Brier 0.042.
+  - **Gain of 32 seconds over one:** +0.138 [+0.117, +0.156] on the 19 streams, and +0.126 [+0.089, +0.155] on the 9 tuning streams among them.
+  - **Gain of four seconds over one:** only +0.006.
+- **The live learner.**
+  - It starts from nothing, with 3,072 inputs at 32 seconds. It must find the 22-second timing in about 100 to 200 waits of its own stream, mixed with crossings that are not signalised.
+  - I expect it to take a part of the ceiling, about +0.02 to +0.06. The interval should be about ±0.015 on 19 streams.
+  - If it fails, that reads as "could not learn the timing in an hour from nothing", not as "the past holds nothing".
+- **Blocked within 8 s.**
+  - A ceiling keyed on stopped now, stopped seconds in the last 4, and stopped seconds in the last 32 gives:
+    - 32 seconds over one: +0.002 [+0.001, +0.003];
+    - 32 seconds over four: +0.0005 [−0.0003, +0.0012].
+  - So I expect level, with an interval spanning zero. It may come out worse, because 32 times the inputs is slower to learn from.
+- **Disk.**
+  - Twelve new stream files take about 85 MB, and the event files a few MB.
+  - The two context-32 learners take about 0.2 GB each, and the others much less.
+  - In all, well under the 3 GB allowed.
