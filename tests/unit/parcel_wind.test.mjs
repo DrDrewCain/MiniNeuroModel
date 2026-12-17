@@ -177,17 +177,25 @@ test("while a carrier waits for the wind on a bay, the drones queued for its cha
   assert.ok(run(300,()=>fleet.errands.some(errand=>errand.carrying&&!errand.winch)),"no parcel left its pickup");
   air.now={temperature:-2,windSpeed:24,windGust:36,windToward:[.6,.8]};
   assert.ok(run(900,()=>rows.some(row=>row.event==="charged"&&row.waiting)),"no carrier charged and then waited for the wind on its bay");
-  const waitedAt=fleet.clock,span=300,samples=[],queued=new Set(),charged=new Set();
+  const waitedAt=fleet.clock,span=300,samples=[],queuedAt=new Map(),flown=new Map(),charged=new Set();
+  let last=poses.map(p=>({x:p.x,y:p.y,z:p.z})),before=energy.snapshot(poses).drones;
   run(3*span,()=>{
-    energy.snapshot(poses).drones.forEach((state,i)=>{
-      if(state==="queued")queued.add(i);
-      if(state==="charging"&&queued.has(i))charged.add(i);
+    const at=fleet.clock-waitedAt,states=energy.snapshot(poses).drones;
+    states.forEach((state,i)=>{
+      if(state==="queued"&&before[i]!=="queued"&&at>=span&&at<2*span){queuedAt.set(i,at);flown.set(i,0);charged.delete(i);}
+      if(!queuedAt.has(i))return;
+      flown.set(i,(flown.get(i)??0)+Math.hypot(poses[i].x-last[i].x,poses[i].y-last[i].y,poses[i].z-last[i].z));
+      if(state==="charging")charged.add(i);
     });
-    samples.push({at:fleet.clock-waitedAt,charges:poses.map((_,i)=>energy.charge(i))});
+    last=poses.map(p=>({x:p.x,y:p.y,z:p.z}));
+    before=states;
+    samples.push({at,charges:poses.map((_,i)=>energy.charge(i))});
     return false;
   });
-  assert.ok(queued.size>0,"no drone queued for a charger in the "+3*span+" s after the carrier began to wait");
-  assert.deepEqual([...queued].filter(i=>!charged.has(i)).map(i=>"D"+(i+1)),[],"drones that queued for a charger and never charged");
+  const queued=[...queuedAt.keys()],named=indices=>indices.map(i=>"D"+(i+1));
+  assert.ok(queued.length>0,"no drone queued for a charger between "+span+" and "+2*span+" s after the carrier began to wait");
+  assert.deepEqual(named(queued.filter(i=>!(flown.get(i)>0))),[],"drones that queued for a charger and did not move again");
+  assert.deepEqual(named(queued.filter(i=>!charged.has(i))),[],"drones that queued for a charger and did not charge after");
   const early=samples.filter(sample=>sample.at<=span),late=samples.filter(sample=>sample.at>=2*span);
   const lowestEarly=i=>Math.min(...early.map(sample=>sample.charges[i])),highestLate=i=>Math.max(...late.map(sample=>sample.charges[i]));
   const fell=poses.map((_,i)=>highestLate(i)<lowestEarly(i)?"D"+(i+1)+" at least "+lowestEarly(i).toFixed(1)+"% in the first "+span+" s of the wait, at most "+highestLate(i).toFixed(1)+"% in its last "+span+" s":null);
