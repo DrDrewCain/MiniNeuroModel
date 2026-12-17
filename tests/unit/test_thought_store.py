@@ -736,6 +736,7 @@ def test_an_outcome_of_version_2_keeps_the_stated_number_and_version_1_stays_rea
     assert thought_problem(outcome_now(stated=None)) is None
     unread = side("minimac", value=101, minimac=101, read=False, share=0)
     assert thought_problem(outcome_now(stated={**STATED, "seconds": unread})) is None
+    assert thought_problem(outcome_now(stated={**STATED, "energy": {**STATED["energy"], "read": True}})) is None
     assert thought_problem(outcome()) is None
     assert thought_problem(outcome(stated=STATED)) is not None
     assert thought_problem(outcome(version=2)) is not None

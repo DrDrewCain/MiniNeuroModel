@@ -96,7 +96,9 @@ export function readIn(stated,joined,share){
   /** @param {Target} target @returns {Side} */
   const one=target=>{
     const side=stated[target];
-    return pending(side)&&joined?{...side,value:joined[target],read:true,share:share[target]}:side;
+    if(!joined)return side;
+    if(pending(side))return {...side,value:joined[target],read:true,share:share[target]};
+    return side.by==="planner"?{...side,read:true}:side;
   };
   return {seconds:one("seconds"),energy:one("energy")};
 }

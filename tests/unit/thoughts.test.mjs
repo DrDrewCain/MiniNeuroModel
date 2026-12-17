@@ -257,6 +257,7 @@ test("an outcome of version 2 keeps the number that was stated and whose it was,
   assert.equal(outcomeRecord({id,seconds:96,energy:3.1,error:null,taught:false,why:"not read",stated:null}).stated,null);
   const unread={...statedNow,seconds:sideOf("minimac",{value:101,minimac:101,read:false,share:0})};
   assert.ok(isThought({...kept,stated:unread}),"an order MiniMac never read keeps the plain numbers as MiniMac's side");
+  assert.ok(isThought({...kept,stated:{...statedNow,energy:{...statedNow.energy,read:true}}}),"the planner's side says whether MiniMac had read the order");
   const old={format:THOUGHT_FORMAT,version:1,type:"outcome",id,seconds:96,energy:3.1,error:{seconds:2,energy:.1},taught:true,why:null};
   assert.ok(isThought(old),"a version 1 outcome stays readable");
   assert.ok(!isThought({...old,stated:statedNow}),"version 1 has no stated number");
