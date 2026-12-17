@@ -1,6 +1,6 @@
 export const REWARD = Object.freeze({delivered: 1, onTime: 0.5, failed: -1, energy: -0.02});
 
-const VERSION = 1;
+export const VERSION = 1;
 const KEEP_SECONDS = 200;
 const KEEP_ORDERS = 500;
 const KEEP_REJECTED = 100;

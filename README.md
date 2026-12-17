@@ -1,8 +1,8 @@
 # MiniNeuroModel
 
-MiniMac is a mixture-of-experts language model with 1,009,661,184 parameters: 101 routed experts in 16 layers, one expert per layer for each token, so about 190.8 million parameters are active for each token. This repository also holds a browser simulator of an autonomous delivery fleet that the model is meant to learn from and eventually run in. The project began as MiniMacLLM, a small language model with continual learning on Apple Silicon, and the repository still contains that code.
+MiniMac is a mixture-of-experts language model with 1,009,661,184 parameters: 101 routed experts in 16 layers, one expert per layer for each token, so about 190.8 million parameters are active for each token. This repository also holds a browser simulator of an autonomous delivery fleet that the model runs in and learns from. The project began as MiniMacLLM, a small language model with continual learning on Apple Silicon, and the repository still contains that code.
 
-MiniMac is a language model so far. It has had only 24 training steps since it was grown from its dense 190.7M-parameter parent, and it has not been trained on the simulator yet.
+MiniMac is a language model so far. It has had only 24 training steps since it was grown from its dense 190.7M-parameter parent, and its weights have not been trained on the simulator yet: what it learns there is kept in a small regression on its hidden state (see Status).
 
 The simulator is a simulation only, and unarmed: the machines deliver, survey and find things.
 
@@ -14,13 +14,15 @@ Works today:
 
 - The simulator runs in a browser from a local Python server, with real cities, drones, rovers, people, traffic, day and night, and weather, once Three.js and the built 3D models are in place (see below).
 - MiniMac-13, the 1,009,661,184 parameter mixture-of-experts model (about 190.8M active per token), grown from a dense 190,698,368 parameter language model trained with MLX on Apple Silicon, and trained for only 24 steps since.
+- MiniMac-13 runs on the simulator page. The page loads it into a web worker, unless it is turned off (`?model=off`, an automated browser, or a check, snapshot or patrol run): all 1,009,661,184 parameters, as 8-bit weights with one 32-bit scale per row and the norms and routers in 32-bit floats (about 1.01 GB), each file checked against the SHA-256 in the package's manifest before it is used.
+- Every order a drone, rover or walking courier gets goes to one forward pass of the model, on a short text of the facts known at the offer: straight-line distances, parcel weight, charge, wind, temperature, rain and time until due. A small regression on the model's final hidden state, with no learning rate, turns that pass into an expected delivery time. Each finished delivery that may teach is scored against that expectation first and then learned from, and the lessons stay in the browser. The route planner still gives out every order: the card shows what MiniMac expected beside the planner's quote and what the trip took. [docs/live-learning.md](docs/live-learning.md) describes it.
 - Real-time learning measured on the dense parent: 320 online updates on a simulated mover, described below.
 - Two small separate models: one that predicts a rover's motion and one that copies a beam planner.
 
 In progress, with no results yet:
 
 - Training MiniMac as a JEPA-style world model on trips from the simulator.
-- Running the model inside the browser simulator.
+- MiniMac choosing among the planner's feasible bids. Its rule is being revised and nothing of it is built.
 - Machines reacting to the weather. `scripts/weather_physics.js` holds the design figures and has tests, but nothing calls it yet.
 
 ## The simulator
@@ -87,7 +89,7 @@ The record marks `reload_match` and `eligible` as false. The reloaded model's lo
 
 `scripts/grow_minimac.py` is a second, separate route: it widens a dense model to twice the width with its outputs preserved. Its record, `checkpoints/minimac-12/growth.json`, shows a model of 1,001,629,440 parameters.
 
-In progress: training MiniMac as a JEPA-style world model on trips from the simulator. It predicts in latent space with an action-conditioned predictor, keeps the mixture of experts and adds experts only when they lower held-out error. Running the model in the browser is the other half of that work. Neither is finished and there are no results to report.
+In progress: training MiniMac as a JEPA-style world model on trips from the simulator. It predicts in latent space with an action-conditioned predictor, keeps the mixture of experts and adds experts only when they lower held-out error. Running the model on the page is the other half of that work: it runs on every order and learns from deliveries (see Status), but its expectations decide nothing yet. Neither is finished and there are no results to report.
 
 ## Training and growth
 
@@ -390,6 +392,8 @@ Python, as configured in `pyproject.toml` (`testpaths = ["tests"]`):
 ```sh
 python -m pytest
 ```
+
+The page with the model, in Chrome with Playwright and the MiniMac-13 web package, against a running simulator: `PORT=<port> node scripts/verify_minimac.cjs` opens the page as a visitor does, waits for a pass on a real order and a lesson from a real delivery, opens the page again and checks that the lessons came back.
 
 The Python tests need PyTorch and pytest, and some read the built models. `requirements-dev.txt` lists the test and tooling packages.
 

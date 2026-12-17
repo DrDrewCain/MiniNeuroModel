@@ -1233,6 +1233,7 @@ function levelCheck() {
 
 const host = $("scene");
 function flightStatus(activity,detail=""){
+  if(drone?.held)live?.halted();
   put("mission",activity);
   put("flightDetail",detail);
   $("bar").classList.toggle("held",Boolean(drone?.held));
@@ -1257,6 +1258,7 @@ function initVehicle(){
   put("cameraStatus",fly?"Downward camera":"Robot camera");
   if(!fly)return;
   const record=row=>{
+    if(row.event==="dispatch")try{live?.dispatched(row);}catch{}
     if(row.event==="scan"||row.event==="confirmed"){
       const support=inventory.find(({box:[x,z]})=>Math.hypot(x-row.xyz[0],z-row.xyz[2])<.001);
       if(support)row={...row,support:{id:support.id,materials:support.materials,source:support.source}};
@@ -1269,7 +1271,8 @@ function initVehicle(){
   const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
   drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
-  drone.ledger=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
+  const books=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
+  drone.ledger={...books,record:event=>{const result=books.record(event);try{live?.booked(event);}catch{}return result;}};
   machines.follow(drone);
   $("instruction").value="";
 
@@ -1284,6 +1287,13 @@ function initVehicle(){
   senses=ground&&modelChoice.on?senseGround(ground):null;
   const joined=ground?ground.join({join:vehicle=>drone.join(vehicle,kerbFinder(vehicle.net,vehicle))}).filter(entry=>entry.accepted):[];
   if(joined.length)put("count",agentCount+(agentCount===1?" drone":" drones")+" · "+ground.tally(joined));
+  joinLive();
+}
+function joinLive(){
+  if(!live||!drone)return;
+  const fleet=drone;
+  live.use(site.city?site.kind+":"+(site.place??site.seed):site.kind,{kindOf:id=>fleet.vehicles.find(v=>v.id===id)?.kind??null,air:()=>world.weather?.air??null,scale:site.city?.scale??1});
+  live.follow(fleet);
 }
 const projected=new T.Vector3();
 function updateLabels(){
@@ -2026,9 +2036,10 @@ const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get go
   get inventory(){return inventory;},get robot() { return robotState; }, set wipe(v) { wipe = v; }, get patrol() { return patrol; }, set patrol(v) { patrol = Boolean(v); $("patrol").setAttribute("aria-pressed", String(patrol)); }, get models() { return useModels; }, set models(v) { useModels = v; }, build, get camMode() { return camMode; }, motion: () => siteRoot?.userData.motion?.summary() ?? null, LW, T};
 window.lab = lab;
 const modelChoice=modelWanted(params,navigator.webdriver===true);
-let fleetModel=null;
-const machines=createMachines(()=>fleetModel?.status()??(modelChoice.on?statusOf("loading"):offStatus(modelChoice.reason)));
+let fleetModel=null,live=null;
+const machines=createMachines(()=>fleetModel?.status()??(modelChoice.on?statusOf("loading"):offStatus(modelChoice.reason)),{told:()=>live});
 lab.model=()=>fleetModel?.status()??null;
+lab.live=()=>live?.summary()??null;
 lab.senses=()=>senses?.summary()??null;
 lab.lighting = lighting;
 lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
@@ -2042,7 +2053,12 @@ await initialWorld();
 if (params.get("patrol")==="1") startPatrol();
 world.start();
 requestAnimationFrame(frame);
-if(modelChoice.on&&droneModule&&!startGround)import("/fleet_inference.js").then(m=>{fleetModel=m.startModel({onChange:()=>lab.observatory.refresh()});},()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};lab.observatory.refresh();});
+if(modelChoice.on&&droneModule&&!startGround)Promise.all([import("/fleet_inference.js"),import("/live_model.js")]).then(([m,l])=>{
+  fleetModel=m.startModel({hidden:()=>document.hidden,onChange:()=>{live?.pump();lab.observatory.refresh();}});
+  live=l.createLiveModel({model:fleetModel,learner:l.startLearner({onChange:()=>lab.observatory.refresh()}),onChange:()=>lab.observatory.refresh()});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)fleetModel?.wake();});
+  joinLive();
+},()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};lab.observatory.refresh();});
 if(!staticFleet)setTimeout(pollLibrary, 4000);
 if (!staticFleet&&params.get("check")) runCheck(params.get("check"))();
 if (!staticFleet&&params.get("snap")) {

@@ -38,3 +38,23 @@ test("the real worker loads the trunk from /brain, asks for nothing else, and wa
   assert.ok(last.bytes>1_013_000_000&&last.bytes<1_015_000_000,String(last.bytes));
   assert.equal(new Set(asked).size,asked.length,"no file is asked for twice");
 });
+
+test("the warm worker gives back MiniMac's hidden state for texts of plain facts, the same each time, and refuses more than a call may carry",{skip:!hasNet},async()=>{
+  const posted=[];
+  globalThis.postMessage=message=>posted.push(message);
+  const reply=async(key,texts)=>{globalThis.onmessage({data:{type:"hidden",key,texts}});await until(()=>posted.some(m=>m.type==="hidden"&&m.key===key),60000);return posted.find(m=>m.type==="hidden"&&m.key===key);};
+  const text="drone order: pickup 640 m, drop 1210 m, 1.6 kg, charge 78%, wind 6 m/s, head 6, across 0, -3 C, rain 0.5, due 330 s";
+  const one=await reply(1,[text]);
+  assert.equal(one.error,undefined,one.error);
+  assert.equal(one.hidden.length,1);
+  assert.equal(one.hidden[0].length,896);
+  assert.ok(one.hidden[0].every(Number.isFinite));
+  assert.ok(one.tokens[0]>40&&one.tokens[0]<=64,String(one.tokens[0]));
+  const two=await reply(2,[text,text]);
+  assert.deepEqual(Array.from(two.hidden[0]),Array.from(one.hidden[0]),"the same text gives the same hidden state, alone or beside another");
+  assert.deepEqual(two.tokens,[one.tokens[0],one.tokens[0]]);
+  const long=await reply(3,[Array.from({length:128},(_,i)=>String(i%10)).join(" ")]);
+  assert.match(long.error,/over the 128 a call may carry/);
+  assert.equal(long.refused,true);
+  assert.match((await reply(4,["ok",7])).error,/texts of 1 to 256 characters/);
+});
