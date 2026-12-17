@@ -455,7 +455,7 @@ test("after the trip the sheet says what it took, what the stated number missed 
   assert.deepEqual(decisionView(record,ended).result,[
     "Took 4 s and 0.9% of its charge.",
     "MiniMac had expected 6 s, 2 s more than it took.",
-    "Lately 4 s off, the route planner 5 s.",
+    "At that time 4 s off, the route planner 5 s.",
     "The route planner's number is its quote of "+duration(quote.seconds)+" less the 3 s it is usually over.",
     "MiniMac's reading of the order makes up 62% of its number; the same facts as plain numbers make up the rest.",
     "The route planner had expected 5 s, 1 s more than it took.",

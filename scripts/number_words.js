@@ -5,6 +5,7 @@ import {GATE} from "./stated_number.js";
 /** @typedef {import("./stated_number.js").Shown} Shown */
 /** @typedef {import("./stated_number.js").ShownSide} ShownSide */
 /** @typedef {import("./stated_number.js").Estimate} Estimate */
+/** @typedef {"reading"|"waiting"|"never"|"off"} Reading */
 
 /** @param {unknown} value @returns {value is number} */
 const sayable=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
@@ -25,10 +26,13 @@ const unread=side=>side.by==="minimac"&&!side.read;
 /** @param {ShownSide} side */
 const compared=side=>side.lately!==null&&side.lately.count>=GATE.least?side.lately:null;
 
-/** @param {Shown} shown @param {number|null} quoted @param {boolean} reading @returns {string|null} */
+/** @type {Record<Reading,string>} */
+const PENDING={reading:"MiniMac is reading this order.",waiting:"MiniMac has not read this order yet.",never:"MiniMac will not read this order.",off:"MiniMac will not read this order."};
+
+/** @param {Shown} shown @param {number|null} quoted @param {Reading} reading @returns {string|null} */
 function numberSentence(shown,quoted,reading){
   const time=shown.seconds,energy=shown.energy;
-  if(pending(time))return (reading?"MiniMac is reading this order.":"MiniMac will not read this order.")+(sayable(quoted)?" The route planner quoted "+duration(quoted)+".":"");
+  if(pending(time))return PENDING[reading]+(sayable(quoted)?" The route planner quoted "+duration(quoted)+".":"");
   if(!sayable(time.value))return null;
   const expects=capital(whose(time))+" expects "+duration(time.value);
   if(pending(energy)||!sayable(energy.value))return expects+".";
@@ -36,21 +40,22 @@ function numberSentence(shown,quoted,reading){
   return expects+". "+capital(whose(energy))+" expects "+charge(energy.value)+" of its charge.";
 }
 
-/** @param {Shown} shown */
-function latelySentence(shown){
+/** @param {Shown} shown @param {boolean} ended */
+function latelySentence(shown,ended){
   const time=shown.seconds,lately=compared(time);
-  if(!lately)return "MiniMac is still learning here: "+(time.lately?.count??0)+" of "+GATE.least+" deliveries.";
+  if(ended&&!time.read&&time.lately===null)return null;
+  if(!lately)return "MiniMac "+(ended?"was":"is")+" still learning here: "+(time.lately?.count??0)+" of "+GATE.least+" deliveries.";
   const own=time.by==="minimac"?lately.minimac:lately.planner,theirs=time.by==="minimac"?lately.planner:lately.minimac;
   const mixed=shown.energy.by!==time.by;
-  return "Lately "+(mixed?whose(time)+" ":"")+offBy(own)+" off, "+other(time)+" "+offBy(theirs)+".";
+  return (ended?"At that time ":"Lately ")+(mixed?whose(time)+" ":"")+offBy(own)+" off, "+other(time)+" "+offBy(theirs)+".";
 }
 
-/** @param {Shown} shown */
-function chargeSentence(shown){
+/** @param {Shown} shown @param {boolean} ended */
+function chargeSentence(shown,ended){
   const energy=shown.energy,lately=compared(energy);
   if(energy.by===shown.seconds.by||!lately)return null;
   const own=energy.by==="minimac"?lately.minimac:lately.planner,theirs=energy.by==="minimac"?lately.planner:lately.minimac;
-  return "For charge, "+whose(energy)+"'s number: lately "+charge(own)+" off, "+other(energy)+" "+charge(theirs)+".";
+  return "For charge, "+whose(energy)+"'s number: "+(ended?"at that time ":"lately ")+charge(own)+" off, "+other(energy)+" "+charge(theirs)+".";
 }
 
 /** @param {ShownSide} time */
@@ -100,11 +105,13 @@ function otherMiss(time,took){
   return sayable(time.minimac)?"MiniMac had expected "+duration(time.minimac)+", "+missText(time.minimac,took)+".":null;
 }
 
-/** @param {Shown|null} shown @param {number|null} quoted @param {boolean} [reading] @returns {string[]} */
-export function tripLines(shown,quoted,reading=true){
+/** @param {Shown|null} shown @param {number|null} quoted @param {Reading} [reading] @returns {string[]} */
+export function tripLines(shown,quoted,reading="reading"){
   if(!shown)return sayable(quoted)?["The route planner quoted "+duration(quoted)+"."]:[];
   const said=numberSentence(shown,quoted,reading);
-  return said?[said,latelySentence(shown)]:[];
+  if(!said)return [];
+  const lately=reading==="off"?null:latelySentence(shown,false);
+  return lately?[said,lately]:[said];
 }
 
 /** @param {number} took @param {Shown|null} shown @returns {string|null} */
@@ -117,11 +124,12 @@ export function lastLine(took,shown){
   return sayable(time.value)?line+", "+whose(time)+" had expected "+duration(time.value)+".":line+".";
 }
 
-/** @param {Shown} shown @param {{quote:Estimate|null,took:number|null,reading?:boolean}} trip @returns {{lines:string[],other:string|null}} */
-export function sheetLines(shown,{quote,took,reading=true}){
+/** @param {Shown} shown @param {{quote:Estimate|null,took:number|null,reading?:Reading}} trip @returns {{lines:string[],other:string|null}} */
+export function sheetLines(shown,{quote,took,reading="reading"}){
   const time=shown.seconds,ended=sayable(took);
   const first=ended?statedMiss(time,took):numberSentence(shown,quote?.seconds??null,reading);
   if(!first)return {lines:[],other:null};
-  const lines=[first,latelySentence(shown),chargeSentence(shown),closerSentence(time),plannerSentence(time,quote),shareSentence(shown)];
+  const off=!ended&&reading==="off";
+  const lines=off?[first,plannerSentence(time,quote)]:[first,latelySentence(shown,ended),chargeSentence(shown,ended),closerSentence(time),plannerSentence(time,quote),shareSentence(shown)];
   return {lines:lines.filter(line=>line!==null),other:ended?otherMiss(time,took):null};
 }

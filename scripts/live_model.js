@@ -11,7 +11,8 @@ import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
 /** @typedef {import("./stated_number.js").Stated} Stated */
 /** @typedef {import("./stated_number.js").Shown} Shown */
-/** @typedef {{heard:boolean,reading:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null}} Answer */
+/** @typedef {import("./number_words.js").Reading} Reading */
+/** @typedef {{heard:boolean,reading:Reading,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null}} Answer */
 /** @typedef {import("./offer_facts.js").Route} Route */
 /** @typedef {import("./live_learner.js").Scored} Scored */
 /** @typedef {{lessons:number,taught:Record<string,number>,errors:Record<string,{seconds:{paired:number,mean:number|null,quote:number|null},energy:{paired:number,mean:number|null,quote:number|null}}>,recent:Scored[]}} Standing */
@@ -152,7 +153,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   return {
     /** @param {string} place */
     use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();stated.clear();live.clear();send({type:"use",place,heads:HEADS,quote:QUOTE,blend:BLEND});tell();},
-    /** @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,number[]>}} offered */
+    /** @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,number[]>,reads:boolean}} offered */
     offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
     hear(job,vector){send({type:"hear",place:state.place,job,head:MINIMAC_HEAD,vector});},
@@ -247,8 +248,15 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const trim=(map,limit)=>{while(map.size>limit){const first=map.keys().next();if(first.done)break;map.delete(first.value);}};
   /** @param {string} key */
   const ownOf=key=>learner.expected(key,JOINED)??null;
-  /** @param {string} key */
-  const readingOf=key=>heard.has(key)||passing?.item.key===key||line.some(item=>item.key===key);
+  const able=()=>{const state=model.status().state;return state==="ready"||state==="loading"||state==="restarting";};
+  /** @param {string} key @returns {Reading} */
+  const readingOf=key=>{
+    if(heard.has(key))return "reading";
+    if(!able())return "off";
+    if(passing?.item.key===key)return "reading";
+    if(!line.some(item=>item.key===key))return "never";
+    return model.status().state==="ready"?"reading":"waiting";
+  };
 
   /** @param {string} key @param {Surroundings} surroundings */
   function use(key,surroundings){
@@ -311,8 +319,9 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     kinds.set(machine,kind);
     opened(job,{key,machine,kind,quote,stopped:false});
     current.set(machine,job);
-    learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.b}});
-    line.push({job,key,machine,kind,text:facts.textB,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
+    const reads=able();
+    learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.b},reads});
+    if(reads)line.push({job,key,machine,kind,text:facts.textB,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
     if(line.length>lineLimit){line.shift();counts.leftOut++;}
     pump();
     tell();
@@ -388,7 +397,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const known=open.get(job);
     if(known)return known.machine===machine?{heard:heard.has(known.key),reading:readingOf(known.key),expected:learner.expected(known.key),stated:learner.stated(known.key),minimac:ownOf(known.key)}:null;
     const done=finished.get(job);
-    return done&&done.machine===machine?{heard:done.heard,reading:false,expected:done.expected,stated:done.stated,minimac:done.minimac}:null;
+    return done&&done.machine===machine?{heard:done.heard,reading:"never",expected:done.expected,stated:done.stated,minimac:done.minimac}:null;
   }
   /** @param {number} next */
   function setRate(next){
@@ -413,9 +422,10 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     const out=[];
     const job=current.get(machine),known=job?open.get(job):undefined;
-    if(known)out.push(...tripLines(shownNumber({answer:{stated:learner.stated(known.key),minimac:ownOf(known.key)}}),known.quote.seconds,readingOf(known.key)));
+    if(known)out.push(...tripLines(shownNumber({answer:{stated:learner.stated(known.key),minimac:ownOf(known.key)}}),known.quote.seconds,able()?readingOf(known.key):"off"));
     const done=last.get(machine),lastSaid=done?lastLine(done.took,done.shown):null;
     if(lastSaid)out.push(lastSaid);
+    if(!able())return out;
     const standing=kind?learner.kind(kind):null,own=learner.machine(machine),taught=standing?.taught[MINIMAC_HEAD]??0;
     if(!kind||!standing||!taught)out.push("No "+(kind??"delivery")+" delivery has taught MiniMac yet"+(shown.ready?"":" · its lessons are loading"));
     else{

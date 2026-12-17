@@ -7,7 +7,7 @@ const origin = "http://127.0.0.1:" + (process.env.PORT || "7465") + "/";
 const visit = origin + (process.env.QUERY || "?place=Chicago&rate=4");
 const kept = process.env.THOUGHTS || "";
 const shots = process.env.SHOTS || "";
-const UNDER_WAY = /(MiniMac|The route planner) expects [^\n]+?\.(?=\s|$)|MiniMac is reading this order\.[^\n]*/;
+const UNDER_WAY = /(MiniMac|The route planner) expects [^\n]+?\.(?=\s|$)|MiniMac (is reading|has not read) this order( yet)?\.[^\n]*/;
 const deadline = Number(process.env.TRIP_MS || 170000);
 
 async function openPage(context, url, errors) {

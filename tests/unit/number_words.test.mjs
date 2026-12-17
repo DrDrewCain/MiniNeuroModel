@@ -76,7 +76,7 @@ test("the sheet gives MiniMac's share also when it is small, the planner's usual
 test("the sheet after the trip: what the stated number missed by, and the other side's miss",()=>{
   assert.deepEqual(sheetLines(minimacAhead,{quote,took:98}),{lines:[
     "MiniMac had expected 1 min 40 s, 2 s more than it took.",
-    "Lately 24 s off, the route planner 25 s.",
+    "At that time 24 s off, the route planner 25 s.",
     "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over.",
     "MiniMac's reading of the order makes up 62% of its number; the same facts as plain numbers make up the rest."],
     other:"The route planner had expected 1 min 45 s, 7 s more than it took."});
@@ -97,8 +97,8 @@ test("the sheet after the trip: what the stated number missed by, and the other 
 
 test("an order MiniMac will not read is not said to be read",()=>{
   const reading={seconds:side("minimac",null),energy:charge("minimac",null)};
-  assert.deepEqual(tripLines(reading,125,false),["MiniMac will not read this order. The route planner quoted 2 min 5 s.","Lately 24 s off, the route planner 25 s."]);
-  assert.equal(sheetLines(reading,{quote,took:null,reading:false}).lines[0],"MiniMac will not read this order. The route planner quoted 2 min 5 s.");
+  assert.deepEqual(tripLines(reading,125,"never"),["MiniMac will not read this order. The route planner quoted 2 min 5 s.","Lately 24 s off, the route planner 25 s."]);
+  assert.equal(sheetLines(reading,{quote,took:null,reading:"never"}).lines[0],"MiniMac will not read this order. The route planner quoted 2 min 5 s.");
   assert.equal(sheetLines(reading,{quote,took:null}).lines[0],"MiniMac is reading this order. The route planner quoted 2 min 5 s.");
 });
 
@@ -118,4 +118,29 @@ test("small errors keep enough digits to be told apart, as in the camp",()=>{
   assert.equal(sheetLines(camp,{quote:{seconds:21,energy:1},took:null}).lines[2],"For charge, the route planner's number: lately 0.025% off, MiniMac 0.018%.");
   assert.equal(tripLines({...camp,seconds:side("minimac",20,{lately:lately(.03,12.4)})},21)[1],"Lately MiniMac under 0.1 s off, the route planner 12 s.");
   assert.equal(tripLines({seconds:side("planner",20),energy:charge("planner",.04,{planner:.04})},21)[0],"The route planner expects 20 s and 0.04% of its charge.");
+});
+
+test("while the model loads MiniMac has not read the order yet, and with the model not running the card and sheet speak only of the planner",()=>{
+  const reading={seconds:side("minimac",null),energy:charge("minimac",null)};
+  assert.equal(tripLines(reading,125,"waiting")[0],"MiniMac has not read this order yet. The route planner quoted 2 min 5 s.");
+  assert.equal(sheetLines(reading,{quote,took:null,reading:"waiting"}).lines[0],"MiniMac has not read this order yet. The route planner quoted 2 min 5 s.");
+  const off={seconds:side("planner",105,{lately:null}),energy:charge("planner",3,{lately:null})};
+  assert.deepEqual(tripLines(off,125,"off"),["The route planner expects 1 min 45 s and 3% of its charge."]);
+  assert.deepEqual(sheetLines(off,{quote,took:null,reading:"off"}).lines,[
+    "The route planner expects 1 min 45 s and 3% of its charge.",
+    "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over."]);
+  assert.deepEqual(tripLines(plannerAhead,125,"off"),["The route planner expects 1 min 45 s and 3% of its charge."],"no recent errors either");
+});
+
+test("after the trip the errors and the count are those at the time of the offer",()=>{
+  const few={...plannerAhead,seconds:side("planner",105,{read:true,lately:lately(31,25,6)})};
+  assert.equal(sheetLines(few,{quote,took:110}).lines[1],"MiniMac was still learning here: 6 of 10 deliveries.");
+  const mixed={...minimacAhead,energy:charge("planner",3,{lately:lately(1.8,1.5)})};
+  assert.deepEqual(sheetLines(mixed,{quote,took:98}).lines.slice(1,3),[
+    "At that time MiniMac 24 s off, the route planner 25 s.",
+    "For charge, the route planner's number: at that time 1.5% off, MiniMac 1.8%."]);
+  const never={seconds:side("planner",105,{lately:null}),energy:charge("planner",3,{lately:null})};
+  assert.deepEqual(sheetLines(never,{quote,took:110}).lines,[
+    "The route planner had expected 1 min 45 s, 5 s less than it took.",
+    "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over."],"MiniMac neither read it nor had anything to compare");
 });

@@ -128,7 +128,7 @@ export function serveLearner({post,store}){
     const job=data.job;
     if(!isName(job))return;
     if(data.type==="offer"&&isName(data.kind)&&isName(data.machine)&&typeof data.t==="number"&&isEstimate(data.quote)&&isInputs(data.inputs)){
-      const expected=learner.offer({job,kind:data.kind,machine:data.machine,t:data.t,quote:data.quote,inputs:data.inputs});
+      const expected=learner.offer({job,kind:data.kind,machine:data.machine,t:data.t,quote:data.quote,inputs:data.inputs,reads:data.reads!==false});
       if(expected)post({type:"expected",place,job,expected,stated:learner.statedOf(job)});
     }
     if(data.type==="hear"&&isName(data.head)&&(data.vector instanceof Float32Array||Array.isArray(data.vector))){
