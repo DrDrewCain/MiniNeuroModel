@@ -329,3 +329,16 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 1. Cold on (i), context 1, rates 3e-4, 1e-3 and 3e-3. Then the same at context 4.
 2. Cold on (ii) at the chosen rate and context, μ 0.1 and 0.5.
 3. Raw learning live and the untrained frozen readout, each at the three rates, at the chosen context.
+
+## Tuning results
+
+**Choice 1 (22:30): context 1, rate 1e-3.** Brier of blocked at 3 s over minutes 30 to 60, the mean of the 12 tuning streams, cold on objective (i):
+
+| Rate | Context 1 | Context 4 |
+|---|---|---|
+| 3e-4 | 0.0516 | 0.0482 |
+| 1e-3 | **0.0464** | 0.0498 |
+| 3e-3 | 0.0526 | 0.0566 |
+
+- **For context, not for choosing:** on the same streams and minutes, constant velocity scores 0.0363 and the plain rate 0.0684.
+- The best cold setting is far better than the plain rate, so it learns. But it is worse than constant velocity on the tuning streams, which is a warning for question 1.
