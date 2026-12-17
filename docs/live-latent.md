@@ -792,3 +792,58 @@ On the crossing event only, on its 19 streams. The rates are 1e-4, 3e-4, 1e-3 an
 - **Reported:** the candidate minus each opponent on the 19 streams, at each one's best rate and at matched rates, as a 95% bootstrap over streams.
   - The numbers alone is worse than the plain rate, so beating it says little. The opponents that tell are 32 s given directly and the untrained memory.
 - **If 1e-4 is again best for every learner,** I report that the grid's edge still binds. I do not move the grid again before the coordinator fixes the marks.
+
+## Step 2: first look (2026-12-17, 01:25)
+
+Three memory learners of 76 starts each (19 streams × 4 rates), plus raw with 1 s and with 32 s at the added rate of 1e-4. Each memory learner took 2 to 6 minutes on the Apple GPU.
+
+### Mean Brier in minutes 30 to 60 (19 streams)
+
+| Learner | 1e-4 | 3e-4 | 1e-3 | 3e-3 |
+|---|---|---|---|---|
+| Memory by watching (the candidate) | **0.2158** | 0.2342 | 0.2642 | 0.3030 |
+| The same, readout's gradient let in | 0.2147 | **0.2056** | 0.2129 | 0.2630 |
+| The numbers alone (1 s) | **0.2159** | 0.2385 | 0.2791 | 0.3028 |
+| The same memory, untrained | **0.2158** | 0.2400 | 0.2796 | 0.2969 |
+| 32 s of numbers given directly | **0.1272** | 0.1340 | 0.1475 | 0.1687 |
+| Plain rate | 0.2138 | | | |
+
+### The candidate minus each opponent (positive means the candidate is better)
+
+| Opponent | At each one's best rate | At 3e-4 | At 1e-3 |
+|---|---|---|---|
+| The numbers alone | +0.0001 [−0.0040, +0.0045] | +0.0043 [−0.0056, +0.0149] | +0.0149 [−0.0005, +0.0310] |
+| The untrained memory | +0.0000 [−0.0024, +0.0023] | +0.0058 [−0.0015, +0.0133] | +0.0154 [+0.0014, +0.0288] |
+| 32 s given directly | −0.0885 [−0.1143, −0.0595] | −0.1001 [−0.1241, −0.0729] | −0.1166 [−0.1409, −0.0901] |
+| The plain rate | −0.0020 [−0.0166, +0.0125] | | |
+
+### Beside it: the readout's gradient let into the memory
+
+At 3e-4, its best rate:
+- against the untrained memory: +0.0102 [−0.0244, +0.0434] at each one's best rate, and +0.0667 [+0.0390, +0.0938] at a matched 1e-3;
+- against 32 s given directly: −0.0784 [−0.1007, −0.0550].
+
+### Reading the memory back
+
+- **The check:** a ridge fit from the memory to "seconds closed so far" (up to 31), fitted on minutes 30 to 45 and tested on minutes 45 to 60, stream by stream.
+- **Median R² at the best rates:**
+  - the candidate, −0.19;
+  - the untrained memory, −0.14;
+  - with the gradient let in, +0.37.
+- **At 1e-3:** −0.64, −0.14 and −0.02.
+  - The untrained figure is the same at both rates, as it must be: its weights never move.
+- **A rough check.** A memory that keeps learning drifts between the two halves, and some streams have few waits.
+
+### What the first look says
+
+- **The memory trained by watching has not learned the crossing's timing in an hour.**
+  - At its best rate it is level with the same memory untrained, and with the numbers alone.
+  - It is far behind 32 seconds given directly: −0.0885 [−0.1143, −0.0595].
+  - Only at 1e-3 does watching pull ahead of the untrained memory (+0.015), and every learner is worse at that rate.
+- **Letting the readout's gradient in helps more,** but it is still far behind 32 seconds given directly.
+- **Every learner but one did best at the grid's new lower edge, 1e-4.** The exception is the gradient-let-in variant, at 3e-4. As fixed before the runs, the grid is not moved again.
+- **Possible causes, none tested yet:**
+  - **The open state is one number of 96, at five horizons.** Its squared error is small beside the rest, so watching may spend the memory on other numbers.
+  - **The cell starts cold.** At the rates where the memory learns at all, the readout learns worse.
+  - **The replay starts from stored states** that older weights made.
+- **The marks are the coordinator's.** On this first look, the candidate does not beat 32 seconds given directly, nor the untrained memory at its best rate.
