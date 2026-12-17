@@ -23,7 +23,7 @@ All: encoder of 32 s, width 256, latent 128, scaled latents, predictor with the 
 - **B:** the published form: latent prediction + 0.1 × SIGReg on at least 512 latents, no stop-gradient, plus recovering the pace from two latents. No decoder.
 - **C:** B with the decoder of the present, which helped here in tuning.
 
-One learning rate each, named before the run. The loss that recovers the pace has weight 1, as published.
+One learning rate each, named before the run. The loss that recovers the pace has weight 1, which is our choice.
 
 ## Beside them, on the same hours
 The untrained copy of each; this second's numbers; 32 s given directly, through the ridge and through the small network; a running PCA of the 32 s to 128 numbers; the plain rate; the table by signal and seconds closed.
