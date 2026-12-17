@@ -79,8 +79,8 @@ function shareSentence(shown){
 
 /** @param {number} expected @param {number} took */
 function missText(expected,took){
-  const miss=expected-took;
-  if(Math.abs(miss)<1)return "right to the second";
+  const miss=Math.round(expected)-Math.round(took);
+  if(miss===0)return "right to the second";
   return duration(Math.abs(miss))+(miss>0?" more":" less")+" than it took";
 }
 

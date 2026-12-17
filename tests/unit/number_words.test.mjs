@@ -90,6 +90,8 @@ test("the sheet after the trip: what the stated number missed by, and the other 
   assert.equal(said.lines[0],"MiniMac had not read this order. The same facts as plain numbers gave 1 min 40 s, 2 s more than it took.");
   assert.ok(!said.lines.some(line=>line.startsWith("MiniMac's reading")));
   assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",98.4)},{quote,took:98}).lines[0],"MiniMac had expected 1 min 38 s, right to the second.");
+  assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",18.4)},{quote,took:19.3}).lines[0],"MiniMac had expected 18 s, 1 s less than it took.","the miss agrees with the seconds the page shows");
+  assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",98.6)},{quote,took:98.4}).lines[0],"MiniMac had expected 1 min 39 s, 1 s more than it took.");
   assert.deepEqual(sheetLines({...plannerAhead,seconds:side("planner",-2,{planner:-2})},{quote,took:98}),{lines:[],other:null});
 });
 

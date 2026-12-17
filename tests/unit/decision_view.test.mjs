@@ -449,15 +449,16 @@ test("the sheet states the number and whose, both recent errors, how the planner
 test("after the trip the sheet says what it took, what the stated number missed by and the other side's miss, from the record",()=>{
   const {record,quote}=numbered();
   const planner=quote.seconds-3;
+  assert.equal(planner,5);
   const kept={seconds:{...sideOf("minimac",6,{planner}),minimac:6},energy:{...sideOf("minimac",.8,{planner:quote.energy,lately:lately(.1,.2)}),minimac:.8}};
   const ended=outcomeRecord({id:record.id,seconds:planner-1.5,energy:.9,error:{seconds:2,energy:0},taught:true,why:null,stated:kept});
   assert.deepEqual(decisionView(record,ended).result,[
-    "Took "+duration(planner-1.5)+" and 0.9% of its charge.",
-    "MiniMac had expected 6 s, "+duration(7.5-planner)+(6>planner-1.5?" more":" less")+" than it took.",
+    "Took 4 s and 0.9% of its charge.",
+    "MiniMac had expected 6 s, 2 s more than it took.",
     "Lately 4 s off, the route planner 5 s.",
     "The route planner's number is its quote of "+duration(quote.seconds)+" less the 3 s it is usually over.",
     "MiniMac's reading of the order makes up 62% of its number; the same facts as plain numbers make up the rest.",
-    "The route planner had expected "+duration(planner)+", 2 s more than it took.",
+    "The route planner had expected 5 s, 1 s more than it took.",
     "MiniMac learned from this trip."]);
   assert.ok(!decisionView(record,ended).result.some(line=>line.startsWith("Shown")));
   const lost=outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered",stated:kept});
