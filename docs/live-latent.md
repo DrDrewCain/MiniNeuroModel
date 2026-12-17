@@ -342,3 +342,5 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 
 - **For context, not for choosing:** on the same streams and minutes, constant velocity scores 0.0363 and the plain rate 0.0684.
 - The best cold setting is far better than the plain rate, so it learns. But it is worse than constant velocity on the tuning streams, which is a warning for question 1.
+
+**Choice 2 (22:47): μ 0.5.** Cold on objective (ii), context 1, rate 1e-3: μ 0.1 scores 0.0451 and μ 0.5 scores **0.0446**. Both beat objective (i) at the same setting (0.0464) on the tuning streams.
