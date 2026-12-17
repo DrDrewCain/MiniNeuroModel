@@ -270,3 +270,62 @@ The page needs one learning step a second, in a browser worker. `scripts/live_la
 - **Few looks.** An hour holds about 900 looks per machine, for an output of 896 numbers. The residual form, the small width and weight decay are the defences against overfitting.
 - **The go/wait threshold is ours,** while the pace itself is continuous.
 - **Latency.** A look takes about a second, so the state is a second old when it is ready. At a 4 s horizon, this is tolerable.
+
+## Fixed before the first live run (2026-12-16)
+
+The plan left these open. They are fixed here before any tuning or held-city stream runs.
+
+**The stream.**
+- **Spacing.** The recordings' rows are one second apart. This was checked on the time column of three episodes.
+- **Shared definitions.** Blocked, close and progress use `readout_targets`, constant velocity uses `baseline_columns`, and the frames use `frame_inputs`, run on the per-second rows. So the events are Track A's.
+- **The switched stream.** Minutes 30 to 60 are city B's own minutes 30 to 60, rows 1,800 to 3,599. After the switch, the switched learner sees the same moments, at the same seconds, as the learner that watched B from the start.
+  - A moment whose context or future crosses the switch is neither scored nor learned from. City A's moments run to second 1,791, and B's start at 1,803.
+- **Running input scaling** covers every frame seen up to and including second t, from all four machines.
+
+**The batches.**
+- **"Drawn evenly"** means drawn uniformly at random, with replacement, from the older entries.
+  - While the pool has no older entries, the draws come from the newest.
+  - A newest slot whose machine has no moment at t − 8 is filled by a draw.
+- **The readout's batch.** The readout draws its own 32 moments by the same rule, but only from the moving moments in the pool. The encoder and predictor draw from every moment in the pool.
+- **When a part steps.** A part takes its Adam step only once its own pool holds a moment: the encoder and predictor from second 11, and the readout from the first moving moment.
+- **The random draws** for each start, at each second, come from a generator seeded by the start's seed, the second and the part. So nothing depends on which other starts run in the same batch.
+- **SIGReg directions.** The 256 directions are redrawn every second, from a seed fixed by the second, and are shared by every start. Each start's statistic uses only its own batch.
+
+**The learners.**
+- **Seeds.** Each start's seed is fixed by its city and episode. A switched start takes the seed of its first city. Each part is drawn from the start's seed and the part's number.
+  - So cold and the untrained frozen encoder start from the same encoder.
+  - Every learner's readout starts from the same seed.
+- **Progress.** The readout learns progress scaled by the running mean and spread of that measure over the moving moments in the pool. Its forecast is turned back into metres for scoring. The four chances are not scaled.
+- **Raw learning live** reads the c × 96 numbers. The pace is already one of the 96, so it is not added a second time.
+- **Batching.** All 80 unswitched and 80 switched starts run as one batched model, each start with its own weights, Adam state and draws. A test shows that a batched learner equals each start learning alone, for all three kinds of learner. Further tests check:
+  - nothing after second t changes a forecast or weight up to t;
+  - a run cut into pieces equals an uncut run;
+  - the readout moves no encoder weight;
+  - on a made-up stream where blocked follows from the frame, the cold learner beats the plain rate.
+- **Health** is taken for the untrained frozen encoder as well as for cold.
+
+**The scores.**
+- **Errors.** Blocked and close use the Brier score. Progress uses the mean absolute error, as in Track A.
+- **The plain rate's forecast** for a moment is the mean of that measure over the moving moments of the same start already in the pool (seconds up to t − 8).
+- **"Beats".** A question is won when the 95% interval of opponent minus cold lies wholly above zero. Every forecast is kept (start, second, machine, the six forecasts), and every window, curve and interval is computed from those records.
+- **Recovery** counts only moments after the switch in its last five minutes.
+
+**Time, from the first timed piece.**
+
+Each cell is milliseconds per watched second, on the Apple GPU, measured over 120 seconds of tuning streams at 22:12.
+
+| Learner | Starts | ms |
+|---|---|---|
+| cold, context 4, (ii) | 36 | 124 |
+| cold, context 4, (ii) | 160 | 203 |
+| cold, context 4, (i) | 160 | 267 |
+| untrained frozen, context 4 | 160 | 115 |
+| raw learning live, context 4 | 160 | 39 |
+
+- **A held-city run** of the cold learner takes 12 to 16 minutes, in four-minute pieces.
+- **Stage one in all** is about 40 minutes of held-city runs and 30 minutes of tuning. This is inside the plan's estimate, so the plan is not resized.
+
+**The tuning runs, in order.** Each result is written below before the next run starts.
+1. Cold on (i), context 1, rates 3e-4, 1e-3 and 3e-3. Then the same at context 4.
+2. Cold on (ii) at the chosen rate and context, μ 0.1 and 0.5.
+3. Raw learning live and the untrained frozen readout, each at the three rates, at the chosen context.
