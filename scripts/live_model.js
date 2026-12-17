@@ -11,7 +11,8 @@ import {duration} from "./observatory.js";
 /** @typedef {{status:()=>{state:string},hidden:(texts:string[])=>Promise<Hidden|Refused|null>}} ModelClient */
 /** @typedef {{x:number,z:number}} Spot */
 /** @typedef {{from:Spot,to:Spot,due:number}} Booked */
-/** @typedef {{job:string,machine:string,kind:string,text:string,at:number,ends:number,place:string}} Waiting */
+/** @typedef {{job:string,key:string,machine:string,kind:string,text:string,at:number,ends:number,place:string}} Waiting */
+/** @typedef {{key:string,machine:string,kind:string,quote:Estimate,stopped:boolean}} Open */
 /** @typedef {{windSpeed?:number|null,windToward?:number[]|null,temperature?:number|null,rain?:number|null}} Air */
 /** @typedef {{kindOf:(id:string)=>string|null,air:()=>Air|null,scale:number}} Surroundings */
 
@@ -45,6 +46,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   let machines=new Map();
   /** @type {Map<string,Map<string,Estimate|null>>} */
   const expected=new Map();
+  const live=new Set();
   /** @type {Worker|null} */
   let service=null;
   const tell=()=>{try{onChange();}catch{}};
@@ -54,6 +56,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   const fill=(entries,into)=>{for(const [key,value] of Object.entries(entries))if(isStanding(value))into.set(key,value);};
   /** @param {string} job @param {string} head @param {unknown} estimate */
   function expect(job,head,estimate){
+    if(!live.has(job))return;
     const known=expected.get(job)??new Map();
     known.set(head,isEstimate(estimate)?estimate:null);
     expected.set(job,known);
@@ -97,15 +100,15 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   launch();
   return {
     /** @param {string} place */
-    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();send({type:"use",place,heads:HEADS});tell();},
+    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();live.clear();send({type:"use",place,heads:HEADS});tell();},
     /** @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,number[]>}} offered */
-    offer(offered){send({type:"offer",place:state.place,...offered});},
+    offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
     hear(job,vector){send({type:"hear",place:state.place,job,head:MINIMAC_HEAD,vector});},
     /** @param {string} job @param {{kind:string,machine:string,outcome:Estimate,teaches:boolean}} done */
-    deliver(job,done){expected.delete(job);send({type:"deliver",place:state.place,job,...done});},
+    deliver(job,done){expected.delete(job);live.delete(job);send({type:"deliver",place:state.place,job,...done});},
     /** @param {string} job */
-    drop(job){expected.delete(job);send({type:"drop",place:state.place,job});},
+    drop(job){expected.delete(job);live.delete(job);send({type:"drop",place:state.place,job});},
     /** @param {string} job @param {string} [head] */
     expected:(job,head=MINIMAC_HEAD)=>expected.get(job)?.get(head),
     /** @param {string} kind */
@@ -131,18 +134,20 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   let around={kindOf:()=>null,air:()=>null,scale:1};
   /** @type {Waiting[]} */
   let line=[];
-  /** @type {{item:Waiting,late:boolean}|null} */
+  /** @type {{item:Waiting,late:boolean,withdrawn:boolean}|null} */
   let passing=null;
   let passMs=1000;
   /** @type {{job:string,machine:string}|null} */
   let lastAnswered=null;
-  const counts={offered:0,answered:0,late:0,leftOut:0,refused:0};
+  const counts={offered:0,answered:0,late:0,leftOut:0,refused:0,withdrawn:0};
   /** @type {Map<string,Booked>} */
   const orders=new Map();
   /** @type {Map<string,Record<string,unknown>>} */
   const dispatches=new Map();
-  /** @type {Map<string,{machine:string,kind:string,quote:Estimate,stopped:boolean}>} */
+  /** @type {Map<string,Open>} */
   const open=new Map();
+  /** @type {Map<string,number>} */
+  const offers=new Map();
   /** @type {Map<string,string>} */
   const current=new Map();
   /** @type {Map<string,{took:number,quoted:number,expected:Estimate|null|undefined}>} */
@@ -158,7 +163,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     counts.leftOut+=line.length;
     line=[];
     if(passing)passing.late=true;
-    orders.clear();dispatches.clear();open.clear();current.clear();last.clear();
+    orders.clear();dispatches.clear();open.clear();offers.clear();current.clear();last.clear();
     place=key;around=surroundings;
     learner.use(key);
     tell();
@@ -182,6 +187,23 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     dispatches.set(row.id,row);
     trim(dispatches,OPEN_LIMIT);
   }
+  /** @param {string} job */
+  function withdraw(job){
+    const before=open.get(job);
+    if(!before)return;
+    open.delete(job);
+    learner.drop(before.key);
+    if(current.get(before.machine)===job)current.delete(before.machine);
+    const kept=line.filter(item=>item.key!==before.key);
+    counts.withdrawn+=line.length-kept.length;
+    line=kept;
+    if(passing?.item.key===before.key)passing.withdrawn=true;
+  }
+  /** @param {string} job @param {Open} known */
+  function opened(job,known){
+    open.set(job,known);
+    while(open.size>OPEN_LIMIT){const first=open.keys().next();if(first.done)break;withdraw(first.value);}
+  }
   /** @param {string} job @param {Record<string,unknown>} row @param {Booked} order @param {number} t */
   function offered(job,row,order,t){
     const machine=row.vehicle,bid=row.bid,from=row.from;
@@ -191,13 +213,16 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     if(!kind||place===null)return;
     const facts=offerFacts({kind,from:{x:from[0],z:from[2]},pickup:order.from,drop:order.to,kg:bid.payload,charge:bid.charge,air:around.air(),t,due:order.due},around.scale);
     const quote={seconds:bid.seconds,energy:bid.energy};
+    withdraw(job);
+    const number=(offers.get(job)??0)+1,key=job+"#"+number;
+    offers.delete(job);offers.set(job,number);
+    trim(offers,OPEN_LIMIT);
     counts.offered++;
     kinds.set(machine,kind);
-    open.set(job,{machine,kind,quote,stopped:false});
-    trim(open,OPEN_LIMIT);
+    opened(job,{key,machine,kind,quote,stopped:false});
     current.set(machine,job);
-    learner.offer({job,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.a}});
-    line.push({job,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds,place});
+    learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.a}});
+    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds,place});
     if(line.length>lineLimit){line.shift();counts.leftOut++;}
     pump();
     tell();
@@ -215,18 +240,20 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     if(passing||model.status().state!=="ready")return;
     const item=choose();
     if(!item)return;
-    const began=now(),run={item,late:false};
+    const began=now(),run={item,late:false,withdrawn:false};
     passing=run;
     model.hidden([item.text]).then(reply=>{
       passing=null;
-      if(!reply){
-        if(!run.late&&open.has(item.job)&&item.place===place)line.push(item);
+      const still=open.get(item.job)?.key===item.key&&item.place===place;
+      if(run.withdrawn)counts.withdrawn++;
+      else if(!reply){
+        if(!run.late&&still)line.push(item);
         else counts.late++;
       }else if("refused" in reply)counts.refused++;
-      else if(run.late||!open.has(item.job)||item.place!==place)counts.late++;
+      else if(run.late||!still)counts.late++;
       else{
         const vector=reply.hidden[0];
-        if(vector){counts.answered++;passMs=now()-began;lastAnswered={job:item.job,machine:item.machine};learner.hear(item.job,vector);}
+        if(vector){counts.answered++;passMs=now()-began;lastAnswered={job:item.job,machine:item.machine};learner.hear(item.key,vector);}
         else counts.refused++;
       }
       tell();
@@ -237,17 +264,17 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   function delivered(report){
     if(!isRecord(report)||typeof report.id!=="string"||!isRecord(report.job)||typeof report.job.id!=="string")return;
     const job=report.job.id,known=open.get(job);
-    if(!known)return;
+    if(!known||known.machine!==report.id)return;
     open.delete(job);
     if(current.get(known.machine)===job)current.delete(known.machine);
-    const waiting=line.findIndex(item=>item.job===job);
+    const waiting=line.findIndex(item=>item.key===known.key);
     if(waiting>=0){line.splice(waiting,1);counts.late++;}
-    if(passing?.item.job===job)passing.late=true;
+    if(passing?.item.key===known.key)passing.late=true;
     const seconds=report.seconds,energy=report.energy;
-    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected:learner.expected(job)});
+    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected:learner.expected(known.key)});
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
-    if(lesson)learner.deliver(job,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true});
-    else learner.drop(job);
+    if(lesson)learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true});
+    else learner.drop(known.key);
     tell();
   }
   function halted(){
@@ -265,13 +292,13 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const kind=kinds.get(machine)??around.kindOf(machine);
     const shown=learner.state();
     const out=[];
-    const job=current.get(machine);
-    if(job){
-      const quote=open.get(job)?.quote.seconds??null,stopped=open.get(job)?.stopped===true;
-      const waiting=line.some(item=>item.job===job)||passing?.item.job===job;
-      const estimate=learner.expected(job);
+    const job=current.get(machine),known=job?open.get(job):undefined;
+    if(known){
+      const quote=known.quote.seconds,stopped=known.stopped;
+      const waiting=line.some(item=>item.key===known.key)||passing?.item.key===known.key;
+      const estimate=learner.expected(known.key);
       const expect=waiting?"MiniMac's pass is waiting in line":estimate?"MiniMac expects "+said(estimate.seconds):estimate===null?"MiniMac has read this order but has no "+(kind??"machine")+" lessons yet":"MiniMac did not answer before this order went out";
-      out.push("This trip · "+expect+(quote!==null?" · the route planner quoted "+said(quote):"")+(stopped?" · it will not teach, the fleet was stopped":""));
+      out.push("This trip · "+expect+" · the route planner quoted "+said(quote)+(stopped?" · it will not teach, the fleet was stopped":""));
     }
     const done=last.get(machine);
     if(done)out.push("Last delivery took "+said(done.took)+(done.expected?" · MiniMac expected "+said(done.expected.seconds):done.expected===null?" · MiniMac had no "+(kind??"machine")+" lessons yet":" · MiniMac did not answer in time")+" · the route planner quoted "+said(done.quoted));

@@ -63,7 +63,7 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   assert.equal(model.calls.length,1,"one pass at a time");
   model.answer();
   await settle();
-  assert.equal(learner.expected("S1"),null,"a pass made before any drone lesson gives no estimate, never 0");
+  assert.equal(learner.expected("S1#1"),null,"a pass made before any drone lesson gives no estimate, never 0");
   assert.deepEqual(live.summary().lastAnswered,{job:"S1",machine:"D1"});
   trip("S1","D1");
   await settle();
@@ -72,7 +72,7 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   offer("S2","D2");
   model.answer(0,1);
   await settle();
-  const second=learner.expected("S2");
+  const second=learner.expected("S2#1");
   assert.ok(second&&Math.abs(second.seconds-55)<1e-6,"after one lesson the head says that lesson");
   assert.equal(live.summary().answered,2);
 });
@@ -132,7 +132,7 @@ test("a pass that fails puts its order back in line, and a change of place drops
   offer("C1","D1");
   model.answer();
   await settle();
-  assert.equal(learner.expected("S1"),undefined);
+  assert.equal(learner.expected("S1#1"),undefined);
   assert.equal(live.summary().late,1,"the old place's answer is discarded and counted");
   assert.equal(live.summary().place,"city:Chicago");
 });
@@ -186,8 +186,8 @@ test("lessons are kept per place and come back after a reload, and a model packa
   await settle();
   other.offer("S2","D2");other.model.state="ready";other.live.pump();other.model.answer();
   await settle();
-  assert.equal(other.learner.expected("S2"),null,"MiniMac's lessons from another package are not loaded");
-  assert.ok(other.learner.expected("S2",RAW_HEAD),"the raw head does not depend on the package and keeps its lessons");
+  assert.equal(other.learner.expected("S2#1"),null,"MiniMac's lessons from another package are not loaded");
+  assert.ok(other.learner.expected("S2#1",RAW_HEAD),"the raw head does not depend on the package and keeps its lessons");
 });
 
 test("the card says what MiniMac expected, what the planner quoted and what it took, how many deliveries taught it, and that the planner still gives out the orders",async()=>{
@@ -255,7 +255,7 @@ test("a browser that will not keep lessons still learns for the visit and says s
   await settle();
   offer("S1","D1");model.answer();await settle();trip("S1","D1");await settle();
   offer("S2","D2");model.answer();await settle();
-  assert.ok(learner.expected("S2"),"it learned from the first delivery");
+  assert.ok(learner.expected("S2#1"),"it learned from the first delivery");
   assert.equal(learner.state().lessons,1);
   assert.ok(live.lines("D1").includes("Lessons are kept for this visit only · this browser does not let the page keep them"));
 });
@@ -278,4 +278,36 @@ test("a delivery that ends while the learner is still refitting waits its turn: 
   const scored=posted.filter(m=>m.type==="scored");
   assert.equal(scored[0].error[RAW_HEAD],null);
   assert.equal(scored[2].error[RAW_HEAD].seconds,41-45);
+});
+
+test("an order offered again to another machine becomes that machine's own: the first lets it go, its old place leaves the line, and the first offer's pass is never heard for the second",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S0","D2");model.answer();await settle();trip("S0","D2");await settle();
+  assert.equal(learner.kind("drone").taught[MINIMAC_HEAD],1);
+  offer("S8","R1");
+  offer("S1","D1");
+  assert.equal(live.summary().waiting,1);
+  offer("S1","D2");
+  assert.equal(live.summary().waiting,1,"the first offer's place in line is gone");
+  assert.ok(!live.lines("D1").some(line=>line.startsWith("This trip")),"the first machine no longer shows the order");
+  assert.equal(live.lines("D2")[0].split(" · ")[1],"MiniMac's pass is waiting in line");
+  model.answer();await settle();
+  model.answer();await settle();
+  assert.ok(learner.expected("S1#2"),"the second offer was taken by the learner and heard");
+  assert.match(live.lines("D2")[0],/^This trip · MiniMac expects /);
+  offer("S3","D1");
+  assert.equal(model.calls.length,1,"the first offer's pass is under way");
+  offer("S3","D2");
+  model.answer();await settle();
+  assert.equal(learner.expected("S3#2"),undefined,"a pass on the first machine's facts is not heard for the second");
+  assert.equal(live.lines("D2")[0].split(" · ")[1],"MiniMac's pass is waiting in line");
+  trip("S3","D1",{outcome:"released"});await settle();
+  assert.match(live.lines("D2")[0],/^This trip/,"a trip end from the first machine leaves the second machine's offer alone");
+  model.answer();await settle();
+  assert.ok(learner.expected("S3#2"));
+  const s=live.summary();
+  assert.equal(s.withdrawn,2);
+  assert.equal(s.offered,s.answered+s.late+s.leftOut+s.refused+s.withdrawn+s.waiting+(s.passing?1:0));
 });
