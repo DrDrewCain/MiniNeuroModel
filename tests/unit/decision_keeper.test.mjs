@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createDecisionKeeper,placeLabel} from "../../scripts/decision_keeper.js";
+import {createDecisionKeeper,placeLabel,startDecisions,madeNow} from "../../scripts/decision_keeper.js";
+import {manifestHash} from "../../scripts/minimac_web.js";
+import {LEARNER_VERSION} from "../../scripts/live_learner.js";
+import {VERSION as PHYSICS_VERSION} from "../../scripts/ledger.js";
+import {QUOTE_VERSION} from "../../scripts/dispatch.js";
+import {THOUGHTS_NOT_KEPT,COPY_STOPPED} from "../../scripts/thoughts.js";
 import {thoughtId,isThought} from "../../scripts/thoughts.js";
 import {offerFacts,TEMPLATE_VERSION} from "../../scripts/offer_facts.js";
 
@@ -155,4 +160,50 @@ test("a new site starts its own list, and the latest list keeps a bounded number
   keeper.use("tokyo:shinjuku",{kindOf:id=>kinds[id]??null,air:()=>null,scale:1});
   assert.deepEqual(keeper.latest(6),[]);
   assert.equal(keeper.find("S210","D1"),null);
+});
+
+test("a decision waits for its outcome only while its trip can still end on this page",async()=>{
+  const {keeper,order,dispatch,assign,trip}=world();
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  order("S2");dispatch("S2","R1");assign("S2","R1");
+  const [second,first]=keeper.latest(2).map(entry=>entry.decision.id);
+  assert.equal(keeper.latest(5).length,2);
+  assert.deepEqual([keeper.waiting(first),keeper.waiting(second)],[true,true]);
+  trip("S1","D1");
+  assert.deepEqual([keeper.waiting(first),keeper.waiting(second)],[false,true]);
+  keeper.use("tokyo:shinjuku",{kindOf:id=>kinds[id]??null,air:()=>null,scale:1});
+  assert.equal(keeper.waiting(second),false,"a trip left behind by a change of place will not be seen to end");
+  assert.equal(keeper.waiting("an earlier visit:S1#1"),false);
+});
+
+test("what made a decision names the model package, the lessons so far and the versions of the learner, the physics and the planner",()=>{
+  assert.deepEqual(madeNow(7),{model:manifestHash,lessons:7,learner:LEARNER_VERSION,physics:PHYSICS_VERSION,planner:QUOTE_VERSION,seed:null});
+});
+
+test("decisions are kept, copied to the local server, and the page speaks of the copy only when it fails",async()=>{
+  const posted=[];
+  const fetch=async(url,init)=>{posted.push([url,JSON.parse(init.body).records.map(record=>record.type)]);return {status:200};};
+  const started=startDecisions({factory:undefined,origin:"http://127.0.0.1:7464",minimac:()=>null,lessons:()=>3,fetch,later:run=>setImmediate(run)});
+  started.keeper.use("chicago:loop",{kindOf:id=>kinds[id]??null,air:()=>air,scale:1});
+  started.keeper.booked({type:"order",id:"S1",kind:"deliver",from:{name:"A",x:100,z:0},to:{name:"B",x:100,z:200},due:610,at:10});
+  started.keeper.dispatched({event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80},bids:[bid("D1","drone",120)],rule:"frugal",busy:0,unseen:0,allowed:600});
+  started.keeper.booked({type:"assigned",id:"S1",vehicle:"D1",at:10});
+  for(let i=0;i<20&&!posted.length;i++)await settle();
+  assert.deepEqual(posted,[["http://127.0.0.1:7464/thoughts",["decision"]]]);
+  assert.equal((await started.store.history({limit:5})).entries[0].decision.made.lessons,3);
+  assert.equal(started.failure(),THOUGHTS_NOT_KEPT,"a browser that keeps nothing is said");
+  const quiet=startDecisions({factory:undefined,origin:"https://example.org",minimac:()=>null,lessons:()=>0,fetch,later:run=>setImmediate(run)});
+  assert.equal(quiet.copier.state().stopped,COPY_STOPPED.off);
+  const kept=(await started.store.history({limit:1})).entries[0].decision;
+  const missing=startDecisions({factory:undefined,origin:"http://127.0.0.1:7464",minimac:()=>null,lessons:()=>0,fetch:async()=>({status:404}),later:run=>setImmediate(run)});
+  await missing.store.add(kept);
+  missing.copier.nudge();
+  for(let i=0;i<20&&!missing.copier.state().stopped;i++)await settle();
+  assert.equal(missing.copier.state().stopped,COPY_STOPPED.notKept);
+  assert.equal(missing.failure(),THOUGHTS_NOT_KEPT,"a server without a thoughts folder is not a failure");
+  const full=startDecisions({factory:undefined,origin:"http://127.0.0.1:7464",minimac:()=>null,lessons:()=>0,fetch:async()=>({status:507}),later:run=>setImmediate(run)});
+  await full.store.add(kept);
+  full.copier.nudge();
+  for(let i=0;i<20&&!full.copier.state().stopped;i++)await settle();
+  assert.equal(full.failure(),COPY_STOPPED.full);
 });

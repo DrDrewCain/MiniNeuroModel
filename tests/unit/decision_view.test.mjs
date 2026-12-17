@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {reasonFor,decisionView,decisionLine,UNEXPLAINED} from "../../scripts/decision_view.js";
+import {reasonFor,decisionView,decisionLine,recordLine,UNEXPLAINED} from "../../scripts/decision_view.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
 import {chooseVehicle,bidRow} from "../../scripts/dispatch.js";
 
@@ -227,6 +227,18 @@ test("one line names the machine, the places and who chose, for the lists that o
   assert.equal(decisionLine(record),"D2 · Jimmy John's to Gateway Center IV · route planner");
   const click=decided([machine("D1","drone")],{id:"O1",kind:"click",to:{x:40,y:1,z:0},at:0},{text:null,from:null,to:"Millennium Park"}).record;
   assert.equal(decisionLine(click),"D1 · to Millennium Park · route planner");
+});
+
+test("the Flight Record's line also says how the trip ended, or that no outcome came",()=>{
+  const {record}=decided([machine("D2","drone")],deliver);
+  assert.equal(recordLine({decision:record,outcome:null}),"D2 · Jimmy John's to Gateway Center IV · route planner · no outcome yet");
+  assert.equal(recordLine({decision:record,outcome:null},false),"D2 · Jimmy John's to Gateway Center IV · route planner · no outcome recorded");
+  assert.deepEqual(decisionView(record,null).result,["The trip has not ended yet."]);
+  assert.deepEqual(decisionView(record,null,false).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
+  assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:123,energy:4,error:null,taught:false,why:"not read"})}),
+    "D2 · Jimmy John's to Gateway Center IV · route planner · took 2 min 3 s");
+  assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"})}),
+    "D2 · Jimmy John's to Gateway Center IV · route planner · not delivered");
 });
 
 test("a decision with no place names says so plainly instead of inventing one",()=>{

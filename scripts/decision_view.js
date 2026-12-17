@@ -215,9 +215,9 @@ function missLine(difference,who,verb){
   return who+" "+verb+" "+duration(Math.abs(difference))+(difference>0?" more":" less")+" than it took.";
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome */
-function resultLines(decision,outcome){
-  if(!outcome)return ["The trip has not ended yet."];
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
+function resultLines(decision,outcome,waiting){
+  if(!outcome)return [waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
   const lines=[],chosen=decision.steps.find(step=>step.option===decision.choice);
   if(outcome.seconds===null)lines.push("The trip ended without a measured time.");
   else{
@@ -229,8 +229,8 @@ function resultLines(decision,outcome){
   return lines;
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @returns {DecisionView} */
-export function decisionView(decision,outcome){
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] @returns {DecisionView} */
+export function decisionView(decision,outcome,waiting=true){
   const reason=reasonFor(decision);
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
@@ -243,7 +243,7 @@ export function decisionView(decision,outcome){
     lately:latelyLine(decision),
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
-    result:resultLines(decision,outcome),
+    result:resultLines(decision,outcome,waiting),
     legend:legendOf(decision),
     shown,
     more,
@@ -257,6 +257,12 @@ export function decisionView(decision,outcome){
 /** @param {Decision} decision */
 export function decisionLine(decision){
   return decision.machine+" · "+placesOf(decision)+" · "+(decision.by==="minimac"?"MiniMac":"route planner");
+}
+
+/** @param {{decision:Decision,outcome:Outcome|null}} entry @param {boolean} [waiting] */
+export function recordLine({decision,outcome},waiting=true){
+  const ended=!outcome?(waiting?"no outcome yet":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
+  return decisionLine(decision)+" · "+ended;
 }
 
 const STYLE=`
@@ -286,7 +292,16 @@ const STYLE=`
 .dv-sheet .dv-counts{color:var(--quiet);margin-top:6px}
 .dv-sheet .dv-read{white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid var(--edge);border-radius:10px;padding:8px 10px}
 .dv-sheet .dv-read.dv-none{font-family:inherit;font-size:12px;color:var(--quiet);border:0;padding:0}
-.dv-sheet .dv-read+.dv-small{margin-top:5px}`;
+.dv-sheet .dv-read+.dv-small{margin-top:5px}
+.dv-record[hidden]{display:none}
+.dv-record h2{font-size:12px;font-weight:600;color:var(--quiet);margin:14px 0 6px;letter-spacing:0}
+.dv-record ol{list-style:none;margin:0;padding:0}
+.dv-record li{border-top:1px solid #ffffff17;padding:7px 0}
+.dv-record .dv-small{color:var(--quiet);font-size:11px;margin:0 0 6px}
+.dv-record button{background:none;border:0;color:inherit;font:inherit;line-height:1.45;text-align:left;padding:0;width:100%;cursor:pointer;border-radius:6px}
+.dv-record button:hover{color:var(--accent);background:none}
+.dv-record button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.dv-record .dv-older{width:auto;border:1px solid var(--edge);border-radius:7px;padding:6px 9px;margin-top:8px;color:#c3d5d9}`;
 
 /** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string|null} className @param {string|null} [text] @returns {HTMLElementTagNameMap[K]} */
 function make(tag,className,text=null){
@@ -346,33 +361,100 @@ export function createDecisionSheet(root,{back}){
     back();
   });
   root.append(sheet);
+  /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {boolean} fresh */
+  function paint(decision,outcome,waiting,fresh){
+    const view=decisionView(decision,outcome,waiting);
+    sheet.dataset.decision=decision.id;
+    title.textContent=view.title;
+    places.textContent=view.places;
+    fill(note,view.note);
+    who.textContent=view.who;
+    fill(why,view.why);
+    fill(lately,view.lately);
+    reason.textContent=view.reason;
+    reason.classList.toggle("dv-unexplained",!view.explained);
+    result.replaceChildren(...view.result.map(line=>make("li",null,line)));
+    legend.textContent=view.legend;
+    shown.replaceChildren(...view.shown.map(rowItem));
+    more.replaceChildren(...view.more.map(rowItem));
+    counts.textContent=view.counts??"";
+    label=view.moreLabel??"";
+    if(fresh)open=false;
+    reveal();
+    read.textContent=view.read??view.readNote;
+    read.classList.toggle("dv-none",view.read===null);
+    fill(readNote,view.read===null?null:view.readNote);
+    sheet.hidden=false;
+    if(fresh)button.focus({preventScroll:true});
+  }
   return {
     element:sheet,
-    /** @param {Decision} decision @param {Outcome|null} outcome */
-    show(decision,outcome){
-      const view=decisionView(decision,outcome);
-      title.textContent=view.title;
-      places.textContent=view.places;
-      fill(note,view.note);
-      who.textContent=view.who;
-      fill(why,view.why);
-      fill(lately,view.lately);
-      reason.textContent=view.reason;
-      reason.classList.toggle("dv-unexplained",!view.explained);
-      result.replaceChildren(...view.result.map(line=>make("li",null,line)));
-      legend.textContent=view.legend;
-      shown.replaceChildren(...view.shown.map(rowItem));
-      more.replaceChildren(...view.more.map(rowItem));
-      counts.textContent=view.counts??"";
-      label=view.moreLabel??"";
-      open=false;
-      reveal();
-      read.textContent=view.read??view.readNote;
-      read.classList.toggle("dv-none",view.read===null);
-      fill(readNote,view.read===null?null:view.readNote);
-      sheet.hidden=false;
-      button.focus({preventScroll:true});
-    },
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
+    show:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,true),
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
+    update:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,false),
     hide(){sheet.hidden=true;}
+  };
+}
+
+export const RECORD_PIECE=20;
+
+/**
+ * @param {HTMLElement} root
+ * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:{decision:Decision,outcome:Outcome|null}[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,piece?:number,onReading?:(reading:boolean)=>void}} options
+ */
+export function createDecisionRecord(root,{history,failure,waiting=()=>false,piece=RECORD_PIECE,onReading=()=>{}}){
+  installStyle();
+  const box=make("div","dv-record"),note=make("p","dv-small"),list=make("ol",null),empty=make("p","dv-small","No decisions kept yet."),older=make("button","dv-older","Older");
+  /** @type {HTMLButtonElement|null} */
+  let opened=null;
+  const sheet=createDecisionSheet(root,{back:()=>{sheet.hide();box.hidden=false;onReading(false);opened?.focus({preventScroll:true});}});
+  /** @type {number|null} */
+  let next=null;
+  let count=0,loading=false;
+  older.type="button";
+  /** @param {{decision:Decision,outcome:Outcome|null}} entry */
+  function item(entry){
+    const li=make("li",null),button=make("button",null,recordLine(entry,waiting(entry.decision.id)));
+    button.type="button";
+    button.onclick=()=>{opened=button;box.hidden=true;onReading(true);sheet.show(entry.decision,entry.outcome,waiting(entry.decision.id));root.scrollIntoView?.({block:"start"});};
+    li.append(button);
+    return li;
+  }
+  function paint(){
+    older.hidden=next===null;
+    empty.hidden=count>0||loading;
+    fill(note,failure());
+  }
+  /** @param {boolean} fresh */
+  async function load(fresh){
+    if(loading)return;
+    loading=true;
+    try{
+      const got=await history({before:fresh?null:next,limit:piece});
+      if(fresh){list.replaceChildren();count=0;}
+      list.append(...got.entries.map(item));
+      count+=got.entries.length;
+      next=got.next;
+    }catch{next=null;}
+    finally{loading=false;paint();}
+  }
+  older.onclick=()=>{void load(false);};
+  box.append(make("h2",null,"Decisions"),note,list,empty,older);
+  root.append(box);
+  paint();
+  return {
+    element:box,
+    refresh(){
+      sheet.hide();
+      box.hidden=false;
+      onReading(false);
+      return load(true);
+    },
+    refreshIfIdle(){
+      if(!box.hidden&&count<=piece)return load(true);
+      paint();
+      return Promise.resolve();
+    }
   };
 }

@@ -1,7 +1,11 @@
 // @ts-check
-import {compared,decisionRecord,outcomeRecord,thoughtId,LIMITS,RULES} from "./thoughts.js";
+import {compared,decisionRecord,outcomeRecord,thoughtStore,indexedBackend,createCopier,newVisit,LIMITS,RULES,COPY_STOPPED} from "./thoughts.js";
 import {offerFor} from "./live_model.js";
 import {TEMPLATE_VERSION} from "./offer_facts.js";
+import {manifestHash} from "./minimac_web.js";
+import {LEARNER_VERSION} from "./live_learner.js";
+import {VERSION as PHYSICS_VERSION} from "./ledger.js";
+import {QUOTE_VERSION} from "./dispatch.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
 /** @typedef {import("./thoughts.js").Outcome} Outcome */
@@ -105,7 +109,7 @@ export function createDecisionKeeper({store,visit,made,minimac=()=>null,keep=KEE
   }
   /** @param {unknown} record */
   function keepRecord(record){
-    store.add(record).catch(()=>{counts.refused++;});
+    store.add(record).then(result=>{if(result==="refused")counts.refused++;},()=>{counts.refused++;});
   }
   /** @param {string} job @param {Record<string,unknown>} row @param {number} t */
   function textOf(job,row,t){
@@ -183,6 +187,8 @@ export function createDecisionKeeper({store,visit,made,minimac=()=>null,keep=KEE
       leave();
       leave=fleet.onTrip(trip=>{try{ended(trip);}catch{}});
     },
+    /** @param {string} id */
+    waiting:id=>Array.from(open.values()).some(known=>known.entry.decision.id===id),
     /** @param {number} limit @returns {Entry[]} */
     latest:limit=>Array.from(entries.values()).reverse().slice(0,limit),
     /** @param {string} order @param {string} machine @returns {Entry|null} */
@@ -196,5 +202,34 @@ export function createDecisionKeeper({store,visit,made,minimac=()=>null,keep=KEE
       return ()=>{listeners.delete(listener);};
     },
     state:()=>({...counts})
+  };
+}
+
+/** @param {number} lessons @returns {Made} */
+export function madeNow(lessons){
+  return {model:manifestHash,lessons,learner:LEARNER_VERSION,physics:PHYSICS_VERSION,planner:QUOTE_VERSION,seed:null};
+}
+
+/** @type {readonly string[]} */
+const COPY_FAILURES=Object.freeze([COPY_STOPPED.full,COPY_STOPPED.refused]);
+
+/**
+ * @param {{factory:IDBFactory|undefined,origin:string,minimac:()=>MiniMacView|null,lessons:()=>number,fetch?:import("./thoughts.js").Fetcher,later?:(run:()=>void,ms:number)=>unknown,onKept?:()=>void}} options
+ */
+export function startDecisions({factory,origin,minimac,lessons,fetch,later,onKept=()=>{}}){
+  const store=thoughtStore({backend:indexedBackend(factory),onChange:onKept,...(later?{later}:{})});
+  const copier=createCopier({source:store,origin,...(fetch?{fetch}:{}),...(later?{later}:{})});
+  /** @type {Keeping} */
+  const keeping={add:record=>store.add(record).then(result=>{copier.nudge();return result;})};
+  const keeper=createDecisionKeeper({store:keeping,visit:newVisit(),made:()=>madeNow(Math.max(0,Math.floor(lessons()))),minimac});
+  copier.nudge();
+  return {
+    keeper,store,copier,
+    /** @returns {string|null} */
+    failure(){
+      const stopped=copier.state().stopped;
+      if(stopped&&COPY_FAILURES.includes(stopped))return stopped;
+      return store.state().unkept;
+    }
   };
 }
