@@ -5,7 +5,7 @@ import pytest
 
 from src.world.live_streams import Stream
 from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
-                                   rate_cells, scored_of)
+                                   rate_cells, scored_of, stream_groups)
 
 
 def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
@@ -84,3 +84,11 @@ def test_per_stream_differences_take_each_learner_at_its_own_best_rate() -> None
     opponent = {3e-4: np.array([0.2, 0.2]), 1e-3: np.array([0.5, 0.6])}
     found = per_stream(candidate, opponent, ["x", "y"])
     assert found == pytest.approx({"x": -0.1, "y": 0.2})
+
+
+def test_stream_groups_split_the_kept_streams_in_order_into_near_equal_parts() -> None:
+    kept = [f"c{k}" for k in range(19)]
+    found = stream_groups(kept, 4)
+    assert [len(g) for g in found] == [5, 5, 5, 4]
+    assert [c for g in found for c in g] == kept
+    assert stream_groups(kept[:2], 4) == [["c0"], ["c1"]]

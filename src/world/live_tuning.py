@@ -61,3 +61,10 @@ def per_stream(candidate: dict[float, np.ndarray], opponent: dict[float, np.ndar
     keep = np.ones(len(kept), dtype=bool)
     mine, theirs = candidate[best_rate(candidate, keep)], opponent[best_rate(opponent, keep)]
     return {city: float(a - b) for city, a, b in zip(kept, mine, theirs, strict=True)}
+
+
+def stream_groups(kept: list[str], groups: int) -> list[list[str]]:
+    parts = min(groups, len(kept))
+    size, extra = divmod(len(kept), parts)
+    bounds = np.cumsum([0] + [size + int(k < extra) for k in range(parts)])
+    return [kept[a:b] for a, b in zip(bounds[:-1], bounds[1:], strict=True)]

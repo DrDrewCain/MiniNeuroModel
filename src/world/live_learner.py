@@ -405,6 +405,10 @@ def watch_until(learner: Learner, data: StreamSet, end: int, budget: float) -> N
         watch_second(learner, data, learner.next_second)
 
 
+def final_weights(learner: Learner, picked: list[int]) -> dict[str, torch.Tensor]:
+    return {name: value.detach()[picked].cpu() for name, value in {**learner.fixed, **learner.params}.items()}
+
+
 def save_learner(learner: Learner, path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     state = {"config": asdict(learner.config), "seeds": learner.seeds, "rates": learner.rates.cpu(), "decodes": learner.decodes.cpu(),

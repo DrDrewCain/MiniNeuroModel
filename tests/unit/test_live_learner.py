@@ -8,8 +8,8 @@ import pytest
 import torch
 
 from src.world.jepa import effective_rank
-from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, health_of, layers, load_learner, mlp, picks, readout_loss_only,
-                                    save_learner, stream_set, watch_until)
+from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, final_weights, health_of, layers, load_learner, mlp, picks,
+                                    readout_loss_only, save_learner, stream_set, watch_until)
 from src.world.live_streams import EVENTS, Stream, episode_events, episode_stream
 from src.world.motion import MOVING_STAGES
 from tests.unit.test_live_streams import FIELDS, episode
@@ -273,3 +273,17 @@ def test_the_decoder_reproduces_the_numbers_ahead_and_with_decode_now_this_secon
         squared.append(((mlp(decoder, z) - window[:, :, 5]) ** 2).sum(dim=(1, 2)))
     expected = torch.tensor([0.5, 0.25], dtype=torch.float64) * sum(squared) / ((18 if now else 15) * config.frame)
     assert torch.allclose(decode_loss(learner, z, predicted, window), expected, atol=1e-12)
+
+
+def test_final_weights_keep_only_the_chosen_starts_weights_without_the_optimiser_moments() -> None:
+    found = event_streams([1, 2, 3], 50, 0)
+    config = replace(small("frozen", found), context=6, measures=(EVENTS[0],))
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2, 3], [3e-3] * 3, [0.0] * 3)
+    watch_until(learner, data, 20, budget=1e9)
+    kept = final_weights(learner, [0, 2])
+    assert set(kept) == set(learner.params) | set(learner.fixed)
+    for name, value in kept.items():
+        source = learner.params.get(name, learner.fixed.get(name))
+        assert source is not None and not value.requires_grad and value.device.type == "cpu"
+        assert torch.equal(value, source.detach()[[0, 2]].cpu())
