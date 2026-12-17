@@ -1,10 +1,10 @@
-import {readFileSync} from "node:fs";
+import {readFileSync,writeFileSync} from "node:fs";
 import {createLiveModel,startLearner,offerFor,MINIMAC_HEAD,RAW_HEAD} from "./live_model.js";
 import {serveLearner} from "./learner_service.js";
 import {JOINED,STATED,USUAL_QUOTE} from "./live_learner.js";
 import {createGate,gateStep,meanOf,TARGETS} from "./stated_number.js";
 
-const USAGE="replay_number.mjs --hidden <hidden.jsonl> [--prep <prep.json>] [--dump <dump.jsonl>] [--order recorded|offers-first] <recording.jsonl>...";
+const USAGE="replay_number.mjs --hidden <hidden.jsonl> [--prep <prep.json>] [--dump <dump.jsonl>] [--order recorded|offers-first] [--keep <runs.json>] <recording.jsonl>...";
 const SOURCES=Object.freeze({"quote v1":"quote","v1 + usual miss":USUAL_QUOTE,plain:RAW_HEAD,MiniMac:MINIMAC_HEAD,joined:JOINED});
 
 const isRecord=v=>typeof v==="object"&&v!==null&&!Array.isArray(v);
@@ -23,7 +23,7 @@ function argumentsOf(argv){
   if(!named.hidden||!files.length)throw Error(USAGE);
   const order=named.order??"recorded";
   if(order!=="recorded"&&order!=="offers-first")throw Error(USAGE);
-  return {hidden:named.hidden,prep:named.prep??null,dump:named.dump??null,order,files};
+  return {hidden:named.hidden,prep:named.prep??null,dump:named.dump??null,keep:named.keep??null,order,files};
 }
 
 function memoryStore(){
@@ -140,7 +140,8 @@ function against(page,measured){
 }
 
 async function main(){
-  const {hidden,prep:prepPath,dump,order,files}=argumentsOf(process.argv.slice(2));
+  const {hidden,prep:prepPath,dump,keep,order,files}=argumentsOf(process.argv.slice(2));
+  const kept=[];
   const prep=prepPath?new Map(JSON.parse(readFileSync(prepPath,"utf8")).flatMap(run=>run.lessons.map(l=>[l.key,{b:l.b,textB:l.textB}]))):null;
   const byKey=new Map(lines(hidden).filter(row=>Array.isArray(row.B)).map(row=>[row.key,row.B]));
   const vectors=new Map();
@@ -149,6 +150,7 @@ async function main(){
   if(dump)for(const run of lines(dump))if(run.facts==="B"&&run.withHidden)for(const s of run.scored)measured.set(s.key,s.error);
   for(const file of files){
     const run=await replay(file,vectors,prep,order);
+    kept.push({place:run.place,seed:run.seed,order,facts:run.facts,gates:run.gates,scored:run.scored});
     const mine=new Set(run.scored.map(s=>s.key)),measuredHere=new Map([...measured].filter(([key])=>key.startsWith(run.place+"-"+run.seed+"-")));
     console.log(JSON.stringify({place:run.place,seed:run.seed,order,facts:run.facts,lessons:mine.size,errors:dump?against(run.scored,measuredHere):null}));
     for(const kind of ["drone","rover","walker"]){
@@ -157,6 +159,7 @@ async function main(){
       for(const target of TARGETS)console.log([run.place,run.seed,"B hidden",kind,target,"joined"].join(" "),JSON.stringify({...figures(list,target),page:run.gates[kind]?.[target]??null}));
     }
   }
+  if(keep)writeFileSync(keep,JSON.stringify(kept));
 }
 
 await main();
