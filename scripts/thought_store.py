@@ -16,8 +16,18 @@ VERSION = 1
 ANSWERS = ("expected", "no lessons yet", "none")
 DECIDERS = ("minimac", "planner")
 PLANNER_REASONS = ("not earned yet", "out of time", "model not ready")
-UNTAUGHT_REASONS = ("not delivered", "not the first offer", "placed by hand", "fleet stopped", "waited for wind or charge",
-                    "not measured", "not read")
+UNTAUGHT_REASONS = (
+    "not delivered",
+    "not the first offer",
+    "placed by hand",
+    "fleet stopped",
+    "waited for wind or charge",
+    "not measured",
+    "not read",
+    "called off",
+    "given back",
+    "lesson not kept",
+)
 RULES = ("typed weights", "soonest", "frugal", "ground first", "expected frugal")
 RULED_OUT = ("payload", "parcel", "route", "charge", "wind")
 UNROUTED = ("payload", "parcel", "route")

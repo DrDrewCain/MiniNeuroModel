@@ -27,8 +27,8 @@ function fakeModel(){
 }
 
 let clock=0;
-function world({model=fakeModel(),store=mapStore(),lineLimit,rate}={}){
-  const learner=startLearner({worker:()=>learnerWorker(store)});
+function world({model=fakeModel(),store=mapStore(),lineLimit,rate,worker=learnerWorker,wait}={}){
+  const learner=startLearner({worker:()=>worker(store),...(wait?{wait}:{})});
   const live=createLiveModel({model,learner,now:()=>clock,...(lineLimit?{lineLimit}:{}),...(rate?{rate}:{})});
   const listeners=new Set();
   const fleet={onTrip:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);}};
@@ -402,4 +402,74 @@ test("the card gives the quote with its usual miss beside the bare quote, and na
   const raw=/^The same facts as plain numbers: off by (\d+) s$/.exec(lines[at+1]);
   assert.ok(raw,"the raw head, closer here, is named: "+lines.join(" / "));
   assert.ok(Number(raw[1])<minimac);
+});
+
+const deadWorker=()=>{const worker={onmessage:null,onerror:null,terminate(){},postMessage(){}};setImmediate(()=>worker.onerror?.());return worker;};
+const deafWorker=store=>{const worker=learnerWorker(store),post=worker.postMessage;worker.postMessage=message=>{if(message.type!=="deliver")post(message);};return worker;};
+
+async function lessonAfter(options,{fill=1,made=world(options)}={}){
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");
+  made.live.pump();
+  made.model.answer(0,fill);
+  await settle();
+  made.trip("S1","D1");
+  const kept=await made.live.lessonOf("S1","D1");
+  return {kept,lessons:made.learner.state().lessons,made};
+}
+
+test("MiniMac's lesson from a trip counts only when the learner confirms that it kept it",async()=>{
+  const plain=await lessonAfter({});
+  assert.deepEqual([plain.kept,plain.lessons],[true,1]);
+  const dead=await lessonAfter({worker:deadWorker});
+  assert.deepEqual([dead.kept,dead.lessons],[false,0],"a learner whose worker does not start keeps nothing");
+  const broken=await lessonAfter({},{fill:Number.NaN});
+  assert.deepEqual([broken.kept,broken.lessons],[false,0],"numbers that are not finite teach MiniMac nothing");
+  let expire=()=>{};
+  const deaf=world({worker:deafWorker,wait:fn=>{expire=fn;return ()=>{};}});
+  await settle();
+  deaf.model.state="ready";deaf.offer("S1","D1");deaf.live.pump();deaf.model.answer();await settle();
+  deaf.trip("S1","D1");
+  const pending=deaf.live.lessonOf("S1","D1");
+  expire();
+  assert.equal(await pending,false,"without a confirmation within the limit the lesson was not kept");
+  assert.equal(deaf.live.lessonOf("S1","D2"),null);
+});
+
+test("a worker that stops before the trip ends loses the order it was offered, and that is said at once",async()=>{
+  const workers=[];
+  const made=world({worker:store=>{const worker=learnerWorker(store);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  workers[0].onerror();
+  await settle();
+  made.trip("S1","D1");
+  assert.equal(await made.live.lessonOf("S1","D1"),false);
+});
+
+test("a worker that stops after the trip ended takes the lesson with it, and the next one counts again",async()=>{
+  const workers=[];
+  const made=world({worker:store=>{const worker=learnerWorker(store);workers.push(worker);return worker;}});
+  await settle();
+  made.model.state="ready";made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  const pending=made.live.lessonOf("S1","D1");
+  workers[0].onerror();
+  assert.equal(await pending,false);
+  await settle();
+  made.offer("S2","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S2","D1");
+  assert.equal(await made.live.lessonOf("S2","D1"),true);
+});
+
+test("with two tabs on one place only the tab whose lessons are saved says MiniMac learned",async()=>{
+  const store=mapStore();
+  const tabs=[world({store}),world({store})];
+  await settle();
+  const first=await lessonAfter({},{made:tabs[0]});
+  const second=await lessonAfter({},{made:tabs[1]});
+  assert.equal(first.kept,true);
+  assert.equal(second.kept,false);
+  assert.match(second.made.learner.state().unkept??"",/another tab/);
 });

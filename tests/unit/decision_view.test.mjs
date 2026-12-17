@@ -180,16 +180,37 @@ test("a finished trip that did not teach says what it took, how far off both wer
   const {record}=decided([machine("D1","drone",{speed:8,cost:3}),machine("R1","rover",{speed:2})],{...deliver,due:60},{heard});
   const ended=outcomeRecord({id:record.id,seconds:26,energy:.9,error:{seconds:5,energy:-.2},taught:false,why:"fleet stopped"});
   const view=decisionView(record,ended);
-  assert.deepEqual(view.result,["Took 26 s and 0.9% of its charge.","MiniMac expected 5 s more than it took.","The route planner quoted 6 s less than it took.",
+  assert.equal(record.choice,"R1");
+  assert.deepEqual(view.result,["MiniMac expected 31 s and 0.7% of its charge.",
+    "Took 26 s and 0.9% of its charge.","MiniMac expected 5 s more than it took.","The route planner quoted 6 s less than it took.",
     "MiniMac did not learn from it: the fleet was stopped."]);
   const taught=decisionView(record,outcomeRecord({id:record.id,seconds:26,energy:.9,error:{seconds:5,energy:-.2},taught:true,why:null}));
   assert.equal(taught.result.at(-1),"MiniMac learned from this trip.");
   const lost=decisionView(record,outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"}));
-  assert.deepEqual(lost.result,["The trip ended without a measured time.","MiniMac did not learn from it: it was not delivered."]);
+  assert.deepEqual(lost.result,["It was not delivered.","MiniMac did not learn from it: it was not delivered."]);
   const unread=decisionView(record,outcomeRecord({id:record.id,seconds:26,energy:.9,error:null,taught:false,why:"not read"}));
   assert.equal(unread.result.at(-1),"MiniMac did not learn from it: it had not read the order.");
   const broken=decisionView(record,outcomeRecord({id:record.id,seconds:1952,energy:31,error:{seconds:-1717,energy:-20},taught:false,why:"waited for wind or charge"}));
   assert.equal(broken.result.at(-1),"MiniMac did not learn from it: it waited for the wind or for charge on the way.");
+});
+
+test("MiniMac's own number shows on a trip under way once its answer is in, and says that it did not affect the choice",()=>{
+  const {record}=decided([machine("D3","drone")],deliver);
+  const under=answer=>decisionView(record,null,{answer}).result;
+  assert.deepEqual(under(null),["The trip has not ended yet."]);
+  assert.deepEqual(under({heard:false,expected:undefined}),["The trip has not ended yet."],"while it is still reading, nothing");
+  assert.deepEqual(under({heard:true,expected:undefined}),["The trip has not ended yet."]);
+  assert.deepEqual(under({heard:true,expected:{seconds:69,energy:20}}),
+    ["MiniMac expects 1 min 9 s and 20% of its charge. The answer came after D3 was sent, so it did not affect the choice.","The trip has not ended yet."]);
+  assert.deepEqual(under({heard:true,expected:null}),["MiniMac has read this order and has no drone lessons yet.","The trip has not ended yet."]);
+  const walker=decided([machine("W1","walker",{speed:1.4})],{...deliver,due:4000}).record;
+  assert.deepEqual(decisionView(walker,null,{answer:{heard:true,expected:null}}).result[0],"MiniMac has read this order and has no walker lessons yet.");
+  const ended=outcomeRecord({id:record.id,seconds:70,energy:13.3,error:{seconds:-1,energy:6.7},taught:true,why:null});
+  assert.deepEqual(decisionView(record,ended,{answer:{heard:true,expected:null}}).result.slice(0,3),
+    ["MiniMac expected 1 min 9 s and 20% of its charge. The answer came after D3 was sent, so it did not affect the choice.","Took 1 min 10 s and 13.3% of its charge.","MiniMac expected 1 s less than it took."],
+    "a kept decision works MiniMac's number out from what the trip took and how far off it was");
+  const unknown=outcomeRecord({id:record.id,seconds:70,energy:13.3,error:null,taught:false,why:"not read"});
+  assert.equal(decisionView(record,unknown).result[0],"Took 1 min 10 s and 13.3% of its charge.");
 });
 
 test("text with markup in it is kept as text, character for character",()=>{
@@ -244,10 +265,10 @@ test("one line names the machine, the places and who chose, for the lists that o
 
 test("the Flight Record's line also says how the trip ended, or that no outcome came",()=>{
   const {record}=decided([machine("D2","drone")],deliver);
-  assert.equal(recordLine({decision:record,outcome:null}),"D2 · Jimmy John's to Gateway Center IV · route planner · no outcome yet");
+  assert.equal(recordLine({decision:record,outcome:null}),"D2 · Jimmy John's to Gateway Center IV · route planner · on the way");
   assert.equal(recordLine({decision:record,outcome:null},false),"D2 · Jimmy John's to Gateway Center IV · route planner · no outcome recorded");
   assert.deepEqual(decisionView(record,null).result,["The trip has not ended yet."]);
-  assert.deepEqual(decisionView(record,null,false).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
+  assert.deepEqual(decisionView(record,null,{waiting:false}).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:123,energy:4,error:null,taught:false,why:"not read"})}),
     "D2 · Jimmy John's to Gateway Center IV · route planner · took 2\u00a0min\u00a03\u00a0s");
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"})}),
@@ -310,4 +331,50 @@ test("the reason reproduces the planner's choice over orders recorded with this 
   assert.ok(windy>=30,"only "+windy+" orders with a drone the wind ruled out");
   for(const rule of ["frugal","frugal across kinds","ground first","soonest"])assert.ok((rules[rule]??0)>=5,rule+" chose "+(rules[rule]??0)+" times: "+JSON.stringify(rules));
   assert.deepEqual(unexplained,[]);
+});
+
+test("where the search stopped early, being the only one on time is said of the machines compared",()=>{
+  const record=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:1});
+  assert.equal(reasonFor(record)?.sentence,"D1 is the only one of those compared that can be on time, and R1 would be 1 min late.");
+  const crowded=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("D2","drone",50,{seconds:5,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:2});
+  assert.match(reasonFor(crowded)?.sentence??"",/D1 is the only one of them that can be on time/,"with two drones compared, only each kind's best is meant");
+  const everyone=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:0});
+  assert.equal(reasonFor(everyone)?.sentence,"D1 is the only one that can be on time, and R1 would be 1 min late.");
+});
+
+test("no machine is said to be too far to beat the chosen one when a free machine near it was ruled out",()=>{
+  const ruledNear=fromRows([row("D1","drone",40),unable("R1","rover","parcel")],{unseen:1});
+  const said=reasonFor(ruledNear)?.sentence??"";
+  assert.doesNotMatch(said,/near enough/);
+  assert.equal(said,"D1 was the only one of those compared that could take it, the others were ruled out.");
+  const nobodyRuled=fromRows([row("D1","drone",40)],{unseen:1});
+  assert.equal(reasonFor(nobodyRuled)?.sentence,"No other free machine was near enough to beat D1 under the planner's fixed weights.");
+  const click=fromRows([row("D1","drone",40,{seconds:8}),unable("R1","rover","route")],{rule:"soonest",allowed:null,unseen:1});
+  const going=reasonFor(click)?.sentence??"";
+  assert.doesNotMatch(going,/near enough/);
+  assert.equal(going,"D1 was the only one of those compared that could go, in 8 s.");
+});
+
+test("a sentence about the machines compared never leaves out one of them that could be on time or was near",()=>{
+  let seed=7;
+  const next=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  const kinds=["drone","rover","walker"];
+  let compared=0,near=0;
+  for(let k=0;k<3000;k++){
+    const fleet=Array.from({length:1+Math.floor(next()*14)},(_,i)=>machine("M"+(i+1),kinds[Math.floor(next()*3)],{x:Math.floor(next()*20)*8-80,z:next()<.5?0:Math.floor(next()*10)*8,
+      speed:[2,2,5][Math.floor(next()*3)],payload:next()<.8?20:1,charge:next()<.9?90:13,busy:next()<.2}));
+    const order={id:"Q",kind:next()<.15?"click":"deliver",to:{x:40,y:1,z:0},payload:next()<.7?1:6,at:0,due:[10,30,60,600][Math.floor(next()*4)]};
+    let record;
+    try{record=decided(fleet,order,{text:null}).record;}catch{continue;}
+    const said=reasonFor(record)?.sentence??"";
+    if(/of those compared that can be on time/.test(said)){
+      compared++;
+      assert.ok(!record.steps.some(step=>step.option!==record.choice&&step.ruled===null&&step.late===false),said);
+    }
+    if(/near enough/.test(said)){
+      near++;
+      assert.ok(!record.steps.some(step=>step.ruled!==null),said);
+    }
+  }
+  assert.ok(compared>0&&near>0,"both sentences were seen: "+compared+" and "+near);
 });

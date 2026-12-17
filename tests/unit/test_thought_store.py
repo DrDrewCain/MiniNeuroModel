@@ -175,6 +175,15 @@ def test_a_trip_that_waited_for_the_wind_or_for_charge_is_an_outcome_that_did_no
                                    why="waited for wind or charge")) is None
 
 
+@pytest.mark.parametrize("why", ["called off", "given back"])
+def test_a_visit_called_off_or_an_order_given_back_is_an_outcome_without_a_time(why: str) -> None:
+    assert thought_problem(outcome(seconds=None, energy=None, taught=False, why=why, error=None)) is None
+
+
+def test_a_lesson_the_learner_did_not_keep_is_an_outcome_that_did_not_teach_and_keeps_its_miss() -> None:
+    assert thought_problem(outcome(taught=False, why="lesson not kept")) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",
@@ -647,6 +656,24 @@ const record = T.decisionRecord({visit: "f".repeat(32), order: "O".repeat(64), o
   made: {model: "%s", lessons: 1e9, learner: 1e6, physics: 1e6, planner: 1e6, seed: Number.MAX_SAFE_INTEGER}});
 console.log(JSON.stringify({records: [record, record]}));
 """ % MODEL
+
+
+LISTS_SCRIPT = """
+const thoughts = await import(process.argv[1]);
+console.log(JSON.stringify({answers: thoughts.ANSWERS, deciders: thoughts.DECIDERS, planner: thoughts.PLANNER_REASONS,
+  untaught: thoughts.UNTAUGHT_REASONS, ruled: thoughts.RULED_OUT, rules: thoughts.RULES}));
+"""
+
+
+def test_the_page_and_the_store_keep_the_same_closed_lists_in_the_same_order() -> None:
+    if NODE is None:
+        raise pytest.skip.Exception("node is not installed")
+    done = subprocess.run([NODE, "--input-type=module", "-e", LISTS_SCRIPT, THOUGHTS_JS.as_uri()],
+                          capture_output=True, text=True, timeout=60, check=True)
+    page = json.loads(done.stdout)
+    assert page == {"answers": list(thought_store.ANSWERS), "deciders": list(thought_store.DECIDERS),
+                    "planner": list(thought_store.PLANNER_REASONS), "untaught": list(thought_store.UNTAUGHT_REASONS),
+                    "ruled": list(thought_store.RULED_OUT), "rules": list(thought_store.RULES)}
 
 
 def test_the_largest_record_the_page_can_build_is_accepted_and_two_fit_one_request() -> None:

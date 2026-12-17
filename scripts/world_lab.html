@@ -239,7 +239,7 @@ import {kerbFinder} from "/kerb.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS} from "/people.js";
 import {createObservatory} from "/observatory.js";
 import {startDecisions} from "/decision_keeper.js";
-import {createDecisionSheet,createDecisionRecord,decisionLine} from "/decision_view.js";
+import {createDecisionSheet,createDecisionRecord,recordLine} from "/decision_view.js";
 import {modelWanted,offStatus,statusOf,createMachines} from "/machine_model.js";
 import {createLedger,browserStore} from "/ledger.js";
 import {SITE_WATER,exposureFor,createSkyEnvironment,installSpecularSky,placeFor,createSkyDome,createPrecipitation,FALL_ALPHA,labelSight,veilLabel,writeSkyUniforms,advanceSkyDrift,installHeightFog,edgeColours,SKY_COLOURS,TICK_SECONDS,SKY_RATE,AIR_SCALE,nextLive,liveWeatherWanted,weatherCredit} from "/sky.js";
@@ -360,7 +360,7 @@ let camMode = params.get("cam") ?? "follow", patrol = params.get("patrol") === "
 let driveModule, selector, track=null, planning=false, requestId=0, placing=false, showMask=false;
 let droneModule, drone=null, ground=null, senses=null;
 const decisions=startDecisions({factory:globalThis.indexedDB,origin:location.origin,minimac:()=>live,lessons:()=>live?.summary().lessons??0,onKept:()=>{if(!$("record").hidden)void decisionRecord.refreshIfIdle();}});
-const decisionRecord=createDecisionRecord($("decisionRecord"),{history:piece=>decisions.store.history(piece),failure:decisions.failure,waiting:id=>decisions.keeper.waiting(id),piece:10,onReading:reading=>$("record").classList.toggle("reading",reading)});
+const decisionRecord=createDecisionRecord($("decisionRecord"),{history:piece=>decisions.store.history(piece),failure:decisions.failure,waiting:id=>decisions.keeper.waiting(id),answer:decision=>decisions.keeper.answer(decision.id),live:id=>decisions.keeper.entry(id),piece:10,onReading:reading=>$("record").classList.toggle("reading",reading)});
 document.querySelector('[data-view="record"]')?.addEventListener("click",()=>{void decisionRecord.refresh();});
 const flightRate=[1,2,4].includes(Number(params.get("rate")))?Number(params.get("rate")):1;
 const agentCount=[1,3,6].includes(Number(params.get("fleet")))?Number(params.get("fleet")):6;
@@ -1114,11 +1114,16 @@ function startPatrol() {
   setGoal(...goals[Math.floor(r.rng()*goals.length)]);
   startDrive(true);
 }
+function closeInnermost(){
+  if(lab.observatory?.closeDecision()||decisionRecord.closeDecision())return true;
+  if(["record","diagnostics","observatory","inspection"].some(id=>!$(id).hidden)){showView("flight");return true;}
+  if($("notice").hidden)return false;
+  $("notice").hidden=true;
+  return true;
+}
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){
-    if(!$("record").hidden||!$("diagnostics").hidden||!$("inspection").hidden)showView("flight");
-    else if(!$("notice").hidden)$("notice").hidden=true;
-    else stopMotion("Stopped");
+    if(!closeInnermost())stopMotion("Stopped");
     return;
   }
   if (drone) return;
@@ -2064,14 +2069,14 @@ const lab = {timing, resize, setGoal, loadSiteData, sun, hemi, dock, bot, get go
 window.lab = lab;
 const modelChoice=modelWanted(params,navigator.webdriver===true);
 let fleetModel=null,live=null;
-lab.decisions=()=>({...decisions.keeper.state(),kept:decisions.store.state(),copy:decisions.copier.state(),failure:decisions.failure(),
-  latest:decisions.keeper.latest(6).map(({decision,outcome})=>({id:decision.id,order:decision.order,machine:decision.machine,ended:outcome!==null}))});
+lab.decisions=(limit=6)=>({...decisions.keeper.state(),kept:decisions.store.state(),copy:decisions.copier.state(),failure:decisions.failure(),
+  latest:decisions.keeper.latest(limit).map(({decision,outcome})=>({id:decision.id,order:decision.order,machine:decision.machine,ended:outcome!==null,why:outcome?.why??null}))});
 const machines=createMachines(()=>fleetModel?.status()??(modelChoice.on?statusOf("loading"):offStatus(modelChoice.reason)),{told:()=>live});
 lab.model=()=>fleetModel?.status()??null;
 lab.live=()=>live?.summary()??null;
 lab.senses=()=>senses?.summary()??null;
 lab.lighting = lighting;
-lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), decisions: decisions.keeper, decisionSheet: (root, back) => createDecisionSheet(root, {back}), lineOf: decisionLine, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), decisions: decisions.keeper, decisionSheet: (root, back) => createDecisionSheet(root, {back}), lineOf: recordLine, allDecisions: () => { showView("record"); void decisionRecord.refresh(); }, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }
 try{droneModule=await import("/drone.js");}

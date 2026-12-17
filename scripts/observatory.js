@@ -96,21 +96,10 @@ function underway(order, label) {
   return label(order.vehicle) + (order.from ? " collecting from " + placeName(order.from) : " heading to " + placeName(order.to));
 }
 
-const together = text => text.replace(/ /g, "\u00a0");
-
-function standsAt(order) {
-  if (order.status === "delivered") return together(duration(order.seconds));
-  if (order.status === "arrived") return "reached in " + together(duration(order.seconds));
-  if (order.status === "failed") return "failed";
-  if (order.status === "cancelled") return "cancelled";
-  return ACTIVE.has(order.status) ? "on the way" : null;
-}
-
-export function decisionFeed(entries, orders, lineOf, limit = 6) {
-  const byId = new Map(orders.map(o => [o.id, o]));
-  return entries.slice(0, limit).map(({decision}) => {
-    const now = byId.get(decision.order), state = now && now.vehicle === decision.machine ? standsAt(now) : null;
-    return {order: decision.order, machine: decision.machine, text: lineOf(decision) + (state ? " · " + state : "")};
+export function decisionFeed(entries, lineOf, waiting, limit = 6) {
+  return entries.slice(0, limit).map(entry => {
+    const {id, order, machine} = entry.decision;
+    return {id, order, machine, text: lineOf(entry, waiting(id))};
   });
 }
 
@@ -190,6 +179,7 @@ const STYLE = `
 #observatory .obs-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #observatory .obs-calm{margin:4px 0 8px;font-size:13px}
 #observatory .obs-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
+#observatory .obs-all{background:none;border:1px solid var(--edge);color:#c3d5d9;margin:8px 0 14px;align-self:flex-start;justify-self:start;width:auto}
 #observatory .obs-title{display:flex;align-items:center;gap:9px}
 #observatory .obs-title svg{width:20px;height:20px;fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #observatory .obs-title b{font-size:20px;letter-spacing:-.03em}
@@ -267,18 +257,26 @@ function filterBar(onChoose) {
   return bar;
 }
 
+function lineFor(list, id) {
+  return id ? Array.from(list.querySelectorAll("button.obs-open")).find(button => button.dataset.decision === id) ?? null : null;
+}
+
 function fillOpeners(list, items, onOpen) {
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.decision : null;
   while (list.children.length > items.length) list.lastElementChild.remove();
   items.forEach((item, k) => {
     const li = list.children[k] ?? list.appendChild(make("li"));
-    const key = (item.open ? "1" : "0") + item.text;
+    const key = (item.id ? "1" + item.id : "0") + "\n" + item.text;
     if (li.dataset.key !== key) {
       li.dataset.key = key;
-      li.replaceChildren(item.open ? make("button", "obs-open", item.text) : document.createTextNode(item.text));
+      li.replaceChildren(item.id ? make("button", "obs-open", item.text) : document.createTextNode(item.text));
     }
     const button = li.firstElementChild;
-    if (button) button.onclick = () => onOpen(item);
+    if (!button) return;
+    button.dataset.decision = item.id;
+    button.onclick = () => onOpen(item.id);
   });
+  if (focused && !list.contains(document.activeElement)) lineFor(list, focused)?.focus({preventScroll: true});
 }
 
 function fillList(list, lines) {
@@ -296,46 +294,64 @@ function installStyle() {
   document.head.append(style);
 }
 
-export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null}) {
+export const BOARD_DECISIONS = 3;
+
+export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0, reading = null;
   const views = new Map();
   const header = make("header"), restart = make("p", "obs-totals"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
-  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed"), decided = make("ol", "obs-feed");
+  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
+  const decidedTitle = make("h2", null, "Latest decisions"), decided = make("ol", "obs-feed obs-decided"), all = make("button", "obs-all", "All decisions");
+  decided.tabIndex = -1;
   const record = make("div"), back = make("button", "obs-back", "All machines"), title = make("div", "obs-title"), recordDoing = make("p", "obs-totals");
   const recordHeadline = make("p", "obs-calm"), ordersTitle = make("h2", null, "Its recent orders"), recordOrders = make("ol", "obs-orders");
+  recordOrders.tabIndex = -1;
   const modelTitle = make("h2", null, "Its own model"), model = make("div", "obs-model");
   const filters = filterBar(choice => { filter = choice; render(); });
   header.append(make("h1", null, "Observatory"));
   record.hidden = true;
   record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
   const board = make("div", "obs-board"), reader = make("div");
-  board.append(restart, totals, filters, calm, ranks, feedTitle, feed, decided);
+  board.append(restart, totals, decidedTitle, decided, all, filters, calm, ranks, feedTitle, feed);
+  all.type = "button";
+  all.onclick = () => allDecisions?.();
   root.replaceChildren(header, board, record, reader);
   back.onclick = () => { open = null; render(); };
-  let opener = null;
-  const sheet = decisions && decisionSheet && lineOf ? decisionSheet(reader, () => {
-    sheet?.hide(); reading = null; render();
-    if (opener?.isConnected) opener.focus({preventScroll: true});
-    opener = null;
-  }) : null;
+  const sheet = decisions && decisionSheet && lineOf ? decisionSheet(reader, () => closeDecision()) : null;
   decisions?.subscribe(() => schedule());
 
-  function readDecision(order, machine) {
-    const entry = sheet ? decisions.find(order, machine) : null;
+  function closeDecision() {
+    if (root.hidden || reading == null) return false;
+    const {id} = reading;
+    sheet.hide(); reading = null; render();
+    const list = record.hidden ? decided : recordOrders;
+    const line = lineFor(list, id);
+    (line ?? list).focus({preventScroll: true});
+    return true;
+  }
+
+  function readDecision(id) {
+    const entry = sheet ? decisions.entry(id) : null;
     if (!entry) return;
-    reading = {order, machine, outcome: entry.outcome};
-    opener = document.activeElement;
+    const answer = entry.outcome ? null : decisions.answer(id);
+    reading = {id, outcome: entry.outcome, said: JSON.stringify(answer)};
     reader.hidden = false;
-    sheet.show(entry.decision, entry.outcome);
+    sheet.show(entry.decision, entry.outcome, {answer});
     render();
     root.scrollTop = 0;
   }
 
   function showReading() {
-    const entry = decisions.find(reading.order, reading.machine);
+    const entry = decisions.entry(reading.id);
     if (!entry) { reading = null; sheet.hide(); return false; }
-    if (entry.outcome !== reading.outcome) { reading.outcome = entry.outcome; sheet.update(entry.decision, entry.outcome); }
+    const answer = entry.outcome ? null : decisions.answer(reading.id);
+    const said = JSON.stringify(answer);
+    if (entry.outcome !== reading.outcome || said !== reading.said) {
+      reading.outcome = entry.outcome;
+      reading.said = said;
+      sheet.update(entry.decision, entry.outcome, {answer});
+    }
     return true;
   }
   const overflow = () => root.classList.toggle("obs-more", root.scrollHeight - root.scrollTop - root.clientHeight > 6);
@@ -368,13 +384,13 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
       if (ranks.children[k] !== view.li) ranks.insertBefore(view.li, ranks.children[k] ?? null);
     });
     for (const [id, view] of views) if (!seen.has(id)) { view.li.remove(); views.delete(id); }
-    const recent = sheet ? decisionFeed(decisions.latest(6), orders, lineOf) : [];
-    decided.hidden = recent.length === 0;
-    fillOpeners(decided, recent.map(item => ({...item, open: true})), item => readDecision(item.order, item.machine));
+    const recent = sheet ? decisionFeed(decisions.latest(BOARD_DECISIONS), lineOf, decisions.waiting, BOARD_DECISIONS) : [];
+    decidedTitle.hidden = decided.hidden = recent.length === 0;
+    all.hidden = recent.length === 0 || !allDecisions;
+    fillOpeners(decided, recent, readDecision);
     const lines = recent.length ? [] : nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
-    setText(feedTitle, recent.length ? "Latest decisions" : nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
-    feedTitle.hidden = lines.length === 0 && recent.length === 0;
-    feed.hidden = lines.length === 0;
+    setText(feedTitle, nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
+    feedTitle.hidden = feed.hidden = lines.length === 0;
     fillList(feed, lines);
   }
 
@@ -385,8 +401,7 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
     setText(recordDoing, found.doing);
     setText(recordHeadline, found.headline);
     ordersTitle.hidden = recordOrders.hidden = found.orders.length === 0;
-    fillOpeners(recordOrders, found.orders.map((text, k) => ({text, order: found.orderIds[k], machine: open, open: Boolean(sheet && decisions.find(found.orderIds[k], open))})),
-      item => readDecision(item.order, item.machine));
+    fillOpeners(recordOrders, found.orders.map((text, k) => ({text, id: sheet ? decisions.find(found.orderIds[k], open)?.decision.id ?? null : null})), readDecision);
     model.replaceChildren(make("div", null, found.model.state), ...found.model.lines.map(line => make("div", null, line)));
     return true;
   }
@@ -450,6 +465,7 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
       if (!root.hidden) { attach(); render(); }
     },
     render,
-    refresh: schedule
+    refresh: schedule,
+    closeDecision
   };
 }

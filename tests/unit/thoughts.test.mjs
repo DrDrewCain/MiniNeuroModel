@@ -211,6 +211,9 @@ test("an outcome holds the id, what it took, the error and whether it taught",()
   assert.ok(isThought(taught));
   assert.equal(outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:false,why:"not read"}).why,"not read");
   assert.equal(outcomeRecord({id,seconds:1952,energy:31,error:{seconds:-1717,energy:-20},taught:false,why:"waited for wind or charge"}).why,"waited for wind or charge");
+  assert.equal(outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"called off"}).why,"called off");
+  assert.equal(outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"given back"}).why,"given back");
+  assert.equal(outcomeRecord({id,seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:false,why:"lesson not kept"}).why,"lesson not kept");
   const failed=outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"});
   assert.equal(failed.seconds,null);
   assert.throws(()=>outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:true,why:"fleet stopped"}),TypeError);

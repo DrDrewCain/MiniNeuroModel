@@ -9,6 +9,10 @@ import {bidWeights} from "./dispatch.js";
 /** @typedef {import("./thoughts.js").Limit} Limit */
 /** @typedef {import("./thoughts.js").PlannerReason} PlannerReason */
 /** @typedef {import("./thoughts.js").UntaughtReason} UntaughtReason */
+/** @typedef {import("./thoughts.js").Estimate} Estimate */
+/** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
+/** @typedef {{decision:Decision,outcome:Outcome|null}} Kept */
+/** @typedef {{waiting?:boolean,answer?:Answer|null}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
 /** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,lately:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,read:string|null,readNote:string}} DecisionView */
 
@@ -21,8 +25,18 @@ const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carr
 /** @type {Readonly<Record<PlannerReason,string>>} */
 const PLANNER_WHY=Object.freeze({"not earned yet":"MiniMac has not earned this choice yet.","out of time":"MiniMac ran out of time.","model not ready":"MiniMac was not ready."});
 /** @type {Readonly<Record<UntaughtReason,string>>} */
-const UNTAUGHT=Object.freeze({"not delivered":"it was not delivered","not the first offer":"it was offered to another machine first","placed by hand":"the order was placed by hand",
-  "fleet stopped":"the fleet was stopped","waited for wind or charge":"it waited for the wind or for charge on the way","not measured":"it was not measured","not read":"it had not read the order"});
+const UNTAUGHT=Object.freeze({
+  "not delivered":"it was not delivered",
+  "not the first offer":"it was offered to another machine first",
+  "placed by hand":"the order was placed by hand",
+  "fleet stopped":"the fleet was stopped",
+  "waited for wind or charge":"it waited for the wind or for charge on the way",
+  "not measured":"it was not measured",
+  "not read":"it had not read the order",
+  "called off":"it was called off",
+  "given back":"it was given back",
+  "lesson not kept":"the lesson was not kept",
+});
 
 /** @param {number} value @param {number} places */
 const trimmed=(value,places)=>String(Number(value.toFixed(places)));
@@ -34,6 +48,10 @@ const wattHours=value=>trimmed(value,Math.abs(value)>=10?0:1)+"\u00a0Wh";
 const capital=text=>text.charAt(0).toUpperCase()+text.slice(1);
 /** @param {Step} step */
 const secondsOf=step=>step.quote?step.quote.seconds:null;
+/** @param {Decision} decision */
+const isVisit=decision=>decision.rule==="soonest"||decision.rule==="typed weights";
+/** @param {Decision} decision */
+const reached=decision=>isVisit(decision)?"arrived":"was delivered";
 /** @param {readonly string[]} names */
 const listed=names=>names.length<2?names.join(""):names.slice(0,-1).join(", ")+" and "+names[names.length-1];
 const weights=()=>"the planner's fixed weights for "+listed(["time",...Object.keys(bidWeights)]);
@@ -57,8 +75,12 @@ function lowest(steps,measure){
 
 /** @typedef {{text:string,rival:string|null}} Said */
 
+/** @param {Decision} decision */
+const someRuledOut=decision=>decision.steps.some(step=>step.ruled!==null);
+
 /** @param {Step} winner @param {Decision} decision @returns {Said} */
 function onlyOne(winner,decision){
+  if(decision.unseen&&someRuledOut(decision))return {text:winner.option+" was the only one of those compared that could take it, the others were ruled out",rival:null};
   if(decision.unseen&&winner.score!==null)return {text:"No other free machine was near enough to beat "+winner.option+" under the planner's fixed weights",rival:null};
   return {text:winner.option+" was the only machine that could take it"+(decision.steps.length>1?", the others were ruled out":""),rival:null};
 }
@@ -81,6 +103,7 @@ function soonest(winner,pool,decision){
   const rival=lowest(pool.filter(step=>step!==winner),secondsOf);
   const mine=secondsOf(winner);
   if(mine===null)return null;
+  if(!rival&&decision.unseen&&someRuledOut(decision))return {text:winner.option+" was the only one of those compared that could go, in "+duration(mine),rival:null};
   if(!rival&&decision.unseen)return {text:winner.option+" could get there soonest, in "+duration(mine)+UNBEATEN,rival:null};
   if(!rival)return {text:winner.option+" was the only machine that could go",rival:null};
   const theirs=secondsOf(rival);
@@ -96,8 +119,11 @@ function lateBy(step,allowed){
   return seconds===null||allowed===null?null:duration(seconds-allowed);
 }
 
-/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @returns {Said|null} */
-function acrossKinds(winner,rivals,allowed,crowded){
+/** @param {boolean} crowded @param {boolean} partial */
+const among=(crowded,partial)=>crowded?" of them":partial?" of those compared":"";
+
+/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @param {boolean} partial @returns {Said|null} */
+function acrossKinds(winner,rivals,allowed,crowded,partial){
   if(winner.late){
     const rival=lowest(rivals,secondsOf),mine=secondsOf(winner),theirs=rival?secondsOf(rival):null;
     if(!rival||mine===null||theirs===null)return null;
@@ -108,7 +134,7 @@ function acrossKinds(winner,rivals,allowed,crowded){
     const rival=lowest(rivals,secondsOf);
     if(!rival)return null;
     const late=lateBy(rival,allowed);
-    return {text:winner.option+" is the only one"+(crowded?" of them":"")+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late"),rival:rival.option};
+    return {text:winner.option+" is the only one"+among(crowded,partial)+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late"),rival:rival.option};
   }
   const rival=lowest(onTime,step=>step.wh);
   if(!rival||winner.wh===null||rival.wh===null)return null;
@@ -123,7 +149,7 @@ function frugal(winner,decision){
   const champions=championsOf(steps);
   if(champions.length===1)return byWeights(winner,priced);
   const crowded=champions.some(champion=>priced.filter(step=>step.kind===champion.kind).length>1);
-  const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded);
+  const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded,decision.unseen>0);
   if(!across)return null;
   return {text:(crowded?"Each kind put forward its best under the planner's fixed weights. ":"")+capital(across.text),rival:across.rival};
 }
@@ -216,13 +242,41 @@ function missLine(difference,who,verb){
   return who+" "+verb+" "+duration(Math.abs(difference))+(difference>0?" more":" less")+" than it took.";
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
-function resultLines(decision,outcome,waiting){
-  if(!outcome)return [waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
-  const lines=[],chosen=decision.steps.find(step=>step.option===decision.choice);
-  if(outcome.seconds===null)lines.push("The trip ended without a measured time.");
+/** @param {number} seconds @param {number} energy */
+const estimateText=(seconds,energy)=>duration(seconds)+" and "+percent(energy)+" of its charge";
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {Answer|null} answer @returns {string|null} */
+function minimacLine(decision,outcome,answer){
+  const chosen=decision.steps.find(step=>step.option===decision.choice);
+  const late=chosen?.answer==="none"?" The answer came after "+decision.machine+" was sent, so it did not affect the choice.":"";
+  if(outcome){
+    const error=outcome.error;
+    if(!error||outcome.seconds===null||outcome.energy===null)return null;
+    return "MiniMac expected "+estimateText(outcome.seconds+error.seconds,outcome.energy+error.energy)+"."+late;
+  }
+  if(!answer?.heard)return null;
+  if(answer.expected===null)return "MiniMac has read this order and has no "+decision.kind+" lessons yet.";
+  if(!answer.expected)return null;
+  return "MiniMac expects "+estimateText(answer.expected.seconds,answer.expected.energy)+"."+late;
+}
+
+/** @param {Decision} decision @param {Outcome} outcome */
+function unmeasuredEnd(decision,outcome){
+  if(outcome.why==="called off")return "Called off before it "+reached(decision)+".";
+  if(outcome.why==="given back")return "Given back before it "+reached(decision)+".";
+  if(outcome.why==="not delivered")return "It was not delivered.";
+  return "The trip ended without a measured time.";
+}
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
+function resultLines(decision,outcome,waiting,answer){
+  const said=minimacLine(decision,outcome,answer);
+  const lines=said?[said]:[];
+  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
+  const chosen=decision.steps.find(step=>step.option===decision.choice);
+  if(outcome.seconds===null)lines.push(unmeasuredEnd(decision,outcome));
   else{
-    lines.push("Took "+duration(outcome.seconds)+(outcome.energy!==null?" and "+percent(outcome.energy)+" of its charge":"")+".");
+    lines.push((isVisit(decision)?"Arrived after ":"Took ")+duration(outcome.seconds)+(outcome.energy!==null?" and "+percent(outcome.energy)+" of its charge":"")+".");
     if(outcome.error)lines.push(missLine(outcome.error.seconds,"MiniMac","expected"));
     if(chosen?.quote)lines.push(missLine(chosen.quote.seconds-outcome.seconds,"The route planner","quoted"));
   }
@@ -230,8 +284,8 @@ function resultLines(decision,outcome,waiting){
   return lines;
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] @returns {DecisionView} */
-export function decisionView(decision,outcome,waiting=true){
+/** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] @returns {DecisionView} */
+export function decisionView(decision,outcome,{waiting=true,answer=null}={}){
   const reason=reasonFor(decision);
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
@@ -244,7 +298,7 @@ export function decisionView(decision,outcome,waiting=true){
     lately:latelyLine(decision),
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
-    result:resultLines(decision,outcome,waiting),
+    result:resultLines(decision,outcome,waiting,answer),
     legend:legendOf(decision),
     shown,
     more,
@@ -260,10 +314,19 @@ export function decisionLine(decision){
   return decision.machine+" · "+placesOf(decision)+" · "+(decision.by==="minimac"?"MiniMac":"route planner");
 }
 
+/** @type {ReadonlySet<string|null>} */
+const ENDS_SAID_AS_KEPT=new Set(["not delivered","called off","given back"]);
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
+function endLine(decision,outcome,waiting){
+  if(!outcome)return waiting?"on the way":"no outcome recorded";
+  if(outcome.seconds!==null)return (isVisit(decision)?"arrived after ":"took ")+duration(outcome.seconds).replace(/ /g,"\u00a0");
+  return outcome.why&&ENDS_SAID_AS_KEPT.has(outcome.why)?outcome.why:"ended without a measured time";
+}
+
 /** @param {{decision:Decision,outcome:Outcome|null}} entry @param {boolean} [waiting] */
 export function recordLine({decision,outcome},waiting=true){
-  const ended=!outcome?(waiting?"no outcome yet":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds).replace(/ /g,"\u00a0"):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
-  return decisionLine(decision)+" · "+ended;
+  return decisionLine(decision)+" · "+endLine(decision,outcome,waiting);
 }
 
 const STYLE=`
@@ -356,16 +419,10 @@ export function createDecisionSheet(root,{back}){
   sheet.hidden=true;
   sheet.append(button,title,places,note,who,why,lately,make("h2",null,"What settled it"),reason,make("h2",null,"How it went"),result,
     make("h2",null,"Machines compared"),legend,shown,more,counts,toggle,make("h2",null,"Order text"),read,readNote);
-  sheet.addEventListener("keydown",event=>{
-    if(event.key!=="Escape")return;
-    event.preventDefault();
-    event.stopPropagation();
-    back();
-  });
   root.append(sheet);
-  /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {boolean} fresh */
-  function paint(decision,outcome,waiting,fresh){
-    const view=decisionView(decision,outcome,waiting);
+  /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} moment @param {boolean} fresh */
+  function paint(decision,outcome,moment,fresh){
+    const view=decisionView(decision,outcome,moment);
     sheet.dataset.decision=decision.id;
     title.textContent=view.title;
     places.textContent=view.places;
@@ -391,10 +448,10 @@ export function createDecisionSheet(root,{back}){
   }
   return {
     element:sheet,
-    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
-    show:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,true),
-    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
-    update:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,false),
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] */
+    show:(decision,outcome,moment={})=>paint(decision,outcome,moment,true),
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] */
+    update:(decision,outcome,moment={})=>paint(decision,outcome,moment,false),
     hide(){sheet.hidden=true;}
   };
 }
@@ -403,25 +460,67 @@ export const RECORD_PIECE=20;
 
 /**
  * @param {HTMLElement} root
- * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:{decision:Decision,outcome:Outcome|null}[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,piece?:number,onReading?:(reading:boolean)=>void}} options
+ * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:Kept[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,answer?:(decision:Decision)=>Answer|null,live?:(id:string)=>Kept|null,piece?:number,onReading?:(reading:boolean)=>void}} options
  */
-export function createDecisionRecord(root,{history,failure,waiting=()=>false,piece=RECORD_PIECE,onReading=()=>{}}){
+export function createDecisionRecord(root,{history,failure,waiting=()=>false,answer=()=>null,live=()=>null,piece=RECORD_PIECE,onReading=()=>{}}){
   installStyle();
   const box=make("div","dv-record"),note=make("p","dv-small"),list=make("ol",null),empty=make("p","dv-small","No decisions kept yet."),older=make("button","dv-older","Older");
-  /** @type {HTMLButtonElement|null} */
-  let opened=null;
-  const sheet=createDecisionSheet(root,{back:()=>{sheet.hide();box.hidden=false;onReading(false);opened?.focus({preventScroll:true});}});
+  /** @type {{entry:Kept,said:string}|null} */
+  let reading=null;
+  const sheet=createDecisionSheet(root,{back:()=>{closeDecision();}});
   /** @type {number|null} */
   let next=null;
   let count=0,loading=false;
   older.type="button";
-  /** @param {{decision:Decision,outcome:Outcome|null}} entry */
+  list.tabIndex=-1;
+  /** @param {string|null|undefined} id */
+  const lineOf=id=>Array.from(list.querySelectorAll("button")).find(button=>button.dataset.decision===id)??null;
+  /** @param {Kept} entry */
+  function momentOf(entry){
+    const id=entry.decision.id;
+    return {waiting:waiting(id),answer:entry.outcome?null:answer(entry.decision)};
+  }
+  /** @param {Kept} entry */
+  function open(entry){
+    const moment=momentOf(entry);
+    reading={entry,said:JSON.stringify(moment)};
+    box.hidden=true;
+    onReading(true);
+    sheet.show(entry.decision,entry.outcome,moment);
+    root.scrollIntoView?.({block:"start"});
+  }
+  function follow(){
+    if(!reading)return;
+    const entry=live(reading.entry.decision.id)??reading.entry,moment=momentOf(entry),said=JSON.stringify(moment);
+    if(entry.outcome===reading.entry.outcome&&said===reading.said)return;
+    reading={entry,said};
+    sheet.update(entry.decision,entry.outcome,moment);
+  }
+  function closeDecision(){
+    if(!reading||root.closest("[hidden]"))return false;
+    const id=reading.entry.decision.id;
+    reading=null;
+    sheet.hide();
+    box.hidden=false;
+    onReading(false);
+    (lineOf(id)??list).focus({preventScroll:true});
+    return true;
+  }
+  /** @param {Kept} entry */
   function item(entry){
     const li=make("li",null),button=make("button",null,recordLine(entry,waiting(entry.decision.id)));
     button.type="button";
-    button.onclick=()=>{opened=button;box.hidden=true;onReading(true);sheet.show(entry.decision,entry.outcome,waiting(entry.decision.id));root.scrollIntoView?.({block:"start"});};
+    button.dataset.decision=entry.decision.id;
+    button.onclick=()=>open(live(entry.decision.id)??entry);
     li.append(button);
     return li;
+  }
+  function freshen(){
+    for(const button of Array.from(list.querySelectorAll("button"))){
+      const id=button.dataset.decision,entry=id?live(id):null;
+      const text=entry?recordLine(entry,waiting(entry.decision.id)):null;
+      if(text!==null&&button.textContent!==text)button.textContent=text;
+    }
   }
   function paint(){
     older.hidden=next===null;
@@ -434,10 +533,12 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,pie
     loading=true;
     try{
       const got=await history({before:fresh?null:next,limit:piece});
+      const focused=document.activeElement instanceof HTMLElement&&list.contains(document.activeElement)?document.activeElement.dataset.decision:null;
       if(fresh){list.replaceChildren();count=0;}
       list.append(...got.entries.map(item));
       count+=got.entries.length;
       next=got.next;
+      if(focused&&!list.contains(document.activeElement))(lineOf(focused)??list).focus({preventScroll:true});
     }catch{next=null;}
     finally{loading=false;paint();}
   }
@@ -448,15 +549,19 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,pie
   return {
     element:box,
     refresh(){
+      reading=null;
       sheet.hide();
       box.hidden=false;
       onReading(false);
       return load(true);
     },
     refreshIfIdle(){
+      follow();
       if(!box.hidden&&count<=piece)return load(true);
+      freshen();
       paint();
       return Promise.resolve();
-    }
+    },
+    closeDecision
   };
 }
