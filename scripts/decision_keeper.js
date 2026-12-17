@@ -123,7 +123,7 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
   function textOf(job,row,t){
     const order=orders.get(job);
     if(!order?.from||!order.to||order.due===null)return null;
-    return offerFor(row,{from:order.from,to:order.to,due:order.due},t,around)?.facts.textA??null;
+    return offerFor(row,{from:order.from,to:order.to,due:order.due},t,around)?.facts.textB??null;
   }
   /** @param {string} job @param {string} vehicle @param {number} t */
   function decide(job,vehicle,t){

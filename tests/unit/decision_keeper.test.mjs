@@ -31,7 +31,7 @@ function world({answers=new Map(),live=true,lessons=new Map()}={}){
   const order=(id,{from={name:"Jimmy John's",x:100,z:0},to={name:"Gateway Center IV",x:100,z:200},due=610,kind="deliver",at=10}={})=>
     keeper.booked({type:"order",id,kind,from,to,due,at});
   const dispatch=(id,vehicle,{bids=[bid(vehicle,kinds[vehicle],120),bid("D2","drone",150)],rule="frugal",allowed=600}={})=>
-    keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
+    keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
   const assign=(id,vehicle,at=10)=>keeper.booked({type:"assigned",id,vehicle,at});
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto",...more}={})=>{
     for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,held:0,legs:[{distance:300,energy,seconds,waits:{signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0}}],...more,job:{id:job,offer,placed}});
@@ -53,8 +53,8 @@ test("a decision is written once, when the order is given to its machine, with t
   assert.ok(isThought(decision));
   assert.equal(decision.id,thoughtId(VISIT,"S1",1));
   assert.deepEqual([decision.place,decision.from,decision.to,decision.machine,decision.kind,decision.t],["chicago:loop","Jimmy John's","Gateway Center IV","D1","drone",10]);
-  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air,t:10,due:610},1);
-  assert.equal(decision.text,facts.textA);
+  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air,t:10,due:610,route:{toPickup:104,toDrop:212,climb:10,crossings:2}},1);
+  assert.equal(decision.text,facts.textB);
   assert.equal(decision.template,TEMPLATE_VERSION);
   assert.deepEqual([decision.by,decision.why,decision.rule,decision.busy,decision.unseen,decision.allowed],["planner","not earned yet","frugal",1,2,600]);
   assert.deepEqual(decision.steps.map(step=>[step.option,step.answer]),[["D1","none"],["D2","none"]]);

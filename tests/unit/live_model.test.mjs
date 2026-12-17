@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveModel,startLearner,fairComparison,offerFor,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
-import {USUAL_QUOTE} from "../../scripts/live_learner.js";
+import {createLiveModel,startLearner,fairComparison,offerFor,HEADS,BLEND,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {USUAL_QUOTE,JOINED} from "../../scripts/live_learner.js";
+import {TEMPLATE_VERSION} from "../../scripts/offer_facts.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
 import {mapStore} from "./lesson_store.mjs";
@@ -37,7 +38,7 @@ function world({model=fakeModel(),store=mapStore(),lineLimit,rate,worker=learner
   live.follow(fleet);
   const offer=(job,machine,{seconds=60,at=10,pickup={x:100,z:0},drop={x:100,z:200}}={})=>{
     live.booked({type:"order",id:job,kind:"deliver",from:{name:"a",...pickup},to:{name:"b",...drop},due:at+600,at});
-    live.dispatched({event:"dispatch",id:job,vehicle:machine,from:[0,2,0],to:[pickup.x,2,pickup.z],bid:{seconds,energy:20,payload:1.5,charge:80,length:300,climb:10}});
+    live.dispatched({event:"dispatch",id:job,vehicle:machine,from:[0,2,0],to:[pickup.x,2,pickup.z],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds,energy:20,payload:1.5,charge:80,length:300,climb:10}});
     live.booked({type:"assigned",id:job,vehicle:machine,at});
   };
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto"}={})=>{
@@ -54,8 +55,8 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   assert.equal(live.summary().waiting,1,"the order waits in line with its facts");
   model.state="ready";live.pump();
   assert.equal(model.calls.length,1);
-  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air:{windSpeed:4,windToward:[1,0],temperature:12,rain:0},t:10,due:610});
-  assert.deepEqual(model.calls[0].texts,[facts.textA]);
+  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air:{windSpeed:4,windToward:[1,0],temperature:12,rain:0},t:10,due:610,route:{toPickup:104,toDrop:212,climb:10,crossings:2}});
+  assert.deepEqual(model.calls[0].texts,[facts.textB],"MiniMac reads the offer with the planner's route");
   live.pump();
   assert.equal(model.calls.length,1,"one pass at a time");
   model.answer();
@@ -109,10 +110,11 @@ test("the facts of an offer come from one function, so the record and the pass r
   model.state="ready";
   await settle();
   offer("S1","D1");
-  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80}};
+  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds:60,energy:20,payload:1.5,charge:80}};
   const around={kindOf:id=>id==="D1"?"drone":null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
   const made=offerFor(row,{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around);
-  assert.equal(made?.facts.textA,model.calls[0].texts[0]);
+  assert.equal(made?.facts.textB,model.calls[0].texts[0]);
+  assert.equal(offerFor({...row,quote:undefined},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null,"no route from the planner, no offer");
   assert.deepEqual([made?.machine,made?.kind,made?.quote],["D1","drone",{seconds:60,energy:20}]);
   assert.equal(offerFor({...row,bid:{seconds:60}},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
   assert.equal(offerFor({...row,vehicle:"X9"},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
@@ -513,4 +515,41 @@ test("the same order number ending in two places keeps the two lessons apart, an
   holding=false;
   for(const send of workers[0].held.splice(0))send();
   assert.equal(await Promise.race([first,settle().then(()=>"never settled")]),true);
+});
+
+test("the planner's route at the offer goes into both MiniMac's text and the plain numbers, never its seconds or energy",()=>{
+  const around={kindOf:id=>({D1:"drone",R1:"rover"})[id]??null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:.25};
+  const order={from:{x:100,z:0},to:{x:100,z:200},due:610};
+  const drone=offerFor({vehicle:"D1",from:[0,2,0],quote:{pickup:56.73,drop:682.153,climb:182.647,crossings:0},bid:{seconds:141.385,energy:6.345,payload:1.6,charge:78.039}},order,10,around);
+  assert.deepEqual(drone?.facts.b.slice(10),[57,682,183,0]);
+  assert.ok(drone?.facts.textB.endsWith(", route 57 m and 682 m, climb 183 m, 0 crossings"));
+  assert.ok(!/141|6\.3/.test(drone?.facts.textB??""),"the quote's seconds and energy are not in the text");
+  const rover=offerFor({vehicle:"R1",from:[0,0,0],quote:{pickup:2.239,drop:806.893,climb:0,crossings:null},bid:{seconds:504.518,energy:13.486,payload:1.6,charge:74.564}},order,10,around);
+  assert.ok(rover?.facts.textB.endsWith(", route 2 m and 807 m, climb 0 m, 0 crossings"),"a ground route that does not count crossings says 0, as measured");
+  assert.equal(TEMPLATE_VERSION,2);
+  assert.equal(HEADS[MINIMAC_HEAD].template,2);
+  assert.ok("planner" in HEADS[MINIMAC_HEAD]&&"planner" in HEADS[RAW_HEAD],"route metres change with the planner, so both heads carry its version");
+  assert.deepEqual(BLEND,{hidden:MINIMAC_HEAD,raw:RAW_HEAD});
+});
+
+test("the plain numbers of set B go to the learner, with the joined number and the stated number coming back",async()=>{
+  const {live,learner,model,offer,trip,store}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1");
+  await settle();
+  offer("S2","D2");
+  await settle();
+  assert.ok(learner.expected("S2#1",JOINED),"the joined number is known at the offer");
+  const before=learner.stated("S2#1");
+  assert.equal(before?.seconds.by,"planner");
+  assert.equal(before?.seconds.value,55,"the quote of 60 s less the 5 s it was over on the one delivery so far");
+  model.answer();
+  await settle();
+  assert.ok(learner.stated("S2#1"));
+  const sent=[...store.writes].length;
+  assert.ok(sent>=1);
 });

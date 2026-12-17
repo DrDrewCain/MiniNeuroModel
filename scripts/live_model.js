@@ -4,10 +4,12 @@ import {manifestHash} from "./minimac_web.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {teaches} from "./policy.js";
 import {duration} from "./observatory.js";
-import {USUAL_QUOTE} from "./live_learner.js";
+import {USUAL_QUOTE,JOINED} from "./live_learner.js";
 import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {import("./live_learner.js").Estimate} Estimate */
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
+/** @typedef {import("./stated_number.js").Stated} Stated */
+/** @typedef {import("./offer_facts.js").Route} Route */
 /** @typedef {import("./live_learner.js").Scored} Scored */
 /** @typedef {{lessons:number,taught:Record<string,number>,errors:Record<string,{seconds:{paired:number,mean:number|null,quote:number|null},energy:{paired:number,mean:number|null,quote:number|null}}>,recent:Scored[]}} Standing */
 /** @typedef {import("./fleet_inference.js").Refused} Refused */
@@ -19,11 +21,12 @@ import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {{windSpeed?:number|null,windToward?:number[]|null,temperature?:number|null,rain?:number|null}} Air */
 /** @typedef {{kindOf:(id:string)=>string|null,air:()=>Air|null,scale:number}} Surroundings */
 
-export const MINIMAC_HEAD="hidden A",RAW_HEAD="raw A";
+export const MINIMAC_HEAD="hidden B",RAW_HEAD="raw B";
 export const HEADS=Object.freeze({
-  [MINIMAC_HEAD]:Object.freeze({physics:PHYSICS_VERSION,model:manifestHash,template:TEMPLATE_VERSION}),
-  [RAW_HEAD]:Object.freeze({physics:PHYSICS_VERSION,template:TEMPLATE_VERSION})
+  [MINIMAC_HEAD]:Object.freeze({physics:PHYSICS_VERSION,model:manifestHash,template:TEMPLATE_VERSION,planner:QUOTE_VERSION}),
+  [RAW_HEAD]:Object.freeze({physics:PHYSICS_VERSION,template:TEMPLATE_VERSION,planner:QUOTE_VERSION})
 });
+export const BLEND=Object.freeze({hidden:MINIMAC_HEAD,raw:RAW_HEAD});
 export const QUOTE=Object.freeze({physics:PHYSICS_VERSION,quote:QUOTE_VERSION});
 export const LINE_LIMIT=24,OPEN_LIMIT=400,LESSON_WAIT_MS=10000;
 
@@ -35,6 +38,8 @@ const finite=v=>typeof v==="number"&&Number.isFinite(v);
 const isSpot=v=>isRecord(v)&&finite(v.x)&&finite(v.z);
 /** @param {unknown} v @returns {v is Estimate} */
 const isEstimate=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy);
+/** @param {unknown} v @returns {v is Stated} */
+const isStated=v=>isRecord(v)&&isRecord(v.seconds)&&isRecord(v.energy)&&typeof v.seconds.by==="string"&&typeof v.energy.by==="string";
 /** @param {unknown} v @returns {v is Standing} */
 const isStanding=v=>isRecord(v)&&finite(v.lessons)&&isRecord(v.taught)&&isRecord(v.errors)&&Array.isArray(v.recent);
 
@@ -62,6 +67,8 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   let machines=new Map();
   /** @type {Map<string,Map<string,Estimate|null>>} */
   const expected=new Map();
+  /** @type {Map<string,Stated>} */
+  const stated=new Map();
   const live=new Set();
   /** @type {Map<string,{place:string|null,settle:(kept:boolean)=>void}>} */
   const lessons=new Map();
@@ -119,8 +126,9 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       if(isRecord(data.kinds))fill(data.kinds,kinds);
       if(isRecord(data.machines))fill(data.machines,machines);
     }
-    if(data.type==="expected"&&typeof data.job==="string"&&isRecord(data.expected))expect(data.job,RAW_HEAD,data.expected[RAW_HEAD]);
+    if(data.type==="expected"&&typeof data.job==="string"&&isRecord(data.expected)){expect(data.job,RAW_HEAD,data.expected[RAW_HEAD]);expect(data.job,JOINED,data.expected[JOINED]);}
     if(data.type==="heard"&&typeof data.job==="string"&&typeof data.head==="string")expect(data.job,data.head,data.estimate);
+    if((data.type==="expected"||data.type==="heard")&&typeof data.job==="string"&&live.has(data.job)&&isStated(data.stated))stated.set(data.job,data.stated);
     if(data.type==="scored"&&typeof data.kind==="string"&&typeof data.machine==="string"){
       if(isStanding(data.kindStatus))kinds.set(data.kind,data.kindStatus);
       if(isStanding(data.machineStatus))machines.set(data.machine,data.machineStatus);
@@ -140,7 +148,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
         made.terminate();service=null;state.restarts++;state.ready=false;live.clear();loseAll();
         if(state.restarts>3){state.failed="the learner stopped";tell();return;}
         launch();
-        if(state.place)send({type:"use",place:state.place,heads:HEADS,quote:QUOTE});
+        if(state.place)send({type:"use",place:state.place,heads:HEADS,quote:QUOTE,blend:BLEND});
         tell();
       };
     }catch{state.failed="this browser cannot start the learner";}
@@ -148,7 +156,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   launch();
   return {
     /** @param {string} place */
-    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();live.clear();send({type:"use",place,heads:HEADS,quote:QUOTE});tell();},
+    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();stated.clear();live.clear();send({type:"use",place,heads:HEADS,quote:QUOTE,blend:BLEND});tell();},
     /** @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,number[]>}} offered */
     offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
@@ -171,6 +179,8 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
     drop(job){expected.delete(job);live.delete(job);send({type:"drop",place:state.place,job});},
     /** @param {string} job @param {string} [head] */
     expected:(job,head=MINIMAC_HEAD)=>expected.get(job)?.get(head),
+    /** @param {string} job @returns {Stated|null} */
+    stated:job=>stated.get(job)??null,
     /** @param {string} kind */
     kind:kind=>kinds.get(kind)??null,
     /** @param {string} machine */
@@ -184,6 +194,14 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
 /** @param {number} seconds */
 const said=seconds=>duration(seconds);
 
+/** @param {unknown} v */
+const metresOr0=v=>finite(v)?v:0;
+/** @param {unknown} quote @returns {Route|null} */
+function routeOf(quote){
+  if(!isRecord(quote))return null;
+  return {toPickup:metresOr0(quote.pickup),toDrop:metresOr0(quote.drop),climb:metresOr0(quote.climb),crossings:metresOr0(quote.crossings)};
+}
+
 /** @param {Record<string,unknown>} row @param {Booked} order @param {number} t @param {Surroundings} around */
 export function offerFor(row,order,t,around){
   const machine=row.vehicle,bid=row.bid,from=row.from;
@@ -191,7 +209,10 @@ export function offerFor(row,order,t,around){
   if(!finite(bid.seconds)||!finite(bid.energy)||!finite(bid.payload)||!finite(bid.charge))return null;
   const kind=around.kindOf(machine);
   if(!kind)return null;
-  const facts=offerFacts({kind,from:{x:from[0],z:from[2]},pickup:order.from,drop:order.to,kg:bid.payload,charge:bid.charge,air:around.air(),t,due:order.due},around.scale);
+  const route=routeOf(row.quote);
+  if(!route)return null;
+  const facts=offerFacts({kind,from:{x:from[0],z:from[2]},pickup:order.from,drop:order.to,kg:bid.payload,charge:bid.charge,air:around.air(),t,due:order.due,route},around.scale);
+  if(!facts.b||!facts.textB)return null;
   return {machine,kind,facts,quote:{seconds:bid.seconds,energy:bid.energy}};
 }
 
@@ -294,8 +315,8 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     kinds.set(machine,kind);
     opened(job,{key,machine,kind,quote,stopped:false});
     current.set(machine,job);
-    learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.a}});
-    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
+    learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.b}});
+    line.push({job,key,machine,kind,text:facts.textB,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
     if(line.length>lineLimit){line.shift();counts.leftOut++;}
     pump();
     tell();
