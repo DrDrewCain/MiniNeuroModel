@@ -151,6 +151,14 @@ test("a bid row from the dispatcher becomes the planner's half of a step",()=>{
   assert.deepEqual(plannedOf({...unable("R2","rover","charge"),seconds:30,energy:4,late:true}),{option:"R2",kind:"rover",quote:{seconds:30,energy:4},score:null,wh:null,late:true,ruled:"charge"});
 });
 
+test("a drone the wind rules out with a time but no energy, because its price in that wind is not a number, is kept as a step with neither quote nor lateness, and the decision record takes it",()=>{
+  const windy={...unable("D3","drone","wind"),seconds:407.111,late:true};
+  assert.deepEqual(plannedOf(windy),{option:"D3",kind:"drone",quote:null,score:null,wh:null,late:null,ruled:"wind"});
+  const dispatch={vehicle:"W2",rule:"frugal",busy:0,unseen:0,allowed:600,bids:[windy,row("W2","walker",300)]};
+  const record=decisionRecord(offered({machine:"W2",kind:"walker",...compared(dispatch,()=>undefined)}));
+  assert.deepEqual(record.steps.map(step=>[step.option,step.ruled,step.quote,step.late]),[["D3","wind",null,null],["W2",null,{seconds:150,energy:3},false]]);
+});
+
 test("the steps keep the dispatcher's order and MiniMac's answer only where it read the order",()=>{
   const dispatch={vehicle:"R1",rule:"frugal",busy:2,unseen:1,allowed:300,bids:[row("D1","drone",90),unable("D2","drone","payload"),row("R1","rover",140,{wh:3})]};
   const heard=option=>option==="R1"?{expected:{seconds:70,energy:1.1},lately:{seconds:9,energy:.2,count:5}}:undefined;

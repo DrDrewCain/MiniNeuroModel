@@ -267,12 +267,13 @@ test("busy machines, machines never asked and machines left off the list are cou
 });
 
 const FIXTURE=new URL("./fixtures/decisions/recorded.json.gz",import.meta.url);
+const PHYSICS=new URL("./fixtures/decisions/physics.json.gz",import.meta.url);
 const KEYS=["vehicle","kind","value","cause","seconds","energy","wh","late"];
 
-test("the reason reproduces the planner's choice over the recorded orders from the camp, Chicago and Tokyo",()=>{
-  const recorded=JSON.parse(gunzipSync(readFileSync(FIXTURE)).toString());
+function replayed(fixture){
+  const recorded=JSON.parse(gunzipSync(readFileSync(fixture)).toString());
   const seen={},rules={},unexplained=[];
-  let n=0;
+  let n=0,windy=0;
   for(const [place,rows] of Object.entries(recorded.places)){
     for(const row of rows){
       n++;
@@ -285,11 +286,26 @@ test("the reason reproduces the planner's choice over the recorded orders from t
       const kinds=new Set(bids.filter(bid=>bid.value!==null).map(bid=>bid.kind)).size;
       const label=row.rule+(row.rule==="frugal"&&kinds>1?" across kinds":"");
       rules[label]=(rules[label]??0)+1;
+      if(record.steps.some(step=>step.ruled==="wind"))windy++;
       if(reason?.machine!==row.vehicle)unexplained.push(place+" "+row.vehicle+" "+row.rule);
     }
   }
+  return {n,seen,rules,unexplained,windy};
+}
+
+test("the reason reproduces the planner's choice over the recorded orders from the camp, Chicago and Tokyo",()=>{
+  const {n,seen,rules,unexplained}=replayed(FIXTURE);
   assert.ok(n>=200,"only "+n+" recorded orders");
   for(const place of ["camp","chicago","tokyo"])assert.ok((seen[place]??0)>=50,place+" has "+(seen[place]??0)+" orders");
+  for(const rule of ["frugal","frugal across kinds","ground first","soonest"])assert.ok((rules[rule]??0)>=5,rule+" chose "+(rules[rule]??0)+" times: "+JSON.stringify(rules));
+  assert.deepEqual(unexplained,[]);
+});
+
+test("the reason reproduces the planner's choice over orders recorded with this branch's flight and energy at the camp and in Chicago, among them orders the wind kept some drones from",()=>{
+  const {n,seen,rules,unexplained,windy}=replayed(PHYSICS);
+  assert.ok(n>=500,"only "+n+" recorded orders");
+  for(const place of ["camp","chicago"])assert.ok((seen[place]??0)>=100,place+" has "+(seen[place]??0)+" orders");
+  assert.ok(windy>=30,"only "+windy+" orders with a drone the wind ruled out");
   for(const rule of ["frugal","frugal across kinds","ground first","soonest"])assert.ok((rules[rule]??0)>=5,rule+" chose "+(rules[rule]??0)+" times: "+JSON.stringify(rules));
   assert.deepEqual(unexplained,[]);
 });

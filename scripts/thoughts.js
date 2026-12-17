@@ -200,7 +200,7 @@ export function stepOf({option,kind,quote,score,wh,late,ruled},expected,lately=n
 /** @param {BidRow} row @returns {Planned} */
 export function plannedOf(row){
   const quote=row.seconds!==null&&row.energy!==null?{seconds:row.seconds,energy:row.energy}:null;
-  return {option:row.vehicle,kind:row.kind,quote,score:row.value,wh:row.wh,late:row.late,ruled:RULED_OUT.find(limit=>limit===row.cause)??null};
+  return {option:row.vehicle,kind:row.kind,quote,score:row.value,wh:row.wh,late:quote===null?null:row.late,ruled:RULED_OUT.find(limit=>limit===row.cause)??null};
 }
 
 /** @template {{kind:string,score:number|null,ruled:Limit|null}} P @param {readonly P[]} plans @returns {P[]} */
