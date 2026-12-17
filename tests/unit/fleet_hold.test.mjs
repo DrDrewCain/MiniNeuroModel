@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {gunzipSync} from "node:zlib";
+import {citySite} from "../../scripts/city_layer.js";
 import {expedition,airspace,packagesFor,formation,createFleet,fleetPlan} from "../../scripts/flight.js";
 import {placeChargers,createEnergy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,parcelKinds} from "../../scripts/delivery.js";
@@ -10,6 +12,7 @@ const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.jso
 const frame=1/60,blank=new Uint8ClampedArray(160*96*4);
 const camp=(seed=11)=>placeDeliveryPoints(placeChargers(expedition("camp",seed,"medium",LW.rng(seed),manifest,{})));
 const gap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+const chicago=()=>placeDeliveryPoints(placeChargers(citySite(JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url)))),{manifest,label:"Chicago"})));
 
 function fleetAt(site,{levels=[90,90,90,90,90,90],arrange=poses=>poses}={}){
   const space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
@@ -169,4 +172,23 @@ test("the fleet names apart a person's Stop and drones that hold their places: a
   assert.deepEqual({stopped:fleet.stopped,holding:fleet.holding},{stopped:false,holding:true});
   fleet.stop();
   assert.deepEqual({stopped:fleet.stopped,holding:fleet.holding},{stopped:true,holding:true});
+});
+
+test("a drone clicked to a place in Chicago while the fleet is stopped goes although two others stand 1.1 units apart in height, and the planner never answers insufficient clearance",()=>{
+  const site=chicago(),scale=site.city.scale,flight=fleetAt(site,{levels:[80,80,80,80,80,80]});
+  flight.fleet.send("survey");
+  flight.run(40);
+  flight.fleet.stop();
+  flight.run(12);
+  const [upper,lower]=flight.poses;
+  Object.assign(upper,{x:lower.x,y:lower.y+1.1,z:lower.z});
+  flight.run(1);
+  const from=flight.places(),seen=flight.rows.length,near=flight.poses[2];
+  assert.equal(flight.fleet.errand(near.x+20*scale,near.z+12*scale,"the corner"),null);
+  flight.run(60);
+  const after=flight.rows.slice(seen),sent=after.find(row=>row.event==="dispatch");
+  assert.ok(sent,"no drone was sent to the corner");
+  const flown=Math.hypot(flight.poses[sent.drone-1].x-from[sent.drone-1].x,flight.poses[sent.drone-1].z-from[sent.drone-1].z)/scale;
+  assert.ok(flown>1,sent.vehicle+" flew "+flown.toFixed(1)+" m in 60 s");
+  assert.deepEqual(after.filter(row=>/Insufficient clearance/.test(row.message??"")).map(row=>row.event+": "+row.message),[]);
 });
