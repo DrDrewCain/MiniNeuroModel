@@ -11,17 +11,15 @@ import numpy as np
 import torch
 
 from scripts.readouts_experiment import HELD
-from src.world.few_heads import stratified_interval
-from src.world.live_learner import Config, Learner, StreamSet, create_learner, load_learner, save_learner, stream_set, watch_until
-from src.world.live_scores import errors_of, first_lasting_window, first_low_rank, plain_rate, recovery_minutes, window_errors
-from src.world.live_streams import FIRST, MEASURES, SECONDS, SWITCH, Stream, episode_stream, switched_stream
+from src.world.live_learner import Config, create_learner, load_learner, save_learner, stream_set, watch_until
+from src.world.live_scores import first_low_rank, plain_rate, stage_one_report, window_errors
+from src.world.live_streams import SECONDS, SWITCH, Stream, episode_stream, switched_stream
 from src.world.motion import MOVING_STAGES, load_motion
 
 STARTS = tuple(range(1, 21))
 TUNING_CITIES = ("amsterdam", "bangkok", "barcelona", "beijing", "berlin", "cairo", "chicago-downtown", "hong-kong", "las-vegas", "los-angeles", "miami", "moscow")
 TUNING_EPISODE = 3
 PAIRS = (("boston", "kyiv"), ("kyiv", "mexico-city"), ("mexico-city", "sydney"), ("sydney", "boston"))
-AT_60 = (3000, 3592)
 TUNING_WINDOW = (1800, 3592)
 DRAWS = 10000
 
@@ -136,9 +134,44 @@ def tuning_score(folder: Path, name: str) -> dict[str, float]:
     return {k: float(np.mean(v)) for k, v in out.items()}
 
 
+HELD_RUNS = {"cold": "held-cold-ii", "cold_i": "held-cold-i", "raw": "held-raw", "untrained_frozen": "held-frozen"}
+
+
+def health_summary(health: list[dict[str, object]], plain: int) -> dict[str, object]:
+    lows = first_low_rank(health, plain, 16.0)[:plain]
+    picked = {}
+    for record in health:
+        minute = record["minute"]
+        ranks, spreads = record["rank"], record["spread"]
+        if minute in (1, 2, 5, 10, 30, 60) and isinstance(ranks, list) and isinstance(spreads, list):
+            picked[str(minute)] = {"median_rank": float(np.nanmedian(ranks[:plain])), "median_spread": float(np.nanmedian(spreads[:plain]))}
+    return {"collapsed_starts": sum(m is not None for m in lows), "first_collapse_minutes": [m for m in lows if m is not None], "by_minute": picked}
+
+
+def score_step(folder: Path) -> dict[str, object]:
+    starts = [Start(**s) for s in json.loads((folder / "runs" / HELD_RUNS["cold"] / "setup.json").read_text())["starts"]]
+    streams = streams_for(folder, starts)
+    truths = np.stack([s.truths for s in streams])
+    scored = np.stack([scored_of(s.stage, s.valid) for s in streams])
+    forecasts = {name: np.load(folder / "runs" / run / "forecasts.npy").astype(np.float64) for name, run in HELD_RUNS.items()}
+    forecasts["constant_velocity"] = np.stack([s.baselines for s in streams])
+    forecasts["plain_rate"] = plain_rate(truths, scored)
+    plain = [s for s in starts if not s.switched_to]
+    switched = [s for s in starts if s.switched_to]
+    partner = [HELD.index(s.switched_to) * len(STARTS) + s.episode - 1 for s in switched]
+    report = stage_one_report(forecasts, truths, scored, [s.city for s in plain], [f"{s.city}-to-{s.switched_to}" for s in switched], partner, DRAWS, 0)
+    health = {}
+    for name in ("cold", "cold_i", "untrained_frozen"):
+        state = torch.load(folder / "runs" / HELD_RUNS[name] / "state.pt", weights_only=False)
+        health[name] = health_summary(json.loads(state["health"]), len(plain))
+    report["health"] = health
+    (folder / "stage-one.json").write_text(json.dumps(report, indent=1) + "\n")
+    return report
+
+
 def main() -> None:
     cli = argparse.ArgumentParser(description="Stage one of learning the latent live")
-    cli.add_argument("--step", choices=("streams", "run", "tune-score"), required=True)
+    cli.add_argument("--step", choices=("streams", "run", "tune-score", "score"), required=True)
     cli.add_argument("--folder", type=Path, default=Path("data/live-01"))
     cli.add_argument("--recordings", type=Path, default=Path("data/motion-02"))
     cli.add_argument("--budget", type=float, default=200.0)
@@ -154,6 +187,8 @@ def main() -> None:
         result = streams_step(args.recordings, args.folder, args.budget)
     elif args.step == "tune-score":
         result = dict(tuning_score(args.folder, args.name))
+    elif args.step == "score":
+        result = score_step(args.folder)
     else:
         config = Config(kind=args.kind, context=args.context)
         starts = tuning_starts(args.rates, args.decodes) if args.set == "tuning" else held_starts(args.rates[0], args.decodes[0])

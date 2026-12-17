@@ -59,3 +59,42 @@ def test_the_first_low_rank_minute_is_found_per_start() -> None:
     health = [{"minute": 1, "rank": [30.0, 10.0], "spread": [1.0, 1.0]}, {"minute": 2, "rank": [12.0, 20.0], "spread": [1.0, 1.0]}]
     assert first_low_rank(health, 2, 16.0) == [2, 1]
     assert first_low_rank(health, 2, 5.0) == [None, None]
+
+
+def report_case() -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray, list[str], list[str], list[int]]:
+    rng = np.random.default_rng(0)
+    starts, seconds = 16, 3600
+    truths = np.zeros((starts, seconds, 2, 6))
+    truths[..., 0] = rng.random((starts, seconds, 2)) < 0.3
+    scored = np.zeros((starts, seconds, 2), dtype=bool)
+    scored[:, 3:3592] = True
+    scored[8:, 1792:1803] = False
+    good = np.where(truths > 0, 0.9, 0.1)
+    good[8:] = np.where(truths[8:] > 0, 0.95, 0.05)
+    flat = np.full_like(truths, 0.3)
+    bad = np.where(truths > 0, 0.1, 0.9)
+    bad[8:] = np.where(truths[8:] > 0, 0.15, 0.85)
+    forecasts = {"cold": good, "constant_velocity": flat, "untrained_frozen": flat, "raw": bad, "cold_i": flat, "plain_rate": flat}
+    cities = ["a", "a", "b", "b", "c", "c", "d", "d"]
+    pairs = ["a-b", "a-b", "b-c", "b-c", "c-d", "c-d", "d-a", "d-a"]
+    partner = [2, 3, 4, 5, 6, 7, 0, 1]
+    return forecasts, truths, scored, cities, pairs, partner
+
+
+def test_the_stage_one_report_names_each_question_s_winner_and_draws_the_curve() -> None:
+    from src.world.live_scores import stage_one_report
+
+    forecasts, truths, scored, cities, pairs, partner = report_case()
+    found = stage_one_report(forecasts, truths, scored, cities, pairs, partner, draws=500, seed=1)
+    questions = found["questions"]
+    assert isinstance(questions, dict)
+    assert questions["q1_vs_constant_velocity"]["earns"] is True and questions["q1_vs_untrained_frozen"]["earns"] is True
+    assert questions["q4_vs_raw"]["earns"] is True and questions["q4_vs_raw"]["mean"] == pytest.approx(0.81 - 0.01, abs=1e-9)
+    curve = found["curve"]
+    assert isinstance(curve, dict) and len(curve["cold"]) == 12 and curve["cold"][0] == pytest.approx(0.01)
+    assert found["lasting_window_vs_constant_velocity"] == 0
+    switched = found["switched"]
+    assert isinstance(switched, dict)
+    recovery = switched["recovery"]
+    assert recovery["cold"]["median"] == 1 and recovery["cold"]["not_back"] == 0.0
+    assert recovery["raw"]["not_back"] == 0.0 and recovery["raw"]["median"] == 1
