@@ -76,6 +76,10 @@ function rank(offer,order){
   return soonest(order)?offer.features.seconds:offer.value;
 }
 
+function ruleOf(order){
+  return soonest(order)?"soonest":"typed weights";
+}
+
 export const deliveryChoice="frugal";
 
 export const whPerKm=Object.freeze({drone:60,rover:25,walker:75,android:90});
@@ -103,6 +107,8 @@ function shortOf(vehicle,legs){
   return Number.isFinite(vehicle.charge)?vehicle.id+" is nearer but at "+percent(vehicle.charge):vehicle.id+" is nearer but lacks the charge";
 }
 
+export const QUOTE_VERSION=1;
+
 export function bid(vehicle,order){
   const base={vehicle:vehicle.id,kind:vehicle.kind,nearness:nearness(vehicle,order.from??order.to)};
   if((order.payload??0)>vehicle.payload)return {...base,value:Infinity,cause:"payload",reason:vehicle.id+" cannot carry "+order.payload+" kg"};
@@ -128,12 +134,20 @@ function pickWithin(vehicles,order){
     bids.push(offer);
     if(Number.isFinite(offer.value)&&(!best||rank(offer,order)<rank(best,order)))best=offer;
   }
-  return {vehicle:best&&free.find(entry=>entry.vehicle.id===best.vehicle).vehicle,bid:best,bids};
+  return {vehicle:best&&free.find(entry=>entry.vehicle.id===best.vehicle).vehicle,bid:best,bids,rule:ruleOf(order),busy:vehicles.length-free.length,unseen:free.length-bids.length};
 }
 
-function placed({vehicle,bid:best,bids}){
+function placed({vehicle,bid:best,bids,rule,busy,unseen}){
   const passed=bids.filter(offer=>!Number.isFinite(offer.value)&&offer.nearness<best.nearness).map(offer=>({vehicle:offer.vehicle,reason:offer.reason}));
-  return {vehicle,bid:best,bids,passed};
+  return {vehicle,bid:best,bids,passed,rule,busy,unseen};
+}
+
+const thousandths=v=>Math.round(v*1000)/1000;
+const rounded=v=>Number.isFinite(v)?thousandths(v):null;
+
+export function bidRow(offer){
+  return {vehicle:offer.vehicle,kind:offer.kind,value:rounded(offer.value),reason:offer.reason??null,cause:offer.cause??null,
+    seconds:rounded(offer.features?.seconds),energy:rounded(offer.features?.energy),wh:rounded(offer.wh),late:offer.features?!onTime(offer):null};
 }
 
 function unplaced(vehicles,bids){
@@ -149,7 +163,8 @@ function frugalAcrossKinds(vehicles,order){
   const picks=[...new Set(vehicles.map(vehicle=>vehicle.kind))].map(kind=>pickWithin(vehicles.filter(vehicle=>vehicle.kind===kind),order));
   const bids=picks.flatMap(pick=>pick.bids),offered=picks.filter(pick=>pick.vehicle);
   if(!offered.length)return unplaced(vehicles,bids);
-  return placed({...offered.reduce((best,pick)=>frugalBetter(pick.bid,best.bid)?pick:best),bids});
+  const busy=picks.reduce((sum,pick)=>sum+pick.busy,0),unseen=picks.reduce((sum,pick)=>sum+pick.unseen,0);
+  return placed({...offered.reduce((best,pick)=>frugalBetter(pick.bid,best.bid)?pick:best),bids,rule:"frugal",busy,unseen});
 }
 
 export function chooseVehicle(vehicles,order,choice=deliveryChoice){

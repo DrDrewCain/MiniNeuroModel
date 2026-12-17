@@ -20,6 +20,16 @@ function cleanLine(points){
   return out;
 }
 
+function cleanTrack(line,heights){
+  const points=[],ys=[];
+  line.forEach((p,i)=>{
+    if(points.length&&Math.hypot(p[0]-points.at(-1)[0],p[1]-points.at(-1)[1])<=EPS)return;
+    points.push([p[0],p[1]]);
+    ys.push(heights[i]);
+  });
+  return {points,ys};
+}
+
 function cumulative(points){
   const cum=[0];
   for(let i=1;i<points.length;i++)cum.push(cum[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
@@ -52,7 +62,7 @@ function splitShared(lines){
     let start=0;
     for(let i=1;i<l.points.length;i++){
       if(i<l.points.length-1&&count.get(keyOf(l.points[i]))<2)continue;
-      pieces.push({points:l.points.slice(start,i+1),ys:l.points.slice(start,i+1).map(()=>l.y),source:l.source});
+      pieces.push({points:l.points.slice(start,i+1),ys:l.ys?.slice(start,i+1)??l.points.slice(start,i+1).map(()=>l.y),source:l.source});
       start=i;
     }
   }
@@ -277,7 +287,7 @@ export function conflictZones(lanes,{scale,reachOf,marginM,mergeM}){
 
 export function railLanes(area){
   const scale=area.scale;
-  const lines=elevatedRail(area).filter(r=>r.c==="subway"&&!r.s).map(r=>({points:cleanLine(r.line),y:r.y,source:r.id})).filter(l=>l.points.length>1);
+  const lines=elevatedRail(area).filter(r=>r.c==="subway"&&!r.s).map(r=>({...cleanTrack(r.line,r.ys),source:r.id})).filter(l=>l.points.length>1);
   const {chains,degree}=chainsOf(splitShared(lines));
   const votes=partnerVotes(chains,scale),decided=votes.map(v=>v!==0);
   chains.forEach((c,i)=>{if(votes[i]<0)reverseChain(c);});
@@ -841,6 +851,7 @@ export function motionLayer(T,{parent,fleets,assets,scale}){
 
 export function stationRiders(trains,life,{seed=1,perCar=TRAIN.ridersPerCar}={}){
   const random=seeded(textSeed("riders:"+seed)),state=new Map();
+  life.followTrains?.(trains);
   const capacity=v=>perCar*v.spec.cars.length;
   const stateOf=v=>{
     const known=state.get(v);

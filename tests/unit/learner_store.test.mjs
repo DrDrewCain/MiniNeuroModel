@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {serialize} from "node:v8";
+import {serveLearner} from "../../scripts/learner_service.js";
+import {KIND_CAP} from "../../scripts/live_learner.js";
+import {HEADS,QUOTE,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {mapStore} from "./lesson_store.mjs";
+
+function seeded(seed){
+  let a=seed>>>0;
+  return ()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};
+}
+
+test("each delivery writes one lesson and the place's counts, never the whole memory, so a write does not grow with the lessons",async()=>{
+  const store=mapStore(),random=seeded(5);
+  const serve=serveLearner({post:()=>{},store});
+  serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE});
+  for(let n=1;n<=60;n++){
+    const job="S"+n+"#1",machine="D"+(1+n%6);
+    serve({type:"offer",place:"camp",job,kind:"drone",machine,t:n,quote:{seconds:60,energy:20},inputs:{[RAW_HEAD]:Array.from({length:10},()=>Math.round(random()*1000))}});
+    serve({type:"hear",place:"camp",job,head:MINIMAC_HEAD,vector:Float32Array.from({length:896},()=>random()*4-2)});
+    await serve({type:"deliver",place:"camp",job,kind:"drone",machine,outcome:{seconds:50+random()*20,energy:5+random()},teaches:true});
+  }
+  const sizes=store.writes.map(write=>serialize(write).length);
+  assert.equal(sizes.length,60);
+  assert.ok(sizes.at(-1)<8000,"a write is "+sizes.at(-1)+" bytes");
+  assert.ok(sizes.at(-1)-sizes[9]<1000,"a write grew from "+sizes[9]+" to "+sizes.at(-1)+" bytes");
+});
+
+test("a lesson's vector leaves with the kind's cap and the lesson with its machine's, in the same write, and a reload replays the rest to exactly the same learner",async()=>{
+  const store=mapStore(),heads={[RAW_HEAD]:{physics:1}};
+  const posts=[[],[]];
+  const first=serveLearner({post:message=>posts[0].push(message),store});
+  first({type:"use",place:"p",heads,quote:QUOTE});
+  const facts=n=>[n%17,(n*7)%11,(n*3)%5];
+  for(let n=1;n<=KIND_CAP+20;n++){
+    const x=facts(n);
+    const machine=n<=KIND_CAP?"D1":"D"+(1+n%2);
+    first({type:"offer",place:"p",job:"J"+n+"#1",kind:"drone",machine,t:n,quote:{seconds:50,energy:5},inputs:{[RAW_HEAD]:x}});
+    await first({type:"deliver",place:"p",job:"J"+n+"#1",kind:"drone",machine,outcome:{seconds:40+2*x[0]+x[1],energy:4+x[2]/10},teaches:true});
+  }
+  assert.equal(store.inputs.size,KIND_CAP,"the vectors kept are the kind's last "+KIND_CAP);
+  assert.equal(store.lessons.size,KIND_CAP+10,"D1's last "+KIND_CAP+" lessons stay for its own shift, and D2's ten");
+  assert.deepEqual(store.writes.at(-1).change.drop,[[20,RAW_HEAD]]);
+  assert.deepEqual(store.writes.at(-1).change.remove,[10],"lesson 20 stays for D1's own shift, and lesson 10 has just left it");
+  assert.ok(store.lessons.has("p\u000020")&&!store.inputs.has("p\u000020\u0000"+RAW_HEAD));
+  const second=serveLearner({post:message=>posts[1].push(message),store});
+  await second({type:"use",place:"p",heads,quote:QUOTE});
+  const used=posts[1].find(message=>message.type==="used");
+  assert.deepEqual([used.loaded,used.refused,used.taught[RAW_HEAD]],[[RAW_HEAD],[],KIND_CAP+20]);
+  for(const serve of [first,second])await serve({type:"offer",place:"p",job:"Q#1",kind:"drone",machine:"D1",t:999,quote:{seconds:50,energy:5},inputs:{[RAW_HEAD]:[4,5,2]}});
+  const [a,b]=posts.map(list=>list.findLast(message=>message.type==="expected").expected[RAW_HEAD]);
+  assert.ok(a);
+  assert.deepEqual(b,a,"the reloaded learner says exactly what the first one says");
+  assert.deepEqual(used.kinds.drone,posts[0].findLast(message=>message.type==="scored").kindStatus);
+});

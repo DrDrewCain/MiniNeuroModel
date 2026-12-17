@@ -7,7 +7,9 @@ import importlib
 import importlib.util
 import json
 import math
+import os
 import re
+import stat
 import threading
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
@@ -25,6 +27,7 @@ from src.continual.robot_vision import FRAME_BYTES, PIXELS, detect
 from src.continual.robot_world import LAYOUT, Pose, overlaps
 from src.continual.site_drive import route
 from scripts.robot_lab import load_model
+from scripts.thought_store import REQUEST_LIMIT, StoreFull, ThoughtStore, parse_batch
 from scripts.weather_feed import WeatherFeed, city_table, open_meteo, respond
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,12 +41,17 @@ MODELS = ROOT / "assets" / "models"
 CITIES = ROOT / "assets" / "cities"
 THREE = ROOT / "data" / "robots-10" / "three.module.min.js"
 THREE_HASH = "f7cee3c7533449a1505cc12cb5128b89e3d4fd3d7ea62b05f9f5464a217472ee"
+WEB_MODEL = ROOT / "checkpoints" / "minimac-web"
+BRAIN_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\.(?:json|bin|wasm)")
+BRAIN_TYPES = {".json": "application/json", ".bin": "application/octet-stream", ".wasm": "application/wasm"}
+BRAIN_LIMIT = 10_000_000
+WASM_WORKER = "/minimac_worker.js"
 CAMERA = ROOT / "checkpoints" / "camera-11" / "camera.npz"
 FRAMES = ROOT / "data" / "robots-10" / "frames"
 REPORTS = ROOT / "data" / "living-world"
 REPORT_NAMES = frozenset(("vision_gate", "readout_score", "bench", "calibration", "samples"))
 LINKABLE = frozenset(("place", "weather", "kind", "size", "siteSeed", "look", "mode", "range", "speed", "quality", "models",
-                      "cam", "wipe", "rate", "fleet", "sync", "scale"))
+                      "cam", "wipe", "rate", "fleet", "sync", "scale", "model"))
 PORT = 7463
 RESERVED = frozenset(range(7448, 7453)) | {7461, 7462}
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
@@ -478,7 +486,7 @@ def write_report(directory: Path, name: str, data: bytes) -> None:
 class Lab:
     def __init__(self, three: bytes, library: Library, reports: Path = REPORTS, camera: Model | None = None,
                  frames: Path = FRAMES, snapshots: Path | None = None, cities: Path = CITIES,
-                 weather: WeatherFeed | None = None):
+                 weather: WeatherFeed | None = None, thoughts: ThoughtStore | None = None):
         if sha256(three).hexdigest() != THREE_HASH:
             raise ValueError("Expected the local Three.js 0.169.0 module")
         self.three = three
@@ -491,6 +499,7 @@ class Lab:
         self.lock = threading.Lock()
         self.layouts: dict[str, bytes] = {}
         self.weather = weather
+        self.thoughts = thoughts
 
     def register(self, raw: bytes) -> bytes:
         key = sha256(raw).hexdigest()
@@ -517,11 +526,60 @@ class Lab:
         return encode(track._asdict())
 
 
+def read_brain(path: Path) -> bytes | None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > BRAIN_LIMIT:
+            return None
+        chunks: list[bytes] = []
+        left = BRAIN_LIMIT + 1
+        while left and (chunk := os.read(descriptor, min(left, 1 << 20))):
+            chunks.append(chunk)
+            left -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    data = b"".join(chunks)
+    return data if len(data) == info.st_size else None
+
+
+def brain_table(folder: Path) -> dict[str, tuple[Path, str]]:
+    data = read_brain(folder / "manifest.json")
+    try:
+        manifest = json.loads(data) if data is not None else None
+    except (ValueError, RecursionError):
+        return {}
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, dict):
+        return {}
+    names = ["manifest.json", *(name for name in files if isinstance(name, str))]
+    return {name: (folder / name, BRAIN_TYPES[Path(name).suffix]) for name in names if BRAIN_NAME.fullmatch(name)}
+
+
 def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = CHECKS,
-            scripts: Path = SCRIPTS) -> type[LocalHandler]:
+            scripts: Path = SCRIPTS, brain: Path = WEB_MODEL) -> type[LocalHandler]:
+    package = brain_table(brain)
+
     class Handler(LocalHandler):
         local_fonts = True
         linkable = LINKABLE
+
+        def brain(self, name: str) -> None:
+            entry = package.get(name)
+            if entry is None:
+                self.send_error(404)
+                return
+            path, mime = entry
+            data = read_brain(path)
+            if data is None:
+                self.send_error(404)
+                return
+            self.send(data, mime)
 
         def body(self, size: int, mime: str) -> bytes | None:
             if (not self.allowed() or self.headers.get("X-MiniMac") != "1"
@@ -548,6 +606,8 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             parts = urlsplit(self.path)
             if parts.path == "/" and re.fullmatch(r"[A-Za-z0-9_=&.,%+'()!*~-]{0,200}", parts.query):
                 self.send(page.read_bytes(), "text/html; charset=utf-8")
+            elif self.path.startswith("/brain/"):
+                self.brain(self.path[len("/brain/"):])
             elif self.path == "/three.js":
                 self.send(lab.three, "text/javascript")
             elif self.path == "/living_world.js":
@@ -561,7 +621,7 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             elif self.path == "/world_checks.js" and checks.is_file():
                 self.send(checks.read_bytes(), "text/javascript")
             elif (module := script_module(scripts, self.path)) is not None:
-                self.send(module, "text/javascript")
+                self.send(module, "text/javascript", wasm=self.path == WASM_WORKER)
             elif self.path == "/sites.json":
                 self.send(encode(catalogue()), JSON)
             elif self.path == "/frames/cases.json":
@@ -615,6 +675,25 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             else:
                 self.send_error(404)
 
+        def keep_thoughts(self, store: ThoughtStore) -> None:
+            raw = self.sized(REQUEST_LIMIT, JSON)
+            try:
+                records = parse_batch(raw) if raw is not None else None
+            except ValueError:
+                records = None
+            if records is None:
+                self.send_error(400)
+                return
+            try:
+                kept, known = store.append(records)
+            except StoreFull:
+                self.send_error(507)
+                return
+            except OSError:
+                self.send_error(500)
+                return
+            self.send(encode(dict(kept=kept, known=known)), JSON)
+
         def do_POST(self) -> None:
             path = self.path
             if path == "/route":
@@ -667,6 +746,8 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 with lab.lock:
                     write_report(lab.reports, path[len("/report/"):], raw)
                 self.send(b"{}", JSON)
+            elif path == "/thoughts" and lab.thoughts is not None:
+                self.keep_thoughts(lab.thoughts)
             elif path == "/snapshot" and lab.snapshots is not None:
                 raw = self.sized(MAX_SNAPSHOT, "image/png")
                 shot = self.headers.get("X-Shot", "")
@@ -693,12 +774,14 @@ def main() -> None:
     parser.add_argument("--three", type=Path, default=THREE)
     parser.add_argument("--snapshots", type=Path, help="Accept PNG snapshots from the page into this directory")
     parser.add_argument("--no-live-weather", action="store_true", help="Never ask Open-Meteo; the page runs seeded weather")
+    parser.add_argument("--thoughts", type=Path, help="Append MiniMac's decisions from the page to daily files here")
     args = parser.parse_args()
     if args.port in RESERVED or not 1024 <= args.port <= 65535:
         parser.error("Choose a free port outside 7448-7452, 7461 and 7462")
     try:
         lab = Lab(args.three.read_bytes(), Library(), camera=load_camera(), snapshots=args.snapshots,
-                  weather=None if args.no_live_weather else WeatherFeed(city_table(CITIES / "index.json"), open_meteo))
+                  weather=None if args.no_live_weather else WeatherFeed(city_table(CITIES / "index.json"), open_meteo),
+                  thoughts=None if args.thoughts is None else ThoughtStore(args.thoughts))
     except (OSError, ValueError) as error:
         parser.error(str(error))
         return

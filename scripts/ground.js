@@ -1,6 +1,6 @@
-import {drawnSolids,streetGraph,railPillars,insideRings} from "./city_layer.js";
+import {drawnSolids,streetGraph,railPillars,insideRings,railYields} from "./city_layer.js";
 import {cityLife,signalLight,LIFE_CLASSES} from "./city_life.js";
-import {cityMotion,motionLayer,stationRiders} from "./city_motion.js";
+import {cityMotion,motionLayer,stationRiders,railLanes} from "./city_motion.js";
 import {actorKit,actorMaterial,CAR,CLOTHES,LIGHT} from "./field_detail.js";
 import {PEOPLE_KINDS,PEOPLE_PARTS,peopleLayer} from "./people.js";
 
@@ -14,6 +14,7 @@ export const GROUND_KINDS=Object.freeze({
     speed:1.8,payload:10,range:6000,whPerKm:25,load:6,unload:6,reserve:12,eye:.62,half:.4,inset:.6,gait:"wheels",turn:2.6,
     avoid:Object.freeze(["steps","motorway","motorway_link","trunk","trunk_link","busway","raceway","construction","proposed"])}),
   walker:Object.freeze({kind:"walker",title:"Walker courier",noun:"walker courier",prefix:"W",model:"g1_courier",person:GROUND_WALKERS.g1_courier,lid:null,dock:"delivery_rover_dock",ways:LIFE_CLASSES.walk,
+    streets:Object.freeze({open:Object.freeze(["living_street","residential","service","unclassified"]),silent:Object.freeze(["tertiary","tertiary_link","secondary","secondary_link"]),mapped:Object.freeze(["primary","primary_link"])}),
     speed:.7,payload:5,range:4000,whPerKm:75,load:5.4,unload:5.4,reserve:12,eye:1.2,half:.28,inset:.6,gait:"legs",turn:2.6,
     parcels:Object.freeze(["delivery_carton_small","delivery_food_bag"]),avoid:Object.freeze(["steps"])})
 });
@@ -21,7 +22,8 @@ export const GROUND_KINDS=Object.freeze({
 const modelsOf=kind=>[kind.model,kind.lid,kind.dock,...(kind.person?PEOPLE_PARTS.map(part=>kind.model+"_"+part):[])].filter(Boolean);
 export const GROUND_MODELS=Object.freeze([...new Set(Object.values(GROUND_KINDS).flatMap(kind=>[...modelsOf(kind),...(kind.parcels??[])]))]);
 
-const SAMPLE=.25,CLEAR_AHEAD=.5,HAIRPIN_M=4,HAIRPIN_COS=-.5,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
+const PAVED=new Set(["both","left","right"]);
+const ABUTMENT_M=15,SAMPLE=.25,CLEAR_AHEAD=.5,HAIRPIN_M=4,HAIRPIN_COS=-.5,RAMP=2,BUCKET=8,SNAP_M=4,ROAD_COST=1.5,MITRE=2,DOCK_SPACING_M=1.8,DOCK_SIDE_M=.9,BAY_LENGTH_M=1;
 const CYCLE=36,WALK=14;
 
 function hashOf(...parts){
@@ -89,6 +91,51 @@ export function groundShapes(area){
   const onDeck=(p,{rings:[ring]})=>Boolean(p.deck)&&insideRings([p.deck.ring],ring.reduce((t,q)=>t+q[0],0)/ring.length,ring.reduce((t,q)=>t+q[1],0)/ring.length);
   const standing=(area.placed??[]).flatMap(p=>p.solids.filter(o=>o.mh<GROUND_CLEARANCE.headroom*s&&o.h>GROUND_CLEARANCE.kerb*s&&!onDeck(p,o)));
   return {buildings:[...outlines,...parts].map(b=>b.rings).concat(standing.map(o=>o.rings)),water:area.water.map(w=>w.rings),posts:railPillars(area)};
+}
+
+function walkable(spec,e){
+  if(!spec.ways)return true;
+  if(e.foot==="no")return false;
+  if(spec.ways.has(e.class))return true;
+  const streets=spec.streets;
+  if(!streets||e.foot==="separate")return false;
+  if(streets.open.includes(e.class))return true;
+  if(streets.silent.includes(e.class))return e.foot!=="none";
+  if(streets.mapped.includes(e.class))return PAVED.has(e.foot);
+  return false;
+}
+
+function bridgeBanks(graph,wet,scale){
+  const ends=new Set(),reach=ABUTMENT_M*scale;
+  for(const e of graph.edges)if(e.bridge&&!e.tunnel){ends.add(e.from);ends.add(e.to);}
+  return e=>{
+    if(e.bridge||e.tunnel||e.class==="pier"||e.points.length<2)return null;
+    const banks=[[e.from,e.points],[e.to,e.points.slice().reverse()]].flatMap(([node,line])=>{
+      if(!ends.has(node))return [];
+      const run=wetRun(line,wet,reach);
+      return run===null?[]:[{x:line[0][0],z:line[0][1],r:run+(e.width??0)/2}];
+    });
+    return banks.length?(x,z)=>banks.some(b=>Math.hypot(x-b.x,z-b.z)<=b.r):null;
+  };
+}
+
+function wetRun(line,wet,reach){
+  if(!wet(line[0][0],line[0][1]))return null;
+  let along=0;
+  for(let i=1;i<line.length;i++){
+    const [px,pz]=line[i-1],[qx,qz]=line[i],l=Math.hypot(qx-px,qz-pz),steps=Math.max(1,Math.ceil(l/SAMPLE));
+    for(let k=1;k<=steps;k++){
+      const s=along+l*k/steps;
+      if(s>reach)return null;
+      if(!wet(px+(qx-px)*k/steps,pz+(qz-pz)*k/steps))return s;
+    }
+    along+=l;
+  }
+  return null;
+}
+
+function besideBridge(obstacles,bank){
+  return bank?{...obstacles,wet:(x,z)=>obstacles.wet(x,z)&&!bank(x,z)}:obstacles;
 }
 
 export function groundObstacles({buildings=[],water=[],posts=[]}={}){
@@ -243,14 +290,23 @@ function slicePoints(points,s0,s1){
   return out.filter((p,i)=>i===0||Math.hypot(p[0]-out[i-1][0],p[1]-out[i-1][1])>1e-9);
 }
 
-export function groundNetwork(graph,{obstacles,scale=1,kind="rover",spec=GROUND_KINDS[kind]}={}){
+export function trainCrossings(area){
+  const running=new Set(railLanes(area).flatMap(lane=>lane.sources));
+  return railYields(area).filter(y=>y.to===0&&running.has(y.rail)).map(y=>({street:y.street,rail:y.rail,x:y.at[0],z:y.at[1]}));
+}
+
+function crossesTrains(e,crossings){
+  return crossings.some(c=>c.street===e.id&&project(e.points,c.x,c.z).d<=Math.max(e.width??0,1e-6)/2);
+}
+
+export function groundNetwork(graph,{obstacles,scale=1,kind="rover",spec=GROUND_KINDS[kind],crossings=[]}={}){
   if(!spec)throw Error("Unknown ground kind "+kind);
-  const avoid=new Set(spec.avoid),clear=spec.half*scale;
+  const avoid=new Set(spec.avoid),clear=spec.half*scale,bank=bridgeBanks(graph,obstacles.wet,scale);
   const nodes=graph.nodes.map(n=>({x:n.x,z:n.z,source:n.id}));
   const edges=[];
   for(const e of graph.edges){
-    if(e.tunnel||avoid.has(e.class)||e.points.length<2||spec.ways&&!spec.ways.has(e.class))continue;
-    const edge=makeEdge(e,e.points,e.from,e.to,e.kind,obstacles,spec,scale);
+    if(e.tunnel||avoid.has(e.class)||e.points.length<2||!walkable(spec,e)||crossesTrains(e,crossings))continue;
+    const edge=makeEdge(e,e.points,e.from,e.to,e.kind,besideBridge(obstacles,bank(e)),spec,scale);
     if(edge.valid[0]||edge.valid[1])edges.push(edge);
   }
   const degree=new Uint16Array(nodes.length),incident=new Int32Array(nodes.length).fill(-1);
@@ -1077,22 +1133,22 @@ export function groundLayer(T,{parent,fleet,assets,host,labelHost=null,camera,on
   };
 }
 
-export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow=()=>{},hidden,watch=()=>null,count=3,walkerCount=2,kinds=[[GROUND_KINDS.rover,count],[GROUND_KINDS.walker,walkerCount]],motion=false}){
+export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFollow=()=>{},hidden,watch=()=>null,count=3,walkerCount=2,kinds=[[GROUND_KINDS.rover,count],[GROUND_KINDS.walker,walkerCount]],motion=false,unseen:hiddenAt=null,focus:focusPoints=null}){
   const area=site.city,graph=area.streets?.()??streetGraph(area);
   const shapes=groundShapes(area);
   const boxes=site.boxes.map(([x,z,w,d])=>[[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]]]);
   const obstacles=groundObstacles({...shapes,buildings:shapes.buildings.concat(boxes)});
   const homes=pickupDocks(graph,{scale:area.scale,start:site.start,pickups:(site.points??[]).filter(p=>p.role==="pickup")});
-  const stops=(site.points??[]).filter(p=>p.role==="pickup"||p.role==="drop");
+  const stops=(site.points??[]).filter(p=>p.role==="pickup"||p.role==="drop"),crossings=trainCrossings(area);
   let life=null;
   const made=kinds.filter(([spec,n])=>n>0&&modelsOf(spec).every(name=>assets.has(name))).map(([spec,n])=>{
-    const net=groundNetwork(graph,{obstacles,scale:area.scale,spec});
+    const net=groundNetwork(graph,{obstacles,scale:area.scale,spec,crossings});
     const docks=homes(net,n).filter(dock=>!stops.length||servesOrders(net,dock,stops));
     const fleet=docks.length?streetFleet(net,()=>life,{home:site.start,count:docks.length,seed:site.seed,source:assets.get(spec.model)?.source,docks}):null;
     return {spec,net,fleet,targets:fleet?deliveryTargets(net,area.places,fleet,{seed:site.seed,count:n*8}):[]};
   }).filter(k=>k.fleet&&(stops.length||k.targets.length));
   const spot=new T.Vector3();
-  const unseenAt=(x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);};
+  const unseenAt=hiddenAt??((x,y,z)=>{spot.set(x,y,z).project(camera);return !(spot.z<1&&Math.abs(spot.x)<STREET.frame&&Math.abs(spot.y)<STREET.frame);});
   const unseen=(x,z)=>unseenAt(x,STREET.eyeline*area.scale,z);
   const moving=motion?cityMotion(area,{seed:site.seed,wet:obstacles.wet,unseen:unseenAt}):null;
   life=streetLife(graph,obstacles,{scale:area.scale,seed:site.seed,keep:made.flatMap(k=>dockApron(k.fleet)),unseen,stations:moving?.trains?.stations??[],builds:PEOPLE_KINDS.map(p=>p.pace)});
@@ -1139,7 +1195,8 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       const drone=watch(),focus=followed()?.focus;
       if(focus)near.push(focus);
       else if(drone)near.push(drone);
-      life.focusOn(near);
+      const centres=focusPoints?focusPoints():near;
+      life.focusOn(centres);
       life.share(poses);
       if(dt>0){
         life.step(dt);
@@ -1149,7 +1206,7 @@ export function cityGround(T,{site,parent,assets,host,labelHost=null,camera,onFo
       for(const layer of layers)layer.draw(dt);
       street.draw(near,dt);
       if(!moving)return;
-      moving.focusOn(near);
+      moving.focusOn(centres);
       if(dt>0){moving.step(dt);riders?.step();}
       movingLayer.draw();
     },
@@ -1236,8 +1293,13 @@ export function streetLife(graph,obstacles,{scale,seed,keep=[],radius=STREET.rad
   const carHalf=STREET.carHalf*scale,walkHalf=STREET.walkHalf*scale;
   const allowWet=e=>Boolean(e.bridge)||e.class==="pier";
   const kept=(x,z)=>keep.some(k=>Math.hypot(k.x-x,k.z-z)<k.r);
-  const dry={...obstacles,solid:(x,z)=>obstacles.solid(x,z)||obstacles.wet(x,z)};
-  const ground=e=>allowWet(e)?obstacles:dry;
+  const dryOf=view=>({...view,solid:(x,z)=>view.solid(x,z)||view.wet(x,z)});
+  const dry=dryOf(obstacles),bank=bridgeBanks(graph,obstacles.wet,scale),banked=new WeakMap();
+  const ground=e=>{
+    if(allowWet(e))return obstacles;
+    if(!banked.has(e)){const near=bank(e);banked.set(e,near?dryOf(besideBridge(obstacles,near)):dry);}
+    return banked.get(e);
+  };
   const walkGround=e=>({...ground(e),solid:(x,z)=>ground(e).solid(x,z)||kept(x,z)});
   const walked=new WeakMap();
   return cityLife(graph,{scale,seed,radius,unseen,stations,builds,

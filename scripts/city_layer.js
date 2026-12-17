@@ -2,6 +2,8 @@ import {plantWoods,WOOD_CLEAR,WOOD_CROWN} from "./city_woods.js";
 import {waterChannels,waterSurface,quaySpot,WALK_RISE} from "./city_water.js";
 import {levelWays} from "./city_levels.js";
 import {placeLandmarks} from "./city_landmarks.js";
+import {railProfile,deckAt} from "./city_decks.js";
+import {railBanks as banksFor,bankSurface as surfaceOf,bankFootprints,railSpans as spansOf,openBands,clearAt,BANK_FLAT_M} from "./city_banks.js";
 
 export const WORLD_SCALE=.25;
 export const GRID_CELL=.5;
@@ -176,11 +178,76 @@ export function drawnSolids(area,hidden=new Set()){
   return {outlines,parts};
 }
 
-export const elevatedRail=area=>area.rail.filter(r=>r.e&&!r.t);
+const profiles=new WeakMap(),opened=new WeakMap(),banked=new WeakMap(),lowered=new WeakMap();
+export const DECK_LEAST_M=1.5;
 
-const PILLAR_SPACING=15,PILLAR_OFFSET=1,PILLAR_HALF=.09,DECK_DEPTH=.32;
+function profileOf(area){
+  if(!profiles.has(area.rail))profiles.set(area.rail,railProfile(area));
+  return profiles.get(area.rail);
+}
+
+export const elevatedRail=area=>profileOf(area).raised;
+export function groundRail(area){
+  if(!opened.has(area.rail))opened.set(area.rail,openBands(area,profileOf(area).ground));
+  return opened.get(area.rail);
+}
+
+export const railSteep=area=>profileOf(area).steep;
+export const railCounts=area=>profileOf(area).counts;
+export const railYields=area=>profileOf(area).yields;
+export const railPortals=area=>profileOf(area).portals;
+export const railLevels=area=>profileOf(area).levels;
+export const railSpans=area=>spansOf(groundRail(area));
+
+function splitAt(r,least){
+  const line=[r.line[0]],ys=[r.ys[0]];
+  for(let i=1;i<r.line.length;i++){
+    const a=r.ys[i-1],b=r.ys[i],p=r.line[i-1],q=r.line[i];
+    if((a-least)*(b-least)<0){const t=(least-a)/(b-a);line.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);ys.push(least);}
+    line.push(q);
+    ys.push(b);
+  }
+  return {...r,line,ys};
+}
+
+function lowDecks(area){
+  if(lowered.has(area.rail))return lowered.get(area.rail);
+  const least=DECK_LEAST_M*area.scale*(1+1e-9);
+  const split=elevatedRail(area).map(r=>splitAt(r,DECK_LEAST_M*area.scale)).map(r=>({...r,open:r.ys.slice(1).map((y,i)=>r.c==="monorail"||Math.max(r.ys[i],y)>least)}));
+  lowered.set(area.rail,openBands(area,split));
+  return lowered.get(area.rail);
+}
+
+function openRuns(r){
+  const runs=[];
+  let run=null;
+  for(let i=1;i<r.line.length;i++){
+    if(!r.open[i-1]||Math.max(r.ys[i-1],r.ys[i])<=0){run=null;continue;}
+    if(!run){run={id:r.id,line:[r.line[i-1]],ys:[r.ys[i-1]]};runs.push(run);}
+    run.line.push(r.line[i]);
+    run.ys.push(r.ys[i]);
+  }
+  return runs;
+}
+
+export function railDecks(area){
+  return [...lowDecks(area).flatMap(openRuns),...railSpans(area)];
+}
+
+export function railBanks(area){
+  if(!banked.has(area.rail))banked.set(area.rail,banksFor(area,[...groundRail(area),...lowDecks(area)]));
+  return banked.get(area.rail);
+}
+
+export const bankSurface=area=>surfaceOf(railBanks(area));
+
+const PILLAR_SPACING=15,PILLAR_OFFSET=1,PILLAR_TIGHT=.15,PILLAR_HALF=.09,DECK_DEPTH=.32,PILLAR_LEAST_M=1.5;
 
 export function railPillars(area){
+  return [...deckPillars(area),...spanPillars(area)];
+}
+
+function deckPillars(area){
   const pillars=[],spacing=PILLAR_SPACING*area.scale;
   let bent=0;
   elevatedRail(area).forEach((r,rail)=>{
@@ -189,8 +256,30 @@ export function railPillars(area){
       if(length<1e-6)continue;
       const ux=(qx-px)/length,uz=(qz-pz)/length;
       for(let t=spacing/2;t<length;t+=spacing,bent++){
+        const top=deckAt(r,segment,t/length)-DECK_DEPTH;
+        if(top<PILLAR_LEAST_M*area.scale)continue;
         for(const side of [-1,1])pillars.push({x:px+ux*t-uz*PILLAR_OFFSET*side,z:pz+uz*t+ux*PILLAR_OFFSET*side,
-          hx:PILLAR_HALF,hz:PILLAR_HALF,turn:0,top:r.y-DECK_DEPTH,rail,segment,bent});
+          hx:PILLAR_HALF,hz:PILLAR_HALF,turn:0,top,kind:"deck",rail,segment,bent});
+      }
+    }
+  });
+  return dryBents(pillars,area);
+}
+
+function spanPillars(area){
+  const pillars=[],spacing=PILLAR_SPACING*area.scale,clear=clearAt(area);
+  let bent=0;
+  railSpans(area).forEach((r,span)=>{
+    for(let segment=0;segment+1<r.line.length;segment++){
+      const [px,pz]=r.line[segment],[qx,qz]=r.line[segment+1],length=Math.hypot(qx-px,qz-pz);
+      if(length<1e-6)continue;
+      const ux=(qx-px)/length,uz=(qz-pz)/length;
+      for(let t=Math.min(spacing/2,length/2);t<length;t+=spacing){
+        const top=deckAt(r,segment,t/length)-DECK_DEPTH;
+        if(top<PILLAR_LEAST_M*area.scale)continue;
+        const pairAt=offset=>[-1,1].map(side=>({x:px+ux*t-uz*offset*side,z:pz+uz*t+ux*offset*side,hx:PILLAR_HALF,hz:PILLAR_HALF,turn:0,top,kind:"span",span,segment,bent:-1-bent}));
+        const pair=[PILLAR_OFFSET,PILLAR_TIGHT].map(pairAt).find(pair=>pair.every(p=>clear(p.x,p.z,PILLAR_HALF)));
+        if(pair){pillars.push(...pair);bent++;}
       }
     }
   });
@@ -412,10 +501,13 @@ export function cityWorld(area,{hidden=new Set(),extra=[],trees=true,rail=true,f
   const {outlines,parts}=drawnSolids(area,hidden);
   for(const f of outlines)fillRings(heights,f.rings,f.h);
   for(const f of parts)fillRings(heights,f.rings,f.h);
-  const channels=waterChannels(area),standing=quayTrees(area,channels);
+  if(rail)for(const f of bankFootprints(railBanks(area)))for(const ring of f.rings)fillRings(heights,[ring],f.h);
+  if(rail)for(const r of railSpans(area))for(let i=1;i<r.line.length;i++)fillStroke(heights,[r.line[i-1],r.line[i]],RAIL_HALF,Math.max(r.ys[i-1],r.ys[i]));
+  const surface=rail?bankSurface(area):()=>0,flat=BANK_FLAT_M*area.scale;
+  const channels=waterChannels(area),standing=quayTrees(area,channels).filter(t=>surface(t.x,t.z)<=flat);
   if(trees)for(const t of standing)fillSquare(heights,t.x,t.z,TREE_RADIUS,t.h);
   if(trees)for(const r of area.rows??[])if(r.k==="hedge")fillStroke(heights,r.line,HEDGE_HALF_M*area.scale,r.h);
-  if(rail)for(const r of elevatedRail(area))fillStroke(heights,r.line,RAIL_HALF,r.y+TRAIN_METRES*area.scale);
+  if(rail)for(const r of elevatedRail(area))for(let i=1;i<r.line.length;i++)fillStroke(heights,[r.line[i-1],r.line[i]],RAIL_HALF,Math.max(r.ys[i-1],r.ys[i])+TRAIN_METRES*area.scale);
   for(const s of extra)fillRings(heights,s.rings,s.h);
   const water=createGrid(area.extent,GRID_CELL,Uint8Array);
   for(const w of area.water)fillRings(water,w.rings,1);
@@ -922,7 +1014,7 @@ export function streetGraph(area){
     nodes[e.to].y=Math.max(nodes[e.to].y??-Infinity,e.y.at(-1));
   }
   for(const [key,rise] of flights)if(index.has(key))nodes[index.get(key)].flight=rise;
-  return {nodes,edges,join:JOIN};
+  return {nodes,edges,join:JOIN,levels:area.rail?.length?railLevels(area):[]};
 }
 
 export function carriedStreets(graph,city){

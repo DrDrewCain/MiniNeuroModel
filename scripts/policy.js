@@ -75,6 +75,10 @@ export function describeMachine({energy, seconds, energyTrips, timeTrips, seen})
   return words;
 }
 
+export function teaches(trip) {
+  return trip?.outcome === "delivered" && trip.job?.offer === 1 && trip.job?.placed === "auto";
+}
+
 export function learnFromLedger(ledger, policyFor) {
   return ledger.onClose(report => {
     if (report.status === "cancelled" || report.kind !== "deliver" || report.by === "user" || !report.vehicle || !report.features) return;

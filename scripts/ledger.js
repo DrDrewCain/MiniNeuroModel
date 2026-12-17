@@ -1,6 +1,6 @@
 export const REWARD = Object.freeze({delivered: 1, onTime: 0.5, failed: -1, energy: -0.02});
 
-const VERSION = 1;
+export const VERSION = 1;
 const KEEP_SECONDS = 200;
 const KEEP_ORDERS = 500;
 const KEEP_REJECTED = 100;
@@ -112,7 +112,12 @@ function checkCancelled(order, event) {
   return checkFailed(order, event);
 }
 
-const CHECKS = {assigned: checkAssigned, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived, cancelled: checkCancelled};
+function checkReleased(order, event) {
+  if (order.status === "carrying") return "Order " + event.id + " is already picked up";
+  return checkHolder(order, event);
+}
+
+const CHECKS = {assigned: checkAssigned, released: checkReleased, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived, cancelled: checkCancelled};
 
 export function createLedger({vehicles, store, now, place = "default"}) {
   const key = "minimac.ledger.v" + VERSION + "." + place;
@@ -222,6 +227,7 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     }
     const order = orders.get(event.id);
     if (event.type === "assigned") Object.assign(order, {vehicle: event.vehicle, status: "assigned", features: wonWith(event), assignedAt: event.at});
+    else if (event.type === "released") Object.assign(order, {vehicle: null, status: "waiting", features: null, assignedAt: null});
     else if (event.type === "pickup") order.status = "carrying";
     else if (event.type === "delivered") deliver(order, event);
     else if (event.type === "arrived") arrive(order, event);
