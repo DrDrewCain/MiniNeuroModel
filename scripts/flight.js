@@ -1624,6 +1624,7 @@ export function crowdsAround(poses,i){
   return poses.some((q,k)=>k!==i&&around(poses[i],q));
 }
 export const MOVE_ASIDE="it moves aside first, out of the way of the drones around it, and plans again from there";
+const FLY_A_LITTLE="it flies a little way first and plans again from there";
 
 function stoppingFrames(motion){
   return Math.ceil(Math.max(motion.cruise/motion.braking,motion.climb/motion.liftBraking,motion.descent/motion.liftBraking)/flightStep);
@@ -1872,7 +1873,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     state.standing=[...new Set([...waiting,...aside,...capped.keys()])];
     if(state.standing.length)state.again=clock+STAND_BY_S;
     for(const i of [...steppedAside])if(!aside.includes(i))steppedAside.delete(i);
-    for(const i of aside){steppedAside.add(i);say(i,MOVE_ASIDE);}
+    for(const i of aside){steppedAside.add(i);say(i,crowdsAround(poses,i)?MOVE_ASIDE:FLY_A_LITTLE);}
     for(const i of waiting)say(i,standWords(reasons.get(i),{crowded:crowdsAround(poses,i),capped:capped.has(i),charging:chargeTrip(i)}));
   }
   function widen(i,reason){

@@ -75,7 +75,8 @@ export function flyGroup(group,{lookCost=2,between=()=>{},settleEffort}={}){
   const space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
   const poses=group.map(({at:[x,y,z]})=>({x,y,z,yaw:0})),rows=[];
   let looks=0,n=0;
-  const fleet=createFleet(space,poses,row=>rows.push({...row,frame:n}),()=>{},{timer:()=>looks+=lookCost,sliceMs:12,...(settleEffort?{settleEffort}:{})});
+  const across=i=>Math.min(...poses.map((q,k)=>k===i?Infinity:Math.hypot(q.x-poses[i].x,q.z-poses[i].z)));
+  const fleet=createFleet(space,poses,row=>rows.push({...row,frame:n,...(row.drone?{across:across(row.drone-1)}:{})}),()=>{},{timer:()=>looks+=lookCost,sliceMs:12,...(settleEffort?{settleEffort}:{})});
   const sent=group.flatMap(({to},i)=>to?[i]:[]);
   for(const i of sent){
     const [x,z]=group[i].to;

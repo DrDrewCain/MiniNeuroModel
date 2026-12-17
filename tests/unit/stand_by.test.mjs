@@ -179,6 +179,15 @@ test("every drone of the Tokyo seed 2 trapped group sent with a limit too small 
   assert.deepEqual([...new Set(last)],["no way there was found: it asks again every 60 s"]);
 });
 
+test("a drone of the Tokyo seed 2 trapped group that steps aside says it moves out of the way of the drones around it only when another is within 7.2 units across, and otherwise that it flies a little way first",()=>{
+  const {rows}=flyGroup(trappedGroup,{settleEffort:()=>({each:1e6,all:1.5e6})});
+  const aside=rows.filter(row=>row.event==="retrying"&&row.message.endsWith(" and plans again from there"));
+  const near=aside.filter(row=>row.across<7.2),alone=aside.filter(row=>row.across>=7.2);
+  assert.ok(near.length>0&&alone.length>0,near.length+" rows with a drone near and "+alone.length+" with nobody near");
+  assert.deepEqual([...new Set(near.map(row=>row.message))],["it moves aside first, out of the way of the drones around it, and plans again from there"]);
+  assert.deepEqual([...new Set(alone.map(row=>row.message))],["it flies a little way first and plans again from there"]);
+});
+
 test("the words for a drone that stands: the drones around it only when there are some, and a way too long for the limit said as such",()=>{
   const towers="No way around the towers from here";
   assert.equal(flight.standWords(PLANNING_LIMIT,{crowded:true}),PLANNING_LIMIT+": "+STAND_BY);
