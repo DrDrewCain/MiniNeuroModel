@@ -1451,3 +1451,25 @@ The data folders are not in the repository; `data/` is ignored.
 3. For the second readout:
    - `choice --learner oracle --design thermometer`, then `tents`, then `fourier`;
    - then `choice-score` and `choice-curve`.
+
+## After the reopening: the page's running ridge as readout, settings named before the run (2026-12-17)
+
+**What is run.** On `data/live-02`, with no encoder, the page's own learner (`fitWindow`, `learnBank` and `predictBank` in `scripts/live_learner.js`) serves as the readout. It is ported to Python in `src/world/running_ridge.py`, and a test checks the port against the JavaScript on the same lessons. It gets two inputs:
+- **The count by signal:** the closed count split into its distinct values, separately at signalised and unsignalised crossings. These are 66 switches, one for each pair of signal and second closed (0 to 32).
+  - A switch that has never been on is constant, and the page's learner drops constant inputs. So this equals splitting on the running distinct values.
+  - It is set against the table.
+- **32 s given directly:** the 32 frames of 96 numbers, as raw learning with context 32 reads them. It is set against raw learning live with 32 s, rate picked on minutes 1 to 30, beside the 0.127 reported before.
+
+**The window: the page's own, unchanged, the same for every learner, including any encoder later.**
+- **Windows.** The bank keeps the last 300 lessons and fits the last 300, 100 and 30.
+- **Ridge strength.** Each fit picks its strength from 0.01, 1 and 100 times the number of varying inputs, by its leave-one-out error.
+- **Combining.** The three fits' forecasts are combined with weights of one over each fit's mean squared miss on its last 40 lessons.
+- **Why this one.** In the page the learner reads a hidden state that stands still. Here an encoder would move under it, so it must forget, and the page's learner already does: a window counted in lessons forgets as fast as lessons arrive, and the weights by recent misses shift towards whichever window follows the drift.
+- **What it costs this check.** With about 2,000 asked moments per stream per hour, 300 lessons cover roughly the last ten minutes. So the ridge sees fewer moments at each count than the table, which keeps every moment.
+
+**Fitted to the stream, before the run:**
+- **Lessons.** A lesson is an asked moment of the crossing question. It joins the bank 8 s after its moment, like every learner here.
+- **Refitting.** The page refits after each lesson; here the fits are redone once per second, after that second's lessons. A second's lessons are scored for the combining weights against the fits from before that second.
+- **Forecasts** are clipped to 0 to 1. Before the first lesson there is no forecast.
+- **Scoring is unchanged:** Brier on minutes 30 to 60, the mean per stream, with 95% intervals over the 19 streams.
+- **Status.** This is a check for the size of the next plan, not a gate.
