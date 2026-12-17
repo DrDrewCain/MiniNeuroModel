@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {expedition,airspace,packagesFor,formation,oneAtATime,planningOrder,SETTLE_EFFORT,STAND_BY,STAND_BY_S,PLANNING_LIMIT} from "../../scripts/flight.js";
-import {placeChargers} from "../../scripts/energy.js";
+import * as flight from "../../scripts/flight.js";
+import {expedition,airspace,packagesFor,formation,oneAtATime,planningOrder,createFleet,SETTLE_EFFORT,STAND_BY,STAND_BY_S,PLANNING_LIMIT} from "../../scripts/flight.js";
+import {placeChargers,createEnergy,policy} from "../../scripts/energy.js";
 import {placeDeliveryPoints} from "../../scripts/delivery.js";
 import * as LW from "../../scripts/living_world.js";
-import {trappedGroup,flyGroup} from "./rest_groups.mjs";
+import {trappedGroup,flyGroup,chicago} from "./rest_groups.mjs";
 import {droneLimits} from "../../scripts/drone_limits.js";
 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
@@ -78,10 +79,11 @@ test("with no planning effort at all every drone sent in the Tokyo seed 2 trappe
   let settles=0;
   const settleEffort=()=>settles++===0?{each:0,all:0}:SETTLE_EFFORT;
   const {sent,rows,starts,unfinished}=flyGroup(trappedGroup,{settleEffort});
-  const told=rows.filter(row=>row.event==="retrying"&&row.drone&&row.message.endsWith(": "+STAND_BY));
+  const words=[STAND_BY,"it keeps searching"],told=rows.filter(row=>row.event==="retrying"&&row.drone&&words.some(end=>row.message.endsWith(": "+end)));
   const why=sent.map(i=>told.find(row=>row.drone===i+1)?.message??"D"+(i+1)+" has no row");
-  assert.deepEqual(why.filter(message=>!message.endsWith(": "+STAND_BY)||message.length<=(": "+STAND_BY).length),[]);
-  assert.ok(why.includes(PLANNING_LIMIT+": "+STAND_BY),"no drone was told it stood for the planning limit: "+why.join(" | "));
+  assert.deepEqual(why.filter(message=>!words.some(end=>message.endsWith(": "+end)&&message.length>(": "+end).length)),[]);
+  assert.ok(why.includes(PLANNING_LIMIT+": "+STAND_BY),"no drone with others around it was told it stood for the planning limit: "+why.join(" | "));
+  assert.ok(why.includes("its way is long to plan: it keeps searching"),"no drone alone was told its way is long to plan: "+why.join(" | "));
   const toldAt=Math.max(...told.map(row=>row.frame)),again=toldAt+STAND_BY_S*60;
   assert.deepEqual(sent.flatMap(i=>starts[i].filter(n=>n>toldAt&&n<again).map(n=>"D"+(i+1)+" set off at frame "+n+", before the retry at "+again)),[]);
   assert.deepEqual(sent.filter(i=>!starts[i].some(n=>n>=again)).map(i=>"D"+(i+1)),[],"these never set off after the retry");
@@ -93,7 +95,7 @@ test("when only the first search of the Tokyo seed 2 trapped group is given the 
   const firstOnly={get each(){return searches++===0?SETTLE_EFFORT.each:1;},get all(){return searches>1?0:SETTLE_EFFORT.all;}};
   const settleEffort=()=>settles++===0?firstOnly:SETTLE_EFFORT;
   const {sent,rows,starts,stops,unfinished}=flyGroup(trappedGroup,{settleEffort});
-  const told=rows.filter(row=>row.event==="retrying"&&row.drone&&row.message.endsWith(": "+STAND_BY)),stood=told.map(row=>row.drone-1),going=sent.filter(i=>!stood.includes(i));
+  const told=rows.filter(row=>row.event==="retrying"&&row.drone&&[STAND_BY,"it keeps searching"].some(end=>row.message.endsWith(": "+end))),stood=told.map(row=>row.drone-1),going=sent.filter(i=>!stood.includes(i));
   assert.ok(going.length>0&&stood.length>0,"not a mixed group: stood "+stood.map(i=>"D"+(i+1)).join(" ")+", going "+going.map(i=>"D"+(i+1)).join(" "));
   const toldAt=Math.max(...told.map(row=>row.frame)),again=toldAt+STAND_BY_S*60;
   const braking=Math.ceil(droneLimits.cruise/droneLimits.braking*60)+60;
@@ -114,4 +116,65 @@ test("of two drones at rest with places to go, one empty and one loaded, the loa
   const steps=oneAtATime(space,prefix,0,targets,turn,{elapsed:()=>0,going:group=>sent.push(group),flyable:()=>()=>true,limit:SETTLE_EFFORT});
   for(let result=steps.next();!result.done;result=steps.next());
   assert.deepEqual(sent,[[1],[0]]);
+});
+
+const runBay={x:-185.25,y:2.77,z:296.98},standsAt={x:-355.85508,y:73.67131,z:34.00949,yaw:0};
+
+function longWayScene(settleEffort=()=>SETTLE_EFFORT){
+  const site=chicago(6),space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
+  const charger=site.chargers.find(c=>c.bays.some(b=>Math.hypot(b.x-runBay.x,b.y-runBay.y,b.z-runBay.z)<.01));
+  assert.ok(charger,"no charger in Chicago seed 6 has the bay D2 was sent to in the run");
+  const onlyThere={...space,site:{...site,chargers:[charger]}};
+  const poses=[0,1,2,3,4,5].map(k=>k===1?{...standsAt}:{x:-303.7+k*9,y:60,z:-250-k*6,yaw:0});
+  const short=createEnergy(onlyThere,6,{}).returnCost(standsAt,{payload:0})+policy.reserve-.5;
+  const energy=createEnergy(onlyThere,6,{levels:poses.map((_,k)=>k===1?short:80)}),rows=[];
+  let looks=0,n=0;
+  const searches=[];
+  const fleet=createFleet(space,poses,row=>rows.push({...row,frame:n}),()=>{},{energy,timer:()=>{if(searches.length)searches.at(-1).steps++;return looks+=12;},sliceMs:12,settleEffort:()=>{searches.push({at:n*frame,steps:0});return settleEffort();}});
+  const run=(seconds,done)=>{
+    for(const last=n+seconds*60;n<last;n++){
+      fleet.tick(frame);
+      if(n%60===0&&done())return true;
+    }
+    return done();
+  };
+  return {fleet,energy,poses,rows,run,searches,get seconds(){return n*frame;}};
+}
+
+test("an empty drone alone in Chicago seed 6 whose way to its charger needs more than the 8 million planning limit finds it after at most three retries",()=>{
+  const scene=longWayScene();
+  assert.equal(scene.fleet.send("D2 go recharge"),null);
+  const docked=()=>scene.energy.snapshot(scene.poses).drones[1]==="charging";
+  assert.ok(scene.run(300,docked),"D2 had not reached its charger after "+scene.seconds.toFixed(0)+" s and "+scene.searches.length+" searches");
+  assert.ok(scene.searches.length<=4,"D2 needed "+scene.searches.length+" searches, more than the first and three retries");
+});
+
+test("the same drone with a planning limit too small for its way at eight times: its limit doubles three times, then it asks again only every 60 s and with the normal limit, never eight times it again",()=>{
+  const scene=longWayScene(()=>({each:1e6,all:1.5e6}));
+  const from={...scene.poses[1]};
+  assert.equal(scene.fleet.send("D2 go recharge"),null);
+  scene.run(400,()=>false);
+  const [first,...rest]=scene.searches,later=rest.slice(3);
+  assert.ok(later.length>=3,"only "+scene.searches.length+" searches in 400 s");
+  const times=search=>search.steps/first.steps,grown=[1,...rest.slice(0,3).map(times)];
+  assert.ok(grown.every((x,k)=>!k||x>1.15*grown[k-1]),"the three retries were not given a growing limit: "+grown.map(x=>x.toFixed(2)).join(", ")+" times the first search");
+  assert.deepEqual(later.map(times).filter(x=>x>1.25).map(x=>x.toFixed(2)),[],"a search after the third retry was given more than the normal limit");
+  assert.deepEqual(later.map((search,k)=>Math.round(search.at-scene.searches[k+3].at)).filter(gap=>gap<60||gap>60+STAND_BY_S),[]);
+  assert.ok(Math.hypot(scene.poses[1].x-from.x,scene.poses[1].z-from.z)<20,"D2 flew off with no way found");
+});
+
+test("every drone of the Tokyo seed 2 trapped group sent with a limit too small to find any way, once its limit has doubled three times, says that no way there was found and that it asks again every 60 s",()=>{
+  const {sent,rows}=flyGroup(trappedGroup,{settleEffort:()=>({each:1,all:1})});
+  const last=sent.map(i=>rows.filter(row=>row.event==="retrying"&&row.drone===i+1).at(-1)?.message??"D"+(i+1)+" has no row");
+  assert.deepEqual([...new Set(last)],["no way there was found: it asks again every 60 s"]);
+});
+
+test("the words for a drone that stands: the drones around it only when there are some, and a way too long for the limit said as such",()=>{
+  const towers="No way around the towers from here";
+  assert.equal(flight.standWords(PLANNING_LIMIT,{crowded:true}),PLANNING_LIMIT+": "+STAND_BY);
+  assert.equal(flight.standWords(towers,{crowded:true}),towers+": "+STAND_BY);
+  assert.equal(flight.standWords(PLANNING_LIMIT,{crowded:false}),"its way is long to plan: it keeps searching");
+  assert.equal(flight.standWords(towers,{crowded:false}),towers+": it keeps searching");
+  assert.equal(flight.standWords(PLANNING_LIMIT,{crowded:true,capped:true,charging:true}),"no way to its charger was found: it asks again every 60 s");
+  assert.equal(flight.standWords(PLANNING_LIMIT,{crowded:false,capped:true,charging:false}),"no way there was found: it asks again every 60 s");
 });
