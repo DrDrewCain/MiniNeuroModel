@@ -31,8 +31,8 @@ async function verify(browser) {
   const answered = await live(page);
   const place = answered.place;
   assert.ok(answered.lastAnswered, "a real order was answered by a pass");
+  await page.waitForFunction(() => { const m = window.lab.model(); return m.state === "ready" && m.expertTotal === 101 && m.experts === 101; }, null, {timeout: 120000});
   const model = await page.evaluate(() => window.lab.model());
-  assert.equal(model.state, "ready");
   assert.ok(model.bytes > 1_000_000_000, "the full package is in memory: " + model.bytes);
   await page.waitForFunction(() => window.lab.live().saved >= 1, null, {timeout: 150000});
   const taught = await live(page);
