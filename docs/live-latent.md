@@ -1080,3 +1080,5 @@ After these two tries the line is decided.
   - the current memory, in full precision, which is enough to resume exactly;
   - minutes 30 to 60 of the history, at half precision, for the read-backs.
 - **Expected:** about 0.25 GB for try 1 and 0.23 GB for try 2, against the 0.7 GB left. Nothing is deleted.
+
+**Which forecast carries try 1's mark (fixed 02:45, before scoring).** It is the carried memory's forecast, as in repair (a). The forecast from the memory rebuilt over the last 64 s is reported beside it, for information only. The scorer reads only finished runs: a run without a complete forecast file is not scored.

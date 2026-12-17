@@ -266,13 +266,14 @@ def best_pair(pairs: dict[str, np.ndarray]) -> str:
     return min(pairs, key=lambda k: float(np.nanmean(pairs[k])))
 
 
-def pairs_of(folder: Path, pattern: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+def pairs_of(folder: Path, pattern: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
+             forecasts_file: str = "forecasts.npy") -> dict[str, np.ndarray]:
     found = {}
     for run in sorted((folder / "runs").glob(pattern)):
-        if not (run / "forecasts.npy").exists():
+        if not (run / forecasts_file).exists():
             continue
         readout = float(json.loads((run / "setup.json").read_text())["readout_rate"])
-        for memory_rate, errors in run_cells(folder, run.name, kept, truths, scored).items():
+        for memory_rate, errors in run_cells(folder, run.name, kept, truths, scored, forecasts_file).items():
             found[f"readout {readout:g}, memory {memory_rate:g}"] = errors
     return found
 
@@ -295,7 +296,9 @@ def tries_report(folder: Path, old: Path) -> dict[str, object]:
     if pairs and (folder / "runs" / f"{EVENTS[1]}-memory-chrono-untrained" / "forecasts.npy").exists():
         chosen = best_pair(pairs)
         untrained = run_cells(folder, f"{EVENTS[1]}-memory-chrono-untrained", kept, truths, scored)
-        out["try_1"] = {"brier": {k: float(np.nanmean(v)) for k, v in pairs.items()}, "untrained": mean_of(untrained), "best": chosen,
+        fresh = pairs_of(folder, f"{EVENTS[1]}-memory-chrono-r*", kept, truths, scored, "fresh.npy")
+        out["try_1"] = {"brier": {k: float(np.nanmean(v)) for k, v in pairs.items()}, "fresh_brier": {k: float(np.nanmean(v)) for k, v in fresh.items()},
+                        "untrained": mean_of(untrained), "best": chosen,
                         "against": {**{o: interval(pairs[chosen], v) for o, v in opponents.items()}, "untrained": interval(pairs[chosen], best_cells(untrained))}}
     jepa = {v: run_cells(folder, f"{EVENTS[1]}-jepa-{v}", kept, truths, scored) for v in JEPA_VARIANTS if (folder / "runs" / f"{EVENTS[1]}-jepa-{v}" / "forecasts.npy").exists()}
     if "candidate" in jepa:
