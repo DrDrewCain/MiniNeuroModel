@@ -200,7 +200,7 @@ def side_problem(value: object) -> str | None:
         return "read"
     if share is None or not 0 <= share <= 1:
         return "share"
-    if side["by"] == "planner" and stated != planner:
+    if side["by"] == "planner" and (stated != planner or share != 0):
         return "planner"
     if not side["read"] and share != 0:
         return "share"

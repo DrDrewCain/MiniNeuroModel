@@ -102,14 +102,14 @@ test("an order MiniMac will not read is not said to be read",()=>{
   assert.equal(sheetLines(reading,{quote,took:null}).lines[0],"MiniMac is reading this order. The route planner quoted 2 min 5 s.");
 });
 
-test("MiniMac's share is given on the planner's side too once MiniMac has read the order",()=>{
-  const planner={...plannerAhead,seconds:side("planner",105,{read:true,share:.04,lately:lately(31,25)})};
+test("MiniMac's share is said only where MiniMac's number is the one stated",()=>{
+  const planner={seconds:side("planner",105,{read:true,lately:lately(31,25)}),energy:charge("planner",3,{read:true})};
   assert.deepEqual(sheetLines(planner,{quote,took:null}).lines,[
     "The route planner expects 1 min 45 s and 3% of its charge.",
     "Lately 25 s off, MiniMac 31 s.",
-    "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over.",
-    "MiniMac's reading of the order makes up 4% of its number; the same facts as plain numbers make up the rest."]);
-  assert.ok(!sheetLines(plannerAhead,{quote,took:null}).lines.some(line=>line.startsWith("MiniMac's reading")),"not before it has read the order");
+    "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over."]);
+  const mixed={seconds:side("planner",105,{read:true,lately:lately(31,25)}),energy:charge("minimac",3.1,{share:.3})};
+  assert.equal(sheetLines(mixed,{quote,took:null}).lines.at(-1),"MiniMac's reading of the order makes up 30% of its number; the same facts as plain numbers make up the rest.");
 });
 
 test("small errors keep enough digits to be told apart, as in the camp",()=>{

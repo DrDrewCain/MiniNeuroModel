@@ -75,7 +75,7 @@ function shareText(share){
 
 /** @param {Shown} shown */
 function shareSentence(shown){
-  const side=[shown.seconds,shown.energy].find(side=>side.read&&Number.isFinite(side.share));
+  const side=[shown.seconds,shown.energy].find(side=>side.by==="minimac"&&side.read&&Number.isFinite(side.share));
   return side?"MiniMac's reading of the order makes up "+shareText(side.share)+" of its number; the same facts as plain numbers make up the rest.":null;
 }
 

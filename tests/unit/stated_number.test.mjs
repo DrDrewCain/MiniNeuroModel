@@ -85,7 +85,7 @@ test("the stated number: the planner's at once, MiniMac's when its reading lands
   assert.deepEqual(start.energy,{by:"planner",value:3.5,planner:3.5,read:false,share:0,lately:null});
   const read=readIn(start,{seconds:98,energy:3},{seconds:.6,energy:.4});
   assert.deepEqual(read.seconds,{...start.seconds,value:98,read:true,share:.6});
-  assert.deepEqual(read.energy,{...start.energy,read:true,share:.4},"the planner's number stays as it was, with MiniMac's reading and its share in MiniMac's own number");
+  assert.deepEqual(read.energy,{...start.energy,read:true},"the planner's number stays as it was, marked as read by MiniMac and with no share of a number nobody sees there");
   assert.deepEqual(readIn(read,{seconds:1,energy:1},{seconds:1,energy:1}),read,"a number once fixed never changes");
   const unread=settledWith(start,{seconds:101,energy:3.2});
   assert.deepEqual(unread.seconds,{...start.seconds,value:101});
