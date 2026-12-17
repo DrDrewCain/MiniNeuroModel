@@ -147,3 +147,10 @@ test("after the trip the errors and the count are those at the time of the offer
     "The route planner had expected 1 min 45 s, 5 s less than it took.",
     "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over."],"MiniMac neither read it nor had anything to compare");
 });
+
+test("an ended trip that only the plain numbers spoke for names whose errors those were, for time and for charge",()=>{
+  const unread={seconds:side("minimac",100,{read:false,share:0,minimac:null,lately:lately(3.9,19)}),energy:charge("minimac",3.1,{read:false,share:0,minimac:null})};
+  assert.deepEqual(sheetLines(unread,{quote,took:98}).lines.slice(0,2),["The same facts as plain numbers gave 1 min 40 s, 2 s more than it took.","At that time MiniMac 3.9 s off, the route planner 19 s."]);
+  const chargeUnread={seconds:side("planner",105,{read:false,minimac:null,lately:lately(31,25)}),energy:charge("minimac",3.1,{read:false,share:0,minimac:null})};
+  assert.ok(sheetLines(chargeUnread,{quote,took:110}).lines.some(line=>line.startsWith("For charge, MiniMac's number: at that time ")),sheetLines(chargeUnread,{quote,took:110}).lines.join("\n"));
+});

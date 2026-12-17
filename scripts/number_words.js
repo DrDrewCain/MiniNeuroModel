@@ -46,7 +46,7 @@ function latelySentence(shown,ended){
   if(ended&&!time.read&&time.lately===null)return null;
   if(!lately)return "MiniMac "+(ended?"was":"is")+" still learning here: "+(time.lately?.count??0)+" of "+GATE.least+" deliveries.";
   const own=time.by==="minimac"?lately.minimac:lately.planner,theirs=time.by==="minimac"?lately.planner:lately.minimac;
-  const mixed=shown.energy.by!==time.by;
+  const mixed=shown.energy.by!==time.by||ended&&unread(time);
   return (ended?"At that time ":"Lately ")+(mixed?whose(time)+" ":"")+offBy(own)+" off, "+other(time)+" "+offBy(theirs)+".";
 }
 
