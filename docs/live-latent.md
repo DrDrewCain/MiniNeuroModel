@@ -967,3 +967,35 @@ On the step 2 untrained runs. The figures are medians over the 19 streams, taken
   - Its gates start near one half, so it forgets most of each second within a few seconds.
   - **This read-back is coarse.** Over the two halves the streams shift, so fits that cross halves go below zero even from this second's numbers. Medians over the 96 targets also hide the few slow ones.
 - **What that means for step 2.** The untrained memory was not dead or tiny, but it held only the present. Step 2's comparison with an untrained memory therefore compared the candidate with "the numbers alone plus a blurred copy of them". It could not show what watching is worth.
+
+## Repair (a) result: the label-trained memory does not come near (2026-12-17, 02:25)
+
+Two learners of 76 starts each: readout rates 3e-4 and 1e-3, memory rates 1e-4 to 3e-3. The replay is rebuilt from zero 64 s back. Each took about 4 minutes on the Apple GPU.
+
+Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried forecast, then the forecast from the rebuilt memory.
+
+| Readout rate | Memory 1e-4 | Memory 3e-4 | Memory 1e-3 | Memory 3e-3 |
+|---|---|---|---|---|
+| 3e-4 | 0.2148 / 0.2164 | 0.1989 / 0.1991 | 0.2101 / 0.2089 | 0.2627 / 0.2720 |
+| 1e-3 | 0.2235 / 0.2240 | **0.1971** / 0.1983 | 0.2191 / 0.2212 | 0.2609 / 0.2699 |
+
+- **The best pair is readout 1e-3 with memory 3e-4: 0.1971.**
+  - Against 32 s given directly (best rate 1e-4, 0.1272): −0.0698 [−0.0921, −0.0467].
+  - Against the numbers alone (best rate 1e-4): +0.0188 [−0.0138, +0.0506].
+- **The rebuilt forecast is no better** (best 0.1983; against 32 s, −0.0711 [−0.0941, −0.0471]). So the gap between the carried and the rebuilt memory is not the cause.
+- **The memory holds part of the count, not enough of it.** Read back from the carried memory at memory rate 3e-4, seconds closed so far gives a median R² of:
+
+  | Learner | Median R² |
+  |---|---|
+  | Readout 1e-3, memory 3e-4 | 0.52 |
+  | Readout 3e-4, memory 3e-4 | 0.57 |
+  | Step 2's shared-rate run with the gradient let in | 0.37 |
+
+  The oracle gives the readout the exact count, and reaches 0.126. A blurred count leaves the timing near the opening (15 to 22 s) unresolved.
+- **The verdict: repair (a) does not hold.**
+  - Trained by the labels themselves, with its own rate and a rebuilt replay, this memory reaches 0.197. That is far from 0.127 to 0.134.
+  - As ordered, watching alone (b) is not run.
+- **What is left open.**
+  - Raw learning gets the count for free: the 32 seconds of the open bit are in its input, and a readout can add them up.
+  - The cell has to learn to count through 32 steps of backpropagation, from a few thousand asked moments, in an hour.
+  - Whether a different memory (another cell, a longer hour, or a memory that is handed its own past inputs) can do it is the coordinator's call. Until a memory passes here, the page uses raw learning with 32 s given directly.
