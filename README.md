@@ -18,12 +18,13 @@ Works today:
 - Every order a drone, rover or walking courier gets goes to one forward pass of the model, on a short text of the facts known at the offer: straight-line distances, parcel weight, charge, wind, temperature, rain and time until due. A small regression on the model's final hidden state, with no learning rate, turns that pass into an expected delivery time. Each finished delivery that may teach is scored against that expectation first and then learned from, and the lessons stay in the browser. The route planner still gives out every order: the card shows what MiniMac expected beside the planner's quote and what the trip took. [docs/live-learning.md](docs/live-learning.md) describes it.
 - Real-time learning measured on the dense parent: 320 online updates on a simulated mover, described below.
 - Two small separate models: one that predicts a rover's motion and one that copies a beam planner.
+- Drones fly on measured physics. Their flight power is calibrated on 200 real flights of a delivery drone, they meet the wind by height with its gusts, and their battery holds less in the cold. Each route gets two prices: a cautious one decides whether a drone may go and still get back to a charger with its reserve, and the energy the trip will probably use ranks the bids. A drone is not sent where the mean wind at its height is above the 12 m/s its maker rates it for; that order waits, with the reason, until the wind falls. [docs/energy-model.md](docs/energy-model.md) describes the model, its sources and its known limits.
 
 In progress, with no results yet:
 
 - Training MiniMac as a JEPA-style world model on trips from the simulator.
 - MiniMac choosing among the planner's feasible bids. Its rule is being revised and nothing of it is built.
-- Machines reacting to the weather. `scripts/weather_physics.js` holds the design figures and has tests, but nothing calls it yet.
+- Road grip and icing in bad weather. Their design figures have tests, but nothing calls them yet.
 
 ## The simulator
 
@@ -417,6 +418,7 @@ More detail: [CITIES.md](CITIES.md) for city layers, [assets/MODELS.md](assets/M
 
 - Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the ODbL 1.0. Every city layer carries this credit.
 - Weather data by [Open-Meteo](https://open-meteo.com/), licensed CC BY 4.0, fetched only by the local server and never by the page.
+- Drone flight power is calibrated on Rodrigues, T. A. et al., *Data Collected with Package Delivery Quadcopter Drone*, Carnegie Mellon University [KiltHub](https://doi.org/10.1184/R1/12683453) (2020), doi:10.1184/R1/12683453, licensed CC BY 4.0. Only a per-flight summary is committed.
 - [Three.js](https://threejs.org/) 0.169.0 renders the scene. It is MIT licensed, Copyright 2010-2024 Three.js Authors. It is not committed here.
 - Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0) when you build the gazetteer.
 - The Public Sans font in `assets/fonts/` is under the SIL Open Font License, with its text in `assets/fonts/publicsans-OFL.txt`.
