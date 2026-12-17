@@ -138,7 +138,8 @@ HELD_RUNS = {"cold": "held-cold-ii", "cold_i": "held-cold-i", "raw": "held-raw",
 
 
 def health_summary(health: list[dict[str, object]], plain: int) -> dict[str, object]:
-    lows = first_low_rank(health, plain, 16.0)[:plain]
+    first = health[0]["rank"] if health else []
+    lows = first_low_rank(health, len(first) if isinstance(first, list) else 0, 16.0)[:plain]
     picked = {}
     for record in health:
         minute = record["minute"]

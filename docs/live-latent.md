@@ -363,3 +363,110 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
   3. the untrained frozen encoder, rate 3e-3;
   4. cold (i), rate 1e-3.
   Each runs on the 80 unswitched and 80 switched starts.
+
+## Stage one results (2026-12-16, 23:30)
+
+**Cold fails question 1, so stage two does not start.** It also fails question 4.
+
+**Changes after a run.**
+- **A bug fix in the health summary.** It first counted 80 starts against records of 160 and stopped with an index error. That was a code fix only; nothing in the scoring changed.
+- **Two diagnostics run after the result, not fixed beforehand:** the linear probe of the final latent, and the count of latents that fell in rank. Both are marked below.
+
+**The questions.** Blocked at 3 s, Brier over minutes 50 to 60 (seconds 3,000 to 3,591), on the 80 unswitched starts. Each difference is opponent minus cold, so positive means cold is better. The intervals are 95% stratified bootstraps over starts within cities, with 10,000 draws, pooled as the mean of the four city means.
+
+| Question | Opponent | Difference | 95% interval | Verdict |
+|---|---|---|---|---|
+| 1 | constant velocity | −0.0116 | [−0.0146, −0.0088] | cold worse |
+| 1 | untrained frozen encoder | −0.0102 | [−0.0129, −0.0078] | cold worse |
+| 4 | raw learning live | −0.0203 | [−0.0229, −0.0179] | cold worse |
+
+**Pooled Brier at 60 minutes:**
+
+| Learner | Brier |
+|---|---|
+| raw learning live | 0.0367 |
+| constant velocity | 0.0454 |
+| untrained frozen | 0.0468 |
+| cold (ii) | 0.0570 |
+| cold (i) | 0.0599 |
+| plain rate | 0.1104 |
+
+**Secondary results (99.4%).**
+- **(ii) against (i), for cold:** +0.0029 [−0.0010, +0.0064], level.
+- **The other measures, at 60 minutes.**
+  - Cold is worse than raw learning live and the untrained frozen encoder on blocked at 5 s. It is level with constant velocity there.
+  - Cold is worse than all three on progress at 3 and 5 s, by 0.30 to 0.55 m.
+  - On close at 3 and 5 s, cold beats constant velocity (whose close forecast is only 0 or 1), is level with the untrained frozen encoder, and is slightly worse than raw.
+- **Every ten-minute window:** cold is worse than all three opponents.
+
+**The main figure: cold's learning curve.** Brier of blocked at 3 s in each five-minute window, pooled over the four cities and 20 starts:
+
+| Minutes | 0–5 | 5–10 | 10–15 | 15–20 | 20–25 | 25–30 | 30–35 | 35–40 | 40–45 | 45–50 | 50–55 | 55–60 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| cold (ii) | 0.187 | 0.103 | 0.074 | 0.066 | 0.056 | 0.070 | 0.065 | 0.061 | 0.057 | 0.055 | 0.057 | 0.055 |
+| raw learning live | 0.146 | 0.072 | 0.052 | 0.042 | 0.039 | 0.045 | 0.042 | 0.041 | 0.038 | 0.035 | 0.038 | 0.035 |
+| untrained frozen | 0.170 | 0.084 | 0.060 | 0.055 | 0.047 | 0.057 | 0.053 | 0.051 | 0.046 | 0.046 | 0.048 | 0.045 |
+| constant velocity | 0.073 | 0.052 | 0.042 | 0.041 | 0.041 | 0.046 | 0.048 | 0.049 | 0.042 | 0.043 | 0.045 | 0.045 |
+| plain rate | — | 0.130 | 0.099 | 0.094 | 0.089 | 0.108 | 0.111 | 0.116 | 0.104 | 0.109 | 0.109 | 0.110 |
+
+- **Cold is never better than constant velocity in any window,** so there is no window from which it stays better.
+- **Raw learning live is better than constant velocity from minute 20 on,** and stays better in every later window.
+- The plain rate has no forecast in the first window for most starts, because the pool is still empty.
+
+**The world changes half way (switched streams).**
+- **At 60 minutes,** cold is again worse than all three:
+  - constant velocity: −0.0177 [−0.0223, −0.0139];
+  - the untrained frozen encoder: −0.0111 [−0.0133, −0.0089];
+  - raw learning live: −0.0233 [−0.0263, −0.0207].
+- **Recovery,** in median minutes after the switch with its 95% interval, and the share not back within 30 minutes:
+
+| Learner | Median minutes | 95% interval | Not back |
+|---|---|---|---|
+| cold (ii) | 2 | 1 to 4.5 | 1% |
+| cold (i) | 3 | 1 to 6 | 4% |
+| raw learning live | 3 | 2 to 6 | 1% |
+| untrained frozen | 2.5 | 1 to 5 | 3% |
+| constant velocity | 1 | 1 to 2 | 3% |
+
+- **Before the switch** (minutes 25 to 30 in city A), the Brier is: cold 0.070, raw 0.045, untrained frozen 0.057, constant velocity 0.047.
+- **Every learner recovers within a few minutes,** measured against its own level in city B. Cold's trouble is its level, not the switch.
+
+## Why cold fails
+
+**1. Health: not a collapse, but a narrow latent.**
+- **The collapse rule fired at minute 1 for every start.** At minute 1 the rank is low from the start, not falling: it is 4.2 (median), over a pool of about 200 mostly idle moments.
+  - The median reaches 16 at minute 5, and is 22.7 at 10, 34.6 at 30 and 38.8 at 60.
+  - The spread stays near 0.9 throughout.
+- **Diagnostic after the run:** 9 of the 80 starts fell below 16 again after first reaching it. For the untrained frozen encoder, 2 did.
+- **The untrained encoder's latents are wider:** rank 64 at minute 60. An hour of watching leaves the latent narrower than random weights, and SIGReg does not spread it to full rank in that time.
+
+**2. What the latent holds (diagnostic after the run).**
+- **The probe.** For each start, a linear head reads blocked at 3 s from:
+  - cold's final latent;
+  - the untrained encoder's latent;
+  - the raw scaled frame.
+  It is fitted on that start's own moving moments in minutes 0 to 50 and scored on minutes 50 to 60.
+- **The result:** cold 0.0594, untrained 0.0596, raw 0.0425.
+- **What it means.** After an hour of watching, the latent holds no more about blocked than random weights do, and much less than the raw numbers. Most of the loss is in the latent itself, not only in how the readout learns on it.
+
+**3. Scaling in the first minutes.**
+- **The running spreads move a lot early on.** Compared with their values at minute 60, they differ by a median 87% at minute 1, 49% at minute 5, 34% at minute 10 and 10% at minute 30.
+- **Every shift moves every input,** so cold's prediction targets and its readout's inputs keep moving through the first half hour.
+- **Scaling alone does not explain the gap.** Raw learning live uses the same scaling and still wins. But scaling slows a learner that must also learn its encoder.
+
+**4. The rate.**
+- **The plan gives cold one rate,** shared by its encoder and its readout.
+- **On the tuning streams, at the same readout rate (1e-3),** cold (0.0446) and the untrained frozen readout (0.0452) were level. The frozen readout then gained at 3e-3 (0.0401).
+- **A readout rate of its own** might close the gap to the untrained encoder. The probe says it would not close the gap to raw.
+
+**5. Thin early replay.**
+- **The pool of moving moments starts very small.** Its median size is 1.5 at minute 1, 70 at minute 2 and 403 at minute 5. Some starts have no moving moment at all until after minute 10.
+- **This is what makes the first window so bad:** 0.187 against 0.073 for constant velocity.
+- **It does not explain the gap at 60 minutes.** By minutes 50 to 60 the pool holds a median of 12,500 moving moments.
+
+**What this means.**
+- **A head start cannot be the fix.** The cold learner's latent, after an hour, holds no more about blocked than an untrained encoder, and much less than the 96 numbers it reads. Warm training would start from the same objective.
+- **What would need repair,** for the coordinator to choose:
+  1. An objective that keeps the sensed facts in the latent. Objective (ii) at μ 0.5 helped little (+0.003, level).
+  2. A readout rate of its own for cold.
+- **The live readout on the raw numbers is the strongest learner here.** It beats constant velocity from minute 20 and stays better to the end.
