@@ -20,7 +20,7 @@ So the exponent describes food, in China, in 2018, against city population. The 
 
 ## Our assumptions
 
-- Chicago is the reference at 120 orders an hour, one every 30 s on average, the rate every place had before. The stream draws at that rate only while it has room under the limit of open orders below, so Chicago is offered fewer.
+- Chicago is the reference at 120 orders an hour, one every 30 s on average, the rate every place had before. That is more than six drones can serve: the stream draws at that rate only while fewer than three orders are open, so Chicago is offered fewer.
 - No place gets fewer than 4 an hour, one every 15 minutes.
 - The first order comes after 6 s everywhere, so a visitor sees one.
 - Places without a population keep the old streams: the camp, the other regions and sites loaded from files.
@@ -33,7 +33,7 @@ City limits make Miami, Boston and San Francisco look small and count the rural 
 
 ## The two streams
 
-The express stream draws its next order after `every · (0.6 + 0.8·U)` seconds with `every = 3600 / orders per hour`. In Chicago that is the old 30 s, so the same seed draws the same orders in the same sequence as before; with more orders allowed open it draws them sooner.
+The express stream draws its next order after `every · (0.6 + 0.8·U)` seconds with `every = 3600 / orders per hour`. In Chicago that is the old 30 s, so the same seed gives the same orders as before.
 
 The stream for rovers and walkers pauses 20 to 60 s between orders. In places slower than Chicago the pause grows by 120 / orders per hour; in faster places it stays as it is.
 
@@ -41,13 +41,15 @@ That stream drops any order that no rover or walker can deliver on time, and off
 
 ## Open express orders
 
-Where a place has a population, as many express orders may be open, waiting or in the air, as the fleet has drones, and no more. Places without one keep the old limit of 3. Drones on a charger still count.
+At most three express orders are open, waiting or in the air, in every place, as before. Drones on a charger still count.
 
-While the limit is reached the stream draws nothing; the order it would have drawn comes once an order closes. Orders above what the fleet can take are never drawn, so nothing piles up and the page shows no trace of them.
+While three are open the stream draws nothing; the order it would have drawn comes once an order closes. Chicago's rate is more than six drones can serve, so the orders above what they carry are never drawn: in the runs below Chicago saw 28 to 43 deliveries an hour, not 120. Nothing piles up and the page shows no trace of the orders that were not drawn.
+
+As many open orders as the fleet has drones was tried and dropped: the drones delivered more, but it broke the fleet's marks, as the runs below show.
 
 ## Measured with the new flight physics
 
-Runs of 2026-12-17 on the release 82dc87d with this work merged: 5,000 s each, six drones, six looks in each 4 ms planning slice, and a seeded weather that changes every 900 s. "3 open" is the rate of each place with the old limit of 3; "6 open" is the limit as above. In Chicago, 3 open gives exactly the release's run.
+Runs of 2026-12-17 on the release 82dc87d with this work merged: 5,000 s each, six drones, six looks in each 4 ms planning slice, and a seeded weather that changes every 900 s. "3 open" is this work as it is; "6 open" is the limit of as many open orders as drones, dropped. In Chicago, 3 open gives exactly the release's run.
 
 | Run | Open | Offered an hour | Delivered an hour | On time | Drones delivering | Lowest charge in the air | Longest stand in the air with a parcel |
 |---|---|---|---|---|---|---|---|
