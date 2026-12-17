@@ -79,7 +79,7 @@ function machineOf(handle, index) {
 function passedReason(entry, sent, lead) {
   if (!GENERAL.has(entry.why) && entry.why !== "short of charge") return entry.vehicle + " is nearer but " + (passedWords[entry.why] ?? entry.why);
   if (entry.charging) return entry.vehicle + " is nearer but charging";
-  if (entry.why === "short of charge") return entry.vehicle + " is nearer but " + (Number.isFinite(entry.charge) ? "at " + entry.charge + "%" : "short of charge");
+  if (entry.why === "short of charge") return entry.vehicle + " is nearer but the way is too long for its charge";
   if (SLOWER.has(entry.why)) return entry.vehicle + " is " + distanceWords(lead) + " nearer, but " + sent + " gets there sooner";
   return entry.vehicle + " is nearer but " + entry.why;
 }

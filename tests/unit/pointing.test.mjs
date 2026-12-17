@@ -572,8 +572,9 @@ test("the nearer-drone sentence comes from the fleet's dispatch row alone and st
   const listed = (why, extra = {}) => row([{vehicle: "D4", distance: 40, nearerBy: 120, why, charge: 31, charging: false, ...extra}]);
   assert.equal(nearerReason({dispatch: listed("slower trip")}), "D4 is 120 m nearer, but D2 gets there sooner");
   assert.equal(nearerReason({dispatch: listed("not priced, slower to reach")}), "D4 is 120 m nearer, but D2 gets there sooner");
-  assert.equal(nearerReason({dispatch: listed("short of charge")}), "D4 is nearer but at 31%");
-  assert.equal(nearerReason({dispatch: listed("short of charge", {charge: null})}), "D4 is nearer but short of charge");
+  assert.equal(nearerReason({dispatch: listed("short of charge")}), "D4 is nearer but the way is too long for its charge");
+  assert.equal(nearerReason({dispatch: listed("short of charge", {charge: 100})}), "D4 is nearer but the way is too long for its charge");
+  assert.equal(nearerReason({dispatch: listed("short of charge", {charge: null})}), "D4 is nearer but the way is too long for its charge");
   assert.equal(nearerReason({dispatch: listed("no way there")}), "D4 is nearer but has no way there");
   assert.equal(nearerReason({dispatch: listed("on a delivery")}), "D4 is nearer but on a delivery");
   assert.equal(nearerReason({dispatch: listed("on another errand")}), "D4 is nearer but on another errand");
