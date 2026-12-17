@@ -1269,3 +1269,27 @@ After these two tries the line is decided.
 - **The readout is the shared part.** It is a small network over inputs scaled by their running spread, trained live with Adam at 1e-4 to 3e-3.
   - With the count as one scaled number among 97, a step at one value needs large weights, and small live steps reach those slowly.
   - Raw learning with 32 s points the same way. On the 1,528 older moments the recount checked, its saved live forecasts score 0.059, and its final weights score 0.012. Those moments were in its training pool, so part of that gap is fit, not speed.
+
+## The next version: details fixed before its runs (2026-12-17, 05:40)
+
+The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These details settle what it left open:
+- **Fresh streams.**
+  - Episode 31 of the 19 kept cities, and episode 1 of Dubai, Istanbul and London, recorded into `data/motion-02`.
+  - The simulator digest is still 335eea91, so the collection settings match. Each recording took about 8 s.
+- **The waits rule decides the streams before any learner runs.** A stream is kept with at least 10 waits in minutes 30 to 60.
+- **The read-back streams are named by rule:** the two kept streams with the most waits, ties by name.
+- **Rates are picked on seconds 60 to 1,799 by the same Brier score.**
+  - A tie goes to the lower rate: the lower encoder rate first, then the lower readout rate.
+  - Every learner is scored on minutes 30 to 60 with its picked rate.
+- **The gate, before any encoder runs.**
+  - The learner is the oracle: 1 s plus the seconds-closed count, the new readout, its readout rate picked early.
+  - It passes if its mean Brier on minutes 30 to 60 is at most 0.01 above the table's. The interval of the difference is reported beside.
+  - If it fails, the version stops there.
+- **Beside the candidate's 12 pairs:** what it gets with its encoder rate fixed at 1e-4 (4 pairs).
+- **Jobs.**
+  - Groups of streams: the oracle in 1, the numbers alone in 1, 32 s given directly in 4, the twin in 2 and the candidate in 11.
+  - A job that runs out of time keeps its state in a temporary folder and goes on in the next job. That state is deleted once its forecasts are written.
+  - `data/live-03` stays under 10^9 bytes.
+  - Before each job, the free disk is checked: under 10 GB, everything stops.
+  - My jobs are spaced 90 s apart, with one seed.
+- **Code:** `scripts/live_fresh.py`. The new learner options are tested in `tests/unit/test_live_learner.py`: separate readout rates, latent scaling and tents.
