@@ -282,6 +282,9 @@ function unmeasuredEnd(decision,outcome){
   return "The trip ended without a measured time.";
 }
 
+/** @param {Decision} decision @param {UntaughtReason} why */
+const untaughtWords=(decision,why)=>why==="placed by hand"&&isVisit(decision)?"the place was chosen by hand":UNTAUGHT[why];
+
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
 function resultLines(decision,outcome,waiting,answer){
   const said=minimacLine(decision,outcome,answer);
@@ -294,7 +297,7 @@ function resultLines(decision,outcome,waiting,answer){
     if(outcome.error)lines.push(missLine(outcome.error.seconds,"MiniMac","expected"));
     if(chosen?.quote)lines.push(missLine(chosen.quote.seconds-outcome.seconds,"The route planner","quoted"));
   }
-  lines.push(outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+UNTAUGHT[outcome.why]+".");
+  lines.push(outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+untaughtWords(decision,outcome.why)+".");
   return lines;
 }
 
@@ -304,7 +307,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
   return {
-    title:"Why "+decision.machine+" took this order",
+    title:"Why "+decision.machine+(isVisit(decision)?" was sent there":" took this order"),
     places:placesOf(decision),
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",

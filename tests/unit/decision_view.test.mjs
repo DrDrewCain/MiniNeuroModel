@@ -377,3 +377,14 @@ test("an offer that compared the machine which had it before again reads like a 
   const again=fromRows([row("R2","rover",95),unable("D1","drone","charge")],{offer:2});
   assert.equal(reasonFor(again,earlier)?.sentence,"R2 was the only machine that could take it, the others were ruled out.");
 });
+
+test("a clicked place is titled by where the machine was sent, and its reason for not teaching names no order",()=>{
+  const click=decided([machine("D1","drone")],{id:"O1",kind:"click",to:{x:40,y:1,z:0},at:0},{text:null,from:null,to:"Millennium Park"}).record;
+  const order=decided([machine("D2","drone")],deliver).record;
+  assert.equal(click.rule,"soonest");
+  assert.equal(decisionView(click,null).title,"Why D1 was sent there");
+  assert.equal(decisionView(order,null).title,"Why D2 took this order");
+  const byHand=record=>outcomeRecord({id:record.id,seconds:6,energy:2.5,error:null,taught:false,why:"placed by hand"});
+  assert.equal(decisionView(click,byHand(click)).result.at(-1),"MiniMac did not learn from it: the place was chosen by hand.");
+  assert.equal(decisionView(order,byHand(order)).result.at(-1),"MiniMac did not learn from it: the order was placed by hand.");
+});

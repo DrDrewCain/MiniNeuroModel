@@ -96,12 +96,13 @@ async function clickedPlaces(page) {
     const sheet = page.locator("#decisionRecord .dv-sheet:not([hidden])");
     await sheet.waitFor({timeout: 5000});
     const result = (await sheet.locator(".dv-result").innerText()).split("\n");
-    said.push({why: entry.why, line: text, result});
+    said.push({why: entry.why, line: text, title: await sheet.locator("h1").innerText(), result});
     await shoot(page, entry.why === "called off" ? "visit-called-off.png" : "visit.png");
     await page.keyboard.press("Escape");
     await page.locator("#decisionRecord .dv-record").waitFor({timeout: 5000});
   }
-  for (const {why, line, result} of said) {
+  for (const {why, line, title, result} of said) {
+    assert.match(title, /^Why [A-Z]+\d+ was sent there$/);
     if (why === "called off") {
       assert.match(line, / · called off$/);
       assert.equal(result[0], "Called off before it arrived.");
@@ -110,7 +111,7 @@ async function clickedPlaces(page) {
     const took = / · arrived after (.+)$/.exec(line)?.[1];
     assert.ok(took, "the line says when the place was reached: " + line);
     assert.ok(result[0].startsWith("Arrived after " + took.replace(/\u00a0/g, " ") + " "), result[0]);
-    assert.equal(result.at(-1), "MiniMac did not learn from it: the order was placed by hand.");
+    assert.equal(result.at(-1), "MiniMac did not learn from it: the place was chosen by hand.");
   }
   for (const entry of ends) assert.deepEqual(serverLines(entry.id).map(record => record.type), ["decision", "outcome"], "the server keeps the visit's decision and its end");
   await page.keyboard.press("Escape");

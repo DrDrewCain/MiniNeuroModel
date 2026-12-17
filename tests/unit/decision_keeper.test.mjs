@@ -317,7 +317,7 @@ test("a clicked place that is reached says the same in the keeper, the line and 
   const now=said(keeper,"O1","D2");
   assert.deepEqual([now.waiting,now.line],[false,"arrived after 6\u00a0s"]);
   assert.equal(now.sheet[0],"Arrived after 6 s and 2.5% of its charge.");
-  assert.equal(now.sheet.at(-1),"MiniMac did not learn from it: the order was placed by hand.");
+  assert.equal(now.sheet.at(-1),"MiniMac did not learn from it: the place was chosen by hand.");
   keeper.booked({type:"cancelled",id:"O1",vehicle:"D2",at:107,reason:"Replaced by a later click"});
   await settle();
   assert.equal(written.length,2,"a place reached has ended, a later click does not end it again");
