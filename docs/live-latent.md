@@ -925,3 +925,45 @@ The coordinator ruled that the step 2 table decides nothing. At the chosen rate,
 
 - **The candidate** predicts future latents with SIGReg, the JEPA form that the owner approved.
 - **Beside it,** as a named comparison, the run that predicts the raw numbers.
+
+## Check 1 result: the readout is fine; the memory is at fault (2026-12-17, 02:05)
+
+Mean Brier in minutes 30 to 60, on the 19 streams:
+
+| Learner | 1e-4 | 3e-4 | 1e-3 | 3e-3 |
+|---|---|---|---|---|
+| 96 numbers + seconds seen closed (the oracle) | 0.1455 | **0.1263** | 0.1306 | 0.1462 |
+| 96 numbers alone | **0.2159** | 0.2385 | 0.2791 | 0.3028 |
+| 32 s of numbers given directly | **0.1272** | 0.1340 | 0.1475 | 0.1687 |
+| Plain rate | 0.2138 | | | |
+
+- **Against 32 s given directly** (each at its best rate): +0.0010 [−0.0178, +0.0209], level.
+- **Against the numbers alone:** +0.0896 [+0.0734, +0.1049].
+- **So one number is enough.** With the seconds closed, the same readout at the same rates reaches 0.126, as good as 32 s of numbers. The readout and its rates are not what fails; the memory has not been giving it that number.
+- **The oracle's best rates are 3e-4 and 1e-3.** As fixed above, repair (a) uses these two as its readout rates.
+
+## Check 2 result: the untrained memory is alive, small, and short (2026-12-17, 02:05)
+
+On the step 2 untrained runs. The figures are medians over the 19 streams, taken on moving moments in minutes 30 to 60.
+- **It is alive.**
+  - It changes by 20% of its size from one second to the next.
+  - None of its 64 numbers is still; their median spread is 0.27.
+  - Its state is the same at every rate (largest gap 0.0), as it must be: the weights are fixed and the seed is the city's.
+- **It is small.**
+  - Its numbers have a root mean square of 0.29, against 1.09 for the 96 scaled numbers.
+  - At the readout's first layer, the memory's input is about a third of the numbers' input. For example, its size is 1.6 against 5.0 at 1e-4, and 2.5 against 7.1 at 3e-4.
+  - The readout's weights per input are about the same size on both.
+- **It is short.** A ridge read-back (fitted on minutes 30 to 45, tested on 45 to 60, median R² over the targets) gives:
+
+  | Target | From the memory | From this second's numbers | From both |
+  |---|---|---|---|
+  | This second's numbers | 0.59 | 1 | 1 |
+  | The numbers 5 s ago | 0.02 | −0.05 | −0.08 |
+  | The numbers 10 s ago | −0.03 | −0.11 | −0.12 |
+  | The numbers 20 s ago | −0.07 | −0.12 | −0.22 |
+  | Seconds closed so far | −0.12 | −0.85 | −0.56 |
+
+  - The memory holds a blurred copy of the present and almost nothing from 5 s back.
+  - Its gates start near one half, so it forgets most of each second within a few seconds.
+  - **This read-back is coarse.** Over the two halves the streams shift, so fits that cross halves go below zero even from this second's numbers. Medians over the 96 targets also hide the few slow ones.
+- **What that means for step 2.** The untrained memory was not dead or tiny, but it held only the present. Step 2's comparison with an untrained memory therefore compared the candidate with "the numbers alone plus a blurred copy of them". It could not show what watching is worth.
