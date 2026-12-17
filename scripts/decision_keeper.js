@@ -153,7 +153,10 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
   function close(known,{seconds,energy,error,why}){
     const answer=minimac()?.answerOf(known.entry.decision.order,known.machine)??null;
     const stated=answer?.stated?keptStated(answer.stated,answer.minimac??null):null;
-    const outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error,taught:why===null,why,stated});
+    /** @type {ReturnType<typeof outcomeRecord>} */
+    let outcome;
+    try{outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error,taught:why===null,why,stated});}
+    catch{counts.refused++;tell();return;}
     known.entry.outcome=outcome;
     keepRecord(outcome);
     tell();

@@ -518,3 +518,24 @@ test("a trip that teaches nothing waits for the learner's reply when one is on i
   await settle();
   assert.equal(at.length,2,"with no reply on its way it closes at once");
 });
+
+test("an outcome the record refuses is counted as refused, never thrown, and the trip is not said to go on",async()=>{
+  const unhandled=[];
+  const listen=reason=>unhandled.push(reason);
+  process.on("unhandledRejection",listen);
+  try{
+    const bad={seconds:minimacSide(52,{share:1.5}),energy:plannerSide(7.5)};
+    for(const changes of [{},{offer:2}]){
+      const answers=new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7},stated:bad,minimac:{seconds:52,energy:7.2}}]]);
+      const {keeper,written,order,dispatch,assign,trip}=world({answers});
+      order("S1");dispatch("S1","D1");assign("S1","D1");
+      assert.doesNotThrow(()=>trip("S1","D1",changes));
+      await settle();await settle();
+      assert.equal(written.length,1);
+      assert.equal(keeper.state().refused,1,JSON.stringify(changes));
+      assert.equal(keeper.waiting(written[0].id),false);
+    }
+    await settle();
+    assert.deepEqual(unhandled,[]);
+  }finally{process.off("unhandledRejection",listen);}
+});
