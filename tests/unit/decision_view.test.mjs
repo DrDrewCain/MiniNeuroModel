@@ -48,7 +48,7 @@ test("when nobody can be on time the planner takes the soonest and the sentence 
   assert.equal(pick.vehicle.id,"D1");
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"D1");
-  assert.match(reason.sentence,/^Nobody could be on time/);
+  assert.match(reason.sentence,/^None of the machines compared could be on time, so the planner took the soonest: D1 in 15 s, R1 in 20 s\.$/);
   assert.match(reason.sentence,/R1/);
 });
 
@@ -57,9 +57,7 @@ test("of two machines on time the one needing fewer watt-hours wins, and the sen
   assert.equal(pick.vehicle.id,"R1");
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"R1");
-  assert.match(reason.sentence,/^R1 and D2 could both be on time, and R1 needs less energy: 2 Wh against 4\.8 Wh/);
-  assert.match(reason.sentence,/Wh/);
-  assert.match(reason.sentence,/fixed weights/);
+  assert.equal(reason.sentence,"Each kind put forward the machine with its lowest planner score; R1 and D2 could both be on time, and R1 needs less energy: 2 Wh against 4.8 Wh.");
 });
 
 test("a single machine is the only one that could take it",()=>{
@@ -132,6 +130,8 @@ test("a finished trip that did not teach says what it took, how far off both wer
   assert.equal(taught.result.at(-1),"MiniMac learned from this trip.");
   const lost=decisionView(record,outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"}));
   assert.deepEqual(lost.result,["The trip ended without a measured time.","MiniMac did not learn from it: it was not delivered."]);
+  const unread=decisionView(record,outcomeRecord({id:record.id,seconds:26,energy:.9,error:null,taught:false,why:"not read"}));
+  assert.equal(unread.result.at(-1),"MiniMac did not learn from it: it had not read the order.");
 });
 
 test("text with markup in it is kept as text, character for character",()=>{

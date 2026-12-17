@@ -159,6 +159,10 @@ def test_an_outcome_is_refused_for(name: str) -> None:
     assert thought_problem(REFUSED_OUTCOMES[name]) is not None
 
 
+def test_an_order_minimac_never_read_is_an_outcome_that_did_not_teach() -> None:
+    assert thought_problem(outcome(taught=False, why="not read", error=None)) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",

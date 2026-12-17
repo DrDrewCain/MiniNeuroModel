@@ -181,6 +181,7 @@ test("an outcome holds the id, what it took, the error and whether it taught",()
   assert.deepEqual(Object.keys(taught).sort(),["energy","error","format","id","seconds","taught","type","version","why"]);
   assert.equal(taught.type,"outcome");
   assert.ok(isThought(taught));
+  assert.equal(outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:false,why:"not read"}).why,"not read");
   const failed=outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"});
   assert.equal(failed.seconds,null);
   assert.throws(()=>outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:true,why:"fleet stopped"}),TypeError);

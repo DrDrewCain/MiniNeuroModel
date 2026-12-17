@@ -18,7 +18,7 @@ const LIMIT_WORDS=Object.freeze({payload:"cannot carry the weight",parcel:"does 
 const PLANNER_WHY=Object.freeze({"not earned yet":"MiniMac has not earned this choice yet.","out of time":"MiniMac ran out of time.","model not ready":"MiniMac was not ready."});
 /** @type {Readonly<Record<UntaughtReason,string>>} */
 const UNTAUGHT=Object.freeze({"not delivered":"it was not delivered","not the first offer":"it was offered to another machine first","placed by hand":"the order was placed by hand",
-  "fleet stopped":"the fleet was stopped","not measured":"it was not measured"});
+  "fleet stopped":"the fleet was stopped","not measured":"it was not measured","not read":"it had not read the order"});
 /** @type {Readonly<Record<string,readonly [string,string]>>} */
 const KIND_WORDS=Object.freeze({drone:["drone","drones"],rover:["rover","rovers"],walker:["walking courier","walking couriers"],android:["android","androids"]});
 
@@ -89,19 +89,19 @@ function lateBy(step,allowed){
   return seconds===null||allowed===null?null:duration(seconds-allowed);
 }
 
-/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed */
-function acrossKinds(winner,rivals,allowed){
+/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded */
+function acrossKinds(winner,rivals,allowed,crowded){
   if(winner.late){
     const rival=lowest(rivals,secondsOf),mine=secondsOf(winner),theirs=rival?secondsOf(rival):null;
     if(!rival||mine===null||theirs===null)return null;
-    return "Nobody could be on time, so the planner took the soonest: "+winner.option+" in "+duration(mine)+", "+rival.option+" in "+duration(theirs);
+    return (crowded?"none of them":"none of the machines compared")+" could be on time, so the planner took the soonest: "+winner.option+" in "+duration(mine)+", "+rival.option+" in "+duration(theirs);
   }
   const onTime=rivals.filter(step=>step.late===false);
   if(!onTime.length){
     const rival=lowest(rivals,secondsOf);
     if(!rival)return null;
     const late=lateBy(rival,allowed);
-    return winner.option+" is the only one that can be on time; the best "+kindWord(rival.kind)+", "+rival.option+", would be "+(late?late+" late":"late");
+    return winner.option+" is the only one"+(crowded?" of them":"")+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late");
   }
   const rival=lowest(onTime,step=>step.wh);
   if(!rival||winner.wh===null||rival.wh===null)return null;
@@ -115,10 +115,10 @@ function frugal(winner,decision){
   if(priced.length===1)return onlyOne(winner,decision);
   const champions=championsOf(steps);
   if(champions.length===1)return byWeights(winner,priced," among the "+kindWord(winner.kind,true));
-  const across=acrossKinds(winner,champions.filter(step=>step!==winner),allowed);
-  if(!across)return null;
   const crowded=champions.some(champion=>priced.filter(step=>step.kind===champion.kind).length>1);
-  return across+(crowded?"; each kind put forward its best by the planner's fixed weights":"");
+  const across=acrossKinds(winner,champions.filter(step=>step!==winner),allowed,crowded);
+  if(!across)return null;
+  return capital((crowded?"each kind put forward the machine with its lowest planner score; ":"")+across);
 }
 
 /** @param {Decision} decision @param {Step} winner @returns {string|null} */
