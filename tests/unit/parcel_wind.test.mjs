@@ -148,3 +148,41 @@ for(const [name,price,outcome] of [["within reach of a charged battery but not o
     if(outcome==="failed")assert.match(run.booked("failed").reason,/reach/);
   });
 }
+
+test("while a carrier waits for the wind on a bay, the drones queued for its charger still get to charge, and no drone's charge falls while it waits",()=>{
+  const air={now:{temperature:-2,windSpeed:3,windGust:4.5,windToward:[.6,.8]}};
+  const site=camp(),space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
+  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
+  const energy=createEnergy(space,6,{levels:[85,86,87,88,89,89.5]}),rows=[],planner={ms:0};
+  const fleet=createFleet(space,poses,row=>rows.push(row),()=>{},{energy,air:()=>air.now,sliceMs:4,timer:()=>planner.ms+=.25,ledger:{record:()=>({accepted:true})}});
+  const run=(seconds,done=()=>false)=>{
+    for(let n=0;n<seconds*60;n++){
+      fleet.tick(frame);
+      if(fleet.scanning)fleet.observe(blank,160,96);
+      if(done())return true;
+    }
+    return false;
+  };
+  fleet.send("survey");
+  run(1);
+  const picks=site.points.filter(point=>point.role==="pickup"),drops=site.points.filter(point=>point.role==="drop"),parcel=parcelKinds[0];
+  for(let k=0;k<5;k++)fleet.deliver({id:"W"+k,kind:"deliver",from:picks[k%picks.length],to:drops[k%drops.length],parcel,payload:2,due:900,placed:"auto"});
+  assert.ok(run(300,()=>fleet.errands.some(errand=>errand.carrying&&!errand.winch)),"no parcel left its pickup");
+  air.now={temperature:-2,windSpeed:24,windGust:36,windToward:[.6,.8]};
+  assert.ok(run(900,()=>rows.some(row=>row.event==="charged"&&row.waiting)),"no carrier charged and then waited for the wind on its bay");
+  const waitedAt=fleet.clock,span=300,samples=[],queued=new Set(),charged=new Set();
+  run(3*span,()=>{
+    energy.snapshot(poses).drones.forEach((state,i)=>{
+      if(state==="queued")queued.add(i);
+      if(state==="charging"&&queued.has(i))charged.add(i);
+    });
+    samples.push({at:fleet.clock-waitedAt,charges:poses.map((_,i)=>energy.charge(i))});
+    return false;
+  });
+  assert.ok(queued.size>0,"no drone queued for a charger in the "+3*span+" s after the carrier began to wait");
+  assert.deepEqual([...queued].filter(i=>!charged.has(i)).map(i=>"D"+(i+1)),[],"drones that queued for a charger and never charged");
+  const early=samples.filter(sample=>sample.at<=span),late=samples.filter(sample=>sample.at>=2*span);
+  const lowestEarly=i=>Math.min(...early.map(sample=>sample.charges[i])),highestLate=i=>Math.max(...late.map(sample=>sample.charges[i]));
+  const fell=poses.map((_,i)=>highestLate(i)<lowestEarly(i)?"D"+(i+1)+" at least "+lowestEarly(i).toFixed(1)+"% in the first "+span+" s of the wait, at most "+highestLate(i).toFixed(1)+"% in its last "+span+" s":null);
+  assert.deepEqual(fell.filter(Boolean),[]);
+});

@@ -2073,7 +2073,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
       if(!errands.has(index)){windbound.delete(index);continue;}
       if(chargeTrip(index))continue;
       if(marginToDrop(index)){windbound.delete(index);pinErrand(index,errands.get(index));changed=true;continue;}
-      if(states[index]==="charged"&&othersQueue(index,states))changed=giveWay(index)||changed;
+      if(states[index]==="charged"&&othersQueue(index,states)&&!pinOpen(index))changed=giveWay(index)||changed;
     }
     return changed;
   }
