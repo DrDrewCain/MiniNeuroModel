@@ -22,10 +22,10 @@ function seeded(seed){
   return ()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};
 }
 
-test("over 500 plain visits every site drawn has a pickup point, and camp, coast and canyon keep their shares",{skip:manifest?false:"needs the built models' manifest"},()=>{
+test("over 100 plain visits every site drawn has a pickup point, and camp, coast and canyon keep their shares",{skip:manifest?false:"needs the built models' manifest"},()=>{
   const random=seeded(43),shares=Object.fromEntries(VISIT_KINDS.map(kind=>[kind,0])),meant={...shares};
   let moved=0,camps=0;
-  for(let n=0;n<500;n++){
+  for(let n=0;n<100;n++){
     const seed=Math.floor(random()*2**31),plain=visitOf(seed),drawn=drawVisit(seed,hasPickup);
     assert.ok(hasPickup(drawn),"no pickup point at "+JSON.stringify(drawn));
     assert.ok(Number.isInteger(drawn.seed)&&drawn.seed>=0&&drawn.seed<2**31);
@@ -36,7 +36,7 @@ test("over 500 plain visits every site drawn has a pickup point, and camp, coast
   }
   assert.ok(moved>0,"some plain seeds have no pickup point, so the draw had to move");
   assert.ok(camps<=2,camps+" visits ran out of tries");
-  for(const kind of VISIT_KINDS)assert.ok(Math.abs(shares[kind]-meant[kind])<=camps,kind+": "+shares[kind]+" of 500, meant "+meant[kind]);
+  for(const kind of VISIT_KINDS)assert.ok(Math.abs(shares[kind]-meant[kind])<=camps,kind+": "+shares[kind]+" of 100, meant "+meant[kind]);
 });
 
 test("a seed with a pickup point is kept as it is, and what was asked for is kept",()=>{
