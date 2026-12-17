@@ -1155,3 +1155,48 @@ After these two tries the line is decided.
 - **The untrained frozen encoder runs without training its predictor.** That predictor cannot reach the frozen readout. A test (`test_the_frozen_encoder_readout_is_the_same_with_or_without_training_its_predictor`) shows the readout's forecasts are the same either way.
 - **Bigger groups where the work is lighter.** The frozen encoder and the encoder trained by the labels need much less work per second, so each runs in 2 groups instead of 7.
 - **The scorer** takes a learner only when its groups cover every kept stream at every rate exactly once.
+
+## Try 2 results: the JEPA encoder of 32 s does not pass (runs 03:02 to 04:33)
+
+**The marks.**
+- **"It learned by watching" fails.** The candidate beats the plain rate and the numbers alone, but the same encoder left untrained beats it.
+- **"Worth using" fails** by 0.07.
+
+**Brier on the 19 streams, minutes 30 to 60 (width 256, latent 128, 32 s of context):**
+
+| Learner | 1e-4 | 3e-4 | 1e-3 |
+|---|---|---|---|
+| JEPA candidate (encoder, future latents, SIGReg; readout gradient stopped) | **0.2006** | 0.2187 | 0.2336 |
+| The same encoder, untrained and frozen | 0.1982 | **0.1870** | 0.1916 |
+| Encoder trained by the labels (beside, not the candidate) | **0.1486** | 0.1522 | 0.1911 |
+| Raw learning with 32 s given directly (step 2) | **0.1272** | 0.1340 | 0.1475 |
+| The numbers alone (step 2) | **0.2159** | 0.2385 | 0.2791 |
+| The plain rate | 0.2138 | | |
+
+**Each learner at its best of the three rates.** The interval is the 95% bootstrap over streams, and positive means the first learner is better:
+
+| | Difference [95% interval] |
+|---|---|
+| Candidate against the plain rate | +0.0132 [+0.0005, +0.0264] |
+| Candidate against the numbers alone | +0.0152 [+0.0064, +0.0247] |
+| Candidate against the same encoder untrained | −0.0136 [−0.0253, −0.0004] |
+| Candidate against 32 s given directly | −0.0734 [−0.0963, −0.0486] |
+| Labels-trained encoder against 32 s given directly | −0.0213 [−0.0292, −0.0133] |
+| Labels-trained encoder against the untrained encoder | +0.0384 [+0.0115, +0.0634] |
+
+- **At matched rates, the candidate is level with the untrained encoder only at 1e-4:** −0.0024 [−0.0173, +0.0134]. At 3e-4 it is −0.0316, and at 1e-3 it is −0.0420.
+- **Watching moved the encoder away from what the crossing needs.** A random projection of the 32 s window serves the readout better.
+- **Even trained straight on the labels, the encoder ends 0.02 behind the raw readout of the same 32 s.** The 128-number bottleneck loses part of the count.
+- **The small version** (width 32, latent 32) reached 0.2069 at 1e-4, against 32 s given directly −0.0797 [−0.1074, −0.0497]. It decides nothing.
+
+**The read-back of the latents does not work.**
+- **What was read back:** seconds closed and pace, from the final weights of vancouver and san-diego (`scripts/live_memory_checks.py --latent`).
+- **It fails its own baseline.** Read back from the 32 s window itself, seconds closed gives R² −1.35 and −9.27 when fitted before minute 45 and tested after. With about 1,600 moments per stream, a ridge of 1 over thousands of numbers overfits.
+- **So it is not evidence either way.** For the record, the frozen and labels-trained latents read the count better than the candidate's (san-diego 0.38 and 0.74, against −0.51), and every latent reads the pace badly.
+
+**Disk.**
+- `data/live-02` is 2,852 MB by `du` (MiB), under 3 GB in the units used throughout.
+- A full-width learner keeps 13 to 30 MB. Its temporary state was deleted once its forecasts were written.
+- Nothing older was deleted.
+
+**Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays the working answer.
