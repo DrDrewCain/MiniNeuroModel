@@ -239,7 +239,7 @@ async function verify(browser) {
   await stored.waitFor({timeout: 20000});
   const listed = await page.locator("#decisionRecord .dv-record li button").allInnerTexts();
   assert.equal(listed.length, 10, "the Flight Record loads its first piece of ten");
-  const mine = page.locator("#decisionRecord .dv-record li button", {hasText: line.split(" · ").slice(0, 2).join(" · ")});
+  const mine = page.locator("#decisionRecord .dv-record li button[data-decision=" + JSON.stringify(id) + "]");
   const older = page.locator("#decisionRecord .dv-older");
   let pieces = 0;
   for (; pieces < 6 && await mine.count() === 0 && await older.isVisible(); pieces++) {
@@ -254,6 +254,7 @@ async function verify(browser) {
   const again = page.locator("#decisionRecord .dv-sheet:not([hidden])");
   await again.waitFor({timeout: 5000});
   const shownIds = await page.locator("#decisionRecord .dv-sheet").getAttribute("data-decision");
+  assert.equal(shownIds, id, "the Flight Record opens the same decision");
   const reread = await again.innerText();
   assert.doesNotMatch(reread, /The trip has not ended yet\./, "the outcome came back with the decision");
   await shoot(page, "record-open.png");
