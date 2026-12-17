@@ -711,3 +711,51 @@ def test_the_largest_record_the_page_can_build_is_accepted_and_two_fit_one_reque
     record = parse_batch(raw)[0]
     assert len(line_of(record)) < 0.85 * RECORD_LIMIT
     assert len(raw) <= REQUEST_LIMIT
+
+
+def side(by: str, **changes: object) -> dict[str, object]:
+    record: dict[str, object] = {"by": by, "value": 105 if by == "planner" else 98, "planner": 105, "minimac": 98,
+                                 "read": by == "minimac",
+                                 "share": 0.62 if by == "minimac" else 0, "lately": {"count": 40, "minimac": 24, "planner": 25}}
+    record.update(changes)
+    return record
+
+
+STATED = {"seconds": side("minimac"), "energy": side("planner", value=3.5, planner=3.5, minimac=None, lately=None)}
+
+
+def outcome_now(**changes: object) -> dict[str, object]:
+    record = outcome(version=2)
+    record["stated"] = STATED
+    record.update(changes)
+    return record
+
+
+def test_an_outcome_of_version_2_keeps_the_stated_number_and_version_1_stays_readable() -> None:
+    assert thought_problem(outcome_now()) is None
+    assert thought_problem(outcome_now(stated=None)) is None
+    unread = side("minimac", value=101, minimac=101, read=False, share=0)
+    assert thought_problem(outcome_now(stated={**STATED, "seconds": unread})) is None
+    assert thought_problem(outcome()) is None
+    assert thought_problem(outcome(stated=STATED)) is not None
+    assert thought_problem(outcome(version=2)) is not None
+
+
+REFUSED_STATED = {
+    "the planner's side is not the planner's number": {**STATED, "energy": side("planner", value=3.4, planner=3.5)},
+    "a share above one": {**STATED, "seconds": side("minimac", share=1.2)},
+    "a share without MiniMac's reading": {**STATED, "seconds": side("minimac", read=False, share=0.3)},
+    "a share on the planner's side": {**STATED, "energy": side("planner", value=3.5, planner=3.5, share=0.2)},
+    "someone else's number": {**STATED, "seconds": side("someone")},
+    "lately over no delivery": {**STATED, "seconds": side("minimac", lately={"count": 0, "minimac": 1, "planner": 1})},
+    "a negative error": {**STATED, "seconds": side("minimac", lately={"count": 3, "minimac": -1, "planner": 1})},
+    "no number": {**STATED, "seconds": side("minimac", value=None, minimac=None)},
+    "MiniMac's side stating another number": {**STATED, "seconds": side("minimac", value=97)},
+    "MiniMac's own number as text": {**STATED, "energy": side("planner", value=3.5, planner=3.5, minimac="3")},
+    "time without energy": {"seconds": STATED["seconds"]},
+}
+
+
+@pytest.mark.parametrize("name", REFUSED_STATED)
+def test_a_stated_number_is_refused_for(name: str) -> None:
+    assert thought_problem(outcome_now(stated=REFUSED_STATED[name])) is not None

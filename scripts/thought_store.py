@@ -13,6 +13,7 @@ from pathlib import Path
 
 FORMAT = "minimac-thought"
 VERSION = 1
+OUTCOME_VERSION = 2
 ANSWERS = ("expected", "no lessons yet", "none")
 DECIDERS = ("minimac", "planner")
 PLANNER_REASONS = ("not earned yet", "out of time", "model not ready")
@@ -50,6 +51,10 @@ DECISION_KEYS = frozenset(("format", "version", "type", "id", "place", "from", "
                            "t", "text", "template", "steps", "choice", "by", "why", "rule", "busy", "unseen", "unlisted",
                            "allowed", "made"))
 OUTCOME_KEYS = frozenset(("format", "version", "type", "id", "seconds", "energy", "error", "taught", "why"))
+OUTCOME_KEYS_2 = OUTCOME_KEYS | {"stated"}
+STATED_KEYS = frozenset(("seconds", "energy"))
+SIDE_KEYS = frozenset(("by", "value", "planner", "minimac", "read", "share", "lately"))
+COMPARED_KEYS = frozenset(("count", "minimac", "planner"))
 STEP_KEYS = frozenset(("option", "kind", "answer", "expected", "lately", "quote", "score", "wh", "late", "ruled"))
 MADE_KEYS = frozenset(("model", "lessons", "learner", "physics", "planner", "seed"))
 ESTIMATE_KEYS = frozenset(("seconds", "energy"))
@@ -164,9 +169,52 @@ def made_problem(value: object) -> str | None:
 def head_problem(record: Record, kind: str) -> str | None:
     if record["format"] != FORMAT:
         return "format"
-    if not is_whole(record["version"], VERSION, VERSION):
+    if not is_whole(record["version"], VERSION, OUTCOME_VERSION if kind == "outcome" else VERSION):
         return "version"
     return None if record["type"] == kind else "type"
+
+
+def is_compared(value: object) -> bool:
+    found = record_of(value, COMPARED_KEYS)
+    if found is None:
+        return False
+    minimac, planner = number(found["minimac"]), number(found["planner"])
+    return is_whole(found["count"], 1, 10**6) and minimac is not None and minimac >= 0 and planner is not None and planner >= 0
+
+
+def side_problem(value: object) -> str | None:
+    side = record_of(value, SIDE_KEYS)
+    if side is None:
+        return "keys"
+    if side["by"] not in DECIDERS:
+        return "by"
+    stated, planner, share = number(side["value"]), number(side["planner"]), number(side["share"])
+    if stated is None or planner is None:
+        return "value"
+    own = number(side["minimac"])
+    if side["minimac"] is not None and own is None:
+        return "minimac"
+    if side["by"] == "minimac" and stated != own:
+        return "minimac"
+    if not isinstance(side["read"], bool):
+        return "read"
+    if share is None or not 0 <= share <= 1:
+        return "share"
+    if side["by"] == "planner" and (stated != planner or side["read"] or share != 0):
+        return "planner"
+    if not side["read"] and share != 0:
+        return "share"
+    return None if side["lately"] is None or is_compared(side["lately"]) else "lately"
+
+
+def stated_problem(value: object) -> str | None:
+    if value is None:
+        return None
+    stated = record_of(value, STATED_KEYS)
+    if stated is None:
+        return "keys"
+    problem = side_problem(stated["seconds"]) or side_problem(stated["energy"])
+    return None if problem is None else "stated." + problem
 
 
 def id_parts(value: object) -> tuple[str, str] | None:
@@ -236,10 +284,11 @@ def chooser_problem(record: Record, steps: list[Record]) -> str | None:
 
 
 def outcome_problem(value: object) -> str | None:
-    record = record_of(value, OUTCOME_KEYS)
+    second = isinstance(value, dict) and value.get("version") == OUTCOME_VERSION
+    record = record_of(value, OUTCOME_KEYS_2 if second else OUTCOME_KEYS)
     if record is None:
         return "keys"
-    problem = head_problem(record, "outcome")
+    problem = head_problem(record, "outcome") or (stated_problem(record["stated"]) if second else None)
     if problem:
         return problem
     if id_parts(record["id"]) is None:
