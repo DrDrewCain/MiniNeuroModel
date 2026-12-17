@@ -63,11 +63,29 @@ Every thought is stored, not only shown. A card shows the latest one; the store 
 
 **A second record when the trip ends:** the time and energy it really took, the error of the expectation, and whether the trip taught. The first record is never changed afterwards, so nobody can make a thought look better than it was.
 
-**Where.** In the browser's own database, beside the lessons. The simulator's local server also appends each record as one line to a file per day under `data/thoughts/`, which Git ignores. That copy survives a cleared browser and can be read by the training and test code. Nothing is sent anywhere else. The server takes these records from its own page only, checks their shape and size, and treats the text in them as text.
+**Where.** In the browser's own database, beside the lessons: added only, never overwritten, at most 20,000 records, and the number that had to leave is kept. The page also hands each record to the simulator's local server, which appends it as one line to a file per day, `<directory>/YYYY-MM-DD.jsonl`. The server does this only when it was started with `--thoughts <directory>`, so a plain start keeps nothing on disk. The directory lies outside the served copy of the page, because that copy is replaced at every update. The files survive a cleared browser and can be read by the training and test code: `python -m scripts.thought_store <directory>` joins each decision with its outcome and counts open, repeated and unreadable lines. Nothing is sent anywhere else. The server takes these records from its own page only, checks their shape and size, treats the text in them as text, and stops at 64 MiB a day and 1 GiB in all.
 
 **What it is used for.** Looking back at a decision in the Flight Record; the tests below, which need the thought exactly as it was; and later MiniMac's own words, learned from thoughts whose outcome is known. A thought is never proof of itself: only the measured outcome says whether it was right.
 
 **From the first day.** The first version on the page has one step only: what MiniMac expects of the order its machine was given. It is stored in the same form, so nothing is lost before the longer chain exists.
+
+## Where it can be read on the page
+
+Requirement, set by the owner on 2026-12-16: anyone watching can look up why a decision was made, whether MiniMac made it or not.
+
+**The way in.** The Observatory lists the latest decisions, one line each: which machine, which order, who chose. The recent orders on a machine's own card open the same view. Older ones are in the Flight Record and are still there after the page is reloaded. No new panel.
+
+**One decision, opened, answers five questions:**
+
+1. **Who chose?** MiniMac or the route planner. If it was the planner, why: MiniMac has not earned this choice yet, ran out of time, or was not ready.
+2. **Between whom?** Every machine that was compared, with the time and energy MiniMac expected, the planner's quote beside them, and how far off MiniMac has been lately. Machines that were ruled out are listed with the limit that ruled them out. Machines that were busy or were never looked at are counted.
+3. **What settled it?** One sentence, made from the rule that really chose and the numbers it used. Where the planner's fixed weights chose, the sentence says so.
+4. **What did MiniMac read?** The text exactly as it was given.
+5. **Was it right?** When the trip ends: the time and energy it took, how far off MiniMac and the planner were, and whether MiniMac learned from it, or why not.
+
+**The reason must reproduce the choice.** Applying the named rule to the stored numbers has to give the machine that was sent. This is tested over recorded orders, and where it fails the page says "the record does not explain this choice" and gives no reason. So every record also holds the planner's quote and score for each machine, and the limit that ruled one out.
+
+The view is called a decision, not a thought, until the tests below are passed.
 
 ## Pass marks
 
@@ -106,7 +124,7 @@ Nothing called thinking appears on a card before "does the thought decide" and "
 2. **The switch.** MiniMac's expectations rank the machines for an order once they are better than the planner's quote on the last 40 scored deliveries, and give the choice back when they are not.
 3. **The chain.** Steps put back into the text, one option after another, with the limit on time. Compared with the live learner asked once per option.
 4. **The tests** above, all of them, reported whichever way they fall.
-5. **On the page:** the thought on the machine's card in the Observatory, with the choice and later the result beside it, and earlier thoughts in the Flight Record. No new panel and no new control.
+5. **On the page:** each decision with its reasons and its result, as described above. The first version comes with the store and shows the planner's choices too; the steps of the chain are added to the same view.
 6. **Imagined outcomes** in place of single numbers, if the latent tests carry it.
 7. **Its own words,** learned live from true sentences about finished deliveries. First a measurement of how far that gets.
 
