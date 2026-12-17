@@ -117,15 +117,16 @@ test("places reached on a visit read plainly in the feed and the totals without 
   assert.ok(record.orders.some(line => /333 South Wabash Avenue · reached in 45 s/.test(line)), record.orders.join(" | "));
 });
 
-test("the latest decisions are one list whose lines also say where each order stands, so no delivery is listed twice", () => {
-  const orders = [order(5, "D3", "delivered", {id: "S5", seconds: 72}), order(4, "R1", "carrying", {id: "S4"}), order(3, "D1", "failed", {id: "S3", reason: "Low charge"}),
-    order(2, "D2", "arrived", {id: "O2", seconds: 40}), order(1, "D1", "assigned", {id: "S1"})];
-  const entry = (id, machine) => ({decision: {order: id, machine}, outcome: null});
-  const lineOf = decision => decision.machine + " · line for " + decision.order;
-  const entries = [entry("S5", "D3"), entry("S4", "R1"), entry("S3", "D1"), entry("O2", "D2"), entry("S1", "D9"), entry("S0", "D1"), entry("S6", "D2")];
-  assert.deepEqual(decisionFeed(entries, orders, lineOf).map(item => item.text), [
-    "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s", "R1 · line for S4 · on the way", "D1 · line for S3 · failed", "D2 · line for O2 · reached in 40\u00a0s", "D9 · line for S1", "D1 · line for S0"]);
-  assert.deepEqual(decisionFeed(entries, orders, lineOf, 1), [{order: "S5", machine: "D3", text: "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s"}]);
+test("the latest decisions are one list whose lines say what each decision's own record says, and each line opens its own decision", () => {
+  const entry = (id, order, machine, outcome = null) => ({decision: {id, order, machine}, outcome});
+  const entries = [entry("v:H1#3", "H1", "R1"), entry("v:H1#2", "H1", "R2", {why: "given back"}), entry("v:H1#1", "H1", "R1", {why: "given back"}),
+    entry("v:S4#1", "S4", "D2"), entry("v:S3#1", "S3", "D1"), entry("v:S2#1", "S2", "D1"), entry("v:S1#1", "S1", "D1")];
+  const lineOf = ({decision, outcome}, waiting) => decision.machine + " · " + decision.order + " · " + (outcome ? outcome.why : waiting ? "on the way" : "no outcome recorded");
+  const waiting = id => id === "v:H1#3" || id === "v:S4#1";
+  assert.deepEqual(decisionFeed(entries, lineOf, waiting).map(item => [item.id, item.text]), [
+    ["v:H1#3", "R1 · H1 · on the way"], ["v:H1#2", "R2 · H1 · given back"], ["v:H1#1", "R1 · H1 · given back"],
+    ["v:S4#1", "D2 · S4 · on the way"], ["v:S3#1", "D1 · S3 · no outcome recorded"], ["v:S2#1", "D1 · S2 · no outcome recorded"]]);
+  assert.deepEqual(decisionFeed(entries, lineOf, waiting, 1), [{id: "v:H1#3", order: "H1", machine: "R1", text: "R1 · H1 · on the way"}]);
 });
 
 test("a vehicle's record names the order behind each of its lines, so a line can open its decision", () => {
