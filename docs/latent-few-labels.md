@@ -210,7 +210,7 @@ They show what a head from 20 labels is up against.
 
 ## What this test cannot show
 
-- **The encoder is frozen** after the 29 cities, which is right for this test. Going on learning from what it watches in the new city is what the owner really wants. The second page will say what that would take.
+- **The encoder is frozen** after the 29 cities, which is right for this test. The requirement set by the owner on 2026-12-16 goes further: the encoder goes on learning from what it watches in the new city (`live-learning.md`). The second page says what that would take.
 
 ## Cost in the heavy lane
 
@@ -342,7 +342,7 @@ None of these was run. The plan allowed eight settings, and they have been used.
 
 ## Track A: MiniMac's hidden state (fixed before it runs)
 
-MiniMac's hidden state does not depend on the small encoder, so the stop above does not cover it. It is also the latent the owner means.
+MiniMac's hidden state does not depend on the small encoder, so the stop above does not cover it. It is also MiniMac's own latent, which is what the requirement of 2026-12-16 is about (`live-learning.md`).
 
 **Main question, one only.**
 - **The comparison:** MiniMac-13 on the short text against "raw, exactly the same facts", on blocked at 3 s (stop Brier), at 300 labels. It needs a 95% interval pooled as above, with the same head on the same subsample.
@@ -399,7 +399,7 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 - So the part that predicts is what throws the facts away: with only the present pace, most of what the bodies do next cannot be predicted.
 - And 64 numbers are fewer than the 96 of one frame.
 
-**No second round.** Struck on 2026-12-16, before any of it ran, on the owner's direction: an encoder should learn from what it has never seen and go on learning, so a frozen encoder is the wrong thing to tune. The ceilings stay, because they are cheap and say what to expect. What replaces the second round is `live-latent.md`, where the encoder, predictor and readout all learn during the stream.
+**No second round.** Struck on 2026-12-16, before any of it ran, by a requirement set by the owner that day: an encoder should learn from what it has never seen and go on learning, so a frozen encoder is the wrong thing to tune. The ceilings stay, because they are cheap and say what to expect. What replaces the second round is `live-latent.md`, where the encoder, predictor and readout all learn during the stream.
 
 **Not labels.** Blocked, close and progress are what the machine itself senses in the next seconds; nobody gives them. This document calls them labels, and that was wrong: "labels" here means the moments whose future the head was allowed to see. The words are kept so the plan reads as it was fixed.
 

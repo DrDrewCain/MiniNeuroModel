@@ -1,5 +1,7 @@
 # Learning the latent live
 
+The question was whether a JEPA encoder that learns live from each delivery stream, with no training run first, holds more of what a readout needs to forecast the simulator than learning from the raw numbers does. No latent beat raw learning from the same numbers: not in stage one, not in two tries on a question where the past matters (whether a closed crossing ahead opens within 5 s), and not when the encoder was trained on the labels themselves; a hand-made count table beat every learner, the oracle given the closed count included, by at least 0.05 in Brier. The last version, built to remove a handicap found afterwards (watched latents about 15 times larger than the untrained twin's, with nothing rescaling them for the readout), stopped at its gate: neither its planned readout nor any of three range encodings brought even the oracle within 0.01 of the table, so the encoder never ran on the fresh streams. Watching has therefore not been shown to help, since the watched encoder ended level with its untrained twin or behind it depending on the rate, and it has not been ruled out, since the comparison without that handicap was never reached. The one-page summary is `docs/live-latent-summary.md`; what follows is the full record in the order it happened, each number with its baseline.
+
 **Status: stage one ran on 2026-12-16. Cold failed question 1, so stage two has not started. The plan below was fixed before any run; results are at the end, with any change after a run listed and its reason given.**
 
 **After Track A and the ceilings ran, before this plan was reported** (see `latent-few-labels.md`):
@@ -17,11 +19,11 @@
 
 ## Why this replaces the frozen encoder
 
-- **The owner's direction, in substance:**
+- **Requirement, set by the owner on 2026-12-16:**
   - The purpose of JEPA is to learn from observations it has never seen.
   - It should be able to start without ever having been exposed to anything.
   - Earlier training only helps it learn and adapt better.
-- **The few-labels plan did the opposite.** It froze the encoder after 29 cities. That was the coordinator's design.
+- **The few-labels plan did the opposite.** It froze the encoder after 29 cities.
 - **What this means for the earlier work:**
   - Track B's second round of settings for a frozen encoder is dropped.
   - Its ceilings (PCA to 64, 128 and 256, and the raw anchor frame) stay. They are cheap, and they tell us what to expect.
@@ -581,7 +583,7 @@ Each at its best rate, paired by stream, 95% intervals. Each difference is oppon
 
 ## Proposal
 
-**Change the question openly, with the owner knowing, to one where the past holds part of the answer and this second does not.**
+**Change the question, openly and on the record, to one where the past holds part of the answer and this second does not.**
 - **The new question:** whether the crossing ahead opens within 5 s, for moments with a closed crossing within 30 m. It is scored by the Brier score, and blocked within 8 s is the secondary.
   - Both are known from the stream 5 or 8 s later, and nothing hidden is read.
 - **The order:**
@@ -601,7 +603,7 @@ Each at its best rate, paired by stream, 95% intervals. Each difference is oppon
     - `data/latent-01/train-frames.npy` (2.3 GB, needed only for warm pretraining, now parked);
     - the held runs' `state.pt` files (about 1.3 GB; the forecasts are kept);
     - the tuning and cause runs' `state.pt` files (about 0.5 GB).
-  - Nothing was deleted. My own temporary files are scripts of under 1 MB.
+  - Nothing was deleted.
 
 ## Step 1: does the past help? (fixed 2026-12-17, 00:30, before the runs)
 
@@ -923,7 +925,7 @@ The coordinator ruled that the step 2 table decides nothing. At the chosen rate,
 
 ### Then, not in this report: watching alone
 
-- **The candidate** predicts future latents with SIGReg, the JEPA form that the owner approved.
+- **The candidate** predicts future latents with SIGReg, the JEPA form approved before these runs.
 - **Beside it,** as a named comparison, the run that predicts the raw numbers.
 
 ## Check 1 result: the readout is fine; the memory is at fault (2026-12-17, 02:05; the first half is corrected below)
@@ -1035,7 +1037,7 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 
 After these two tries the line is decided.
 - If a try passes on the tuning streams, it earns the one run on the four cities.
-- If neither passes, there are no more variants. A one-page summary goes to the owner, with 32 s given directly as the working answer.
+- If neither passes, there are no more variants. A one-page summary is written, with 32 s given directly as the working answer.
 
 **The marks, unchanged:**
 - **"It learned by watching":** the 95% interval is above zero against the plain rate, the numbers alone, and the same learner untrained.
@@ -1291,7 +1293,7 @@ The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These detail
   - A job that runs out of time keeps its state in a temporary folder and goes on in the next job. That state is deleted once its forecasts are written.
   - `data/live-03` stays under 10^9 bytes.
   - Before each job, the free disk is checked: under 10 GB, everything stops.
-  - My jobs are spaced 90 s apart, with one seed.
+  - Jobs are spaced 90 s apart, with one seed.
 - **Code:** `scripts/live_fresh.py`. The new learner options are tested in `tests/unit/test_live_learner.py`: separate readout rates, latent scaling and tents.
 
 ## The next version: the gate fails, so the version stops (2026-12-17)
@@ -1398,3 +1400,52 @@ What the runs show about why comes from the same forecasts at all four rates (`b
 **If the question is opened again, try this first:** a closed-form ridge readout, fitted on the go as the page fits its regression for delivery time and energy.
 - **Why:** it is the readout that works on the page. The hindsight ridge probe that read the count as 32 switches reached 0.022 and 0.037 on San Diego and Vancouver.
 - **It was not tried here.** The terms allowed three named designs, and this was not one of them.
+
+## Making the data again
+
+The data folders are not in the repository; `data/` is ignored.
+- Every file in them comes from the commands below, run from the repository root.
+- Steps with a `--budget` stop after that many seconds and resume where they stopped. Repeat each call until it reports nothing missing or `done`.
+- The runs here were made on one Apple machine. Whether other hardware gives the same last digits was not checked.
+
+**Recordings: `data/motion-02`, about 620 MB.**
+- **Which simulator.** The recordings come from the simulator whose digest, `335eea91…`, is kept in `data/motion-02/collection.json`. That is the simulator at commit `64d0779`, this branch just before main was merged into it.
+- **Why that commit.** Main's later changes to the simulator give the digest `44f15697…` and different recordings. Record at `64d0779`, for example in a separate worktree. The collector refuses to add to a folder whose `collection.json` names another simulator or other settings.
+- **The commands,** with `S="--machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200"`:
+  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:30 --cities amsterdam,bangkok,barcelona,beijing,berlin,boston,chicago-downtown,hong-kong,kyiv,las-vegas,los-angeles,mexico-city,miami,moscow,mumbai,munich,new-york,paris,rome,san-diego,san-francisco,san-jose,sao-paulo,seattle,seoul,shanghai,singapore,sydney,tokyo,toronto,vancouver,washington`
+  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:10 --cities cairo`
+  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 31:31 --cities amsterdam,bangkok,barcelona,berlin,chicago-downtown,hong-kong,las-vegas,los-angeles,miami,new-york,rome,san-diego,san-francisco,san-jose,seattle,shanghai,toronto,vancouver,washington`
+  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:1 --cities dubai,istanbul,london`
+
+**Stage one: `data/live-01`, about 2.8 GB.**
+- Build the streams with `python scripts/live_stage_one.py --step streams`.
+- Then run `--step run` once for each run named in the stage-one sections above: `tune1-c1`, `tune1-c4`, `tune2`, `tune3-raw`, `tune3-frozen`, `held-cold-i`, `held-cold-ii`, `held-frozen`, `held-frozen-r1e-3` and `held-raw`.
+- Score them with `--step tune-score` and `--step score`.
+- The cause runs come from `scripts/live_causes.py`.
+
+**The crossing question: `data/live-02`, about 2.85 GB.** It reads the streams of `data/live-01` where they exist and builds the rest. All steps are `python scripts/live_events.py --step …`:
+1. **Streams:** `streams`, then `closed`.
+2. **Step one:**
+   - `run --event stop_8` and `run --event opens_5`, each with `--context 1`, `4` and `32`;
+   - `lower --context 1` and `lower --context 32`;
+   - then `score`, which writes `step-one.json`.
+3. **Step two:** `memory --variant candidate`, `untrained` and `through`, then `score-two`, which writes `step-two.json`.
+4. **The checks:**
+   - `oracle`;
+   - `labels --readout-rate 3e-4` and `1e-3`;
+   - `python scripts/live_memory_checks.py`;
+   - then `score-checks`, which writes `checks.json`.
+5. **The two tries:**
+   - `chrono --readout-rate 3e-4` and `1e-3`, and `chrono-untrained`;
+   - `jepa --jepa candidate`;
+   - `jepa-full --jepa candidate`, `frozen` and `labels`, by `--group` and `--groups`;
+   - then `score-tries`, which writes `tries.json`.
+6. **Read-backs:** `python scripts/live_memory_checks.py --readback run=rate …` and `--latent …`.
+7. **The table:** `table`, which writes `table.json`.
+
+**The next version: `data/live-03`, about 175 MB.** All steps are `python scripts/live_fresh.py --step …`:
+1. `streams`, then `kept`.
+2. `run --variant oracle`, then `score`. This is the failed gate with tents at ±3 spreads.
+3. For the second readout:
+   - `choice --learner oracle --design thermometer`, then `tents`, then `fourier`;
+   - then `choice-score` and `choice-curve`.

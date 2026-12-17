@@ -49,7 +49,7 @@ None of these has been recorded before. They are recorded with the collection's 
   | At the end, per seed | 0.35 GB |
 
 - **Elsewhere:** 15 MB of recordings go to `data/motion-02`. `data/live-02` stays at 2.85 GB, and 15 GB are free.
-- **What could be dropped, if you decide; nothing is deleted.** The training states of scored runs in `data/live-02`, 2.3 GB in all. Their forecasts stay, but the memory read-backs could no longer be re-run.
+- **What could be dropped if space is needed; nothing is deleted.** The training states of scored runs in `data/live-02`, 2.3 GB in all. Their forecasts stay, but the memory read-backs could no longer be re-run.
   - the step 2 memories, 1.2 GB;
   - repair (a), 0.6 GB;
   - try 1, 0.3 GB;
