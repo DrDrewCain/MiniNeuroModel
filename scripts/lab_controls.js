@@ -56,7 +56,7 @@ export function describeEvent(row){
     case "route":return "Course set · "+row.command;
     case "charge":return d+" at "+row.charge+"%, heading to charge"+(row.queued?", waiting beside full charger "+row.charger:"")+(row.covering?"; D"+row.covering+" covering":"");
     case "bay":return d+" at "+row.charge+"%, a bay is free at "+row.charger+", landing";
-    case "charged":return d+" charged to "+row.charge+"%, back to work";
+    case "charged":return d+" charged to "+row.charge+"%"+(row.waiting?", waiting at the charger with "+row.waiting+" until the wind allows":", back to work");
     case "dispatch":return (row.vehicle??d)+" sent · "+row.command+(row.passed?.length?" · "+row.passed[0]:"");
     case "order":return "New order · "+(row.tier==="standard"?"standard · ":"")+row.command+" from "+row.from;
     case "pickup":return who+" collected · "+row.command+" from "+row.from;

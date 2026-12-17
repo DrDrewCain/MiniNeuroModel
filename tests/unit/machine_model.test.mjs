@@ -138,7 +138,7 @@ test("the page's model client reports megabytes read, experts in memory and the 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const blank=new Uint8Array(160*96*4);
 
-const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,legs:[],
+const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,held:0,legs:[],
   quoted:{length:800,seconds:38,energy:3.1,climb:0},job,...extra});
 const jobOf=(offer,placed)=>({id:"O7",kind:"deliver",at:12,due:null,offer,placed});
 
@@ -151,7 +151,7 @@ test("a machine learns only from a delivered trip report whose job was its first
     tripReport("delivered",jobOf(2,"auto")),tripReport("delivered",jobOf(1,"user")),tripReport("delivered",jobOf(null,null)),
     tripReport("delivered",jobOf("1","auto")),tripReport("delivered",undefined),tripReport("released",jobOf(1,"auto")),
     tripReport("failed",jobOf(1,"auto")),tripReport("delivered",jobOf(1,"auto"),{seconds:NaN}),tripReport("delivered",jobOf(1,"auto"),{id:7}),
-    tripReport("delivered",{offer:1,placed:"auto"}),null,"delivered"
+    tripReport("delivered",{offer:1,placed:"auto"}),tripReport("delivered",jobOf(1,"auto"),{held:120}),null,"delivered"
   ];
   for(const report of refused)assert.equal(machines.report(report),false,JSON.stringify(report));
   assert.equal(taught.length,1);

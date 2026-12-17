@@ -38,12 +38,12 @@ test("an unrecognized request does not interrupt a running survey or resume a st
   fleet.send("survey");
   const before=structuredClone(poses);
   assert.ok(fleet.send("unmatched city"));
-  assert.equal(fleet.held,false);
+  assert.equal(fleet.holding,false);
   fleet.tick(.5);
   assert.notDeepEqual(before,poses);
   fleet.stop();
   fleet.send("another unrecognized place");
-  assert.ok(fleet.held);
+  assert.ok(fleet.stopped);
 });
 
 test("outdoor sites keep six separated cases and continue surveying through changing assignments",()=>{
@@ -62,7 +62,7 @@ test("outdoor sites keep six separated cases and continue surveying through chan
         fleet.tick(15);
         if(fleet.scanning)fleet.observe(blank,160,96);
       }
-      assert.ok(!fleet.held,JSON.stringify(events.at(-1)));
+      assert.ok(!fleet.holding,JSON.stringify(events.at(-1)));
       assert.ok(events.filter(e=>e.event==="assignment").length>=4);
     }
   }
@@ -108,7 +108,7 @@ test("named cities generate a whole district with distributed survey positions",
       for(const p of poses)assert.ok(space.safe(p.x,p.y,p.z));
       if(fleet.scanning)fleet.observe(blank,160,96);
     }
-    assert.equal(fleet.held,false,name);
+    assert.equal(fleet.holding,false,name);
     assert.ok(events.filter(e=>e.event==="assignment").length>=3);
   }
 });
@@ -138,7 +138,7 @@ test("each biome uses the authored ground and surveys the land beyond the parcel
     const reach=[...assignments[1].targets,...assignments[3].targets];
     assert.equal(new Set(reach.map(([x,,z])=>x+","+z)).size,12);
     assert.ok(reach.every(([x,y,z])=>space.safe(x,y,z)&&(Math.abs(x)>18||Math.abs(z)>14)));
-    assert.equal(fleet.held,false);
+    assert.equal(fleet.holding,false);
   }
 });
 

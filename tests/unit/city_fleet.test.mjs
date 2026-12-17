@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {citySite,drawnSolids,insideRings,seeded,WORLD_SCALE} from "../../scripts/city_layer.js";
-import {airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
+import {airspace,packagesFor,formation,createFleet,motionOf} from "../../scripts/flight.js";
 
 const chicago=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
@@ -69,7 +69,7 @@ test("parcels sit on open ground near the fleet and every survey point is reacha
   }
 });
 
-test("a 90 s survey and three redirects across the Loop are accepted, stay out of buildings and under the ceiling",()=>{
+test("a 210 s survey and three redirects across the Loop are accepted, stay out of buildings and under the ceiling",()=>{
   const inside=buildingIndex();
   const poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
   const events=[];
@@ -93,7 +93,7 @@ test("a 90 s survey and three redirects across the Loop are accepted, stay out o
     assert.ok(fleet.targets.length,"the fleet never took off");
   }
   fleet.send("survey");
-  fly(90);
+  fly(210);
   const far=[...site.zones].sort((a,b)=>Math.hypot(b.rect[0]-space.home.x,b.rect[2]-space.home.z)-Math.hypot(a.rect[0]-space.home.x,a.rect[2]-space.home.z));
   for(const order of [far[0].name,far[1].name,"survey"]){
     inTransit();
@@ -110,18 +110,25 @@ test("a 90 s survey and three redirects across the Loop are accepted, stay out o
   console.log("fleet in Chicago: "+events.filter(e=>e.event==="assignment").length+" assignments, "+events.filter(e=>e.event==="redirect").length+" redirects, "+events.filter(e=>e.event==="scan").length+" scans, lowest margin above the safe height "+worst.toFixed(3));
 });
 
-test("once the timer says a planning slice is spent, a tick does at most one step of planning on Chicago",()=>{
+test("once the timer says a planning slice is spent, a tick does at most one step of planning on Chicago, and the redirect that outruns its plan stops within the table",()=>{
   let samples=0,time=0;
   const counted={...space,height:(x,z)=>{samples++;return space.height(x,z);},safe:(x,y,z)=>{samples++;return space.safe(x,y,z);}};
   const sliceMs=2,spentAtEveryLook=()=>time+=sliceMs;
   const poses=formation(counted,counted.home,6).map(p=>({...p,yaw:0}));
   const events=[];
   const fleet=createFleet(counted,poses,e=>events.push(e),()=>{},{sliceMs,timer:spentAtEveryLook});
-  let busiest=0;
+  const motion=motionOf(counted),last=poses.map(({x,y,z})=>({x,y,z})),moving=poses.map(()=>({x:0,y:0,z:0}));
+  let busiest=0,flat=0,vertical=0;
   function fly(seconds,done=()=>false){
     for(let n=0;n<seconds*60&&!done();n++){
       samples=0;
       fleet.tick(1/60);
+      poses.forEach((p,i)=>{
+        const v={x:(p.x-last[i].x)*60,y:(p.y-last[i].y)*60,z:(p.z-last[i].z)*60};
+        flat=Math.max(flat,Math.hypot(v.x-moving[i].x,v.z-moving[i].z)*60/motion.braking);
+        vertical=Math.max(vertical,Math.abs(v.y-moving[i].y)*60/Math.max(motion.liftUp,motion.liftBraking));
+        moving[i]=v;last[i]={x:p.x,y:p.y,z:p.z};
+      });
       busiest=Math.max(busiest,samples);
       if(fleet.scanning)fleet.observe(blank,160,96);
     }
@@ -129,10 +136,13 @@ test("once the timer says a planning slice is spent, a tick does at most one ste
   fleet.send("survey");
   fly(12);
   assert.equal(fleet.go(-350,50,"Willis Tower"),null);
-  fly(180,()=>events.some(e=>e.event==="arrived"));
+  fly(580,()=>events.some(e=>e.event==="arrived"));
   assert.deepEqual(events.filter(e=>e.event==="rejected"),[]);
   assert.ok(events.some(e=>e.event==="arrived"),"the fleet never reached Willis Tower");
   assert.ok(busiest<=50000,"one tick sampled the terrain "+busiest+" times after its slice was spent");
+  assert.ok(events.some(e=>e.event==="redirect"),"no redirect outran its plan");
+  assert.ok(flat<=1+1e-6,"a drone changed its flat velocity at "+flat.toFixed(2)+" times the braking limit in one frame");
+  assert.ok(vertical<=1+1e-6,"a drone changed its vertical velocity at "+vertical.toFixed(2)+" times the lift limit in one frame");
 });
 
 test("on Chicago with the order stream the fleet never holds itself over crowded targets",async()=>{
@@ -146,7 +156,7 @@ test("on Chicago with the order stream the fleet never holds itself over crowded
   const fleet=createFleet(deliveries,poses,event=>events.push({...event,at:fleet.clock}),()=>{},{energy:createEnergy(deliveries,6)});
   const stream=createOrderStream(stocked,{seed:5});
   fleet.send("survey");
-  for(let n=0;n<180*60;n++){
+  for(let n=0;n<280*60;n++){
     fleet.tick(1/60);
     const order=stream.next(fleet.clock,fleet.openDeliveries);
     if(order)fleet.deliver(order);
@@ -154,4 +164,45 @@ test("on Chicago with the order stream the fleet never holds itself over crowded
   }
   assert.deepEqual(events.filter(event=>event.event==="rejected"||event.event==="hold").map(event=>event.at.toFixed(1)+" "+event.event+" "+(event.message??"")),[]);
   assert.ok(events.filter(event=>event.event==="delivered").length>=2);
+});
+
+test("on Chicago, Stop pressed in the middle of a charge trip with all six in the air ends the other work, the drone sent to charge lands once the fleet stands, and through a long hold every drone reaches a bay and none falls under the reserve",async()=>{
+  const {placeChargers,createEnergy,policy}=await import("../../scripts/energy.js");
+  const LW=await import("../../scripts/living_world.js");
+  const stocked=placeChargers(citySite(chicago,{manifest}));
+  const charged=airspace(stocked,packagesFor(stocked,LW.rng(LW.hash(stocked.seed,"parcels"))));
+  const poses=formation(charged,charged.home,6).map(p=>({...p,yaw:0}));
+  const energy=createEnergy(charged,6,{levels:[35,40,40,40,40,40]}),events=[];
+  const fleet=createFleet(charged,poses,event=>events.push(event),()=>{},{energy});
+  const stateOf=i=>energy.snapshot(poses).drones[i],flat=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+  fleet.send("survey");
+  let sent=null,start=null,frame=0;
+  for(;frame<600*60;frame++){
+    fleet.tick(1/60);
+    if(fleet.scanning)fleet.observe(blank,160,96);
+    sent??=events.find(event=>event.event==="charge")??null;
+    if(!sent)continue;
+    const i=sent.drone-1,charger=energy.chargers.find(c=>c.id===sent.charger);
+    start??={...poses[i]};
+    if(flat(poses[i],charger)<=flat(start,charger)/2)break;
+  }
+  assert.ok(sent,"no drone was sent to charge");
+  const i=sent.drone-1;
+  assert.equal(stateOf(i),"to charger");
+  poses.forEach((p,k)=>assert.ok(p.y>charged.height(p.x,p.z)+1,"drone "+(k+1)+" was not in the air when Stop was pressed"));
+  fleet.stop();
+  const reached=new Set();
+  let last=poses.map(({x,y,z})=>({x,y,z})),stood=false,lowest=Infinity;
+  for(frame=0;reached.size<6&&frame<3600*60;frame++){
+    fleet.tick(1/60);
+    const moved=poses.map((p,k)=>p.x!==last[k].x||p.y!==last[k].y||p.z!==last[k].z);
+    stood||=!moved.some(Boolean);
+    if(stood)moved.forEach((change,k)=>assert.ok(!change||stateOf(k)!=="working","drone "+(k+1)+" moved without a charge trip while the fleet was stopped"));
+    assert.equal(fleet.stopped,true,"the fleet showed as not stopped");
+    poses.forEach((_,k)=>{lowest=Math.min(lowest,energy.charge(k));if(stateOf(k)==="charging")reached.add(k);});
+    last=poses.map(({x,y,z})=>({x,y,z}));
+  }
+  assert.ok(reached.has(i),"the drone stopped on its charge trip never reached its bay");
+  assert.equal(reached.size,6,"drones that never reached a bay: "+[0,1,2,3,4,5].filter(k=>!reached.has(k)).map(k=>"D"+(k+1)).join(" "));
+  assert.ok(lowest>policy.reserve,"a drone fell to "+lowest.toFixed(2)+"% during the hold");
 });

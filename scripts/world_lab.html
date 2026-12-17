@@ -1234,11 +1234,11 @@ function levelCheck() {
 
 const host = $("scene");
 function flightStatus(activity,detail=""){
-  if(drone?.held)live?.halted();
+  if(drone?.stopped)live?.halted();
   put("mission",activity);
   put("flightDetail",detail);
-  $("bar").classList.toggle("held",Boolean(drone?.held));
-  put("halt",drone?.held?(drone.resumable?"Resume":"Survey"):"Stop");
+  $("bar").classList.toggle("held",Boolean(drone?.stopped));
+  put("halt",drone?.stopped?"Resume":"Stop");
 }
 function initVehicle(){
   drone?.dispose();drone=null;ground?.dispose();ground=null;senses=null;
@@ -1271,7 +1271,7 @@ function initVehicle(){
   record({event:"ready",fleet:agentCount,place:site.place??droneModule.regions[site.kind]??site.kind,tagged:inventory.filter(v=>v.materials.length).length});
   const chargerAsset=name=>library.geometry.has(name)?{...library.geometry.get(name),parts:library.data.get(name)?.parts}:null;
   drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
-    random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
+    random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus,air:()=>world.weather?.air??null});
   const books=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
   drone.ledger={...books,record:event=>{const result=books.record(event);try{live?.booked(event);}catch{}return result;},quiet:hasPickupPoint(site)?null:"Nothing is picked up here, so no orders come"};
   machines.follow(drone);
@@ -1334,7 +1334,7 @@ function showEnergy(){
   const {charge,used,drones,chargers}=drone.energy;
   const rows=charge.map((value,i)=>("D"+(i+1)).padEnd(4)+(Math.round(value)+"%").padStart(5)+"  "+drones[i].padEnd(11)+"used "+used[i].toFixed(1));
   const bays=chargers.map(c=>c.id.padEnd(4)+c.bays.map(holder=>holder<0?"free":"D"+(holder+1)).join(" · "));
-  put("energy",rows.join("\n")+"\n\n"+(bays.length?bays.join("\n"):"no chargers on this site"));
+  put("energy",rows.join("\n")+"\n\n"+(bays.length?bays.join("\n"):"no chargers on this site")+"\n\ntrip reports lost by failing listeners: "+drone.tripFailures);
 }
 function sendCommand(text){
   if(!drone||state.busy)return;
@@ -2007,8 +2007,8 @@ const runCheck = name => async () => {
 $("patrol").onclick = () => patrol ? stopMotion("Stopped") : startPatrol();
 $("drive").onclick = () => startDrive();
 $("halt").onclick = () => {
-  if(drone?.held)sendCommand("resume");
-  else stopMotion("Stopped");
+  if(drone?.stopped)sendCommand("resume");
+  else stopMotion(drone?"Holding position":"Stopped");
 };
 $("mapMode").onclick = () => {
   placing=!placing;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {duration, placeName, vehicleLabel, filtersFor, ranking, totalsLine, deliveryFeed, onTheWay, vehicleRecord, modelSummary} from "../../scripts/observatory.js";
+import {duration, placeName, vehicleLabel, filtersFor, ranking, totalsLine, deliveryFeed, onTheWay, vehicleRecord, modelSummary, countNote} from "../../scripts/observatory.js";
 import {createLedger} from "../../scripts/ledger.js";
 
 const place = (name, x = 0, z = 0) => ({name, x, z});
@@ -176,4 +176,10 @@ test("a cancelled click counts as neither delivered nor failed for any machine o
   assert.deepEqual(onTheWay(orders, rows), []);
   assert.equal(vehicleRecord("D2", rows, orders).headline, "No deliveries yet");
   assert.deepEqual(vehicleRecord("D2", rows, orders).orders, ["to Millennium Park · cancelled, Replaced by a later click"]);
+});
+
+test("when the ledger started again the Observatory says why in plain words, and says nothing otherwise",()=>{
+  assert.equal(countNote({restarted:true}),"The count began again because drones now fly at real speeds.");
+  assert.equal(countNote({restarted:false}),null);
+  assert.equal(countNote(null),null);
 });

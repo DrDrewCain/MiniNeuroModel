@@ -70,6 +70,10 @@ export function ranking(standings, orders, filter = "all") {
   }));
 }
 
+export function countNote(ledger) {
+  return ledger?.restarted ? "The count began again because drones now fly at real speeds." : null;
+}
+
 export function totalsLine({delivered, failed, visited = 0, open}) {
   const reached = visited ? " · " + visited + (visited === 1 ? " place reached" : " places reached") : "";
   return delivered + " delivered" + reached + " · " + open + " on the way" + (failed ? " · " + failed + " failed" : "");
@@ -259,7 +263,7 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0;
   const views = new Map();
-  const header = make("header"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
+  const header = make("header"), restart = make("p", "obs-totals"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
   const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
   const record = make("div"), back = make("button", "obs-back", "All machines"), title = make("div", "obs-title"), recordDoing = make("p", "obs-totals");
   const recordHeadline = make("p", "obs-calm"), ordersTitle = make("h2", null, "Its recent orders"), recordOrders = make("ol", "obs-orders");
@@ -269,7 +273,7 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
   record.hidden = true;
   record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
   const board = make("div", "obs-board");
-  board.append(totals, filters, calm, ranks, feedTitle, feed);
+  board.append(restart, totals, filters, calm, ranks, feedTitle, feed);
   root.replaceChildren(header, board, record);
   back.onclick = () => { open = null; render(); };
   const overflow = () => root.classList.toggle("obs-more", root.scrollHeight - root.scrollTop - root.clientHeight > 6);
@@ -291,6 +295,8 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
     totals.hidden = nothing;
     calm.hidden = !nothing;
     setText(totals, totalsLine(sums));
+    restart.hidden = !countNote(current);
+    setText(restart, countNote(current) ?? "");
     setText(calm, !rows.length ? "No machines on this site yet." : current?.quiet ?? (sums.open ? "No deliveries yet · " + sums.open + " on the way" : "No deliveries yet"));
     const seen = new Set();
     rows.forEach((row, k) => {

@@ -132,11 +132,14 @@ export function createStandardStream(site,{seed=1,allowance=STANDARD_ALLOWANCE,p
     count++;
     return order;
   }
-  return {next,get placed(){return count;}};
+  function wait(seconds){
+    if(readyAt!==null)readyAt+=seconds;
+  }
+  return {next,wait,get placed(){return count;}};
 }
 
 export function createOrderStream(site,{seed=1,every=30,first=6,open=3}={}){
-  const pickups=(site.points??[]).filter(point=>point.role==="pickup");
+  const pickups=(site.points??[]).filter(point=>point.role==="pickup"),perMetre=site.city?.scale??1;
   const drops=(site.points??[]).filter(point=>point.role==="drop");
   const random=seededRandom(seed);
   let dueAt=first,count=0;
@@ -145,9 +148,12 @@ export function createOrderStream(site,{seed=1,every=30,first=6,open=3}={}){
     dueAt=clock+every*(.6+.8*random());
     const from=pickups[Math.floor(random()*pickups.length)],to=drops[Math.floor(random()*drops.length)];
     const parcel=parcelFrom(from,random);
-    const span=Math.hypot(to.x-from.x,to.z-from.z);
+    const span=Math.hypot(to.x-from.x,to.z-from.z)/perMetre;
     count++;
     return {id:"S"+count,kind:"deliver",from,to,parcel,payload:parcel.kg,due:Math.round(clock+60+span/2.5),placed:"auto"};
   }
-  return {next,get placed(){return count;}};
+  function wait(seconds){
+    dueAt+=seconds;
+  }
+  return {next,wait,get placed(){return count;}};
 }

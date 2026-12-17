@@ -4,11 +4,11 @@ import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 import {createFleet,airspace,advanceFlight,command,formation,fleetPlan,packagesFor,readLabel,valley,expedition,
   cityTraffic,onStreet,stepTraffic,streetCoverage,floorTraffic,stepFloor,floorCoverage,footprint,
-  fieldRows,waterLoops,floorFixtures} from "../../scripts/flight.js";
+  fieldRows,waterLoops,floorFixtures,motionOf} from "../../scripts/flight.js";
 import {hash,rng} from "../../scripts/living_world.js";
 import {placeIndex} from "../../scripts/places.js";
 import {paints} from "../../scripts/field_detail.js";
-import {placeChargers,createEnergy} from "../../scripts/energy.js";
+import {placeChargers,createEnergy,policy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
 
 function sample(seed=11,size="small"){
@@ -125,30 +125,15 @@ test("one instruction keeps searching, confirms twice, holds through peer flight
   assert.equal(events.filter(r=>r.event==="command").length,1);
 });
 
-test("stop holds every aircraft mid-flight, then a new order takes the fleet home",()=>{
-  const {fleet,poses,events,until}=fleetFixture();
-  const home=poses.map(({x,y,z})=>({x,y,z}));
-  fleet.send("survey");fleet.tick(5);fleet.tick(.2);
-  fleet.send("patrol the ridge");fleet.send("stop");
-  const held=structuredClone(poses);
-  for(let i=0;i<100;i++)fleet.tick(.1);
-  assert.deepEqual(poses,held);
-  fleet.send("return home");
-  until(()=>events.at(-1).event==="arrived");
-  assert.equal(events.at(-1).command,"Home");
-  assert.equal(poses[0].z,7);
-  assert.equal(poses[0].x,0);
-  assert.deepEqual(poses.map(({x,y,z})=>({x,y,z})),home);
-});
-
 test("a paused search continues its original pass without a replacement order",()=>{
   const {fleet,events,poses,until}=fleetFixture();
   fleet.send("find the red parcel");
   fleet.tick(.6);
-  const start=structuredClone(poses);
   fleet.stop();
   fleet.tick(4);
-  assert.deepEqual(poses,start);
+  const standing=structuredClone(poses);
+  fleet.tick(4);
+  assert.deepEqual(poses,standing);
   fleet.send("resume");
   until(()=>fleet.scanning);
   fleet.stop();fleet.send("resume");
@@ -482,7 +467,11 @@ const pilotMoments={
   climbing:f=>{f.step(18);assert.ok(pilotLead(f).vertical>0,"lead is not climbing");},
   crossing:f=>f.until(()=>f.history.length>2&&pilotLead(f).across>2),
   descending:f=>f.until(()=>f.history.length>2&&pilotLead(f).vertical<-.5&&pilotLead(f).across<.05),
-  holding:f=>{f.step(90);f.fleet.stop();f.step(30);}
+  holding:f=>{
+    f.step(90);f.fleet.stop();
+    f.until(()=>f.poses.every((_,i)=>{const v=f.velocity(i);return Math.hypot(v.x,v.y,v.z)<1e-9;}));
+    f.step(30);
+  }
 };
 
 test("a new order mid-climb, mid-crossing, mid-descent or while held turns every drone toward it within half a second",()=>{
@@ -508,15 +497,37 @@ test("a new order mid-climb, mid-crossing, mid-descent or while held turns every
   }
 });
 
-test("a second order 0.3 s after the first replaces it at once and the fleet never closes on the first",()=>{
-  const f=pilotFixture();
+test("a second order 0.3 s after the first replaces it at once and every drone is turned away from the first at the full limit",()=>{
+  const f=pilotFixture(),motion=motionOf(f.space);
   f.fleet.send("fly to 12 -8");
+  const first=f.fleet.targets.map(({x,z})=>({x,z}));
   f.step(18);
-  const start=f.poses.map(p=>Math.hypot(p.x-12,p.z+8));
+  const toward=(i,back=0)=>{
+    const v=f.velocity(i,back),p=f.history.at(-1-back)[i],gap=Math.hypot(first[i].x-p.x,first[i].z-p.z);
+    return (v.x*(first[i].x-p.x)+v.z*(first[i].z-p.z))/gap;
+  };
+  const start=f.poses.map((p,i)=>Math.hypot(p.x-first[i].x,p.z-first[i].z));
   f.fleet.send("fly to -12 4");
+  const second=f.fleet.targets.map(({x,z})=>({x,z}));
+  const bound=f.poses.map((p,i)=>{
+    const v=f.velocity(i),gap=Math.hypot(first[i].x-p.x,first[i].z-p.z),ex=(first[i].x-p.x)/gap,ez=(first[i].z-p.z)/gap;
+    const away=Math.hypot(second[i].x-p.x,second[i].z-p.z),dx=motion.cruise*(second[i].x-p.x)/away-v.x,dz=motion.cruise*(second[i].z-p.z)/away-v.z;
+    const share=-(dx*ex+dz*ez)/Math.hypot(dx,dz),speed=toward(i);
+    return speed*speed/(2*motion.braking*share)+speed*pilotStep;
+  });
+  f.step(1);
+  f.poses.forEach((_,i)=>{
+    const now=f.velocity(i),before=f.velocity(i,1),used=Math.hypot(now.x-before.x,now.z-before.z)/pilotStep;
+    assert.ok(Math.abs(used-motion.braking)<=.01*motion.braking,"drone "+(i+1)+" turned at "+used.toFixed(2)+" m/s² in the first frame, the limit is "+motion.braking);
+  });
+  const turned=f.poses.map(()=>false);
   f.until(()=>f.events.at(-1).event==="arrived",60*60,()=>{
     pilotSafe(f.space,f.poses);
-    f.poses.forEach((p,i)=>assert.ok(Math.hypot(p.x-12,p.z+8)>=start[i]-.2,"drone "+(i+1)+" closed on the first destination"));
+    f.poses.forEach((p,i)=>{
+      if(!turned[i])assert.ok(toward(i)<=toward(i,1)+1e-9,"drone "+(i+1)+" sped up toward the first destination again before turning away");
+      turned[i]||=toward(i)<=0;
+      assert.ok(Math.hypot(p.x-first[i].x,p.z-first[i].z)>=start[i]-bound[i]-1e-9,"drone "+(i+1)+" closed on the first destination by more than "+bound[i].toFixed(3)+" m");
+    });
   });
   assert.equal(f.events.at(-1).command,"X -12 · Z 4");
   assert.ok(!f.events.some(e=>e.event==="arrived"&&e.command==="X 12 · Z -8"));
@@ -557,7 +568,8 @@ test("a redirect is recorded once with each drone's position and new target, and
   assert.deepEqual(record.from,from);
   assert.deepEqual(record.to,rounded(f.fleet.targets));
   assert.equal(record.headingAfter.length,6);
-  assert.ok(record.headingAfter.every(t=>t>=0&&t<=.5),JSON.stringify(record.headingAfter));
+  const flownBeforeTheRedirect=60*pilotStep,motion=motionOf(f.space),reversing=motion.speedUp*flownBeforeTheRedirect/motion.braking;
+  assert.ok(record.headingAfter.every(t=>t>=0&&t<=reversing+1e-9),JSON.stringify(record.headingAfter));
   assert.ok(record.extraDistance.every(d=>d>=0),JSON.stringify(record.extraDistance));
   f.step(1);
   f.fleet.status();
@@ -570,7 +582,7 @@ test("a click on an unreachable spot is refused without cancelling the standing 
   f.step(30);
   const error=f.fleet.go(100,100,"far away");
   assert.equal(typeof error,"string");
-  assert.equal(f.fleet.held,false);
+  assert.equal(f.fleet.holding,false);
   const before=structuredClone(f.poses);
   f.step(10);
   assert.notDeepEqual(f.poses,before);
@@ -634,6 +646,128 @@ function pilotOrder(f,r,final){
   return null;
 }
 
+function stoppingRun(resumeAfter,reach=f=>f.step(60)){
+  const f=pilotFixture(),motion=motionOf(f.space);
+  f.fleet.send("fly to 12 -8");
+  reach(f);
+  const goal=f.fleet.targets.map(({x,y,z})=>({x,y,z}));
+  const stop=f.poses.map((_,i)=>{
+    const v=f.velocity(i);
+    return Math.max(Math.hypot(v.x,v.z)/motion.braking,Math.abs(v.y)/motion.liftBraking);
+  });
+  f.fleet.stop();
+  let frame=0,standing=-1,firstFrame=0;
+  const changeOf=i=>{
+    const now=f.velocity(i),before=f.velocity(i,1);
+    return {flat:Math.hypot(now.x-before.x,now.z-before.z)/pilotStep,vertical:Math.abs(now.y-before.y)/pilotStep,moving:Math.hypot(now.x,now.y,now.z)>1e-9};
+  };
+  const check=()=>{
+    frame++;
+    const changes=f.poses.map((_,i)=>changeOf(i));
+    changes.forEach((change,i)=>{
+      assert.ok(change.flat<=motion.braking*(1+1e-6),"drone "+(i+1)+" changed its flat velocity at "+change.flat.toFixed(2)+" m/s² in frame "+frame);
+      assert.ok(change.vertical<=Math.max(motion.liftUp,motion.liftBraking)*(1+1e-6),"drone "+(i+1)+" changed its vertical velocity at "+change.vertical.toFixed(2)+" m/s² in frame "+frame);
+    });
+    if(frame===1)firstFrame=Math.max(...changes.map(change=>Math.max(change.flat/motion.braking,change.vertical/motion.liftBraking)));
+    if(standing<0&&changes.every(change=>!change.moving))standing=frame;
+    pilotSafe(f.space,f.poses);
+  };
+  if(resumeAfter){f.step(resumeAfter,check);assert.equal(f.fleet.send("resume"),null);}
+  f.step(Math.ceil(Math.max(...stop)/pilotStep)+2-(resumeAfter??0),check);
+  return {f,motion,stop,standing,firstFrame,goal,check};
+}
+
+test("stop brakes the fleet at the limit of the table from the first frame, safe and separated in every frame, stands after its speed over braking plus a frame and holds, and resume or a new order flies on from there",()=>{
+  for(const moment of ["climbing","descending"]){
+    const run=stoppingRun(null,pilotMoments[moment]);
+    assert.ok(Math.abs(run.firstFrame-1)<.01,"stopped while "+moment+", the hardest-braking drone used "+(100*run.firstFrame).toFixed(1)+"% of the table in the first frame");
+    assert.ok(run.standing>0&&run.standing<=Math.ceil(Math.max(...run.stop)/pilotStep)+1,"stopped while "+moment+", the fleet stood after "+run.standing+" frames, its fastest stop takes "+(Math.max(...run.stop)/pilotStep).toFixed(1));
+  }
+  const {f,stop,standing,firstFrame,goal,check}=stoppingRun(null);
+  assert.ok(Math.abs(firstFrame-1)<.01,"the hardest-braking drone used "+(100*firstFrame).toFixed(1)+"% of the table in the first frame");
+  assert.ok(standing>0&&standing<=Math.ceil(Math.max(...stop)/pilotStep)+1,"the fleet stood after "+standing+" frames, its fastest stop takes "+(Math.max(...stop)/pilotStep).toFixed(1));
+  const held=structuredClone(f.poses);
+  f.step(120,()=>pilotSafe(f.space,f.poses));
+  assert.deepEqual(f.poses,held);
+  assert.equal(f.fleet.send("resume"),null);
+  f.until(()=>f.events.at(-1).event==="arrived",60*60,()=>{check();});
+  f.poses.forEach((p,i)=>assert.ok(Math.hypot(p.x-goal[i].x,p.y-goal[i].y,p.z-goal[i].z)<1e-6,"drone "+(i+1)+" did not reach its first destination after resuming"));
+  const home=pilotFixture();
+  home.fleet.send("fly to 12 -8");home.step(60);home.fleet.stop();home.step(120);
+  home.fleet.send("return home");
+  home.until(()=>home.events.at(-1).event==="arrived");
+  assert.equal(home.events.at(-1).command,"Home");
+});
+
+function toSegment(p,a,b){
+  const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,length=dx*dx+dy*dy+dz*dz;
+  const t=length?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy+(p.z-a.z)*dz)/length)):0;
+  return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy,p.z-a.z-t*dz);
+}
+
+test("when braking straight would bring two drones too close, the whole fleet brakes on the tracks it is on instead, within the table, separated and safe in every frame, and stands and holds",()=>{
+  const {space,start}=pilotSpace(pilotCity("Chicago")),motion=motionOf(space);
+  for(const moment of [110,114,118,122]){
+    const f=pilotOn(space,start),twin=pilotOn(space,start);
+    for(const fixture of [f,twin]){fixture.fleet.send("fly to -12 4");fixture.step(moment);}
+    const ahead=[];
+    twin.step(240,()=>ahead.push(twin.poses.map(({x,y,z})=>({x,y,z}))));
+    const path=[f.poses.map(({x,y,z})=>({x,y,z})),...ahead];
+    f.fleet.stop();
+    let standing=-1;
+    for(let frame=1;frame<=240&&standing<0;frame++){
+      f.step(1);
+      pilotSafe(space,f.poses);
+      f.poses.forEach((p,i)=>{
+        const now=f.velocity(i),before=f.velocity(i,1);
+        assert.ok(Math.hypot(now.x-before.x,now.z-before.z)<=motion.braking*pilotStep*(1+1e-6),"stopped after "+moment+" frames: drone "+(i+1)+" changed its flat velocity beyond the table in frame "+frame);
+        assert.ok(Math.abs(now.y-before.y)<=Math.max(motion.liftUp,motion.liftBraking)*pilotStep*(1+1e-6),"stopped after "+moment+" frames: drone "+(i+1)+" changed its vertical velocity beyond the table in frame "+frame);
+        const off=Math.min(...path.slice(1).map((q,n)=>toSegment(p,path[n][i],q[i])));
+        assert.ok(off<1e-6,"stopped after "+moment+" frames: drone "+(i+1)+" left the track it was on by "+off.toFixed(6)+" in frame "+frame);
+      });
+      if(f.poses.every((_,i)=>{const v=f.velocity(i);return Math.hypot(v.x,v.y,v.z)<1e-9;}))standing=frame;
+    }
+    assert.ok(standing>0,"stopped after "+moment+" frames: the fleet did not stand");
+    const held=structuredClone(f.poses);
+    f.step(60,()=>pilotSafe(space,f.poses));
+    assert.deepEqual(f.poses,held);
+  }
+});
+
+test("a drone sent to charge goes on to its bay once a stopped fleet stands, the others hold, the page stays held and names its charge trip, and it never falls under the reserve",()=>{
+  const site=placeDeliveryPoints(placeChargers(expedition("camp",11,"medium",rng(11),pilotModels,{})));
+  const space=airspace(site,packagesFor(site,rng(hash(11,"parcels")))),poses=formation(space,space.home,6).map(p=>({...p,yaw:0}));
+  const energy=createEnergy(space,6,{levels:[24,26,28,60,70,80]}),events=[],reports=[];
+  const fleet=createFleet(space,poses,event=>events.push(event),(activity,detail)=>reports.push({activity,detail}),{energy});
+  const blank=new Uint8Array(160*96*4),stateOf=i=>energy.snapshot(poses).drones[i];
+  fleet.send("survey");
+  for(let n=0;n<5*60;n++){fleet.tick(pilotStep);if(fleet.scanning)fleet.observe(blank,160,96);}
+  assert.ok(events.some(event=>event.event==="charge"&&event.drone===1),"drone 1 was not sent to charge before the stop");
+  assert.equal(stateOf(0),"to charger");
+  fleet.stop();
+  let last=poses.map(({x,y,z})=>({x,y,z})),stood=-1,frame=0,lowest=Infinity;
+  while(stateOf(0)!=="charging"&&energy.charge(0)>policy.reserve&&frame<60*60*10){
+    fleet.tick(pilotStep);fleet.status();frame++;
+    const moved=poses.map((p,i)=>p.x!==last[i].x||p.y!==last[i].y||p.z!==last[i].z);
+    if(stood<0&&!moved.some(Boolean))stood=frame;
+    if(stood>=0)moved.slice(1).forEach((change,k)=>assert.ok(!change,"drone "+(k+2)+" moved in frame "+frame+" after the stopped fleet stood"));
+    assert.equal(fleet.stopped,true,"the page showed the fleet as not stopped and offered no Resume in frame "+frame);
+    lowest=Math.min(lowest,...poses.map((_,i)=>energy.charge(i)));
+    last=poses.map(({x,y,z})=>({x,y,z}));
+  }
+  assert.ok(stood>0,"the stopped fleet never stood");
+  assert.equal(stateOf(0),"charging","drone 1 did not land on its bay before it reached the reserve");
+  assert.ok(lowest>policy.reserve,"a drone fell to "+lowest.toFixed(2)+"% while the fleet was stopped");
+  assert.deepEqual(reports.at(-1),{activity:"Holding position",detail:"D1 charging"});
+});
+
+test("resume pressed while the fleet is still braking lets it stand first and then flies on to where it was going, within the table",()=>{
+  const {f,stop,standing,goal,check}=stoppingRun(5);
+  assert.ok(standing>0&&standing<=Math.ceil(Math.max(...stop)/pilotStep)+1,"the fleet stood after "+standing+" frames");
+  f.until(()=>f.events.at(-1).event==="arrived",60*60,()=>{check();});
+  f.poses.forEach((p,i)=>assert.ok(Math.hypot(p.x-goal[i].x,p.y-goal[i].y,p.z-goal[i].z)<1e-6,"drone "+(i+1)+" did not reach its first destination after resuming"));
+});
+
 test("200 seeded redirect scenarios keep every drone inside safe airspace and separated, and the fleet arrives",()=>{
   const sites=[
     sample(11,"small"),sample(3,"medium"),pilotSpace(expedition("camp",11,"small",rng(11),pilotModels)).space,sample(7,"large"),
@@ -644,8 +778,8 @@ test("200 seeded redirect scenarios keep every drone inside safe airspace and se
   for(let index=0;index<200;index++){
     const {space,start}=sites[index%sites.length];
     const f=pilotOn(space,start,false),r=rng(hash(index,"redirects"));
-    const top=space.site.kind==="city"?36:16;
-    let stopped=false;
+    const top=space.site.kind==="city"?36:16,motion=motionOf(space),farthestStep=Math.hypot(motion.cruise,motion.climb)*pilotStep;
+    const hardestStep=Math.hypot(motion.braking,Math.max(motion.liftUp,motion.liftBraking))*pilotStep;
     const check=()=>{
       const [a,b,c]=f.history.length===3?f.history:[f.history[0],f.history[0],f.history.at(-1)];
       c.forEach((p,i)=>{
@@ -653,21 +787,18 @@ test("200 seeded redirect scenarios keep every drone inside safe airspace and se
           assert.ok(space.safe(p.x,p.y,p.z)&&p.y<=top,"scenario "+index+": drone "+(i+1)+" unsafe at "+[p.x,p.y,p.z].map(v=>v.toFixed(3)));
         }
         const move=Math.hypot(p.x-b[i].x,p.y-b[i].y,p.z-b[i].z);
-        assert.ok(move<=.15,"scenario "+index+": drone "+(i+1)+" jumped "+move.toFixed(3)+" m");
+        assert.ok(move<=farthestStep+1e-9,"scenario "+index+": drone "+(i+1)+" jumped "+move.toFixed(3)+" m, more than cruise and climb allow in one step");
         const turn=Math.hypot(p.x-2*b[i].x+a[i].x,p.y-2*b[i].y+a[i].y,p.z-2*b[i].z+a[i].z)/pilotStep;
-        assert.ok(stopped||turn<=.3,"scenario "+index+": drone "+(i+1)+" changed velocity by "+turn.toFixed(3)+" m/s in one step");
+        assert.ok(turn<=hardestStep+1e-9,"scenario "+index+": drone "+(i+1)+" changed velocity by "+turn.toFixed(3)+" m/s in one step");
         c.slice(i+1).forEach((q,k)=>assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>=1.2||Math.abs(p.y-q.y)>=1,
           "scenario "+index+": drones "+(i+1)+" and "+(i+2+k)+" too close"));
       });
-      stopped=false;
     };
     f.fleet.send("survey");
     const orders=2+Math.floor(r()*3);
     for(let k=0;k<orders;k++){
       f.step(r()<.7?3+Math.floor(r()*90):90+Math.floor(r()*300),check);
-      const held=f.fleet.held;
       pilotOrder(f,r,false);
-      stopped=!held&&f.fleet.held;
     }
     f.step(3+Math.floor(r()*60),check);
     const mark=f.events.length;

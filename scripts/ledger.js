@@ -1,6 +1,6 @@
 export const REWARD = Object.freeze({delivered: 1, onTime: 0.5, failed: -1, energy: -0.02});
 
-export const VERSION = 1;
+export const VERSION = 2;
 const KEEP_SECONDS = 200;
 const KEEP_ORDERS = 500;
 const KEEP_REJECTED = 100;
@@ -55,6 +55,15 @@ function readStored(store, key) {
   if (!value || typeof value !== "object" || value.version !== VERSION) return null;
   if (!value.vehicles || typeof value.vehicles !== "object") return null;
   return Object.values(value.vehicles).every(validTally) ? value.vehicles : null;
+}
+
+function startedAgain(store, key) {
+  let earlier = null;
+  try {
+    earlier = JSON.parse(store.get(key) ?? "null");
+    if (earlier) store.set(key, "");
+  } catch { return false; }
+  return Object.values(earlier?.vehicles ?? {}).some(tally => tally?.delivered > 0 || tally?.failed > 0 || tally?.visited > 0);
 }
 
 function median(values) {
@@ -120,7 +129,7 @@ function checkReleased(order, event) {
 const CHECKS = {assigned: checkAssigned, released: checkReleased, pickup: checkPickup, delivered: checkDelivered, failed: checkFailed, arrived: checkArrived, cancelled: checkCancelled};
 
 export function createLedger({vehicles, store, now, place = "default"}) {
-  const key = "minimac.ledger.v" + VERSION + "." + place;
+  const key = "minimac.ledger.v" + VERSION + "." + place, restarted = startedAgain(store, "minimac.ledger.v" + (VERSION - 1) + "." + place);
   const roster = vehicles.map(({id, kind}) => ({id, kind}));
   const kinds = new Map(roster.map(v => [v.id, v.kind]));
   const dormant = {...(readStored(store, key) ?? {})};
@@ -299,5 +308,5 @@ export function createLedger({vehicles, store, now, place = "default"}) {
     return () => closers.delete(closer);
   }
 
-  return {record, enrol, standings, orders: listOrders, totals, subscribe, onClose, rejected: () => refusals.map(r => ({...r}))};
+  return {record, enrol, standings, orders: listOrders, totals, subscribe, onClose, restarted, rejected: () => refusals.map(r => ({...r}))};
 }
