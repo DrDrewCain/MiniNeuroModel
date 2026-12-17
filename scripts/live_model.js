@@ -3,12 +3,14 @@ import {offerFacts,TEMPLATE_VERSION} from "./offer_facts.js";
 import {manifestHash} from "./minimac_web.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {teaches} from "./policy.js";
-import {duration} from "./observatory.js";
-import {USUAL_QUOTE,JOINED} from "./live_learner.js";
+import {JOINED} from "./live_learner.js";
+import {shownNumber} from "./stated_number.js";
+import {tripLines,lastLine} from "./number_words.js";
 import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {import("./live_learner.js").Estimate} Estimate */
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
 /** @typedef {import("./stated_number.js").Stated} Stated */
+/** @typedef {import("./stated_number.js").Shown} Shown */
 /** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null}} Answer */
 /** @typedef {import("./offer_facts.js").Route} Route */
 /** @typedef {import("./live_learner.js").Scored} Scored */
@@ -43,15 +45,6 @@ const isEstimate=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy);
 const isStated=v=>isRecord(v)&&isRecord(v.seconds)&&isRecord(v.energy)&&typeof v.seconds.by==="string"&&typeof v.energy.by==="string";
 /** @param {unknown} v @returns {v is Standing} */
 const isStanding=v=>isRecord(v)&&finite(v.lessons)&&isRecord(v.taught)&&isRecord(v.errors)&&Array.isArray(v.recent);
-
-/** @param {Scored[]} recent @returns {{count:number,minimac:number,quote:number,usual:number,raw:number|null}|null} */
-export function fairComparison(recent){
-  const rows=recent.filter(s=>s.error[MINIMAC_HEAD]&&s.error.quote&&s.error[USUAL_QUOTE]);
-  if(!rows.length)return null;
-  /** @param {string} source */
-  const mean=source=>rows.reduce((sum,s)=>sum+Math.abs(s.error[source]?.seconds??0),0)/rows.length;
-  return {count:rows.length,minimac:mean(MINIMAC_HEAD),quote:mean("quote"),usual:mean(USUAL_QUOTE),raw:rows.every(s=>s.error[RAW_HEAD])?mean(RAW_HEAD):null};
-}
 
 /** @param {unknown} taught */
 const taughtBy=taught=>isRecord(taught)&&finite(taught[MINIMAC_HEAD])?taught[MINIMAC_HEAD]:0;
@@ -192,9 +185,6 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
 
 /** @typedef {ReturnType<typeof startLearner>} LearnerClient */
 
-/** @param {number} seconds */
-const said=seconds=>duration(seconds);
-
 /** @param {unknown} v */
 const metresOr0=v=>finite(v)?v:0;
 /** @param {unknown} quote @returns {Route|null} */
@@ -244,7 +234,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const offers=new Map();
   /** @type {Map<string,string>} */
   const current=new Map();
-  /** @type {Map<string,{took:number,quoted:number,expected:Estimate|null|undefined}>} */
+  /** @type {Map<string,{took:number,shown:Shown|null}>} */
   const last=new Map();
   /** @type {Map<string,string>} */
   const kinds=new Map();
@@ -368,9 +358,9 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     if(waiting>=0){line.splice(waiting,1);counts.late++;}
     if(passing?.item.key===known.key)passing.late=true;
     const seconds=report.seconds,energy=report.energy,expected=learner.expected(known.key),wasHeard=heard.has(known.key);
-    const stated=learner.stated(known.key),minimac=ownOf(known.key);
+    const stated=learner.stated(known.key),minimac=ownOf(known.key),shown=shownNumber({answer:{stated,minimac},ended:true});
     heard.delete(known.key);
-    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected});
+    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,shown});
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
     const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true}):Promise.resolve(false);
     if(!lesson)learner.drop(known.key);
@@ -413,31 +403,19 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     const out=[];
     const job=current.get(machine),known=job?open.get(job):undefined;
-    if(known){
-      const quote=known.quote.seconds,stopped=known.stopped;
-      const waiting=line.some(item=>item.key===known.key)||passing?.item.key===known.key;
-      const estimate=learner.expected(known.key);
-      const expect=waiting?"MiniMac's pass is waiting in line":estimate?"MiniMac expects "+said(estimate.seconds):estimate===null?"MiniMac has read this order but has no "+(kind??"machine")+" lessons yet":"MiniMac did not answer before this order went out";
-      out.push("This trip · "+expect+" · the route planner quoted "+said(quote)+(stopped?" · it will not teach, the fleet was stopped":""));
-    }
-    const done=last.get(machine);
-    if(done)out.push("Last delivery took "+said(done.took)+(done.expected?" · MiniMac expected "+said(done.expected.seconds):done.expected===null?" · MiniMac had no "+(kind??"machine")+" lessons yet":" · MiniMac did not answer in time")+" · the route planner quoted "+said(done.quoted));
+    if(known)out.push(...tripLines(shownNumber({answer:{stated:learner.stated(known.key),minimac:ownOf(known.key)}}),known.quote.seconds));
+    const done=last.get(machine),lastSaid=done?lastLine(done.took,done.shown):null;
+    if(lastSaid)out.push(lastSaid);
     const standing=kind?learner.kind(kind):null,own=learner.machine(machine),taught=standing?.taught[MINIMAC_HEAD]??0;
     if(!kind||!standing||!taught)out.push("No "+(kind??"delivery")+" delivery has taught MiniMac yet"+(shown.ready?"":" · its lessons are loading"));
     else{
       const mine=own?.taught[MINIMAC_HEAD]??0;
       const whose=!mine?"none by "+machine+" yet":taught===1?"it was "+machine+"'s own":mine+(mine===1?" was ":" were ")+machine+"'s own";
       out.push("Learned from "+taught+" "+kind+(taught===1?" delivery":" deliveries")+", shared by all "+kind+"s · "+whose);
-      const fair=fairComparison(standing.recent);
-      if(fair){
-        out.push("Over the last "+fair.count+" · MiniMac off by "+said(fair.minimac)+" · the route planner by "+said(fair.quote)+", or "+said(fair.usual)+" once its usual miss is added");
-        if(fair.raw!==null&&fair.raw<fair.minimac)out.push("The same facts as plain numbers: off by "+said(fair.raw));
-      }
     }
     if(shown.unkept)out.push("Lessons are kept for this visit only · "+shown.unkept);
     if(shown.failed)out.push("Learning stopped · "+shown.failed);
     if(counts.late)out.push(counts.answered+" of "+counts.offered+" orders answered · "+counts.late+(counts.late===1?" was":" were")+" delivered before MiniMac had read "+(counts.late===1?"it":"them"));
-    out.push("The route planner still gives out the orders");
     return out;
   }
   function summary(){
