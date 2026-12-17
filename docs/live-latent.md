@@ -344,3 +344,22 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 - The best cold setting is far better than the plain rate, so it learns. But it is worse than constant velocity on the tuning streams, which is a warning for question 1.
 
 **Choice 2 (22:47): μ 0.5.** Cold on objective (ii), context 1, rate 1e-3: μ 0.1 scores 0.0451 and μ 0.5 scores **0.0446**. Both beat objective (i) at the same setting (0.0464) on the tuning streams.
+
+**Choice 3 (22:50): raw learning live at rate 1e-3, the untrained frozen readout at 3e-3.** Both at context 1:
+
+| Rate | Raw learning live | Untrained frozen |
+|---|---|---|
+| 3e-4 | 0.0354 | 0.0562 |
+| 1e-3 | **0.0319** | 0.0452 |
+| 3e-3 | 0.0329 | **0.0401** |
+
+- **A second warning, before any held-city run:**
+  - Raw learning live (0.0319) beats constant velocity (0.0363) on the tuning streams.
+  - Cold (0.0446) is behind both, and behind the untrained frozen encoder (0.0401).
+  - If the held cities agree, cold fails question 1.
+- **The held-city runs follow, in this order:**
+  1. cold (ii), context 1, rate 1e-3, μ 0.5;
+  2. raw learning live, rate 1e-3;
+  3. the untrained frozen encoder, rate 3e-3;
+  4. cold (i), rate 1e-3.
+  Each runs on the 80 unswitched and 80 switched starts.
