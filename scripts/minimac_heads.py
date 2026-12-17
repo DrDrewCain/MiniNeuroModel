@@ -198,7 +198,7 @@ def main_part(city: City, selection: dict[str, np.ndarray], features: Features, 
     return {"scores": scores, "chosen": chosen}
 
 
-def delivery_part(city: City, selection: dict[str, np.ndarray], features: Features, scaling: Scaling) -> dict[str, object]:
+def delivery_part(city: City, selection: dict[str, np.ndarray], features: Features, scaling: Scaling, counts: tuple[int, ...]) -> dict[str, object]:
     arrive = target_index("arrive")
     rows = selection["evaluation"][city.trips[selection["evaluation"]] >= 0]
     truth = city.targets[rows, arrive]
@@ -209,7 +209,7 @@ def delivery_part(city: City, selection: dict[str, np.ndarray], features: Featur
     thin = selection["thin_rows"]
     errors: list[object] = []
     for start in STARTS:
-        for count in DELIVERY_COUNTS:
+        for count in counts:
             chosen = labelled_deliveries(city.seeds, city.machines, city.trips, city.delivered, start, count, LAST_LABEL_SEED)
             labels = chosen[np.isin(chosen, thin)]
             if len(labels) == 0:
@@ -232,7 +232,7 @@ def ranks(features: Features, scaling: Scaling, rows: np.ndarray) -> dict[str, f
     return {name: effective_rank(torch.tensor(values)) for name, values in found.items()}
 
 
-def heads_step(cache: Path, out: Path, data_folder: Path, place: str, part: str) -> dict[str, object]:
+def heads_step(cache: Path, out: Path, data_folder: Path, place: str, part: str, count: int | None) -> dict[str, object]:
     layout = layout_of(*frame_fields(data_folder))
     pace_column = load_train_set(out).pace_column
     scaling, smallest = scaling_from(cache, out, layout, pace_column)
@@ -240,9 +240,11 @@ def heads_step(cache: Path, out: Path, data_folder: Path, place: str, part: str)
     with np.load(out / "minimac" / f"select-{place}.npz") as z:
         selection = {k: z[k] for k in z.files}
     features, counts = place_features(cache, out, layout, place, pace_column)
-    result = main_part(city, selection, features, scaling) if part == "main" else delivery_part(city, selection, features, scaling)
+    chosen_counts = DELIVERY_COUNTS if count is None else (count,)
+    result = main_part(city, selection, features, scaling) if part == "main" else delivery_part(city, selection, features, scaling, chosen_counts)
     result |= {"counts": counts, "smallest_raw_spread": smallest, "ranks": ranks(features, scaling, selection["evaluation"])}
-    (out / "minimac" / f"heads-{part}-{place}.json").write_text(json.dumps(result) + "\n")
+    suffix = "" if part == "main" or count is None else f"-d{count}"
+    (out / "minimac" / f"heads-{part}-{place}{suffix}.json").write_text(json.dumps(result) + "\n")
     return {"place": place, "part": part, "counts": counts, "smallest_raw_spread": smallest}
 
 
@@ -275,6 +277,18 @@ def delivery_differences(errors: dict[str, list[list[object]]], candidate: str, 
     return found
 
 
+def delivery_errors(folder: Path, city: str) -> list[list[object]] | None:
+    whole = folder / f"heads-deliveries-{city}.json"
+    if whole.exists():
+        found: list[list[object]] = json.loads(whole.read_text())["errors"]
+        return found
+    parts = [folder / f"heads-deliveries-{city}-d{count}.json" for count in DELIVERY_COUNTS]
+    present = [p for p in parts if p.exists()]
+    if not present:
+        return None
+    return [row for p in present for row in json.loads(p.read_text())["errors"]]
+
+
 def verdict_step(out: Path) -> dict[str, object]:
     folder = out / "minimac"
     main = {city: json.loads((folder / f"heads-main-{city}.json").read_text()) for city in HELD}
@@ -291,9 +305,9 @@ def verdict_step(out: Path) -> dict[str, object]:
             secondary[f"long_vs_raw_full_{count}"] = verdict_for(scores, "long", "minimac_long", "raw_full", count, SECONDARY_LEVEL, DRAWS)
             secondary[f"long_vs_short_{count}"] = verdict_for(scores, "long", "minimac_long", "minimac_short", count, SECONDARY_LEVEL, DRAWS)
     result["secondary"] = secondary
-    paths = {city: folder / f"heads-deliveries-{city}.json" for city in HELD}
-    if all(p.exists() for p in paths.values()):
-        errors = {city: json.loads(p.read_text())["errors"] for city, p in paths.items()}
+    found_errors = {city: delivery_errors(folder, city) for city in HELD}
+    errors = {city: e for city, e in found_errors.items() if e is not None}
+    if len(errors) == len(HELD):
         pairs = [(n, "raw_short") for n in ("minimac_short", "random_short", "raw_full")] + [("raw_short", "plain_mean"), ("raw_full", "plain_mean")]
         result["deliveries"] = {f"{a}_vs_{b}_{count}": interval_of(two_way_interval(delivery_differences(errors, a, b, count), draws=2000, seed=0, level=SECONDARY_LEVEL))
                                 for count in DELIVERY_COUNTS for a, b in pairs}
@@ -309,13 +323,14 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--step", choices=("heads", "verdict"), required=True)
     cli.add_argument("--place", choices=HELD, default=HELD[0])
     cli.add_argument("--part", choices=("main", "deliveries"), default="main")
+    cli.add_argument("--count", type=int, choices=DELIVERY_COUNTS, default=None)
     return cli
 
 
 def main() -> None:
     limit_threads()
     args = parser().parse_args()
-    result = heads_step(args.cache, args.out, args.data, args.place, args.part) if args.step == "heads" else verdict_step(args.out)
+    result = heads_step(args.cache, args.out, args.data, args.place, args.part, args.count) if args.step == "heads" else verdict_step(args.out)
     print(json.dumps(result, indent=1), flush=True)
 
 

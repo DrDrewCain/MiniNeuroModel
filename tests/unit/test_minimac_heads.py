@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -50,3 +53,15 @@ def test_differences_are_opponent_minus_candidate_so_a_better_candidate_is_posit
     assert verdict["earns"] and verdict["worse"] == []
     reverse = verdict_for(scores, "short", "raw_short", "minimac_short", 300, level=0.95, draws=200)
     assert not reverse["earns"] and reverse["worse"] == ["stop_3", "stop_5", "progress_3", "progress_5", "close_3", "close_5"]
+
+
+def test_delivery_errors_come_from_the_whole_file_or_from_one_file_per_count(tmp_path: Path) -> None:
+    from scripts.minimac_heads import delivery_errors
+
+    whole = [[1, 5, {"a": [1.0]}], [1, 10, {"a": [2.0]}]]
+    (tmp_path / "heads-deliveries-x.json").write_text(json.dumps({"errors": whole}))
+    assert delivery_errors(tmp_path, "x") == whole
+    for count, found in ((5, whole[:1]), (10, whole[1:])):
+        (tmp_path / f"heads-deliveries-y-d{count}.json").write_text(json.dumps({"errors": found}))
+    assert delivery_errors(tmp_path, "y") == whole
+    assert delivery_errors(tmp_path, "z") is None
