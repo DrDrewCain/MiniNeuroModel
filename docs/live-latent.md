@@ -868,7 +868,7 @@ The coordinator ruled that the step 2 table decides nothing. At the chosen rate,
 - **The final run:** Mumbai, Paris, São Paulo and Tokyo, used once, by a candidate that has passed both marks on the tuning streams.
 - **"It learned by watching":** better than the plain rate, the numbers alone, and the same memory untrained, each with the 95% interval above zero.
 - **"It is worth using":** also not worse than raw learning with 32 s given directly by more than 0.01, with its interval.
-  - If raw learning with 32 s wins, the page uses it and the report says so.
+  - If raw learning with 32 s wins, the page uses it and the report says so. (Corrected 2026-12-17: the page has no crossing learner. A win makes it this study's working answer, not something on the page.)
 
 ### Check 1: an oracle memory
 
@@ -1018,7 +1018,7 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 - **A proposal, not a run.** Start the cell's update gate biased toward keeping, on the scale of the 22 s phase.
   - That is a design change, for the coordinator to rule on.
   - Raw learning gets the count for free: the 32 seconds of the open bit are in its input, and a readout can add them up.
-- **Until a memory passes here, the page uses raw learning with 32 s given directly.**
+- **Until a memory passes here, raw learning with 32 s given directly is this study's working answer.** It is not on the page: the page has no crossing learner, and what runs there is a regression on MiniMac's hidden state for delivery time and energy.
 
 ### Recount of step 1 by the tested path
 
@@ -1217,4 +1217,4 @@ After these two tries the line is decided.
 | Frozen encoder (27 or 30 starts) | 15 to 18 |
 | Labels-trained encoder | 38 to 44 |
 
-**Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays the working answer.
+**Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays this study's working answer. It is not on the page, which has no crossing learner.

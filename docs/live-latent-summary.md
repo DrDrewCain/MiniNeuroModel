@@ -37,4 +37,4 @@
   - On this machine each watched second costs mostly fixed overhead: at full width, 54 to 70 ms for the JEPA learner, whether it ran 6 or 9 starts.
   - Disk goes on saved optimiser state, not on results. A full-width learner keeps only forecasts, seeds, rates, the code hash and two streams' final weights, about 25 MB.
 
-**What stays.** The page keeps raw learning with 32 s given directly. The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`).
+**What stays.** Raw learning with 32 s given directly is this study's working answer. It is not on the page: the page has no crossing learner, and what runs there is a regression on MiniMac's hidden state for delivery time and energy. The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`).
