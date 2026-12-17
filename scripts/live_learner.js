@@ -1,5 +1,5 @@
 // @ts-check
-export const LEARNER_FORMAT="minimac-live-learner",LEARNER_VERSION=1;
+export const LEARNER_FORMAT="minimac-live-learner",LEARNER_VERSION=2;
 export const KIND_CAP=300,SCORED_WINDOW=40;
 export const WINDOWS=Object.freeze([300,100,30]);
 export const HEAD_RATIOS=Object.freeze([.01,1,100]);
@@ -7,10 +7,12 @@ export const MACHINE_RATIOS=Object.freeze([1,10,100]);
 
 /** @typedef {{seconds:number,energy:number}} Estimate */
 /** @typedef {{mean:Float64Array,scale:Float64Array,level:Float64Array,rows:Float64Array[],alpha:Float64Array,chosen:number[],held:number[][]}} Fit */
-/** @typedef {{inputs:Float64Array[],targets:Float64Array[],fits:(Fit|null)[],misses:Float64Array[][]}} Bank */
-/** @typedef {{residuals:Float64Array[],misses:Float64Array[][]}} Shift */
+/** @typedef {{inputs:Float64Array[],targets:Float64Array[],seqs:number[],fits:(Fit|null)[],misses:Float64Array[][]}} Bank */
+/** @typedef {{residuals:Float64Array[],seqs:number[],misses:Float64Array[][]}} Shift */
 /** @typedef {{t:number,error:Record<string,Estimate|null>}} Scored */
-/** @typedef {{lessons:number,scored:Scored[]}} Tally */
+/** @typedef {{lessons:number,scored:Scored[],seqs:number[]}} Tally */
+/** @typedef {{x?:Float32Array|Float64Array,bank:(number[]|null)[],shift:{residual:number[],each:number[][]}|null}} LessonHead */
+/** @typedef {{seq:number,kind:string,machine:string,t:number,y:number[],scored:Scored,heads:Record<string,LessonHead>}} Lesson */
 /** @typedef {Readonly<Record<string,string|number>>} Identity */
 /** @typedef {{kind:string,machine:string,t:number,quote:Estimate,inputs:Map<string,Float64Array>,bases:Map<string,Float64Array>,predictions:Map<string,Estimate>}} Offer */
 
@@ -23,12 +25,21 @@ const isEstimate=e=>typeof e==="object"&&e!==null&&"seconds" in e&&"energy" in e
 const isRecord=v=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 /** @param {unknown} v @returns {v is number[]} */
 const isNumbers=v=>Array.isArray(v)&&v.every(finite);
-/** @param {unknown} v @returns {v is number[][]} */
-const isRows=v=>Array.isArray(v)&&v.every(isNumbers);
 /** @param {unknown} e @returns {e is Estimate|null} */
 const isMiss=e=>e===null||isEstimate(e);
 /** @param {unknown} s @returns {s is Scored} */
 const isScored=s=>isRecord(s)&&finite(s.t)&&isRecord(s.error)&&Object.values(s.error).every(isMiss);
+/** @param {unknown} v @returns {v is number[]} */
+const isPair=v=>isNumbers(v)&&v.length===TARGETS;
+/** @param {unknown} v @returns {v is Float32Array|Float64Array|number[]} */
+const isVector=v=>(v instanceof Float32Array||v instanceof Float64Array||Array.isArray(v))&&v.length>0&&Array.from(v).every(finite);
+/** @param {unknown} v @returns {v is LessonHead} */
+const isLessonHead=v=>isRecord(v)&&(v.x===undefined||isVector(v.x))&&Array.isArray(v.bank)&&v.bank.length===WINDOWS.length&&v.bank.every(p=>p===null||isPair(p))
+  &&(v.shift===null||isRecord(v.shift)&&isPair(v.shift.residual)&&Array.isArray(v.shift.each)&&v.shift.each.length===WINDOWS.length*MACHINE_RATIOS.length&&v.shift.each.every(isPair));
+/** @param {unknown} v @returns {v is Lesson} */
+const isLesson=v=>isRecord(v)&&Number.isInteger(v.seq)&&typeof v.kind==="string"&&typeof v.machine==="string"&&finite(v.t)&&isPair(v.y)&&isScored(v.scored)&&isRecord(v.heads)&&Object.values(v.heads).every(isLessonHead);
+/** @param {Float64Array} x @returns {Float32Array|Float64Array} */
+const packed=x=>x.every(v=>Math.fround(v)===v)?Float32Array.from(x):Float64Array.from(x);
 
 /** @param {Float64Array} a @param {number} n @returns {Float64Array} */
 function cholesky(a,n){
@@ -117,7 +128,7 @@ function predictFit(fit,x){
 
 /** @returns {Bank} */
 export function createBank(){
-  return {inputs:[],targets:[],fits:WINDOWS.map(()=>null),misses:WINDOWS.map(()=>[])};
+  return {inputs:[],targets:[],seqs:[],fits:WINDOWS.map(()=>null),misses:WINDOWS.map(()=>[])};
 }
 
 /** @param {Bank} bank */
@@ -157,18 +168,26 @@ function remember(misses,each,y){
   });
 }
 
-/** @param {Bank} bank @param {Float64Array} x @param {Float64Array} y */
-export function learnBank(bank,x,y){
+/** @param {Bank} bank @param {Float64Array} x @param {Float64Array} y @param {(Float64Array|null)[]} each @param {number} seq */
+function addBank(bank,x,y,each,seq){
   if(bank.inputs.length&&bank.inputs[0].length!==x.length)throw Error("a lesson of another width");
-  remember(bank.misses,bank.fits.map(fit=>fit?predictFit(fit,x):null),y);
+  remember(bank.misses,each,y);
   bank.inputs.push(x);
   bank.targets.push(y);
-  if(bank.inputs.length>KIND_CAP){bank.inputs.shift();bank.targets.shift();}
+  bank.seqs.push(seq);
+  if(bank.inputs.length>KIND_CAP){bank.inputs.shift();bank.targets.shift();bank.seqs.shift();}
+}
+
+/** @param {Bank} bank @param {Float64Array} x @param {Float64Array} y @returns {(Float64Array|null)[]} */
+export function learnBank(bank,x,y,seq=0){
+  const each=bank.fits.map(fit=>fit?predictFit(fit,x):null);
+  addBank(bank,x,y,each,seq);
   refit(bank);
+  return each;
 }
 
 /** @returns {Shift} */
-const createShift=()=>({residuals:[],misses:WINDOWS.flatMap(()=>MACHINE_RATIOS.map(()=>[]))});
+const createShift=()=>({residuals:[],seqs:[],misses:WINDOWS.flatMap(()=>MACHINE_RATIOS.map(()=>[]))});
 /** @param {Shift} shift */
 function shiftEach(shift){
   return WINDOWS.flatMap(window=>{
@@ -179,20 +198,20 @@ function shiftEach(shift){
 }
 /** @param {Shift} shift */
 const predictShift=shift=>shift.residuals.length?combine(shift.misses,shiftEach(shift)):new Float64Array(TARGETS);
-/** @param {Shift} shift @param {Float64Array} residual */
-function learnShift(shift,residual){
-  remember(shift.misses,shiftEach(shift),residual);
+/** @param {Shift} shift @param {Float64Array} residual @param {Float64Array[]} each @param {number} seq */
+function addShift(shift,residual,each,seq){
+  remember(shift.misses,each,residual);
   shift.residuals.push(residual);
-  if(shift.residuals.length>KIND_CAP)shift.residuals.shift();
+  shift.seqs.push(seq);
+  if(shift.residuals.length>KIND_CAP){shift.residuals.shift();shift.seqs.shift();}
+}
+/** @param {Shift} shift @param {Float64Array} residual @param {number} seq */
+function learnShift(shift,residual,seq){
+  const each=shiftEach(shift);
+  addShift(shift,residual,each,seq);
+  return each;
 }
 
-/** @param {Float64Array[][]} misses */
-const dumpMisses=misses=>misses.map(list=>list.map(v=>Array.from(v)));
-/** @param {unknown} saved @param {number} count @returns {Float64Array[][]|null} */
-function loadMisses(saved,count){
-  if(!Array.isArray(saved)||saved.length!==count||!saved.every(isRows))return null;
-  return saved.map(list=>list.map(v=>Float64Array.from(v)));
-}
 
 /** @param {{heads:Readonly<Record<string,Identity>>}} shape */
 export function createLiveLearner({heads}){
@@ -203,6 +222,7 @@ export function createLiveLearner({heads}){
   const offers=new Map();
   /** @type {Map<string,Tally>} */
   const tallies=new Map();
+  let lastSeq=0;
   /** @param {string} head */
   function stateOf(head){
     const known=state.get(head);
@@ -268,15 +288,16 @@ export function createLiveLearner({heads}){
     const x=accepted(head,values);
     return x?predictHead(known,head,x):null;
   }
-  /** @param {string} key @param {Scored} scored */
-  function keep(key,scored){
-    const tally=tallies.get(key)??{lessons:0,scored:[]};
+  /** @param {string} key @param {Scored} scored @param {number} seq */
+  function keep(key,scored,seq){
+    const tally=tallies.get(key)??{lessons:0,scored:[],seqs:[]};
     tally.lessons++;
     tally.scored.push(scored);
-    if(tally.scored.length>SCORED_WINDOW)tally.scored.shift();
+    tally.seqs.push(seq);
+    if(tally.scored.length>SCORED_WINDOW){tally.scored.shift();tally.seqs.shift();}
     tallies.set(key,tally);
   }
-  /** @param {string} job @param {{outcome:Estimate,teaches:boolean}} done @returns {Scored|null} */
+  /** @param {string} job @param {{outcome:Estimate,teaches:boolean}} done @returns {(Scored&{lesson:Lesson})|null} */
   function deliver(job,{outcome,teaches}){
     const known=offers.get(job);
     if(!known)return null;
@@ -285,17 +306,21 @@ export function createLiveLearner({heads}){
     /** @param {Estimate|null} p @returns {Estimate|null} */
     const miss=p=>p?{seconds:p.seconds-outcome.seconds,energy:p.energy-outcome.energy}:null;
     const scored={t:known.t,error:Object.fromEntries(Object.entries(predictionsOf(known)).map(([source,p])=>[source,miss(p)]))};
-    const y=Float64Array.of(outcome.seconds,outcome.energy);
+    const y=Float64Array.of(outcome.seconds,outcome.energy),seq=++lastSeq;
+    /** @type {Record<string,LessonHead>} */
+    const parts={};
     for(const [head,x] of known.inputs){
       const taught=stateOf(head).taught;
       for(const key of ["kind:"+known.kind,"machine:"+known.machine])taught.set(key,(taught.get(key)??0)+1);
       const base=known.bases.get(head);
-      if(base)learnShift(shiftOf(head,known.machine),Float64Array.of(y[0]-base[0],y[1]-base[1]));
-      learnBank(bankOf(head,known.kind),x,y);
+      const residual=base?Float64Array.of(y[0]-base[0],y[1]-base[1]):null;
+      const shift=residual?{residual:Array.from(residual),each:learnShift(shiftOf(head,known.machine),residual,seq).map(p=>Array.from(p))}:null;
+      const bank=learnBank(bankOf(head,known.kind),x,y,seq).map(p=>p?Array.from(p):null);
+      parts[head]={x:packed(x),bank,shift};
     }
-    keep("kind:"+known.kind,scored);
-    keep("machine:"+known.machine,scored);
-    return scored;
+    keep("kind:"+known.kind,scored,seq);
+    keep("machine:"+known.machine,scored,seq);
+    return {...scored,lesson:{seq,kind:known.kind,machine:known.machine,t:known.t,y:Array.from(y),scored,heads:parts}};
   }
   /** @param {string} key */
   function status(key){
@@ -314,60 +339,69 @@ export function createLiveLearner({heads}){
     return {format:LEARNER_FORMAT,version:LEARNER_VERSION,
       heads:Object.fromEntries(names.map(name=>{
         const s=stateOf(name);
-        return [name,{identity:heads[name],width:s.width,taught:Object.fromEntries(s.taught),
-          kinds:Object.fromEntries([...s.kinds].map(([kind,bank])=>[kind,{inputs:bank.inputs.map(x=>Array.from(x)),targets:bank.targets.map(y=>Array.from(y)),misses:dumpMisses(bank.misses)}])),
-          machines:Object.fromEntries([...s.machines].map(([machine,shift])=>[machine,{residuals:shift.residuals.map(r=>Array.from(r)),misses:dumpMisses(shift.misses)}]))}];
+        return [name,{identity:heads[name],width:s.width,taught:Object.fromEntries(s.taught)}];
       })),
-      tallies:Object.fromEntries([...tallies].map(([key,t])=>[key,{lessons:t.lessons,scored:t.scored}]))};
+      tallies:Object.fromEntries([...tallies].map(([key,t])=>[key,{lessons:t.lessons}]))};
   }
-  /** @param {unknown} saved @returns {{loaded:string[],refused:string[]}} */
-  function restore(saved){
+  function needed(){
+    /** @type {Set<number>} */
+    const seqs=new Set();
+    for(const s of state.values()){
+      for(const bank of s.kinds.values())for(const seq of bank.seqs)seqs.add(seq);
+      for(const shift of s.machines.values())for(const seq of shift.seqs)seqs.add(seq);
+    }
+    for(const tally of tallies.values())for(const seq of tally.seqs)seqs.add(seq);
+    return seqs;
+  }
+  function inputsNeeded(){
+    /** @type {Set<string>} */
+    const keys=new Set();
+    for(const [name,s] of state)for(const bank of s.kinds.values())for(const seq of bank.seqs)keys.add(seq+"|"+name);
+    return keys;
+  }
+  /** @param {string} head @param {Lesson} lesson @param {LessonHead} part */
+  function replayHead(head,lesson,part){
+    const y=Float64Array.from(lesson.y);
+    if(part.shift)addShift(shiftOf(head,lesson.machine),Float64Array.from(part.shift.residual),part.shift.each.map(p=>Float64Array.from(p)),lesson.seq);
+    if(part.x)addBank(bankOf(head,lesson.kind),Float64Array.from(part.x),y,part.bank.map(p=>p?Float64Array.from(p):null),lesson.seq);
+  }
+  /** @param {unknown} saved @param {unknown} [lessons] @returns {{loaded:string[],refused:string[]}} */
+  function restore(saved,lessons=[]){
     /** @type {string[]} */
     const loaded=[];
     /** @type {string[]} */
     const refused=[];
-    if(!isRecord(saved)||saved.format!==LEARNER_FORMAT||saved.version!==LEARNER_VERSION||!isRecord(saved.heads))return {loaded,refused:[...names]};
+    if(!isRecord(saved)||saved.format!==LEARNER_FORMAT||saved.version!==LEARNER_VERSION||!isRecord(saved.heads)||!isRecord(saved.tallies)||!Array.isArray(lessons)||!lessons.every(isLesson))return {loaded,refused:[...names]};
+    const ordered=[...lessons].sort((a,b)=>a.seq-b.seq);
     for(const name of names){
       const dumped=saved.heads[name];
-      if(!isRecord(dumped)||JSON.stringify(dumped.identity)!==JSON.stringify(heads[name])||!loadHead(name,dumped)){refused.push(name);continue;}
+      if(!isRecord(dumped)||JSON.stringify(dumped.identity)!==JSON.stringify(heads[name])){refused.push(name);continue;}
+      const width=dumped.width,taught=dumped.taught;
+      if(!(width===null||finite(width))||!isRecord(taught)||!ordered.every(lesson=>{const x=lesson.heads[name]?.x;return !x||x.length===width;})){refused.push(name);continue;}
+      const s=stateOf(name);
+      s.width=width;
+      s.taught=new Map(Object.entries(taught).filter(/** @returns {entry is [string,number]} */entry=>finite(entry[1])));
       loaded.push(name);
     }
-    if(isRecord(saved.tallies))for(const [key,t] of Object.entries(saved.tallies)){
-      if(!isRecord(t)||!finite(t.lessons)||!Array.isArray(t.scored))continue;
-      const scored=t.scored.filter(isScored).map(s=>({t:s.t,error:Object.fromEntries(Object.entries(s.error).map(([source,e])=>[source,refused.includes(source)?null:e]))}));
-      tallies.set(key,{lessons:t.lessons,scored});
+    for(const lesson of ordered){
+      for(const name of loaded){const part=lesson.heads[name];if(part)replayHead(name,lesson,part);}
+      const scored={t:lesson.scored.t,error:Object.fromEntries(Object.entries(lesson.scored.error).map(([source,e])=>[source,refused.includes(source)?null:e]))};
+      keep("kind:"+lesson.kind,scored,lesson.seq);
+      keep("machine:"+lesson.machine,scored,lesson.seq);
+      lastSeq=Math.max(lastSeq,lesson.seq);
     }
+    for(const [key,t] of Object.entries(saved.tallies)){
+      if(!isRecord(t)||!finite(t.lessons))continue;
+      const tally=tallies.get(key)??{lessons:0,scored:[],seqs:[]};
+      tally.lessons=t.lessons;
+      tallies.set(key,tally);
+    }
+    for(const name of loaded)for(const bank of stateOf(name).kinds.values())refit(bank);
     return {loaded,refused};
-  }
-  /** @param {string} name @param {Record<string,unknown>} dumped */
-  function loadHead(name,dumped){
-    const s=stateOf(name);
-    const width=dumped.width;
-    if(!(width===null||finite(width))||!isRecord(dumped.kinds)||!isRecord(dumped.machines)||!isRecord(dumped.taught)||!Object.values(dumped.taught).every(finite))return false;
-    /** @type {Map<string,Bank>} */
-    const kinds=new Map();
-    for(const [kind,bank] of Object.entries(dumped.kinds)){
-      if(!isRecord(bank)||!isRows(bank.inputs)||!isRows(bank.targets)||bank.inputs.length!==bank.targets.length)return false;
-      const misses=loadMisses(bank.misses,WINDOWS.length);
-      if(!misses)return false;
-      const made={inputs:bank.inputs.map(x=>Float64Array.from(x)),targets:bank.targets.map(y=>Float64Array.from(y)),fits:WINDOWS.map(()=>null),misses};
-      refit(made);
-      kinds.set(kind,made);
-    }
-    /** @type {Map<string,Shift>} */
-    const machines=new Map();
-    for(const [machine,shift] of Object.entries(dumped.machines)){
-      if(!isRecord(shift)||!isRows(shift.residuals))return false;
-      const misses=loadMisses(shift.misses,WINDOWS.length*MACHINE_RATIOS.length);
-      if(!misses)return false;
-      machines.set(machine,{residuals:shift.residuals.map(r=>Float64Array.from(r)),misses});
-    }
-    s.width=width;s.kinds=kinds;s.machines=machines;
-    s.taught=new Map(Object.entries(dumped.taught).filter(/** @returns {entry is [string,number]} */entry=>finite(entry[1])));
-    return true;
   }
   /** @param {string} head @param {string} machine */
   const lessonsOf=(head,machine)=>state.get(head)?.machines.get(machine)?.residuals.length??0;
-  return {offer,hear,deliver,known:()=>[...tallies.keys()],drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,lessonsOf,
+  return {offer,hear,deliver,known:()=>[...tallies.keys()],drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,needed,inputsNeeded,lessonsOf,
+    memory:(/** @type {string} */head,/** @type {string} */kind)=>state.get(head)?.kinds.get(kind)?.inputs.length??0,
     kind:(/** @type {string} */kind)=>status("kind:"+kind),machine:(/** @type {string} */machine)=>status("machine:"+machine),heads:names};
 }

@@ -11,11 +11,12 @@ const facts=random=>[200+random()*1800,random()*2.5,random()*12];
 const quoteOf=x=>({seconds:rule(x).seconds*1.3+25,energy:rule(x).energy*2.6});
 const identity={physics:2,model:"m1",template:"t1"};
 const learner=(heads={raw:identity,latent:identity})=>createLiveLearner({heads});
-const teach=(live,{kind="drone",machine="D1",count,random,from=0,inputs=x=>({raw:x}),outcome=rule})=>{
+const teach=(live,{kind="drone",machine="D1",count,random,from=0,inputs=x=>({raw:x}),outcome=rule,into=[]})=>{
   for(let n=from;n<from+count;n++){
     const x=facts(random);
     live.offer({job:machine+":"+n,kind,machine,t:n,quote:quoteOf(x),inputs:inputs(x)});
-    live.deliver(machine+":"+n,{outcome:outcome(x),teaches:true});
+    const scored=live.deliver(machine+":"+n,{outcome:outcome(x),teaches:true});
+    if(scored)into.push(scored.lesson);
   }
 };
 
@@ -128,10 +129,10 @@ test("when the world changes, the bank leans on its shorter memories and does be
 });
 
 test("what it learned stays: a restored learner predicts exactly the same",()=>{
-  const live=learner(),random=seeded(19);
-  for(let n=0;n<45;n++)teach(live,{machine:"D"+(1+n%3),count:1,from:n,random,inputs:x=>({raw:x,latent:[x[0]/100,x[1],x[2],1]})});
+  const live=learner(),random=seeded(19),lessons=[];
+  for(let n=0;n<45;n++)teach(live,{machine:"D"+(1+n%3),count:1,from:n,random,inputs:x=>({raw:x,latent:[x[0]/100,x[1],x[2],1]}),into:lessons});
   const saved=JSON.parse(JSON.stringify(live.save())),again=learner();
-  assert.deepEqual(again.restore(saved),{loaded:["raw","latent"],refused:[]});
+  assert.deepEqual(again.restore(saved,structuredClone(lessons)),{loaded:["raw","latent"],refused:[]});
   const x=facts(random),inputs={raw:x,latent:[x[0]/100,x[1],x[2],1]};
   assert.deepEqual(again.offer({job:"Q",kind:"drone",machine:"D2",t:60,quote:quoteOf(x),inputs}),live.offer({job:"Q",kind:"drone",machine:"D2",t:60,quote:quoteOf(x),inputs}));
   assert.deepEqual(again.kind("drone"),live.kind("drone"));
@@ -160,8 +161,10 @@ test("a head takes a vector of any width, fixed by the first one it hears",()=>{
 });
 
 test("the same lessons give the same learner, and a kind keeps at most its cap of lessons",()=>{
-  const run=()=>{const live=learner({raw:identity});teach(live,{count:KIND_CAP+5,random:seeded(23)});return live.save();};
+  const run=()=>{const live=learner({raw:identity}),lessons=[];teach(live,{count:KIND_CAP+5,random:seeded(23),into:lessons});return {live,lessons};};
   const a=run(),b=run();
-  assert.equal(JSON.stringify(a),JSON.stringify(b));
-  assert.equal(a.heads.raw.kinds.drone.inputs.length,KIND_CAP);
+  assert.equal(JSON.stringify(a.live.save()),JSON.stringify(b.live.save()));
+  assert.deepEqual(a.lessons,b.lessons);
+  assert.equal(a.live.memory("raw","drone"),KIND_CAP);
+  assert.deepEqual([...a.live.needed()].sort((p,q)=>p-q),a.lessons.slice(5).map(lesson=>lesson.seq),"only the lessons still in a memory are needed");
 });

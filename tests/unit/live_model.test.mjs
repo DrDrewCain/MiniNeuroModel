@@ -3,14 +3,10 @@ import assert from "node:assert/strict";
 import {createLiveModel,startLearner,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
+import {mapStore} from "./lesson_store.mjs";
 
 const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));};
 
-function mapStore(){
-  const values=new Map();
-  return {values,get:async key=>values.has(key)?structuredClone(values.get(key)):undefined,
-    swap:async(key,value,expected)=>{if((values.get(key)?.writes??0)!==expected)return false;values.set(key,structuredClone(value));return true;}};
-}
 
 function learnerWorker(store){
   const worker={onmessage:null,onerror:null,sent:[],terminate(){worker.terminated=true;}};
@@ -249,7 +245,7 @@ test("two tabs on the same place: the first to keep its lessons keeps them, and 
 });
 
 test("a browser that will not keep lessons still learns for the visit and says so in one short line",async()=>{
-  const refusing={get:async()=>{throw Error("SecurityError");},swap:async()=>{throw Error("SecurityError");}};
+  const refusing={load:async()=>{throw Error("SecurityError");},swap:async()=>{throw Error("SecurityError");}};
   const {live,learner,model,offer,trip}=world({store:refusing});
   model.state="ready";
   await settle();
