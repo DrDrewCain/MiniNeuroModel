@@ -7,7 +7,7 @@ const alias=new Map(Object.entries({
 }));
 const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
 export function placeIndex(data){
-  const locations=new Map(),nations=new Map();
+  const locations=new Map(),nations=new Map(),regionCodes=new Map(),largest=new Map();
   for(const [code,[name,capital]] of Object.entries(data.countries)){
     nations.set(normalize(name),[code,capital]);
   }
@@ -17,6 +17,29 @@ export function placeIndex(data){
       if(!locations.has(key))locations.set(key,[]);
       locations.get(key).push(city);
     }
+    if(!largest.has(city[2])||largest.get(city[2])[3]<city[3])largest.set(city[2],city);
+  }
+  for(const [code,name] of Object.entries(data.regions)){
+    const key=normalize(name);
+    if(!regionCodes.has(key))regionCodes.set(key,[]);
+    regionCodes.get(key).push(code);
+  }
+  const label=city=>[city[0],data.regions[city[2]],city[2].split(".")[0]].filter(Boolean).join(", ");
+  const clear=rows=>rows.length<2||rows[0][3]>=rows[1][3]*4;
+  function placeOf(city,country){
+    const [name,,area,population,latitude,id]=city;
+    const cc=area.split(".")[0], countryName=data.countries[cc][0];
+    return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),
+      profile:{id,population,latitude,map:data.maps?.[id],continent:data.countries[cc][2],country:cc}};
+  }
+  function pick(rows,country){
+    const choices=[...new Set(rows.map(label))];
+    if(!country&&!clear(rows)&&choices.length>1)return {choices:choices.slice(0,5)};
+    return placeOf(rows[0],country);
+  }
+  function byRegion(text){
+    const rows=(regionCodes.get(text)??[]).map(code=>largest.get(code)).filter(Boolean).sort((a,b)=>b[3]-a[3]);
+    return rows.length?pick(rows):null;
   }
   function resolve(raw){
     let text=normalize(raw);
@@ -45,19 +68,8 @@ export function placeIndex(data){
       });
       if(matches.length)break;
     }
-    if(!matches.length)return null;
-    const label=city=>{
-      const cc=city[2].split(".")[0];
-      return [city[0],data.regions[city[2]],cc].filter(Boolean).join(", ");
-    };
-    if(!country&&matches.length>1&&matches[0][3]<matches[1][3]*4){
-      const choices=[...new Set(matches.map(label))];
-      if(choices.length>1)return {choices:choices.slice(0,5)};
-    }
-    const city=matches[0], [name,,area,population,latitude,id]=city;
-    const cc=area.split(".")[0], countryName=data.countries[cc][0];
-    return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),
-      profile:{id,population,latitude,map:data.maps?.[id],continent:data.countries[cc][2],country:cc}};
+    if(!matches.length)return country?null:byRegion(text);
+    return pick(matches,country);
   }
   return resolve;
 }
