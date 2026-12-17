@@ -39,14 +39,14 @@ function percent(value){
   return Math.round(Math.max(0,value))+"%";
 }
 
-export const bidWeights={energy:1.5,climb:.3,load:60,wind:2};
+export const bidWeights={energy:1.5,load:60,wind:2};
 
 function legsOf(vehicle,order){
   const stops=order.from?[order.from,order.to]:[order.to];
   const legs=[];
   let at=vehicle.pose();
   for(const stop of stops){
-    const leg=vehicle.routeTo(stop,at);
+    const leg=vehicle.routeTo(stop,at,{payload:order.from&&stop===order.to?order.payload??0:0,handling:Boolean(order.from)});
     if(!leg)return null;
     legs.push(leg);
     at=stop;
@@ -56,6 +56,14 @@ function legsOf(vehicle,order){
 
 function total(legs,key){
   return legs.reduce((sum,leg)=>sum+(leg[key]??0),0);
+}
+
+function priced(legs){
+  return legs.reduce((sum,leg)=>sum+(leg.price??leg.energy),0);
+}
+
+function spareAfter(legs){
+  return (legs.at(-1).spare??Infinity)-priced(legs.slice(0,-1));
 }
 
 function nearness(vehicle,point){
@@ -101,13 +109,19 @@ function slackOf(order,seconds){
   return Number.isFinite(order.due)?order.due-(order.at??0)-seconds:null;
 }
 
-function shortOf(vehicle,legs){
-  const spare=(legs.at(-1).spare??Infinity)-total(legs.slice(0,-1),"energy");
-  if(spare>=0)return null;
-  return Number.isFinite(vehicle.charge)?vehicle.id+" is nearer but at "+percent(vehicle.charge):vehicle.id+" is nearer but lacks the charge";
+function windOf(legs){
+  return legs.find(leg=>leg.windy)?.windy??null;
 }
 
-export const QUOTE_VERSION=1;
+function shortOf(vehicle,legs){
+  const windy=windOf(legs);
+  if(windy)return {cause:"wind",reason:vehicle.id+" is nearer but "+windy.reason};
+  if(!Number.isFinite(priced(legs)))return {cause:"wind",reason:vehicle.id+" is nearer but cannot make it there in this wind"};
+  if(spareAfter(legs)>=0)return null;
+  return {cause:"charge",reason:Number.isFinite(vehicle.charge)?vehicle.id+" is nearer but at "+percent(vehicle.charge):vehicle.id+" is nearer but lacks the charge"};
+}
+
+export const QUOTE_VERSION=2;
 
 export function bid(vehicle,order){
   const base={vehicle:vehicle.id,kind:vehicle.kind,nearness:nearness(vehicle,order.from??order.to)};
@@ -118,9 +132,9 @@ export function bid(vehicle,order){
   const short=shortOf(vehicle,legs);
   const features={seconds:total(legs,"seconds"),length:total(legs,"length"),energy:total(legs,"energy"),climb:total(legs,"climb"),
     wind:Math.max(0,...legs.map(leg=>leg.wind??0)),load:vehicle.load??0,payload:order.payload??0,capacity:vehicle.payload,charge:vehicle.charge??null,slack:slackOf(order,total(legs,"seconds"))};
-  if(short)return {...base,value:Infinity,cause:"charge",reason:short,features,legs};
+  if(short)return {...base,value:Infinity,...short,features,legs};
   const w=bidWeights;
-  const value=features.seconds+w.energy*features.energy+w.climb*features.climb+w.load*features.load+w.wind*features.wind;
+  const value=features.seconds+w.energy*features.energy+w.load*features.load+w.wind*features.wind;
   return {...base,value,features,legs,wh:wattHours(vehicle,features.energy)};
 }
 
@@ -154,9 +168,16 @@ function unplaced(vehicles,bids){
   if(!vehicles.length||vehicles.every(vehicle=>vehicle.busy))return {vehicle:null,bids,passed:[],reason:"Every vehicle is busy or charging"};
   const reachable=bids.filter(offer=>offer.features);
   if(!reachable.length)return {vehicle:null,bids,passed:[],reason:"No vehicle has a way there from where it is"};
-  const closest=reachable.reduce((a,b)=>b.legs.at(-1).spare-total(b.legs.slice(0,-1),"energy")>a.legs.at(-1).spare-total(a.legs.slice(0,-1),"energy")?b:a);
-  const short=total(closest.legs.slice(0,-1),"energy")-closest.legs.at(-1).spare;
+  const flyable=reachable.filter(offer=>offer.cause!=="wind");
+  if(!flyable.length)return {vehicle:null,bids,passed:[],reason:tooWindy(reachable)};
+  const closest=flyable.reduce((a,b)=>spareAfter(b.legs)>spareAfter(a.legs)?b:a);
+  const short=-spareAfter(closest.legs);
   return {vehicle:null,bids,passed:[],reason:"Waiting for charge: the best placed "+closest.kind+", "+closest.vehicle+(closest.features.charge===null?"":" at "+percent(closest.features.charge))+", is "+percent(short)+" short of "+(closest.kind==="drone"?"flying":"going")+" there and back to a charger"};
+}
+
+function tooWindy(offers){
+  const windy=offers.map(offer=>windOf(offer.legs)).find(Boolean);
+  return windy?windy.reason[0].toUpperCase()+windy.reason.slice(1):"Too windy to fly there now";
 }
 
 function frugalAcrossKinds(vehicles,order){

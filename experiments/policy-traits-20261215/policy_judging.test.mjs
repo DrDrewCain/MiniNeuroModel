@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {compare, calibrate, machineSpread, seeds, FLEET, TRAIT_SEED} from "../../scripts/policy_sim.js";
+import {compare, calibrate, machineSpread, seeds, FLEET, TRAIT_SEED} from "./policy_sim.js";
 
 const TRAIN = seeds(1, 20), SECOND = seeds(21, 20), JUDGE = seeds(9101, 30);
 

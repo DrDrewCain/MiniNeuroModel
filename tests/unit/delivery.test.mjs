@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {expedition,regions,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
-import {placeChargers,createEnergy,dry} from "../../scripts/energy.js";
+import {gunzipSync} from "node:zlib";
+import {citySite} from "../../scripts/city_layer.js";
+import {expedition,regions,airspace,packagesFor,formation,createFleet,motionOf,destination} from "../../scripts/flight.js";
+import {placeChargers,createEnergy,dry,CHARGING,policy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,hoverOver,createOrderStream,createStandardStream,parcelKinds} from "../../scripts/delivery.js";
 import {chooseVehicle,bid,bidRow} from "../../scripts/dispatch.js";
 import {createLedger} from "../../scripts/ledger.js";
@@ -80,8 +82,8 @@ test("a delivery is picked up, carried and set down on the drop point, and the l
   assert.ok(assigned.bid.value>0&&assigned.bid.features.seconds>0);
   assert.ok(pickup.at>assigned.at&&delivered.at>pickup.at);
   assert.ok(delivered.distance>0&&delivered.energy>0);
-  assert.ok(Math.abs(delivered.wh-delivered.energy/100*flight.energy.range/1000*60)<.002,"delivered "+delivered.wh+" Wh");
-  assert.ok(Math.abs(assigned.wh-assigned.bid.features.energy/100*flight.energy.range/1000*60)<.002,"assigned "+assigned.wh+" Wh");
+  assert.ok(Math.abs(delivered.wh-delivered.energy/100*flight.energy.batteryWh)<.002,"delivered "+delivered.wh+" Wh");
+  assert.ok(Math.abs(assigned.wh-assigned.bid.features.energy/100*flight.energy.batteryWh)<.002,"assigned "+assigned.wh+" Wh");
   const left=flight.fleet.dropped[0];
   assert.ok(left,"no parcel was set down");
   assert.ok(Math.hypot(left.at.x-to.set.x,left.at.z-to.set.z)<1e-9&&Math.abs(left.at.y-to.set.y)<1e-9,"the parcel is not on the drop point");
@@ -156,11 +158,8 @@ test("a visit closes in the ledger when the drone reaches the clicked place",()=
   assert.equal(flight.ledger.totals().delivered,0);
 });
 
-const todaysAssigned=[["S1","D6",29.257],["S2","D4",30.099],["S3","D2",26.026],["S4","D1",28.675],["S5","D6",21.668],["S6","D6",27.389],["S7","D1",20.636]];
-const todaysBids=[["D6",[["D6",29.257],["D2",31.494],["D1",33.018],["D3",35.234],["D5",35.154],["D4",38.946]]],["D4",[["D4",30.099],["D5",31.263],["D1",33.442],["D3",36.513],["D2",37.764]]],
-  ["D2",[["D2",26.026],["D1",27.97],["D4",31.865],["D3",36.931],["D6",37.807],["D5",43.482]]],["D1",[["D1",28.675],["D4",33.018],["D3",35.234],["D6",35.154],["D5",38.946]]],
-  ["D6",[["D6",21.668],["D5",23.604],["D1",29.557],["D2",32.169],["D4",36.875],["D3",39.118]]],["D6",[["D6",27.389],["D1",28.332],["D2",30.29],["D5",31.887],["D3",32.718],["D4",34.012]]],
-  ["D1",[["D1",20.636],["D6",27.509],["D2",30.918],["D4",34.206],["D5",38.505],["D3",42.613]]]];
+const todaysAssigned=[["S1","D6",16.802],["S2","D4",18.422],["S3","D1",16.2],["S4","D2",18.192],["S5","D6",16.088],["S6","D5",15.941],["S7","D2",14.325]];
+const todaysBids=[["D6",[["D6",16.802],["D2",19.435],["D1",20.108],["D3",20.475],["D5",20.762],["D4",23.195]]],["D4",[["D4",18.422],["D5",20],["D3",18.832],["D6",19.354],["D1",21.436],["D2",23.932]]],["D1",[["D1",16.2],["D2",18.812],["D4",19.797],["D3",20.552],["D6",21.422],["D5",23.189]]],["D2",[["D2",18.192],["D4",18.706],["D3",19.111],["D6",19.568],["D5",22.052],["D1",20.7]]],["D6",[["D6",16.088],["D5",18.604],["D2",19.52],["D1",19.635],["D3",20.51],["D4",22.178]]],["D5",[["D2",16.452],["D5",15.941],["D6",19.68],["D4",19.622],["D1",19.749],["D3",21.529]]],["D2",[["D2",14.325],["D5",19.177],["D4",17.604],["D1",19.576],["D6",21.64],["D3",24.903]]]];
 
 test("the bids, the choice and the ledger's assigned events stay as they were, with slack added to the recorded features",()=>{
   const flight=courier("coast",5);
@@ -216,18 +215,19 @@ test("two orders from one pickup are both delivered, the second drone waiting it
   assert.deepEqual(flight.problems,[]);
 });
 
-test("an order whose drone is held and never reaches the pickup goes back to dispatch and another drone delivers it",()=>{
+test("an order whose drone is stopped before it reaches the pickup stays with that drone through the Stop, and the same drone delivers it after Resume",()=>{
   const flight=courier("camp",11);
   const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
   flight.fleet.deliver({id:"H1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:600});
   const first=flight.books.find(book=>book.type==="assigned").vehicle;
   flight.fleet.stop();
+  flight.run(400);
+  assert.deepEqual(flight.books.filter(book=>book.id==="H1").map(book=>book.type),["order","assigned"]);
+  assert.equal(flight.fleet.send("resume"),null);
   for(let n=0;n<400&&!flight.ledger.totals().delivered;n++)flight.run(1);
-  const assigned=flight.books.filter(book=>book.type==="assigned").map(book=>book.vehicle);
   assert.equal(flight.ledger.totals().delivered,1,"the held order was never delivered");
-  assert.equal(assigned[0],first);
-  assert.notEqual(assigned.at(-1),first);
-  assert.ok(flight.events.some(event=>event.event==="released"&&event.drone===Number(first.slice(1))));
+  assert.deepEqual(flight.books.filter(book=>book.type==="assigned").map(book=>book.vehicle),[first]);
+  assert.equal(flight.events.some(event=>event.event==="released"),false);
   assert.deepEqual(flight.refused,[]);
 });
 
@@ -241,12 +241,13 @@ test("a held fleet still sends each drone to charge as it nears its reserve, non
   fleet.stop();
   const stoppedAt=fleet.clock;
   let lowest=100;
-  for(let n=0;n<10*60*60;n++){
+  const sentToCharge=drone=>events.some(event=>event.at>stoppedAt&&event.event==="charge"&&event.drone===drone);
+  for(let n=0;n<2*60*60*60&&!sentToCharge(4)&&lowest>12;n++){
     fleet.tick(1/60);
     for(let i=0;i<6;i++)lowest=Math.min(lowest,energy.charge(i));
   }
   const after=events.filter(event=>event.at>stoppedAt);
-  assert.ok(lowest>8,"a held drone fell to "+lowest.toFixed(1)+"%");
+  assert.ok(lowest>12,"a held drone fell to "+lowest.toFixed(1)+"%");
   assert.deepEqual([...new Set(after.filter(event=>event.event==="charge").map(event=>event.drone))].sort(),[2,3,4]);
   assert.deepEqual(after.filter(event=>["assignment","scan","redirect"].includes(event.event)).map(event=>event.event),[]);
   assert.equal(fleet.send("resume"),null);
@@ -272,6 +273,15 @@ function runUntil(flight,seconds,done){
     if(done())return true;
   }
   return false;
+}
+
+function closingSpeed(flight,i,place){
+  let gap=flat(flight.poses[i],place);
+  return ()=>{
+    const now=flat(flight.poses[i],place),speed=(gap-now)*60;
+    gap=now;
+    return speed;
+  };
 }
 
 test("a clicked drone holds the place about six seconds, then the click ends and the drone takes the next click",()=>{
@@ -326,8 +336,8 @@ test("a second click near the drone flying to the first one turns that drone to 
 test("when a later click goes to another drone, the first drone stops heading for the old place and is free",()=>{
   const flight=courier("camp",11);
   assert.equal(flight.fleet.errand(40,4.7,"the far east field"),null);
-  const first=lastOrderId(flight),taker=clickedBy(flight,first),old={x:40,z:4.7};
-  flight.run(4);
+  const first=lastOrderId(flight),taker=clickedBy(flight,first),old={x:40,z:4.7},closing=closingSpeed(flight,droneOf(taker),old);
+  assert.ok(runUntil(flight,30,()=>closing()>motionOf(flight.space).cruise/2),"the first drone never headed for the old place at half its cruise");
   assert.equal(flight.fleet.errand(-40,4.7,"the far west field"),null);
   const second=lastOrderId(flight),other=clickedBy(flight,second);
   assert.ok(other&&other!==taker,"the west click went to "+other);
@@ -338,6 +348,19 @@ test("when a later click goes to another drone, the first drone stops heading fo
   assert.equal(flight.fleet.vehicles.find(vehicle=>vehicle.id===taker).busy,false);
   assert.equal(flight.ledger.orders(10).find(order=>order.id===first).status,"cancelled");
   assert.deepEqual(flight.refused,[]);
+  assert.deepEqual(flight.problems,[]);
+});
+
+test("a drone flying away from a new click is quoted the time it takes to stop, turn back and get there, and arrives about then",()=>{
+  const flight=courier("camp",11,{drones:1});
+  assert.equal(flight.fleet.errand(40,4.7,"the far east field"),null);
+  const closing=closingSpeed(flight,0,{x:40,z:4.7});
+  assert.ok(runUntil(flight,30,()=>closing()>motionOf(flight.space).cruise/2),"the drone never headed east at half its cruise");
+  assert.equal(flight.fleet.errand(-40,4.7,"the far west field"),null);
+  const id=lastOrderId(flight),quoted=flight.books.find(book=>book.type==="assigned"&&book.id===id).bid.features.seconds,at=flight.fleet.clock;
+  assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="arrived"&&book.id===id)),"never arrived");
+  const took=flight.fleet.clock-at;
+  assert.ok(Math.abs(took-quoted)<=2,"quoted "+quoted.toFixed(1)+" s, took "+took.toFixed(1)+" s");
   assert.deepEqual(flight.problems,[]);
 });
 
@@ -431,7 +454,7 @@ test("every event the fleet logs while clicks are replaced, finished and release
   const held=courier("camp",11);
   const from=held.site.points.find(point=>point.role==="pickup"),to=held.site.points.find(point=>point.role==="drop");
   held.fleet.deliver({id:"H1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:600});
-  held.fleet.stop();
+  held.fleet.send(held.books.find(book=>book.type==="assigned").vehicle+" hold");
   for(let n=0;n<400&&!held.ledger.totals().delivered;n++)held.run(1);
   const clicks=courier("camp",11);
   assert.equal(clicks.fleet.errand(40,4.7,"the far east field"),null);
@@ -573,6 +596,31 @@ test("a recharge no charger can take is refused and leaves the drone on its deli
   assert.equal(clickedBy(flight,"A1"),first);
   assert.ok(runUntil(flight,240,()=>flight.ledger.totals().delivered===1),"never delivered");
   assert.equal(flight.books.find(book=>book.type==="delivered").vehicle,first);
+});
+
+test("an order no drone can fly in a storm waits with a row saying it is too windy, stays open, and is delivered once the wind falls",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  let weather={temperature:5,windSpeed:16,windGust:25,windToward:[1,0]};
+  const flight=courier("camp",11,{air:()=>weather});
+  flight.fleet.send("survey");
+  flight.run(2);
+  const from=flight.site.points.find(point=>point.role==="pickup"),to=flight.site.points.find(point=>point.role==="drop");
+  flight.fleet.deliver({id:"A1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:1.2,due:3600});
+  const waited=flight.events.find(event=>event.event==="waiting"&&event.id==="A1");
+  assert.ok(waited,"no row says the order is waiting");
+  assert.match(describeEvent(waited)??"",/^Food bag to .+ waits · Too windy: .+ m\/s .+ the drone is rated for$/);
+  flight.run(120);
+  assert.equal(flight.fleet.openDeliveries,1);
+  assert.ok(!flight.books.some(book=>["assigned","cancelled","failed"].includes(book.type)),"the order went out or was closed in the storm");
+  weather={temperature:5,windSpeed:2,windGust:3,windToward:[1,0]};
+  assert.ok(runUntil(flight,600,()=>flight.ledger.totals().delivered===1),"the order was not delivered after the wind fell");
+});
+
+test("an order says it is too windy only when no reachable machine has a finite price, and names the shortfall when one does",()=>{
+  const order={kind:"deliver",from:{x:10,y:0,z:0},to:{x:20,y:0,z:0},payload:1};
+  const quoting=(id,energy,spare)=>({id,kind:"drone",payload:2,busy:false,charge:50,pose:()=>({x:0,y:10,z:0}),routeTo:()=>({length:10,seconds:5,climb:0,energy,spare})});
+  assert.equal(chooseVehicle([quoting("D1",Infinity,20),quoting("D2",Infinity,20)],order).reason,"Too windy to fly there now");
+  assert.match(chooseVehicle([quoting("D1",Infinity,20),quoting("D2",30,20)],order).reason,/^Waiting for charge: the best placed drone, D2 at 50%, is /);
 });
 
 test("a released order that no other machine can take waits as an open order with a row saying why, and is delivered once a drone has charged",async()=>{
@@ -797,6 +845,32 @@ test("a waiting click taken later beside another drone's place says where it was
   assert.ok(sent.requested&&flat({x:sent.requested[0],z:sent.requested[2]},target)<.01,"the dispatch row does not say where the click was");
 });
 
+test("the dispatch row carries the offer's own quote leg by leg: metres to the pickup and to the drop, metres climbed and crossings, and the legs add up to the route",()=>{
+  const flight=courier("camp",11);
+  oneOrder(flight);
+  const delivery=flight.events.find(event=>event.event==="dispatch"&&event.id==="A1");
+  assert.ok(delivery.quote.pickup>0&&delivery.quote.drop>0,"a leg is missing");
+  assert.ok(Math.abs(delivery.quote.pickup+delivery.quote.drop-delivery.route)<=0.001+1e-9,"the legs add up to "+(delivery.quote.pickup+delivery.quote.drop)+" m, the route is "+delivery.route+" m");
+  assert.equal(delivery.quote.climb,delivery.bid.climb);
+  assert.equal(delivery.quote.crossings,0);
+  const spot=flight.site.points.find(point=>point.role==="drop");
+  assert.equal(flight.fleet.errand(spot.x+4,spot.z+4,"a spot"),null);
+  const click=flight.events.filter(event=>event.event==="dispatch").at(-1);
+  assert.equal(click.command,"a spot");
+  assert.equal(click.quote.pickup,null);
+  assert.equal(click.quote.drop,click.route);
+});
+
+test("a ground machine's dispatch row gives its quoted legs and no crossings, because its quote names none",()=>{
+  const flight=guestCourier(),{from,fleet}=flight;
+  fleet.join(streetMachine("R1",{x:from.x+60,z:from.z,speed:1000,whPerKm:1e6}),kerbAt);
+  fleet.deliver({...flight.heavy("T1"),payload:1.2,tier:"standard"});
+  const sent=flight.rows("dispatch").at(-1);
+  assert.equal(sent.vehicle,"R1");
+  assert.ok(Math.abs(sent.quote.pickup+sent.quote.drop-sent.route)<=0.001+1e-9);
+  assert.equal(sent.quote.crossings,null);
+});
+
 test("a drone on its way to a charger or charging is offered a click only once it has charged enough to leave by itself, and says why when passed over",()=>{
   const flight=courier("camp",11,{levels:[100,100,100,100,100,30]});
   flight.fleet.send("survey");
@@ -811,7 +885,9 @@ test("a drone on its way to a charger or charging is offered a click only once i
     assert.ok(!passed||/^charging, \d+%$/.test(passed.why),stage+": "+passed?.why);
     assert.equal(six(),stage);
   }
-  assert.ok(runUntil(flight,120,()=>six()==="charged"),"D6 never finished charging");
+  const docked=flight.poses[5],charger=flight.site.chargers.reduce((best,c)=>flat(c,docked)<flat(best,docked)?c:best);
+  const curve=CHARGING[charger.supply],chargingSeconds=charger.supply==="swap"?CHARGING.swapSeconds:(policy.fullAt-flight.energy.charge(5))/Math.min(curve.fast,curve.slow);
+  assert.ok(runUntil(flight,chargingSeconds+1,()=>six()==="charged"),"D6 never finished charging within the "+Math.round(chargingSeconds)+" s its "+charger.supply+" charger needs");
   const q=flight.poses[5];
   assert.equal(flight.fleet.errand(q.x-2,q.z-1.5,"beside D6 charged"),null);
   assert.equal(clickedBy(flight,lastOrderId(flight)),"D6");
@@ -903,13 +979,16 @@ test("a click that arrives and is replaced during its hold is finished there, no
 });
 
 test("a click no machine can take still stops the drone that was flying the click it replaced",()=>{
-  const flight=courier("camp",11,{levels:[14.5,12.5,12.5,12.5,12.5,12.5]});
-  const old={x:8,z:4.7};
+  const old={x:8,z:4.7},far={x:45,z:4.7},hover=({x,z},space)=>destination(space,x,z,"").to;
+  const rehearsal=courier("camp",11),start=rehearsal.poses[0];
+  const needs=point=>{const leg=rehearsal.fleet.vehicles[0].routeTo(hover(point,rehearsal.space),start,{payload:0});return rehearsal.energy.charge(0)-leg.spare;};
+  const enoughForTheNearFieldOnly=(needs(old)+needs(far))/2;
+  const flight=courier("camp",11,{levels:[enoughForTheNearFieldOnly,policy.reserve,policy.reserve,policy.reserve,policy.reserve,policy.reserve]});
   assert.equal(flight.fleet.errand(old.x,old.z,"the near field"),null);
   const first=lastOrderId(flight);
   assert.equal(clickedBy(flight,first),"D1");
   flight.run(1);
-  assert.equal(flight.fleet.errand(45,4.7,"the far field"),null);
+  assert.equal(flight.fleet.errand(far.x,far.z,"the far field"),null);
   assert.ok(flight.events.some(event=>event.event==="waiting"&&event.id===lastOrderId(flight)),"the far click was taken");
   let closest=Infinity;
   for(let n=0;n<20*60;n++){flight.run(1/60);closest=Math.min(closest,flat(flight.poses[0],old));}
@@ -1258,6 +1337,13 @@ test("for a delivery each kind puts forward its best machine by the value rule, 
   assert.equal(chooseVehicle([quick,farThrifty],{...order,due:null}).vehicle.id,"R3");
 });
 
+test("the climb counts once, in the seconds: a drone that climbs but arrives sooner on the same energy is chosen over one that does not climb",()=>{
+  const flyer=(id,seconds,climb)=>({id,kind:"drone",air:true,speed:5,payload:2.5,range:5000,rangeKm:10,charge:90,busy:false,
+    pose:()=>({x:0,y:2,z:0,yaw:0}),routeTo:()=>({length:60,seconds,climb,energy:1,spare:50}),assign:()=>({recalled:false})});
+  const order={id:"C",kind:"deliver",to:{x:40,y:1,z:0},payload:1,at:0,due:100};
+  assert.equal(chooseVehicle([flyer("D1",20,30),flyer("D2",21,0)],order).vehicle.id,"D1");
+});
+
 test("the chooser names the rule that chose, counts the busy machines, and counts those it never priced because none of them could win",()=>{
   const drones=()=>[0,1,2,3,4,5].map(k=>surface("D"+(k+1),"drone",{x:k*40,z:0,speed:5,payload:2.5,cost:1.1,charge:90,busy:k===1}));
   const order={id:"N",kind:"deliver",to:{x:3,y:2,z:0},payload:0,at:0,due:60};
@@ -1386,16 +1472,23 @@ test("a nearer machine that loses a delivery is named for its energy or for miss
   }
 });
 
-test("a nearer machine is named for a slower trip when it lost within its own kind, when every machine is late, or when it would have used fewer watt-hours than the taker",()=>{
+test("a nearer machine is named for a slower trip when it lost within its own kind on time, when every machine is late, or when it would have used fewer watt-hours than the taker, and for its energy when it lost within its own kind though faster",()=>{
   const whyOf=(sent,id)=>sent.nearer.find(entry=>entry.vehicle===id)?.why;
-  const uphill=machine=>{const flat=machine.routeTo;machine.routeTo=(point,from)=>({...flat(point,from),climb:500});return machine;};
+  const hungry=machine=>{const flat=machine.routeTo;machine.routeTo=(point,from)=>{const leg=flat(point,from);return {...leg,energy:leg.energy*50};};return machine;};
   const sameKind=guestCourier();
-  sameKind.fleet.join(uphill(streetMachine("R0",{x:sameKind.from.x+2,z:sameKind.from.z,speed:1000,whPerKm:1e6})),kerbAt);
+  sameKind.fleet.join(streetMachine("R0",{x:sameKind.from.x+2,z:sameKind.from.z}),kerbAt);
   sameKind.fleet.join(streetMachine("R1",{x:sameKind.from.x+60,z:sameKind.from.z,speed:1000}),kerbAt);
   sameKind.fleet.deliver({...sameKind.heavy("P1"),payload:1.2});
   const first=sameKind.rows("dispatch").at(-1);
   assert.equal(first.vehicle,"R1");
   assert.equal(whyOf(first,"R0"),"slower trip");
+  const hungrier=guestCourier();
+  hungrier.fleet.join(hungry(streetMachine("R0",{x:hungrier.from.x+2,z:hungrier.from.z,speed:1000})),kerbAt);
+  hungrier.fleet.join(streetMachine("R1",{x:hungrier.from.x+60,z:hungrier.from.z,speed:1000}),kerbAt);
+  hungrier.fleet.deliver({...hungrier.heavy("P1"),payload:1.2});
+  const faster=hungrier.rows("dispatch").at(-1);
+  assert.equal(faster.vehicle,"R1");
+  assert.equal(whyOf(faster,"R0"),"uses more energy");
   const allLate=guestCourier();
   allLate.fleet.join(streetMachine("R1",{x:allLate.from.x+60,z:allLate.from.z,speed:1000}),kerbAt);
   allLate.fleet.deliver({...allLate.heavy("P1"),payload:1.2,due:allLate.fleet.clock});
@@ -1404,7 +1497,7 @@ test("a nearer machine is named for a slower trip when it lost within its own ki
   assert.ok(second.nearer.length>0,"no drone was nearer");
   assert.deepEqual([...new Set(second.nearer.map(entry=>entry.why))],["slower trip"]);
   const thrifty=guestCourier();
-  thrifty.fleet.join(uphill(streetMachine("R0",{x:thrifty.from.x+1,z:thrifty.from.z,speed:1000,whPerKm:1e-6})),kerbAt);
+  thrifty.fleet.join(streetMachine("R0",{x:thrifty.from.x+1,z:thrifty.from.z,whPerKm:1e-6}),kerbAt);
   thrifty.fleet.join(streetMachine("R1",{x:thrifty.from.x+60,z:thrifty.from.z,speed:1000,whPerKm:1e6}),kerbAt);
   thrifty.fleet.deliver({...thrifty.heavy("P1"),payload:1.2});
   const third=thrifty.rows("dispatch").at(-1);
@@ -1510,7 +1603,9 @@ test("a drone's finished delivery reaches the trip listeners leg by leg in the s
   assert.deepEqual(flight.books.map(book=>book.type),["order","assigned","pickup","delivered"]);
   assert.equal(trips.length,1);
   const [trip]=trips,[out,on]=trip.legs;
-  assert.deepEqual(Object.keys(trip).sort(),["distance","energy","id","job","kind","legs","outcome","quoted","seconds"]);
+  assert.deepEqual(Object.keys(trip).sort(),["distance","energy","held","homeEnergy","id","job","kind","legs","outcome","quoted","seconds"]);
+  assert.equal(trip.homeEnergy,null);
+  assert.equal(trip.held,0);
   assert.deepEqual([trip.id,trip.kind,trip.outcome,trip.legs.length],[assigned.vehicle,"drone","delivered",2]);
   assert.deepEqual(trip.job,{id:"T1",kind:"deliver",at:order.at,due:200,offer:1,placed:"auto"});
   const near=(a,b,what,within=.002)=>assert.ok(Math.abs(a-b)<=within,what+" "+a+" against "+b);
@@ -1524,8 +1619,8 @@ test("a drone's finished delivery reaches the trip listeners leg by leg in the s
   assert.ok(out.waits.handling>0&&on.waits.handling>0);
   for(const leg of trip.legs){
     assert.deepEqual(Object.keys(leg).sort(),["distance","energy","seconds","waits"]);
-    assert.deepEqual(Object.keys(leg.waits).sort(),["giveWay","handling","signal","start"]);
-    assert.deepEqual([leg.waits.signal,leg.waits.giveWay],[0,0]);
+    assert.deepEqual(Object.keys(leg.waits).sort(),["charging","giveWay","handling","held","planner","pointTaken","signal","start","wind"]);
+    assert.deepEqual([leg.waits.signal,leg.waits.giveWay,leg.waits.held],[0,0,0]);
     assert.ok(leg.distance>0&&leg.energy>0);
   }
   assert.equal(on.waits.start,0);
@@ -1597,7 +1692,7 @@ test("an order reaches a ground machine with how many times it has been offered 
   }
 });
 
-test("a ground machine's trip reports reach the trip listeners as measured, and an order it gives back before collecting is booked released and offered to another machine",async()=>{
+test("a ground machine's trip reports reach the trip listeners as measured, quoted with the bid it won, and an order it gives back before collecting is booked released and offered to another machine",async()=>{
   const {describeEvent}=await import("../../scripts/lab_controls.js");
   const flight=guestCourier(),{from,fleet}=flight,trips=[];
   fleet.onTrip(report=>trips.push(report));
@@ -1614,7 +1709,12 @@ test("a ground machine's trip reports reach the trip listeners as measured, and 
   assert.equal(two.jobs.at(-1).offer,2);
   const failed=done("R2","failed");
   two.fail("R2 is blocked",failed);
-  assert.deepEqual(trips,[delivered,released,failed]);
+  assert.deepEqual(trips.map(({quoted,...trip})=>trip),[delivered,released,failed].map(({quoted,...done})=>({...done,homeEnergy:null,held:0})));
+  const sent=flight.rows("dispatch");
+  trips.forEach((trip,k)=>{
+    assert.equal(sent[k].vehicle,trip.id);
+    for(const key of ["seconds","energy"])assert.ok(Math.abs(trip.quoted[key]-sent[k].bid[key])<=.0005+1e-9,trip.outcome+" report quoted "+key+" "+trip.quoted[key]+" against the bid's "+sent[k].bid[key]);
+  });
   assert.deepEqual(flight.books.filter(book=>book.id==="K2").map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned","R1"],["released","R1"],["assigned","R2"],["released","R2"],["assigned","R1"]]);
   assert.equal(one.jobs.at(-1).offer,3);
   assert.deepEqual(flight.rows("released").map(describeEvent),["R1 gave the order back · Food bag to "+flight.to.name+" offered to another machine","R2 is blocked · Food bag to "+flight.to.name+" offered to another machine"]);
@@ -1632,7 +1732,7 @@ test("both order streams mark what they place as placed automatically",()=>{
   assert.deepEqual([fast?.placed,slow?.placed],["auto","auto"]);
 });
 
-test("a drone that must charge while carrying fails the order and reports the trip as failed, with the leg to the pickup and the leg it had flown since",()=>{
+test("a drone that must charge while carrying keeps the parcel, charges and delivers it, and reports one delivered trip with the leg to the pickup and the leg on through the charger to the drop",()=>{
   const flight=courier("camp",11),trips=[],{from,to}=pickupAndDrop(flight);
   flight.fleet.onTrip(report=>trips.push(report));
   flight.fleet.deliver({id:"T1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:600,placed:"auto"});
@@ -1642,9 +1742,10 @@ test("a drone that must charge while carrying fails the order and reports the tr
   const forced=forceCharge(flight,droneOf(pickup.vehicle));
   flight.run(1);
   assert.ok(forced());
-  assert.deepEqual(flight.books.filter(book=>book.id==="T1").map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned",pickup.vehicle],["pickup",pickup.vehicle],["failed",pickup.vehicle]]);
-  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.id,trip.legs.length,trip.job.offer]),[["failed",pickup.vehicle,2,1]]);
-  assert.ok(trips[0].legs[1].distance>0);
+  assert.ok(runUntil(flight,600,()=>trips.length>0),"the carried order never ended");
+  assert.deepEqual(flight.books.filter(book=>book.id==="T1").map(book=>[book.type,book.vehicle??null]),[["order",null],["assigned",pickup.vehicle],["pickup",pickup.vehicle],["delivered",pickup.vehicle]]);
+  assert.deepEqual(trips.map(trip=>[trip.outcome,trip.id,trip.legs.length,trip.job.offer]),[["delivered",pickup.vehicle,2,1]]);
+  assert.ok(trips[0].legs[1].waits.charging>0,"the leg through the charger names no charging");
   assert.deepEqual(flight.refused,[]);
 });
 
@@ -1662,4 +1763,71 @@ test("with a fleet of one, a click whose drone must charge before arriving waits
   assert.deepEqual([cancelled.type,cancelled.vehicle],["cancelled",null]);
   assert.equal(flight.ledger.orders(5).find(order=>order.id===first).status,"cancelled");
   assert.deepEqual(flight.refused,[]);
+});
+
+test("the express stream's deadline allows for the distance in metres, so the same streets give the same due time at any map scale",()=>{
+  const point=(role,name,x,z)=>({role,name,x,z,set:{x,y:0,z}});
+  const plain={points:[point("pickup","A",0,0),point("drop","B",120,160)]};
+  const mapped={points:[point("pickup","A",0,0),point("drop","B",30,40)],city:{scale:.25}};
+  const [onPlain,onMapped]=[plain,mapped].map(site=>createOrderStream(site,{seed:4}).next(10,0));
+  assert.equal(onPlain.due,onMapped.due);
+});
+
+test("a trip listener that throws loses only its own report: the next listener still gets it, the failure is counted, and the fleet keeps delivering",()=>{
+  const flight=courier("camp",11),outcomes=[],{from,to}=pickupAndDrop(flight);
+  flight.fleet.onTrip(()=>{throw Error("listener broke");});
+  flight.fleet.onTrip(report=>outcomes.push(report.outcome));
+  for(const id of ["T1","T2"]){
+    flight.fleet.deliver({id,kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:flight.fleet.clock+300,placed:"auto"});
+    assert.ok(runUntil(flight,120,()=>flight.books.some(book=>book.type==="delivered"&&book.id===id)),id+" was never delivered");
+  }
+  assert.deepEqual(outcomes,["delivered","delivered"]);
+  assert.equal(flight.fleet.tripFailures,2);
+  assert.deepEqual(flight.refused,[]);
+});
+
+const chicagoLayer=JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz",import.meta.url))));
+
+test("in a mapped city a drone's route, its booked distance, its Flight Record row and its trip report are in metres, not scene units",async()=>{
+  const {describeEvent}=await import("../../scripts/lab_controls.js");
+  const site=placeDeliveryPoints(placeChargers(citySite(chicagoLayer,{manifest})));
+  const space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels")))),scale=site.city.scale;
+  const poses=formation(space,space.home,6).map(p=>({...p,yaw:0})),events=[],books=[],trips=[];
+  const ledger=createLedger({vehicles:poses.map((_,i)=>({id:"D"+(i+1),kind:"drone"})),store:memoryStore(),now:()=>0,place:"city"});
+  const fleet=createFleet(space,poses,event=>events.push(event),()=>{},{energy:createEnergy(space,6),ledger:{record:event=>{books.push(event);return ledger.record(event);},enrol:vehicle=>ledger.enrol(vehicle)}});
+  fleet.onTrip(report=>trips.push(report));
+  const near=point=>Math.hypot(point.x-space.home.x,point.z-space.home.z);
+  const pickups=site.points.filter(point=>point.role==="pickup").sort((a,b)=>near(a)-near(b)),drops=site.points.filter(point=>point.role==="drop").sort((a,b)=>near(a)-near(b));
+  const [from,to]=[pickups[0],drops[0]];
+  fleet.deliver({id:"M1",kind:"deliver",from,to,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:900,placed:"auto"});
+  const taker=events.find(event=>event.event==="dispatch"),[startX,,startZ]=taker.from,start={x:startX,z:startZ},pick=hoverOver(space,from.set),drop=hoverOver(space,to.set);
+  for(let n=0;n<600*60&&!trips.length;n++)fleet.tick(1/60);
+  const delivered=books.find(book=>book.type==="delivered"),assigned=books.find(book=>book.type==="assigned");
+  assert.ok(delivered,"never delivered");
+  const straight=(Math.hypot(pick.x-start.x,pick.z-start.z)+Math.hypot(drop.x-pick.x,drop.z-pick.z))/scale;
+  assert.ok(taker.route>=straight-.002,"route "+taker.route+" against at least "+straight+" m");
+  assert.equal(assigned.bid.features.length,taker.route);
+  assert.ok(delivered.distance>=Math.hypot(drop.x-pick.x,drop.z-pick.z)/scale,"delivered "+delivered.distance+" m");
+  assert.ok(describeEvent(events.find(event=>event.event==="delivered")).includes(", "+Math.round(delivered.distance)+" m, "));
+  assert.ok(Math.abs(trips[0].distance-delivered.distance)<.002);
+  assert.ok(Math.abs(trips[0].quoted.length-taker.route)<.002);
+  assert.ok(Math.abs(trips[0].quoted.legs[0].length+trips[0].quoted.legs[1].length-trips[0].quoted.length)<1e-6);
+});
+
+test("a nearer machine the wind keeps from an order is passed over for the wind, not for its battery",()=>{
+  const order={kind:"deliver",from:{x:10,y:0,z:0},to:{x:20,y:0,z:0},payload:1};
+  const quotingAt=(id,x,energy)=>({id,kind:"drone",payload:2,busy:false,charge:100,pose:()=>({x,y:10,z:0}),routeTo:()=>({length:10,seconds:5,climb:0,energy,spare:20})});
+  const pick=chooseVehicle([quotingAt("D1",9,Infinity),quotingAt("D2",0,5)],order);
+  assert.equal(pick.vehicle.id,"D2");
+  assert.deepEqual(pick.passed,[{vehicle:"D1",reason:"D1 is nearer but cannot make it there in this wind"}]);
+  assert.equal(pick.bids.find(offer=>offer.vehicle==="D1").cause,"wind");
+});
+
+test("a drone sent somewhere in a storm says the wind keeps it back, not its battery",()=>{
+  const weather={temperature:5,windSpeed:16,windGust:25,windToward:[1,0]};
+  const flight=courier("camp",11,{air:()=>weather});
+  flight.fleet.send("survey");
+  flight.run(2);
+  const to=flight.site.points.find(point=>point.role==="drop");
+  assert.match(flight.fleet.send("D2 go to "+to.x.toFixed(1)+" "+to.z.toFixed(1))??"",/^D2 cannot make it to .+, too windy: .+ m\/s .+ the drone is rated for$/);
 });

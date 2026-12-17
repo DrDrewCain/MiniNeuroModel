@@ -1,5 +1,5 @@
 // @ts-check
-export const TEMPLATE_VERSION=1;
+export const TEMPLATE_VERSION=2;
 export const STILL_AIR=Object.freeze({windSpeed:0,temperature:15});
 export const FACTS_A=Object.freeze(["metres to pickup","metres to drop","kg","charge","wind","headwind","crosswind","celsius","rain","seconds to due"]);
 export const FACTS_B=Object.freeze([...FACTS_A,"route metres to pickup","route metres to drop","metres climbed","crossings"]);

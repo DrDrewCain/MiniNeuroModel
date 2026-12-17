@@ -70,6 +70,10 @@ export function ranking(standings, orders, filter = "all") {
   }));
 }
 
+export function countNote(ledger) {
+  return ledger?.restarted ? "The count and MiniMac's lessons began again because drones now fly at real speeds." : null;
+}
+
 export function totalsLine({delivered, failed, visited = 0, open}) {
   const reached = visited ? " · " + visited + (visited === 1 ? " place reached" : " places reached") : "";
   return delivered + " delivered" + reached + " · " + open + " on the way" + (failed ? " · " + failed + " failed" : "");
@@ -292,11 +296,11 @@ function installStyle() {
 
 export const BOARD_DECISIONS = 3;
 
-export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null}) {
+export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null, running = () => true}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0, reading = null;
   const views = new Map();
-  const header = make("header"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
+  const header = make("header"), restart = make("p", "obs-totals"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
   const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
   const decidedTitle = make("h2", null, "Latest decisions"), decided = make("ol", "obs-feed obs-decided"), all = make("button", "obs-all", "All decisions");
   decided.tabIndex = -1;
@@ -309,7 +313,7 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   record.hidden = true;
   record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
   const board = make("div", "obs-board"), reader = make("div");
-  board.append(totals, decidedTitle, decided, all, filters, calm, ranks, feedTitle, feed);
+  board.append(restart, totals, decidedTitle, decided, all, filters, calm, ranks, feedTitle, feed);
   all.type = "button";
   all.onclick = () => allDecisions?.();
   root.replaceChildren(header, board, record, reader);
@@ -330,10 +334,10 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function readDecision(id) {
     const entry = sheet ? decisions.entry(id) : null;
     if (!entry) return;
-    const answer = entry.outcome ? null : decisions.answer(id);
-    reading = {id, outcome: entry.outcome, said: JSON.stringify(answer)};
+    const moment = {answer: entry.outcome ? null : decisions.answer(id), running: running()};
+    reading = {id, outcome: entry.outcome, said: JSON.stringify(moment)};
     reader.hidden = false;
-    sheet.show(entry.decision, entry.outcome, {answer});
+    sheet.show(entry.decision, entry.outcome, moment);
     render();
     root.scrollTop = 0;
   }
@@ -341,12 +345,12 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function showReading() {
     const entry = decisions.entry(reading.id);
     if (!entry) { reading = null; sheet.hide(); return false; }
-    const answer = entry.outcome ? null : decisions.answer(reading.id);
-    const said = JSON.stringify(answer);
+    const moment = {answer: entry.outcome ? null : decisions.answer(reading.id), running: running()};
+    const said = JSON.stringify(moment);
     if (entry.outcome !== reading.outcome || said !== reading.said) {
       reading.outcome = entry.outcome;
       reading.said = said;
-      sheet.update(entry.decision, entry.outcome, {answer});
+      sheet.update(entry.decision, entry.outcome, moment);
     }
     return true;
   }
@@ -369,6 +373,8 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
     totals.hidden = nothing;
     calm.hidden = !nothing;
     setText(totals, totalsLine(sums));
+    restart.hidden = !countNote(current);
+    setText(restart, countNote(current) ?? "");
     setText(calm, !rows.length ? "No machines on this site yet." : current?.quiet ?? (sums.open ? "No deliveries yet · " + sums.open + " on the way" : "No deliveries yet"));
     const seen = new Set();
     rows.forEach((row, k) => {

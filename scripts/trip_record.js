@@ -82,7 +82,7 @@ function droneLeg(leg){
 
 function droneRoute(space,vehicle,order){
   const pickup=hoverOver(space,order.from.set),drop=hoverOver(space,order.to.set);
-  const first=vehicle.routeTo(pickup,vehicle.pose()),second=first&&vehicle.routeTo(drop,pickup);
+  const first=vehicle.routeTo(pickup,vehicle.pose(),{payload:0,handling:true}),second=first&&vehicle.routeTo(drop,pickup,{payload:order.payload??0,handling:true});
   if(!first||!second)return null;
   return {legs:[first,second],paths:[first,second].map(leg=>leg.path.map(xyz))};
 }

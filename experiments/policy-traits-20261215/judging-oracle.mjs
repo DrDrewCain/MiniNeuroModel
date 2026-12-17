@@ -1,5 +1,5 @@
-const sim = await import("../../scripts/policy_sim.js");
-const {bidWeights} = await import("../../scripts/dispatch.js");
+const sim = await import("./policy_sim.js");
+const {bidWeights} = await import("./dispatch.js");
 const JUDGE = sim.seeds(9101, 30);
 const K = {drone: {speed: 18, perMetre: 0.011, perClimb: 0.01, windSlow: 0.04, windEnergy: 0.03, climbSeconds: 0}, rover: {speed: 3, perMetre: 0.005, perClimb: 0.08, windSlow: 0, windEnergy: 0, climbSeconds: 3}};
 const oracleFor = (traits, cap) => Object.fromEntries(sim.FLEET.map(({id, kind}) => {

@@ -6,7 +6,7 @@
 - No learned memory or encoder matches the learner given 32 s directly.
 - The encoder trained by the labels gets 75% of that learner's gain over the plain rate. The rest stay near the plain rate.
 - A hand-made live table beats every network learner by far.
-- Among learners without a hand-made key, 32 s given directly is this study's working answer. It is not on the page: the page has no crossing learner, and what runs there is a regression on MiniMac's hidden state for delivery time and energy.
+- Among learners without a hand-made key, 32 s given directly is this study's working answer. It is not on the page: the page has no crossing learner, and what runs there is a regression on the trip's plain facts and on MiniMac's hidden state for delivery time and energy.
 
 The recount, by an independent AI agent with no part in the runs and before the gate and the ridge below, reproduced every label (0 of 16,066 asked moments differ), score and interval, and found no leak.
 

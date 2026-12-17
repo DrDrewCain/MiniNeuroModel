@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveModel,startLearner,fairComparison,offerFor,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
-import {USUAL_QUOTE} from "../../scripts/live_learner.js";
+import {createLiveModel,startLearner,offerFor,HEADS,BLEND,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {USUAL_QUOTE,JOINED} from "../../scripts/live_learner.js";
+import {TEMPLATE_VERSION} from "../../scripts/offer_facts.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
 import {mapStore} from "./lesson_store.mjs";
+import {isRunning,statusOf} from "../../scripts/machine_model.js";
 
 const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));};
 
@@ -37,11 +39,11 @@ function world({model=fakeModel(),store=mapStore(),lineLimit,rate,worker=learner
   live.follow(fleet);
   const offer=(job,machine,{seconds=60,at=10,pickup={x:100,z:0},drop={x:100,z:200}}={})=>{
     live.booked({type:"order",id:job,kind:"deliver",from:{name:"a",...pickup},to:{name:"b",...drop},due:at+600,at});
-    live.dispatched({event:"dispatch",id:job,vehicle:machine,from:[0,2,0],to:[pickup.x,2,pickup.z],bid:{seconds,energy:20,payload:1.5,charge:80,length:300,climb:10}});
+    live.dispatched({event:"dispatch",id:job,vehicle:machine,from:[0,2,0],to:[pickup.x,2,pickup.z],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds,energy:20,payload:1.5,charge:80,length:300,climb:10}});
     live.booked({type:"assigned",id:job,vehicle:machine,at});
   };
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto"}={})=>{
-    for(const listener of listeners)listener({id:machine,kind:"drone",outcome,seconds,energy,distance:300,legs:[],quoted:{seconds:60,energy:20},job:{id:job,kind:"deliver",at:10,due:610,offer,placed}});
+    for(const listener of listeners)listener({id:machine,kind:"drone",outcome,seconds,energy,distance:300,held:0,legs:[{distance:300,energy,seconds,waits:{signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0}}],quoted:{seconds:60,energy:20},job:{id:job,kind:"deliver",at:10,due:610,offer,placed}});
   };
   return {live,learner,model,store,offer,trip};
 }
@@ -54,8 +56,8 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   assert.equal(live.summary().waiting,1,"the order waits in line with its facts");
   model.state="ready";live.pump();
   assert.equal(model.calls.length,1);
-  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air:{windSpeed:4,windToward:[1,0],temperature:12,rain:0},t:10,due:610});
-  assert.deepEqual(model.calls[0].texts,[facts.textA]);
+  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air:{windSpeed:4,windToward:[1,0],temperature:12,rain:0},t:10,due:610,route:{toPickup:104,toDrop:212,climb:10,crossings:2}});
+  assert.deepEqual(model.calls[0].texts,[facts.textB],"MiniMac reads the offer with the planner's route");
   live.pump();
   assert.equal(model.calls.length,1,"one pass at a time");
   model.answer();
@@ -109,10 +111,11 @@ test("the facts of an offer come from one function, so the record and the pass r
   model.state="ready";
   await settle();
   offer("S1","D1");
-  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80}};
+  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds:60,energy:20,payload:1.5,charge:80}};
   const around={kindOf:id=>id==="D1"?"drone":null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
   const made=offerFor(row,{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around);
-  assert.equal(made?.facts.textA,model.calls[0].texts[0]);
+  assert.equal(made?.facts.textB,model.calls[0].texts[0]);
+  assert.equal(offerFor({...row,quote:undefined},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null,"no route from the planner, no offer");
   assert.deepEqual([made?.machine,made?.kind,made?.quote],["D1","drone",{seconds:60,energy:20}]);
   assert.equal(offerFor({...row,bid:{seconds:60}},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
   assert.equal(offerFor({...row,vehicle:"X9"},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
@@ -124,16 +127,18 @@ test("what MiniMac heard of an order can be asked before and after its trip, whi
   model.state="ready";
   await settle();
   offer("S1","D1");
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,expected:undefined});
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,reading:"reading",expected:undefined,stated:null,minimac:null});
   assert.equal(live.answerOf("S1","D2"),null);
   assert.equal(live.answerOf("S9","D1"),null);
   model.answer();
   await settle();
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  const quoted={by:"planner",value:60,planner:60,read:true,share:0,lately:null};
+  const stated={seconds:quoted,energy:{...quoted,value:20,planner:20}};
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,reading:"reading",expected:null,stated,minimac:null},"with no delivery yet the planner's bare quote is the number, and MiniMac has read the order");
   trip("S1","D1");
   await settle();
   assert.equal(learner.expected("S1#1"),undefined,"the learner forgets the job at its delivery");
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,reading:"never",expected:null,stated,minimac:null});
   assert.equal(live.answerOf("S1","D2"),null);
 });
 
@@ -251,30 +256,31 @@ test("lessons are kept per place and come back after a reload, and a model packa
   assert.ok(other.learner.expected("S2#1",RAW_HEAD),"the raw head does not depend on the package and keeps its lessons");
 });
 
-test("the card says what MiniMac expected, what the planner quoted and what it took, how many deliveries taught it, and that the planner still gives out the orders",async()=>{
+test("the card states one number and whose it is, then how far MiniMac is from being compared, and the last delivery in one line",async()=>{
   const {live,model,offer,trip}=world();
   await settle();
-  assert.deepEqual(live.lines("D1"),["No drone delivery has taught MiniMac yet","The route planner still gives out the orders"]);
+  assert.deepEqual(live.lines("D1"),["No drone delivery has taught MiniMac yet"]);
   offer("S1","D1");
-  assert.equal(live.lines("D1")[0],"This trip · MiniMac's pass is waiting in line · the route planner quoted 1 min");
+  assert.equal(live.lines("D1")[0],"The route planner quoted 1 min.","before the learner has answered, only the quote is known");
+  await settle();
+  assert.deepEqual(live.lines("D1").slice(0,2),["The route planner expects 1 min and 20% of its charge.","MiniMac is still learning here: 0 of 10 deliveries."]);
   model.state="ready";live.pump();model.answer();
   await settle();
-  assert.equal(live.lines("D1")[0],"This trip · MiniMac has read this order but has no drone lessons yet · the route planner quoted 1 min");
   trip("S1","D1");
   await settle();
-  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s · MiniMac had no drone lessons yet · the route planner quoted 1 min","Learned from 1 drone delivery, shared by all drones · it was D1's own","The route planner still gives out the orders"]);
+  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s, the route planner had expected 1 min.","Learned from 1 drone delivery, shared by all drones · it was D1's own"]);
   assert.equal(live.lines("D2")[0],"Learned from 1 drone delivery, shared by all drones · none by D2 yet");
   offer("S2","D2",{seconds:70});model.answer();
   await settle();
-  assert.equal(live.lines("D2")[0],"This trip · MiniMac expects 55 s · the route planner quoted 1 min 10 s");
+  assert.equal(live.lines("D2")[0],"The route planner expects 1 min 5 s and 8% of its charge.","its quote less the 5 s and 12% it was over on the one delivery so far");
   trip("S2","D2",{seconds:50});
   await settle();
-  assert.deepEqual(live.lines("D2"),["Last delivery took 50 s · MiniMac expected 55 s · the route planner quoted 1 min 10 s","Learned from 2 drone deliveries, shared by all drones · 1 was D2's own",
-    "Over the last 1 · MiniMac off by 5 s · the route planner by 20 s, or 15 s once its usual miss is added","The route planner still gives out the orders"]);
-  assert.deepEqual(live.lines("R1"),["No rover delivery has taught MiniMac yet","The route planner still gives out the orders"]);
+  assert.equal(live.lines("D2")[0],"Last delivery took 50 s, the route planner had expected 1 min 5 s.");
+  assert.deepEqual(live.lines("R1"),["No rover delivery has taught MiniMac yet"]);
+  assert.ok(!live.lines("D2").some(line=>line.includes("still gives out")),"that the planner gives out the orders is said in the sheet, not on the card");
   offer("S3","D1");trip("S3","D1",{seconds:48});
   await settle();
-  assert.equal(live.lines("D1")[0],"Last delivery took 48 s · MiniMac did not answer in time · the route planner quoted 1 min");
+  assert.equal(live.lines("D1")[0],"Last delivery took 48 s.","a trip that ended before the learner answered had no number stated");
   assert.ok(live.lines("D1").includes("Learned from 2 drone deliveries, shared by all drones · 1 was D1's own"),"a delivery MiniMac did not answer in time does not teach it");
   offer("S4","R1");model.answer();await settle();model.answer();await settle();trip("S4","R1");
   await settle();
@@ -293,7 +299,7 @@ test("a new physics version leaves the old lessons unread, and the card says the
   const again=world({store});
   await settle();
   assert.equal(again.learner.state().lessons,0);
-  assert.deepEqual(again.live.lines("D1"),["No drone delivery has taught MiniMac yet","The route planner still gives out the orders"]);
+  assert.deepEqual(again.live.lines("D1"),["No drone delivery has taught MiniMac yet"]);
 });
 
 test("two tabs on the same place: the first to keep its lessons keeps them, and the other says its own are kept for this visit only",async()=>{
@@ -357,20 +363,19 @@ test("an order offered again to another machine becomes that machine's own: the 
   assert.equal(live.summary().waiting,1);
   offer("S1","D2");
   assert.equal(live.summary().waiting,1,"the first offer's place in line is gone");
-  assert.ok(!live.lines("D1").some(line=>line.startsWith("This trip")),"the first machine no longer shows the order");
-  assert.equal(live.lines("D2")[0].split(" · ")[1],"MiniMac's pass is waiting in line");
+  assert.ok(!live.lines("D1").some(line=>line.includes("expects")),"the first machine no longer shows the order");
+  assert.match(live.lines("D2")[0],/^The route planner (expects|quoted) /);
   model.answer();await settle();
   model.answer();await settle();
   assert.ok(learner.expected("S1#2"),"the second offer was taken by the learner and heard");
-  assert.match(live.lines("D2")[0],/^This trip · MiniMac expects /);
+  assert.match(live.lines("D2")[0],/^The route planner (expects|quoted) /);
   offer("S3","D1");
   assert.equal(model.calls.length,1,"the first offer's pass is under way");
   offer("S3","D2");
   model.answer();await settle();
   assert.equal(learner.expected("S3#2"),undefined,"a pass on the first machine's facts is not heard for the second");
-  assert.equal(live.lines("D2")[0].split(" · ")[1],"MiniMac's pass is waiting in line");
   trip("S3","D1",{outcome:"released"});await settle();
-  assert.match(live.lines("D2")[0],/^This trip/,"a trip end from the first machine leaves the second machine's offer alone");
+  assert.match(live.lines("D2")[0],/^The route planner (expects|quoted) /,"a trip end from the first machine leaves the second machine's offer alone");
   model.answer();await settle();
   assert.ok(learner.expected("S3#2"));
   const s=live.summary();
@@ -378,30 +383,183 @@ test("an order offered again to another machine becomes that machine's own: the 
   assert.equal(s.offered,s.answered+s.late+s.leftOut+s.refused+s.withdrawn+s.waiting+(s.passing?1:0));
 });
 
-test("the comparison uses the same deliveries for MiniMac, the quote and the quote with its usual miss, and names the raw head only when it is closer",()=>{
-  const miss=seconds=>seconds===null?null:{seconds,energy:0};
-  const row=(minimac,quote,usual,raw)=>({t:0,error:{[MINIMAC_HEAD]:miss(minimac),quote:miss(quote),[USUAL_QUOTE]:miss(usual),[RAW_HEAD]:miss(raw)}});
-  const recent=[row(null,-40,null,null),row(10,-40,null,12),row(-20,-30,10,8),row(14,-50,-10,-18),row(null,-38,2,5)];
-  assert.deepEqual(fairComparison(recent),{count:2,minimac:17,quote:40,usual:10,raw:13});
-  assert.deepEqual(fairComparison([row(5,-40,0,9)]),{count:1,minimac:5,quote:40,usual:0,raw:9});
-  assert.equal(fairComparison([row(5,-40,null,9)]),null);
-});
-
-test("the card gives the quote with its usual miss beside the bare quote, and names the raw head when it is closer over the same deliveries",async()=>{
-  const {live,model,offer,trip}=world();
+test("once MiniMac is closer by enough, the card states its number after its reading lands, and the last delivery keeps it",async()=>{
+  const {live,learner,model,offer,trip}=world();
   model.state="ready";
   await settle();
-  const far=[100,900,300,1100,500,700];
-  for(const [n,x] of far.entries()){
-    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,n%2?1:-1);await settle();trip("S"+n,"D1",{seconds:30+x/20});await settle();
+  const xs=Array.from({length:40},(_,n)=>100+(n*37)%900);
+  for(const [n,x] of xs.entries()){
+    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,x/100);await settle();trip("S"+n,"D1",{seconds:30+x/20,energy:4+x/200});await settle();
   }
-  const lines=live.lines("D1");
-  const at=lines.findIndex(line=>line.startsWith("Over the last"));
-  assert.match(lines[at]??"",/^Over the last 5 · MiniMac off by (\d+) s · the route planner by .+, or .+ once its usual miss is added$/,lines.join(" / "));
-  const minimac=Number(/MiniMac off by (\d+) s/.exec(lines[at])?.[1]);
-  const raw=/^The same facts as plain numbers: off by (\d+) s$/.exec(lines[at+1]);
-  assert.ok(raw,"the raw head, closer here, is named: "+lines.join(" / "));
-  assert.ok(Number(raw[1])<minimac);
+  assert.equal(learner.kind("drone").gates.seconds.open,true,"the comparison opened for time");
+  offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  const [reading,lately]=live.lines("D2");
+  assert.equal(reading,"MiniMac is reading this order. The route planner quoted 1 min.");
+  assert.match(lately,/^Lately ([\d.]+ s|under 0\.1 s|\d+ min( \d+ s)?) off, the route planner ([\d.]+ s|under 0\.1 s|\d+ min( \d+ s)?)\.$/);
+  model.answer(0,6);
+  await settle();
+  const said=live.lines("D2")[0];
+  assert.match(said,/^MiniMac expects (\d+ min( \d+ s)?|\d+ s)( and [\d.]+% of its charge)?\.$/);
+  const stated=learner.stated("S99#1");
+  assert.equal(stated?.seconds.read,true);
+  trip("S99","D2",{seconds:62});
+  await settle();
+  assert.equal(live.lines("D2")[0],"Last delivery took 1 min 2 s, MiniMac had expected "+said.replace(/^MiniMac expects /,"").replace(/ and .*$/,"").replace(/\.$/,"")+".");
+});
+
+test("a trip that ends between the end of a pass and the learner's reply keeps MiniMac's reading, as the learner scored it",async()=>{
+  let holding=false;
+  const workers=[];
+  const made=world({worker:store=>{const worker=heldWorker(store,message=>holding&&message.type==="heard");workers.push(worker);return worker;}});
+  const {live,learner,model,offer,trip}=made;
+  model.state="ready";
+  await settle();
+  const xs=Array.from({length:40},(_,n)=>100+(n*37)%900);
+  for(const [n,x] of xs.entries()){
+    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,x/100);await settle();trip("S"+n,"D1",{seconds:30+x/20,energy:4+x/200});await settle();
+  }
+  assert.equal(learner.kind("drone").gates.seconds.open,true);
+  offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  const atOffer=learner.expected("S99#1",JOINED);
+  holding=true;
+  model.answer(0,6);
+  await settle();
+  assert.equal(workers[0].held.length,1,"the learner's reply is still on its way");
+  trip("S99","D2",{seconds:62});
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  const answer=live.answerOf("S99","D2");
+  assert.equal(answer?.stated?.seconds.read,true,"MiniMac had read the order");
+  assert.ok(answer?.minimac&&atOffer&&answer.minimac.seconds!==atOffer.seconds,"MiniMac's number is the one with its reading");
+  assert.equal(answer?.stated?.seconds.value,answer?.minimac?.seconds);
+  assert.match(live.lines("D2")[0],/^Last delivery took 1 min 2 s, MiniMac had expected \d/);
+});
+
+const openComparison=async({live,learner,model,offer,trip})=>{
+  model.state="ready";
+  await settle();
+  const xs=Array.from({length:40},(_,n)=>100+(n*37)%900);
+  for(const [n,x] of xs.entries()){
+    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,x/100);await settle();trip("S"+n,"D1",{seconds:30+x/20,energy:4+x/200});await settle();
+  }
+  assert.equal(learner.kind("drone").gates.seconds.open,true);
+};
+
+test("with the model not running every trip is the planner's, nothing waits for a pass, and the card says nothing of MiniMac",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="failed";
+  await settle();
+  assert.deepEqual(live.lines("D1"),[]);
+  offer("S1","D1");
+  await settle();
+  assert.equal(learner.stated("S1#1")?.seconds.by,"planner");
+  assert.deepEqual(live.lines("D1"),["The route planner expects 1 min and 20% of its charge."]);
+  assert.equal(live.answerOf("S1","D1")?.reading,"off");
+  assert.equal(model.calls.length,0);
+  trip("S1","D1");
+  await settle();
+  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s, the route planner had expected 1 min."]);
+  for(let n=2;n<=30;n++){offer("S"+n,"D1");await settle();trip("S"+n,"D1");await settle();}
+  assert.equal(learner.kind("drone").gates.seconds.seen,0,"the plain numbers alone never feed the comparison");
+  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s, the route planner had expected 55 s."],"its quote less the 5 s it is usually over");
+  assert.equal(live.summary().late,0);
+});
+
+test("a model that stops after the comparison opened leaves every new trip to the planner",async()=>{
+  const made=world();
+  await openComparison(made);
+  made.model.state="failed";
+  made.offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  assert.equal(made.learner.stated("S99#1")?.seconds.by,"planner");
+  assert.equal(made.live.lines("D2").length,1);
+  assert.match(made.live.lines("D2")[0],/^The route planner expects /);
+});
+
+test("whether MiniMac reads a new order follows the one rule of whether its model is running",async()=>{
+  for(const state of ["loading","ready","restarting","failed","off"]){
+    const made=world();
+    await openComparison(made);
+    made.model.state=state;
+    made.offer("S99","D2",{pickup:{x:600,z:0}});
+    await settle();
+    assert.equal(made.learner.stated("S99#1")?.seconds.by,isRunning(statusOf(state))?"minimac":"planner",state);
+  }
+});
+
+test("while the model loads, an order MiniMac will read has not been read yet",async()=>{
+  const made=world();
+  await openComparison(made);
+  made.model.state="loading";
+  made.offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  assert.equal(made.learner.stated("S99#1")?.seconds.by,"minimac");
+  assert.equal(made.live.lines("D2")[0],"MiniMac has not read this order yet. The route planner quoted 1 min.");
+  assert.equal(made.live.answerOf("S99","D2")?.reading,"waiting");
+  made.model.state="ready";made.live.pump();
+  assert.equal(made.live.lines("D2")[0],"MiniMac is reading this order. The route planner quoted 1 min.");
+  made.model.answer(0,6);
+  await settle();
+  assert.match(made.live.lines("D2")[0],/^MiniMac expects /);
+});
+
+test("a late reply from the place before never lands on this place's trip of the same number and machine",async()=>{
+  const workers=[];
+  let holding=true;
+  const hold=message=>holding&&message.place==="site:camp"&&(message.type==="scored"||message.type==="saved");
+  const made=world({worker:store=>{const worker=heldWorker(store,hold);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  made.live.use("site:other",otherPlace);
+  await settle();
+  made.offer("S1","D1",{seconds:70});made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1",{seconds:66});
+  await settle();
+  const before=made.live.answerOf("S1","D1"),card=made.live.lines("D1");
+  assert.equal(before?.stated?.seconds.planner,70);
+  assert.equal(card[0],"Last delivery took 1 min 6 s, the route planner had expected 1 min 10 s.");
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  assert.deepEqual(made.live.answerOf("S1","D1"),before);
+  assert.deepEqual(made.live.lines("D1"),card);
+});
+
+test("a trip that teaches nothing and ends before the learner's reply keeps MiniMac's reading too, and says when the reply is in",async()=>{
+  let holding=false;
+  const workers=[];
+  const made=world({worker:store=>{const worker=heldWorker(store,message=>holding&&message.type==="heard");workers.push(worker);return worker;}});
+  await openComparison(made);
+  const {live,learner,model,offer,trip}=made;
+  offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  const atOffer=learner.expected("S99#1",JOINED);
+  holding=true;
+  model.answer(0,6);
+  await settle();
+  live.halted();
+  trip("S99","D2",{seconds:62});
+  const reply=live.replyOf("S99","D2");
+  assert.ok(reply,"a reply is on its way");
+  assert.equal(live.replyOf("S99","D1"),null);
+  let replied=false;
+  reply.then(()=>{replied=true;});
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  assert.equal(replied,true);
+  const answer=live.answerOf("S99","D2");
+  assert.equal(answer?.stated?.seconds.read,true);
+  assert.ok(answer?.minimac&&atOffer&&answer.minimac.seconds!==atOffer.seconds);
+  assert.equal(answer?.stated?.seconds.value,answer?.minimac?.seconds);
+  assert.match(live.lines("D2")[0],/^Last delivery took 1 min 2 s, MiniMac had expected \d/);
+  offer("S100","D2");trip("S100","D2");
+  assert.equal(live.replyOf("S100","D2"),null,"nothing to wait for when the page had no number or reading");
 });
 
 const deadWorker=()=>{const worker={onmessage:null,onerror:null,terminate(){},postMessage(){}};setImmediate(()=>worker.onerror?.());return worker;};
@@ -472,4 +630,162 @@ test("with two tabs on one place only the tab whose lessons are saved says MiniM
   assert.equal(first.kept,true);
   assert.equal(second.kept,false);
   assert.match(second.made.learner.state().unkept??"",/another tab/);
+});
+
+const otherPlace={kindOf:id=>({D1:"drone",D2:"drone",R1:"rover"})[id]??null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
+
+function heldWorker(store,hold){
+  const worker={onmessage:null,onerror:null,held:[],terminate(){}};
+  const serve=serveLearner({post:message=>{const send=()=>worker.onmessage?.({data:structuredClone(message)});if(hold(message))worker.held.push(send);else setImmediate(send);},store});
+  worker.postMessage=message=>{serve(structuredClone(message));};
+  return worker;
+}
+
+test("a lesson is counted against its own place, so a change of place while two trips end does not make a lost lesson look kept",async()=>{
+  const made=world({wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer(0,1);await settle();
+  made.offer("S2","D2");made.live.pump();made.model.answer(0,Number.NaN);await settle();
+  made.trip("S1","D1");made.trip("S2","D2");
+  const kept=[made.live.lessonOf("S1","D1"),made.live.lessonOf("S2","D2")];
+  made.live.use("site:other",otherPlace);
+  assert.deepEqual(await Promise.all(kept),[true,false]);
+});
+
+test("the same order number ending in two places keeps the two lessons apart, and the slow one still settles",async()=>{
+  const workers=[];
+  let holding=true;
+  const hold=message=>holding&&message.place==="site:camp"&&(message.type==="scored"||message.type==="saved");
+  const made=world({worker:store=>{const worker=heldWorker(store,hold);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  const first=made.live.lessonOf("S1","D1");
+  made.live.use("site:other",otherPlace);
+  await settle();
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  assert.equal(await made.live.lessonOf("S1","D1"),true);
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  assert.equal(await Promise.race([first,settle().then(()=>"never settled")]),true);
+});
+
+test("the planner's route at the offer goes into both MiniMac's text and the plain numbers, never its seconds or energy",()=>{
+  const around={kindOf:id=>({D1:"drone",R1:"rover"})[id]??null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:.25};
+  const order={from:{x:100,z:0},to:{x:100,z:200},due:610};
+  const drone=offerFor({vehicle:"D1",from:[0,2,0],quote:{pickup:56.73,drop:682.153,climb:182.647,crossings:0},bid:{seconds:141.385,energy:6.345,payload:1.6,charge:78.039}},order,10,around);
+  assert.deepEqual(drone?.facts.b.slice(10),[57,682,183,0]);
+  assert.ok(drone?.facts.textB.endsWith(", route 57 m and 682 m, climb 183 m, 0 crossings"));
+  assert.ok(!/141|6\.3/.test(drone?.facts.textB??""),"the quote's seconds and energy are not in the text");
+  const rover=offerFor({vehicle:"R1",from:[0,0,0],quote:{pickup:2.239,drop:806.893,climb:0,crossings:null},bid:{seconds:504.518,energy:13.486,payload:1.6,charge:74.564}},order,10,around);
+  assert.ok(rover?.facts.textB.endsWith(", route 2 m and 807 m, climb 0 m, 0 crossings"),"a ground route that does not count crossings says 0, as measured");
+  assert.equal(TEMPLATE_VERSION,2);
+  assert.equal(HEADS[MINIMAC_HEAD].template,2);
+  assert.ok("planner" in HEADS[MINIMAC_HEAD]&&"planner" in HEADS[RAW_HEAD],"route metres change with the planner, so both heads carry its version");
+  assert.deepEqual(BLEND,{hidden:MINIMAC_HEAD,raw:RAW_HEAD});
+});
+
+test("the plain numbers of set B go to the learner, with the joined number and the stated number coming back",async()=>{
+  const {live,learner,model,offer,trip,store}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1");
+  await settle();
+  offer("S2","D2");
+  await settle();
+  assert.ok(learner.expected("S2#1",JOINED),"the joined number is known at the offer");
+  const before=learner.stated("S2#1");
+  assert.equal(before?.seconds.by,"planner");
+  assert.equal(before?.seconds.value,55,"the quote of 60 s less the 5 s it was over on the one delivery so far");
+  model.answer();
+  await settle();
+  assert.ok(learner.stated("S2#1"));
+  const sent=[...store.writes].length;
+  assert.ok(sent>=1);
+});
+
+test("a delivery and an offer in one step, in the order the page gets them: the offer is predicted with that delivery learned",async()=>{
+  const {learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1",{seconds:55});
+  offer("S2","D2");
+  await settle();
+  const said=learner.expected("S2#1",RAW_HEAD);
+  assert.ok(said&&Math.abs(said.seconds-55)<1e-9,"the lesson that ended in the same step is in the prediction");
+  assert.equal(learner.stated("S2#1")?.seconds.value,55,"and in the planner's usual miss");
+});
+
+test("what a trip ends with keeps the number stated at the offer and the plain numbers, and the learner forgets them",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1");
+  await settle();
+  offer("S2","D2");
+  await settle();
+  const stated=learner.stated("S2#1"),minimac=learner.expected("S2#1",JOINED);
+  assert.ok(stated&&minimac);
+  assert.deepEqual(live.answerOf("S2","D2"),{heard:false,reading:"reading",expected:undefined,stated,minimac});
+  trip("S2","D2",{seconds:58});
+  await settle();
+  assert.deepEqual(live.answerOf("S2","D2"),{heard:false,reading:"never",expected:undefined,stated,minimac});
+  assert.equal(learner.stated("S2#1"),null,"the learner keeps no number for an order that ended");
+  offer("S3","D1");
+  await settle();
+  assert.ok(learner.stated("S3#1"));
+  live.halted();
+  trip("S3","D1",{outcome:"failed",seconds:null,energy:null});
+  await settle();
+  assert.equal(learner.stated("S3#1"),null,"nor for an order that ended without a lesson");
+  assert.ok(live.answerOf("S3","D1")?.stated);
+});
+
+test("MiniMac's own number follows its reading on either side, so both misses can be told after the trip",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  for(let n=1;n<=3;n++){
+    offer("S"+n,"D1",{seconds:60+n});
+    model.answer(0,n);
+    await settle();
+    trip("S"+n,"D1",{seconds:50+n*3});
+    await settle();
+  }
+  offer("S9","D2",{seconds:70});
+  await settle();
+  const atOffer=learner.expected("S9#1",JOINED);
+  model.answer(0,5);
+  await settle();
+  const atRead=learner.expected("S9#1",JOINED);
+  assert.ok(atOffer&&atRead);
+  assert.notDeepEqual(atRead,atOffer,"the reading moved MiniMac's number");
+  assert.equal(learner.stated("S9#1")?.seconds.by,"planner");
+  assert.deepEqual(live.answerOf("S9","D2")?.minimac,atRead);
+});
+
+test("an order left out of the line or refused is one MiniMac will not read, and the answer says so",async()=>{
+  const {live,model,offer}=world({lineLimit:1});
+  await settle();
+  offer("S1","D1");offer("S2","D2");
+  await settle();
+  assert.equal(live.answerOf("S1","D1")?.reading,"never","left out of the line");
+  assert.equal(live.answerOf("S2","D2")?.reading,"waiting","still in line while the model loads");
+  model.state="ready";live.pump();
+  assert.equal(live.answerOf("S2","D2")?.reading,"reading","being read");
+  model.refuse();
+  await settle();
+  assert.equal(live.answerOf("S2","D2")?.reading,"never","refused");
 });

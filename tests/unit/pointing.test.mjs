@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {citySite, cityLookup} from "../../scripts/city_layer.js";
-import {airspace, packagesFor, formation, createFleet, expedition} from "../../scripts/flight.js";
+import {airspace, packagesFor, formation, createFleet, expedition, motionOf} from "../../scripts/flight.js";
 import {placeChargers, createEnergy} from "../../scripts/energy.js";
-import {placeDeliveryPoints, createOrderStream} from "../../scripts/delivery.js";
+import {placeDeliveryPoints, createOrderStream, parcelKinds} from "../../scripts/delivery.js";
 import {createLedger} from "../../scripts/ledger.js";
 import {createGestures, createPointer, aimOf, rowsAddedBy, nearerReason, distanceWords} from "../../scripts/pointing.js";
 import {rng, hash} from "../../scripts/living_world.js";
+import {droneLimits} from "../../scripts/drone_limits.js";
 
 const chicago = JSON.parse(gunzipSync(readFileSync(new URL("../../assets/cities/chicago-downtown.json.gz", import.meta.url))));
 const manifest = JSON.parse(readFileSync(new URL("../../assets/models/manifest.json", import.meta.url)));
@@ -25,7 +26,7 @@ function fleetOnSite({settle = 10, books = true, count = 6, where = space, surve
   const answers = [];
   const handle = {
     go(x, z, name) { answers.push(fleet.errand(x, z, name)); return answers.at(-1); },
-    ledger, get errands() { return fleet.errands; }, get vehicles() { return fleet.vehicles; }, get energy() { return energy.snapshot(poses); }, get held() { return fleet.held; }
+    ledger, get errands() { return fleet.errands; }, get vehicles() { return fleet.vehicles; }, get energy() { return energy.snapshot(poses); }
   };
   let wall = 0;
   const pointer = createPointer({fleet: () => handle, log, scale: () => where === space ? scale : 1, clock: () => wall});
@@ -49,6 +50,13 @@ function rankedFree(fleet, point) {
 }
 
 const indexOf = id => Number(id.slice(1)) - 1;
+
+function pointAwayFromTheOthers(poses, index, reach) {
+  const others = poses.filter((_, k) => k !== index), here = poses[index];
+  const centre = {x: others.reduce((sum, p) => sum + p.x, 0) / others.length, z: others.reduce((sum, p) => sum + p.z, 0) / others.length};
+  const away = Math.atan2(here.z - centre.z, here.x - centre.x);
+  return {x: here.x + reach * Math.cos(away), z: here.z + reach * Math.sin(away)};
+}
 const clickOrders = run => run.fleet.errands.filter(e => run.clicked.includes(e.id));
 const visits = ledger => ledger.orders(Infinity).filter(order => order.kind === "visit");
 const booked = (ledger, id) => ledger.orders(Infinity).find(order => order.id === id) ?? null;
@@ -64,7 +72,7 @@ function everyDroneOnTypedErrands(run) {
 
 test("one click sends the nearest free drone at once and the readout names it", () => {
   const {fleet, poses, send, fly} = fleetOnSite();
-  const target = {x: poses[3].x + 18, z: poses[3].z + 9};
+  const target = pointAwayFromTheOthers(poses, 3, Math.hypot(18, 9));
   const ranked = rankedFree(fleet, target);
   assert.ok(ranked[1].gap > ranked[0].gap * 1.2, "the test point has one clear nearest drone");
   const shown = send(target.x, target.z, "Test street");
@@ -72,9 +80,10 @@ test("one click sends the nearest free drone at once and the readout names it", 
   assert.equal(shown.title, ranked[0].id + " on its way");
   const errand = fleet.errands.find(e => e.index === indexOf(shown.machine));
   assert.ok(errand && flat(errand.point, target) < 1e-6, "the named drone holds the errand for the clicked point");
-  const before = flat(poses[indexOf(shown.machine)], target);
-  fly(3);
-  assert.ok(flat(poses[indexOf(shown.machine)], target) < before - 5, "the named drone is closing on the point");
+  const before = flat(poses[indexOf(shown.machine)], target), stopping = droneLimits.cruise / droneLimits.braking, speedingUp = 3;
+  fly(stopping + speedingUp);
+  const halfOfWhatSpeedingUpFromRestCovers = droneLimits.speedUp * speedingUp * speedingUp / 4 * scale;
+  assert.ok(flat(poses[indexOf(shown.machine)], target) < before - halfOfWhatSpeedingUpFromRestCovers, "the named drone is closing on the point");
 });
 
 test("the readout gives the route distance the fleet quoted for the drone it sent and no time, since the quoted time runs short", () => {
@@ -84,7 +93,7 @@ test("the readout gives the route distance the fleet quoted for the drone it sen
   const quote = log.find(row => row.event === "dispatch" && row.command === "Quoted place");
   assert.equal(shown.machine, quote.vehicle);
   assert.ok(Number.isFinite(quote.bid.seconds), "the fleet still quotes a time");
-  assert.equal(shown.detail, distanceWords(quote.route / scale));
+  assert.equal(shown.detail, distanceWords(quote.route));
 });
 
 test("the distance shown is the route the fleet quoted, not the straight line", () => {
@@ -99,7 +108,7 @@ function scriptedFleet() {
   let refusal = null, answer = null, busy = null, hover = 2.3, silent = false, noisy = false;
   const handle = {
     vehicles: [{id: "D1", kind: "drone", index: 0, busy: false, pose: () => ({...at})}],
-    energy: {drones: ["working"]}, held: false, ledger: {orders: () => book.map(order => ({...order})).reverse()},
+    energy: {drones: ["working"]}, ledger: {orders: () => book.map(order => ({...order})).reverse()},
     get errands() { return errands; },
     go(x, z, name) {
       if (refusal) return refusal;
@@ -111,14 +120,14 @@ function scriptedFleet() {
       log.unshift({event: "command", id, command: name, agents: 1});
       if (busy) { log.unshift({event: "waiting", id, command: name, message: busy}); return null; }
       errands.splice(0, errands.length, {index: 0, id, kind: "click", label: name, point: {x, y: hover, z}, arrived: false});
-      log.unshift({event: "dispatch", id, command: name, vehicle: "D1", drone: 1, from: [at.x, at.y, at.z], to: [x, hover, z], route: 400, bid: {seconds: 70}, nearer: []});
+      log.unshift({event: "dispatch", id, command: name, vehicle: "D1", drone: 1, from: [at.x, at.y, at.z], to: [x, hover, z], route: 1600, bid: {seconds: 70}, nearer: []});
       return answer;
     }
   };
   function takeLater(nearer) {
     const {id} = book.at(-1), x = 100, z = 0;
     errands.splice(0, errands.length, {index: 0, id, kind: "click", label: "Later", point: {x, y: hover, z}, arrived: false});
-    log.unshift({event: "dispatch", id, command: "Later", vehicle: "D1", drone: 1, from: [at.x, at.y, at.z], to: [x, hover, z], route: 440, bid: {seconds: 30}, nearer});
+    log.unshift({event: "dispatch", id, command: "Later", vehicle: "D1", drone: 1, from: [at.x, at.y, at.z], to: [x, hover, z], route: 1760, bid: {seconds: 30}, nearer});
   }
   return {log, errands, sent, book, handle, at, takeLater,
     refuse: reason => { refusal = reason; }, keepTrying: sentence => { answer = sentence; }, hoverAt: y => { hover = y; }, allBusy: reason => { busy = reason; },
@@ -154,7 +163,7 @@ test("a waiting click taken later names the machine passed over, from the taker'
   const {allBusy, takeLater, pointer} = scriptedFleet();
   allBusy("Every vehicle is busy or charging");
   assert.equal(pointer.send({x: 100, z: 0, name: "Later"}).state, "waiting");
-  takeLater([{vehicle: "D4", distance: 30, why: "on a delivery", charge: 60, charging: false}]);
+  takeLater([{vehicle: "D4", distance: 120, nearerBy: 280, why: "on a delivery", charge: 60, charging: false}]);
   const view = pointer.refresh();
   assert.equal(view.title, "D1 on its way");
   assert.equal(view.detail, "1.8 km");
@@ -287,14 +296,18 @@ test("the marker stays where the drone will stop over the clicked point until it
   const stop = fleet.errands.find(e => e.index === indexOf(shown.machine)).point;
   assert.deepEqual(shown.pin, stop);
   assert.deepEqual([stop.x, stop.z], [target.x, target.z]);
+  const motion = motionOf(space), drone = poses[indexOf(shown.machine)], ceiling = space.site.ceiling;
+  const overEverything = (ceiling - drone.y) / motion.climb + (ceiling - stop.y) / motion.descent + flat(drone, stop) / motion.cruise;
+  const ramps = motion.climb / motion.liftUp + motion.climb / motion.liftBraking + motion.descent / motion.liftUp + motion.descent / motion.liftBraking + motion.cruise / motion.speedUp + motion.cruise / motion.braking;
+  const longestHop = Math.ceil(overEverything + ramps);
   let arrivedView = null;
-  for (let k = 0; k < 40 && !arrivedView; k++) {
+  for (let k = 0; k < longestHop && !arrivedView; k++) {
     fly(1);
     const view = pointer.refresh();
     if (fleet.errands.find(e => e.index === indexOf(shown.machine))?.arrived) arrivedView = view;
     else assert.ok(view.pin, "marker shown while the drone is on its way");
   }
-  assert.ok(arrivedView, "the drone arrived within 40 s");
+  assert.ok(arrivedView, "the drone arrived within the " + longestHop + " s a hop up to the ceiling, across and down takes");
   assert.equal(arrivedView.pin, null);
   assert.equal(arrivedView.title, shown.machine + " is there");
 });
@@ -533,7 +546,7 @@ test("a drone that frees up later takes the waiting click and the readout follow
   assert.equal(view.title, view.machine + " on its way");
   const quote = log.find(row => row.event === "dispatch" && row.command === "Later place");
   assert.equal(quote.vehicle, view.machine);
-  assert.equal(view.detail, distanceWords(quote.route / scale));
+  assert.equal(view.detail, distanceWords(quote.route));
 });
 
 test("when a nearer drone is on a delivery the readout names it and says so", () => {
@@ -556,22 +569,23 @@ test("when a nearer drone is on a delivery the readout names it and says so", ()
 
 test("the nearer-drone sentence comes from the fleet's dispatch row alone and stays quiet when no machine was passed over", () => {
   const row = (nearer, extra = {}) => ({vehicle: "D2", from: [0, 3, 0], to: [40, 2.3, 0], nearer, ...extra});
-  const listed = (why, extra = {}) => row([{vehicle: "D4", distance: 10, why, charge: 31, charging: false, ...extra}]);
-  assert.equal(nearerReason({dispatch: listed("slower trip"), scale: 0.25}), "D4 is 120 m nearer, but D2 gets there sooner");
-  assert.equal(nearerReason({dispatch: listed("not priced, slower to reach"), scale: 0.25}), "D4 is 120 m nearer, but D2 gets there sooner");
-  assert.equal(nearerReason({dispatch: listed("short of charge"), scale: 0.25}), "D4 is nearer but at 31%");
-  assert.equal(nearerReason({dispatch: listed("short of charge", {charge: null}), scale: 0.25}), "D4 is nearer but short of charge");
-  assert.equal(nearerReason({dispatch: listed("no way there"), scale: 0.25}), "D4 is nearer but has no way there");
-  assert.equal(nearerReason({dispatch: listed("on a delivery"), scale: 0.25}), "D4 is nearer but on a delivery");
-  assert.equal(nearerReason({dispatch: listed("on another errand"), scale: 0.25}), "D4 is nearer but on another errand");
-  assert.equal(nearerReason({dispatch: listed("charging as you asked", {charging: true}), scale: 0.25}), "D4 is nearer but charging as you asked");
-  assert.equal(nearerReason({dispatch: listed("slower trip", {charging: true}), scale: 0.25}), "D4 is nearer but charging");
-  assert.equal(nearerReason({dispatch: listed("busy", {charging: true}), scale: 0.25}), "D4 is nearer but charging");
-  assert.equal(nearerReason({dispatch: row([{vehicle: "D4", distance: 30, why: "busy"}, {vehicle: "D5", distance: 12, why: "on a delivery"}]), scale: 0.25}), "D5 is nearer but on a delivery");
-  assert.equal(nearerReason({dispatch: listed("slower trip", {distance: 39}), scale: 0.25}), null);
-  assert.equal(nearerReason({dispatch: row([]), scale: 0.25}), null);
-  assert.equal(nearerReason({dispatch: row(undefined), scale: 0.25}), null);
-  assert.equal(nearerReason({dispatch: null, scale: 0.25}), null);
+  const listed = (why, extra = {}) => row([{vehicle: "D4", distance: 40, nearerBy: 120, why, charge: 31, charging: false, ...extra}]);
+  assert.equal(nearerReason({dispatch: listed("slower trip")}), "D4 is 120 m nearer, but D2 gets there sooner");
+  assert.equal(nearerReason({dispatch: listed("not priced, slower to reach")}), "D4 is 120 m nearer, but D2 gets there sooner");
+  assert.equal(nearerReason({dispatch: listed("short of charge")}), "D4 is nearer but at 31%");
+  assert.equal(nearerReason({dispatch: listed("short of charge", {charge: null})}), "D4 is nearer but short of charge");
+  assert.equal(nearerReason({dispatch: listed("no way there")}), "D4 is nearer but has no way there");
+  assert.equal(nearerReason({dispatch: listed("on a delivery")}), "D4 is nearer but on a delivery");
+  assert.equal(nearerReason({dispatch: listed("on another errand")}), "D4 is nearer but on another errand");
+  assert.equal(nearerReason({dispatch: listed("charging as you asked", {charging: true})}), "D4 is nearer but charging as you asked");
+  assert.equal(nearerReason({dispatch: listed("slower trip", {charging: true})}), "D4 is nearer but charging");
+  assert.equal(nearerReason({dispatch: listed("busy", {charging: true})}), "D4 is nearer but charging");
+  assert.equal(nearerReason({dispatch: row([{vehicle: "D4", distance: 120, nearerBy: 40, why: "busy"}, {vehicle: "D5", distance: 48, nearerBy: 112, why: "on a delivery"}])}), "D5 is nearer but on a delivery");
+  assert.equal(nearerReason({dispatch: listed("slower trip", {nearerBy: 9.9})}), null);
+  assert.equal(nearerReason({dispatch: listed("slower trip", {nearerBy: 10})}), "D4 is 10 m nearer, but D2 gets there sooner");
+  assert.equal(nearerReason({dispatch: row([])}), null);
+  assert.equal(nearerReason({dispatch: row(undefined)}), null);
+  assert.equal(nearerReason({dispatch: null}), null);
 });
 
 test("when the fleet moves a click off another drone's spot the marker follows and the readout says so", () => {
@@ -590,6 +604,21 @@ test("when the fleet moves a click off another drone's spot the marker follows a
   assert.equal(shown.machine, "D" + (taken.index + 1));
   assert.deepEqual([shown.pin.x, shown.pin.z], [taken.point.x, taken.point.z]);
   assert.equal(shown.note, "Stops " + distanceWords(shift / scale) + " off the spot: another drone is there");
+});
+
+test("a drone clicked while the fleet is held flies there under a card that never says it is not moving", () => {
+  const {fleet, poses, pointer, send, fly} = fleetOnSite();
+  fleet.stop();
+  fly(6);
+  const shown = send(poses[4].x + 30, poses[4].z + 10, "Clicked place");
+  const index = Number(shown.machine.slice(1)) - 1, start = {...poses[index]}, said = new Set();
+  for (let n = 0; n < 200 * 60 && !["there", "done"].includes(pointer.refresh().state); n++) {
+    const before = {...poses[index]};
+    fly(1 / 60);
+    if (flat(poses[index], before) / scale * 60 > 1) said.add(pointer.refresh().title);
+  }
+  assert.ok(flat(poses[index], start) / scale > 20, "the clicked drone did not fly");
+  assert.deepEqual([...said].filter(title => title.includes("not moving")), []);
 });
 
 test("a drone named as sent that does not move is not called on its way", () => {
@@ -716,4 +745,47 @@ test("distances read plainly", () => {
   assert.equal(distanceWords(4), "10 m");
   assert.equal(distanceWords(1234), "1.2 km");
   assert.equal(distanceWords(null), null);
+});
+
+function flatTown(scale) {
+  const half = 4000 * scale, ceiling = 120 * scale, site = {kind: "city", extent: [-half, half, -half, half], ceiling, start: [0, 0], seed: 3, zones: [], city: {scale}};
+  const safe = (x, y, z) => Math.abs(x) <= half && Math.abs(z) <= half && y >= 0 && y <= ceiling;
+  return {site, safe, height: () => 0, home: {x: 0, y: 10 * scale, z: 0}};
+}
+
+function clickInTown(scale, nearerBy) {
+  const space = flatTown(scale), at = metres => metres * scale, log = [];
+  const busy = {x: 3000, z: 600}, poses = [{x: 0, y: at(10), z: 0, yaw: 0}, {x: at(busy.x), y: at(10), z: at(busy.z), yaw: 0}];
+  const fleet = createFleet(space, poses, row => log.unshift(row), () => {}, {timer: () => 0});
+  const handle = {go: (x, z, name) => fleet.errand(x, z, name), get errands() { return fleet.errands; }, get vehicles() { return fleet.vehicles; }, energy: {drones: ["working", "working"]}, ledger: null};
+  const pointer = createPointer({fleet: () => handle, log, scale: () => scale, clock: () => 0});
+  const spot = (name, x, z) => ({name, x: at(x), z: at(z), set: {x: at(x), y: 0, z: at(z)}});
+  fleet.deliver({id: "P1", kind: "deliver", from: spot("Pickup", busy.x, busy.z * 2), to: spot("Drop", busy.x, busy.z * 4), parcel: parcelKinds[0], payload: parcelKinds[0].kg, due: 900});
+  const target = (busy.x ** 2 + busy.z ** 2 - nearerBy ** 2) / (2 * (busy.x - nearerBy));
+  const shown = pointer.send({x: at(target), z: 0, name: "Same corner"});
+  return {title: shown.title, detail: shown.detail, nearer: shown.nearer};
+}
+
+test("the same click in the same real place reads the same on the card at scale 1 and at a quarter, because every length the fleet books is metres", () => {
+  for (const nearerBy of [25, 6]) {
+    const plain = clickInTown(1, nearerBy), mapped = clickInTown(0.25, nearerBy);
+    assert.deepEqual(mapped, plain, "nearer by " + nearerBy + " m");
+    assert.match(plain.title, /^D1 /);
+  }
+  assert.equal(clickInTown(1, 25).nearer, "D2 is nearer but on a delivery");
+  assert.equal(clickInTown(1, 6).nearer, null);
+});
+
+test("after Home a drone clicked and then stopped by a typed stop is shown as not moving while the fleet holds", () => {
+  const {fleet, poses, log, pointer, send, fly} = fleetOnSite();
+  fleet.send("home");
+  for (let n = 0; n < 300 && !log.some(row => row.event === "arrived" && row.command === "Home"); n++) fly(1);
+  assert.ok(log.some(row => row.event === "arrived" && row.command === "Home"), "the fleet never got home");
+  const shown = send(poses[3].x + 30, poses[3].z + 10, "The far gate");
+  fly(3);
+  assert.equal(pointer.refresh().title, shown.machine + " on its way");
+  fleet.send("stop");
+  fly(5);
+  assert.equal(pointer.refresh().title, shown.machine + " is not moving");
+  assert.equal(pointer.refresh().detail, "The fleet is holding");
 });

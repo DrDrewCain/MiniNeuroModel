@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLedger, rewardFor, orderReward, REWARD, browserStore} from "../../scripts/ledger.js";
+import {createLedger, rewardFor, orderReward, REWARD, browserStore, VERSION} from "../../scripts/ledger.js";
 
 const vehicles = [
   {id: "D1", kind: "drone", air: true, speed: 4.25, payload: 2, range: 900},
@@ -11,6 +11,13 @@ const memory = () => {
   const values = {};
   return {values, get: key => values[key], set: (key, value) => { values[key] = value; }};
 };
+
+test("the ledger's version is exported and names the key its books are read from", () => {
+  const asked = [];
+  createLedger({vehicles, store: {get: key => { asked.push(key); return null; }, set: () => {}}, now: () => 0, place: "versioned"});
+  assert.ok(Number.isInteger(VERSION));
+  assert.ok(asked.includes("minimac.ledger.v" + VERSION + ".versioned"), "the ledger read " + asked.join(", "));
+});
 const make = (store = memory(), place = "city:Chicago") => createLedger({vehicles, store, now: () => 1_800_000_000_000, place});
 const where = name => ({name, x: 1, z: 2});
 
@@ -463,4 +470,20 @@ test("an order given back before pickup returns to waiting, may be assigned agai
   record({type:"pickup",id:"A",vehicle:"D1"});
   assert.deepEqual(record({type:"released",id:"A",vehicle:"D1",reason:"had to charge"}),{accepted:false,reason:"Order A is already picked up"});
   assert.deepEqual(ledger.totals().failed,0);
+});
+
+test("tallies stored by an earlier ledger version are not loaded, and the ledger says the count began again once, only when the old count held a delivery, failure or visit",()=>{
+  const store=memory();
+  deliver(make(store),"a","D1");
+  const [key]=Object.keys(store.values),saved=JSON.parse(store.values[key]);
+  delete store.values[key];
+  store.values[key.replace(/\.v\d+\./,".v1.")]=JSON.stringify({...saved,version:1});
+  const first=make(store);
+  assert.equal(first.restarted,true);
+  assert.equal(first.totals().delivered,0);
+  assert.equal(make(store).restarted,false);
+  assert.equal(make(memory()).restarted,false);
+  const idle=memory();
+  idle.values[key.replace(/\.v\d+\./,".v1.")]=JSON.stringify({version:1,vehicles:{D1:{...saved.vehicles.D1,delivered:0,failed:0,visited:0}}});
+  assert.equal(make(idle).restarted,false);
 });

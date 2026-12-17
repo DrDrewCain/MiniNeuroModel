@@ -1,4 +1,4 @@
-const sim = await import("../../scripts/policy_sim.js");
+const sim = await import("./policy_sim.js");
 const TRAIN = sim.seeds(1, 20), SECOND = sim.seeds(21, 20), JUDGE = sim.seeds(9101, 30);
 const f = (s, d = 4) => s.mean.toFixed(d) + " ± " + s.sd.toFixed(d);
 const r = sim.compare({train: TRAIN, second: SECOND, test: JUDGE});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {serialize} from "node:v8";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {KIND_CAP} from "../../scripts/live_learner.js";
-import {HEADS,QUOTE,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {HEADS,QUOTE,BLEND,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {mapStore} from "./lesson_store.mjs";
 
 function seeded(seed){
@@ -53,4 +53,78 @@ test("a lesson's vector leaves with the kind's cap and the lesson with its machi
   assert.ok(a);
   assert.deepEqual(b,a,"the reloaded learner says exactly what the first one says");
   assert.deepEqual(used.kinds.drone,posts[0].findLast(message=>message.type==="scored").kindStatus);
+});
+
+test("the comparison and the joined number survive a reload, past the kind's cap, and say the same afterwards",async()=>{
+  const store=mapStore(),random=seeded(9),posts=[[],[]];
+  const first=serveLearner({post:message=>posts[0].push(message),store});
+  first({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const offer=(serve,n,x)=>serve({type:"offer",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+  const hear=(serve,n,x)=>serve({type:"hear",place:"camp",job:"S"+n+"#1",head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+  for(let n=1;n<=KIND_CAP+30;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    offer(first,n,x);hear(first,n,x);
+    await first({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const before=posts[0].findLast(message=>message.type==="scored").kindStatus.gates;
+  assert.equal(before.seconds.open,true);
+  const second=serveLearner({post:message=>posts[1].push(message),store});
+  await second({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  assert.deepEqual(posts[1].find(message=>message.type==="used").kinds.drone.gates,before);
+  const x=Array.from({length:14},()=>Math.round(random()*1000));
+  for(const serve of [first,second]){offer(serve,999,x);await hear(serve,999,x);}
+  const [a,b]=posts.map(list=>list.findLast(message=>message.type==="heard").stated);
+  assert.equal(a.seconds.by,"minimac");
+  assert.deepEqual(b,a,"the reloaded learner states exactly the same number, from the same side");
+});
+
+test("the reply to a delivery carries the number stated before its lesson, never one made after the outcome was known",async()=>{
+  const random=seeded(11),posts=[];
+  const serve=serveLearner({post:message=>posts.push(message),store:mapStore()});
+  serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const offer=(job,n,x)=>serve({type:"offer",place:"camp",job,kind:"drone",machine:"D"+(1+n%3),t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+  const hear=(job,x)=>serve({type:"hear",place:"camp",job,head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+  for(let n=1;n<=80;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    offer("S"+n+"#1",n,x);hear("S"+n+"#1",x);
+    await serve({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const x=Array.from({length:14},()=>Math.round(random()*1000));
+  offer("Q#1",81,x);await hear("Q#1",x);
+  const heard=posts.findLast(message=>message.type==="heard"&&message.job==="Q#1");
+  assert.equal(heard.stated.seconds.by,"minimac");
+  assert.equal(heard.stated.seconds.read,true);
+  await serve({type:"deliver",place:"camp",job:"Q#1",kind:"drone",machine:"D1",outcome:{seconds:heard.joined.seconds+300,energy:heard.joined.energy+40},teaches:true});
+  const scored=posts.findLast(message=>message.type==="scored"&&message.job==="Q#1");
+  assert.deepEqual(scored.stated,heard.stated,"the stated number is the one fixed when MiniMac's reading landed");
+  assert.deepEqual(scored.joined,heard.joined,"MiniMac's own number is the one it had before the outcome");
+  offer("Q#2",82,x);await hear("Q#2",x);
+  const again=posts.findLast(message=>message.type==="heard"&&message.job==="Q#2");
+  assert.notDeepEqual(again.joined,heard.joined,"the lesson moved MiniMac, so a number made after the outcome would differ");
+});
+
+test("one service moves between places with nothing of one place in the other, and each comes back as it was",async()=>{
+  const random=seeded(12),posts=[],store=mapStore();
+  const serve=serveLearner({post:message=>posts.push(message),store});
+  await serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  for(let n=1;n<=60;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    serve({type:"offer",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D1",t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+    serve({type:"hear",place:"camp",job:"S"+n+"#1",head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+    await serve({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D1",outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const camp=posts.findLast(message=>message.type==="scored").kindStatus;
+  assert.equal(camp.gates.seconds.open,true);
+  await serve({type:"use",place:"chicago",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const fresh=posts.findLast(message=>message.type==="used");
+  assert.equal(fresh.place,"chicago");
+  assert.deepEqual(fresh.kinds,{});
+  assert.equal(fresh.taught[RAW_HEAD]??0,0);
+  await serve({type:"offer",place:"chicago",job:"C1#1",kind:"drone",machine:"D1",t:1,quote:{seconds:90,energy:5},inputs:{[RAW_HEAD]:Array.from({length:14},()=>500)}});
+  const offered=posts.findLast(message=>message.type==="expected");
+  assert.deepEqual([offered.stated.seconds.by,offered.stated.seconds.planner],["planner",90],"no usual miss and no comparison from the camp");
+  await serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const back=posts.findLast(message=>message.type==="used");
+  assert.equal(back.taught[RAW_HEAD],60);
+  assert.deepEqual(back.kinds.drone.gates,camp.gates);
 });

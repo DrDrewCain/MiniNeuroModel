@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize} from "../../scripts/machine_model.js";
+import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize,isRunning} from "../../scripts/machine_model.js";
 import {expedition,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
 import {placeChargers,createEnergy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
@@ -138,7 +138,7 @@ test("the page's model client reports megabytes read, experts in memory and the 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const blank=new Uint8Array(160*96*4);
 
-const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,legs:[],
+const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,held:0,legs:[{distance:812,energy:3.25,seconds:41.5,waits:{signal:0,giveWay:0,start:0,handling:0,chosen:0,charging:0,wind:0}}],
   quoted:{length:800,seconds:38,energy:3.1,climb:0},job,...extra});
 const jobOf=(offer,placed)=>({id:"O7",kind:"deliver",at:12,due:null,offer,placed});
 
@@ -151,7 +151,7 @@ test("a machine learns only from a delivered trip report whose job was its first
     tripReport("delivered",jobOf(2,"auto")),tripReport("delivered",jobOf(1,"user")),tripReport("delivered",jobOf(null,null)),
     tripReport("delivered",jobOf("1","auto")),tripReport("delivered",undefined),tripReport("released",jobOf(1,"auto")),
     tripReport("failed",jobOf(1,"auto")),tripReport("delivered",jobOf(1,"auto"),{seconds:NaN}),tripReport("delivered",jobOf(1,"auto"),{id:7}),
-    tripReport("delivered",{offer:1,placed:"auto"}),null,"delivered"
+    tripReport("delivered",{offer:1,placed:"auto"}),tripReport("delivered",jobOf(1,"auto"),{held:120}),null,"delivered"
   ];
   for(const report of refused)assert.equal(machines.report(report),false,JSON.stringify(report));
   assert.equal(taught.length,1);
@@ -256,4 +256,9 @@ test("on the page's drone, a real delivery reaches the learner and a released or
   assert.ok(released.every(id=>!taught.some(t=>t.order===id)));
   assert.ok(trips.some(trip=>trip.outcome==="released"),"a released trip was reported and not taught");
   assert.ok(taught.every(t=>t.id===delivered.get(t.order)&&t.vehicle===t.id&&Number.isFinite(t.took)&&Number.isFinite(t.spent)&&Object.keys(t).length===5));
+});
+
+test("the model is running while it loads, is ready or starts again, and not once it has failed or is off",()=>{
+  assert.deepEqual(["loading","ready","restarting","failed"].map(state=>isRunning(statusOf(state))),[true,true,true,false]);
+  assert.equal(isRunning(offStatus("an automated browser")),false);
 });

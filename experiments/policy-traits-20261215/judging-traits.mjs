@@ -1,4 +1,4 @@
-const sim = await import("../../scripts/policy_sim.js");
+const sim = await import("./policy_sim.js");
 const TRAIN = sim.seeds(1, 20), JUDGE = sim.seeds(9101, 30);
 const K = {drone: {speed: 18, perMetre: 0.011, perClimb: 0.01, windSlow: 0.04, windEnergy: 0.03, climbSeconds: 0}, rover: {speed: 3, perMetre: 0.005, perClimb: 0.08, windSlow: 0, windEnergy: 0, climbSeconds: 3}};
 const fleet = sim.policiesFor(0);

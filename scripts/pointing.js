@@ -65,7 +65,6 @@ export function distanceWords(metres) {
 }
 
 const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const along = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const known = value => value !== undefined && value !== null;
 const MOVING = new Set(["routing", "going", "held", "still"]);
 const OPEN = new Set(["waiting", "there", ...MOVING]);
@@ -85,16 +84,15 @@ function passedReason(entry, sent, lead) {
   return entry.vehicle + " is nearer but " + entry.why;
 }
 
-export function nearerReason({dispatch, scale = 1}) {
-  const listed = Array.isArray(dispatch?.nearer) ? dispatch.nearer.filter(entry => Number.isFinite(entry.distance)) : [];
-  if (!listed.length || !Array.isArray(dispatch.from) || !Array.isArray(dispatch.to)) return null;
-  const nearest = listed.reduce((best, entry) => entry.distance < best.distance ? entry : best);
-  const lead = (along(dispatch.from, dispatch.to) - nearest.distance) / scale;
-  return lead < NEARER_BY ? null : passedReason(nearest, dispatch.vehicle, lead);
+export function nearerReason({dispatch}) {
+  const listed = Array.isArray(dispatch?.nearer) ? dispatch.nearer.filter(entry => Number.isFinite(entry.nearerBy)) : [];
+  if (!listed.length) return null;
+  const nearest = listed.reduce((best, entry) => entry.nearerBy > best.nearerBy ? entry : best);
+  return nearest.nearerBy < NEARER_BY ? null : passedReason(nearest, dispatch.vehicle, nearest.nearerBy);
 }
 
-function quoteOf(row, scale) {
-  return {metres: Number.isFinite(row?.route) ? row.route / scale : null};
+function quoteOf(row) {
+  return {metres: Number.isFinite(row?.route) ? row.route : null};
 }
 
 function fleetWide(row, drones) {
@@ -156,8 +154,8 @@ export function createPointer({fleet, log, scale = () => 1, clock = () => perfor
     const dispatch = rows.find(row => row.event === "dispatch" && row.id === current.id) ?? null;
     if (dispatch) {
       current.drone = dispatch.drone ?? null;
-      current.quote = quoteOf(dispatch, scale());
-      current.nearer = nearerReason({dispatch, scale: scale()});
+      current.quote = quoteOf(dispatch);
+      current.nearer = nearerReason({dispatch});
     }
     return refresh();
   }
@@ -211,8 +209,8 @@ export function createPointer({fleet, log, scale = () => 1, clock = () => perfor
       if (assignedLater) {
         const dispatch = log.find(row => row.event === "dispatch" && row.id === current.id) ?? null;
         current.reason = null;
-        current.quote = quoteOf(dispatch, scale());
-        current.nearer = nearerReason({dispatch, scale: scale()});
+        current.quote = quoteOf(dispatch);
+        current.nearer = nearerReason({dispatch});
       }
     }
     if (gap !== null && current.gap !== null && gap < current.gap - 1) current.moved = true;
@@ -221,7 +219,7 @@ export function createPointer({fleet, log, scale = () => 1, clock = () => perfor
     const machine = vehicle?.id ?? null;
     if (current.arrived) return view("there", machine);
     if (current.routeNote) return view("routing", machine);
-    if (handle.held) return view("held", machine);
+    if (vehicle?.standing) return view("held", machine);
     if (!current.moved && clock() - current.since > STILL_AFTER) return view("still", machine);
     return view("going", machine);
   }
