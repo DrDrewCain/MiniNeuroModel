@@ -22,7 +22,8 @@ VISIT = "0123456789abcdef0123456789abcdef"
 MODEL = "06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357"
 TODAY = date(2026, 12, 16)
 STEP: dict[str, object] = {"option": "D3", "kind": "drone", "answer": "expected",
-                           "expected": {"seconds": 141.2, "energy": 3.25}, "lately": {"seconds": 18.4, "energy": 0.41, "count": 40},
+                           "expected": {"seconds": 141.2, "energy": 3.25},
+                           "lately": {"seconds": 18.4, "energy": 0.41, "count": 40},
                            "quote": {"seconds": 150, "energy": 3.9}, "score": 203.4, "wh": 21.06, "late": False, "ruled": None}
 UNABLE: dict[str, object] = {"option": "R1", "kind": "rover", "answer": "none", "expected": None, "lately": None,
                              "quote": None, "score": None, "wh": None, "late": None, "ruled": "payload"}
@@ -78,11 +79,11 @@ def test_both_kinds_of_record_pass_the_shape_check() -> None:
 
 
 def test_a_click_without_text_or_time_allowed_and_a_choice_by_minimac_pass() -> None:
+    unpriced = step(option="D4", answer="none", expected=None, lately=None)
     click = decision(text=None, allowed=None, rule="soonest",
-                     steps=[step(answer="none", expected=None, lately=None), unable(), step(option="D4", answer="none",
-                                                                                         expected=None, lately=None)])
+                     steps=[step(answer="none", expected=None, lately=None), unable(), unpriced])
     assert thought_problem(click) is None
-    assert thought_problem(decision(**{"from": None, "to": None})) is None
+    assert thought_problem({**decision(), "from": None, "to": None}) is None
     assert thought_problem(decision(to="\u4e00" * 80)) is None
     assert thought_problem(decision(by="minimac", why=None, rule="expected frugal")) is None
     assert thought_problem(decision(steps=[STEP, unable(ruled="charge", quote={"seconds": 9, "energy": 1}, late=True)])) is None
@@ -91,9 +92,9 @@ def test_a_click_without_text_or_time_allowed_and_a_choice_by_minimac_pass() -> 
 REFUSED_DECISIONS = {
     "an unknown key": decision(extra=1),
     "a place name that is too long": decision(to="a" * 81),
-    "an empty place name": decision(**{"from": ""}),
+    "an empty place name": {**decision(), "from": ""},
     "a place name that is not text": decision(to=5),
-    "a place name with half a surrogate pair": decision(**{"from": "Caf\ud83d"}),
+    "a place name with half a surrogate pair": {**decision(), "from": "Caf\ud83d"},
     "a missing key": {k: v for k, v in decision().items() if k != "why"},
     "a boolean offer": decision(offer=True),
     "a float offer": {**decision(), "offer": 1.0},
@@ -114,10 +115,10 @@ REFUSED_DECISIONS = {
     "a priced machine without a score": decision(steps=[step(score=None)]),
     "a priced machine without its lateness": decision(steps=[step(late=None)]),
     "a ruled-out machine with a score": decision(steps=[STEP, unable(ruled="charge", quote={"seconds": 9, "energy": 1},
-                                                                   late=False, score=12)]),
+                                                                     late=False, score=12)]),
     "a ruled-out machine with watt-hours": decision(steps=[STEP, unable(ruled="charge", wh=3)]),
     "a machine that cannot carry it with a quote": decision(steps=[STEP, unable(quote={"seconds": 9, "energy": 1},
-                                                                              late=False)]),
+                                                                                late=False)]),
     "lateness without a quote": decision(steps=[STEP, unable(ruled="route", late=True)]),
     "a numeric lateness": decision(steps=[step(late=0)]),
     "a kind that is not a name": decision(steps=[step(kind="drone one")]),
@@ -184,6 +185,11 @@ def test_a_lesson_the_learner_did_not_keep_is_an_outcome_that_did_not_teach_and_
     assert thought_problem(outcome(taught=False, why="lesson not kept")) is None
 
 
+@pytest.mark.parametrize("why", ["not the first offer", "placed by hand", "fleet stopped"])
+def test_a_measured_trip_that_did_not_teach_keeps_minimacs_miss(why: str) -> None:
+    assert thought_problem(outcome(taught=False, why=why)) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",
@@ -222,7 +228,8 @@ def test_a_record_over_the_record_limit_is_refused(monkeypatch: pytest.MonkeyPat
 def test_each_record_is_one_ascii_line_whatever_its_text_holds(tmp_path: Path) -> None:
     text = "one\ntwo\r  \u0085\x00\x1bé\U0001F600"
     kept = store(tmp_path)
-    assert kept.append([decision(text=text, place="new\nyork"), outcome()]) == (2, 0)
+    counted = kept.append([decision(text=text, place="new\nyork"), outcome()])
+    assert counted == (2, 0)
     raw = (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes()
     assert raw.count(b"\n") == 2 and raw.endswith(b"\n")
     assert all(byte < 0x7f for byte in raw)
@@ -260,13 +267,17 @@ def test_the_file_only_grows_and_no_earlier_byte_changes(tmp_path: Path) -> None
 
 def test_a_record_sent_twice_changes_nothing_a_reader_sees(tmp_path: Path) -> None:
     kept = store(tmp_path)
-    assert kept.append([decision(), outcome()]) == (2, 0)
+    first = kept.append([decision(), outcome()])
+    assert first == (2, 0)
     once = read_thoughts(tmp_path / "thoughts")
     raw = (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes()
-    assert kept.append([decision(), outcome()]) == (0, 2)
-    assert kept.append([decision(order="T9"), decision(order="T9")]) == (1, 1)
+    resent = kept.append([decision(), outcome()])
+    assert resent == (0, 2)
+    doubled = kept.append([decision(order="T9"), decision(order="T9")])
+    assert doubled == (1, 1)
     again = ThoughtStore(tmp_path / "thoughts", today=lambda: TODAY)
-    assert again.append([decision(), outcome()]) == (0, 2)
+    after_restart = again.append([decision(), outcome()])
+    assert after_restart == (0, 2)
     assert (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes().startswith(raw)
     twice = read_thoughts(tmp_path / "thoughts")
     assert twice.pairs[0] == once.pairs[0] and twice.counts["repeated"] == 0 and twice.counts["conflicting"] == 0
@@ -274,7 +285,8 @@ def test_a_record_sent_twice_changes_nothing_a_reader_sees(tmp_path: Path) -> No
 
 def test_a_resend_just_after_midnight_is_still_known(tmp_path: Path) -> None:
     store(tmp_path, date(2026, 12, 15)).append([decision()])
-    assert store(tmp_path, date(2026, 12, 16)).append([decision(), outcome()]) == (1, 1)
+    next_day = store(tmp_path, date(2026, 12, 16)).append([decision(), outcome()])
+    assert next_day == (1, 1)
     assert not (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes().count(b'"type":"decision"')
 
 
@@ -293,7 +305,8 @@ def test_the_day_limit_refuses_the_whole_batch_and_writes_nothing(tmp_path: Path
     with pytest.raises(StoreFull):
         kept.append([decision(order="T2"), decision(order="T3")])
     assert path.read_bytes() == before
-    assert kept.append([decision(order="T2")]) == (1, 0)
+    after_refusal = kept.append([decision(order="T2")])
+    assert after_refusal == (1, 0)
 
 
 def test_the_directory_limit_counts_every_day_and_survives_a_restart(tmp_path: Path) -> None:
@@ -414,8 +427,10 @@ def written(folder: Path) -> bytes:
 
 def test_the_route_keeps_a_batch_and_answers_how_many_were_new(served: tuple[int, Path]) -> None:
     port, folder = served
-    assert post(port, body(decision(), outcome())) == (200, b'{"kept":2,"known":0}')
-    assert post(port, body(decision(), outcome())) == (200, b'{"kept":0,"known":2}')
+    first = post(port, body(decision(), outcome()))
+    assert first == (200, b'{"kept":2,"known":0}')
+    resent = post(port, body(decision(), outcome()))
+    assert resent == (200, b'{"kept":0,"known":2}')
     assert written(folder) == line_of(decision()) + line_of(outcome())
 
 
@@ -425,7 +440,8 @@ def test_the_route_has_no_way_to_read_the_files_back(served: tuple[int, Path]) -
     connection = HTTPConnection("127.0.0.1", port, timeout=20)
     try:
         connection.request("GET", "/thoughts", headers={"Host": f"127.0.0.1:{port}"})
-        assert connection.getresponse().status == 404
+        answer = connection.getresponse()
+        assert answer.status == 404
     finally:
         connection.close()
 
@@ -459,17 +475,20 @@ def test_a_request_outside_the_guards_is_refused_and_writes_nothing(served: tupl
 
 def test_a_refused_record_refuses_the_whole_request(served: tuple[int, Path]) -> None:
     port, folder = served
-    assert post(port, body(decision(), decision(order="T2", extra=1)))[0] == 400
+    status, _ = post(port, body(decision(), decision(order="T2", extra=1)))
+    assert status == 400
     assert written(folder) == b""
 
 
 def test_the_request_limit_is_exact(served: tuple[int, Path]) -> None:
     port, folder = served
     data = body(decision())
-    assert post(port, data + b" " * (REQUEST_LIMIT - len(data)))[0] == 200
+    exact_status, _ = post(port, data + b" " * (REQUEST_LIMIT - len(data)))
+    assert exact_status == 200
     head = (f"POST /thoughts HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-MiniMac: 1\r\nContent-Type: application/json\r\n"
             f"Content-Length: {REQUEST_LIMIT + 1}\r\nConnection: close\r\n\r\n").encode()
-    assert raw_request(port, head) == 400
+    over_status = raw_request(port, head)
+    assert over_status == 400
     assert written(folder) == line_of(decision())
 
 
@@ -480,7 +499,8 @@ def test_a_full_store_answers_507_and_writes_nothing(tmp_path: Path) -> None:
     server = serve(lab, 0)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
     try:
-        assert post(server.server_port, body(decision()))[0] == 507
+        status, _ = post(server.server_port, body(decision()))
+        assert status == 507
     finally:
         server.shutdown()
         server.server_close()
@@ -492,7 +512,8 @@ def test_a_failed_write_is_a_server_error_and_never_follows_a_link(served: tuple
     target = tmp_path / "elsewhere.txt"
     target.write_bytes(b"keep\n")
     (folder / "2026-12-16.jsonl").symlink_to(target)
-    assert post(port, body(decision()))[0] == 500
+    status, _ = post(port, body(decision()))
+    assert status == 500
     assert target.read_bytes() == b"keep\n"
 
 
@@ -501,7 +522,8 @@ def test_the_route_is_off_without_the_option(tmp_path: Path) -> None:
     server = serve(lab, 0)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
     try:
-        assert post(server.server_port, body(decision()))[0] == 404
+        status, _ = post(server.server_port, body(decision()))
+        assert status == 404
     finally:
         server.shutdown()
         server.server_close()
@@ -543,20 +565,23 @@ COPY_SCRIPT = """
 const {createCopier,decisionRecord,outcomeRecord,stepOf,newVisit,thoughtId} = await import(process.argv[2]);
 const port = process.argv[1], visit = newVisit(), model = "%s";
 const made = {model, lessons: 41, learner: 1, physics: 1, planner: 1, seed: 7};
-const plan = (option, kind = "drone") => ({option, kind, quote: {seconds: 150.5, energy: 3.9}, score: 203.25, wh: 21.06, late: false, ruled: null});
+const plan = (option, kind = "drone") => ({option, kind, quote: {seconds: 150.5, energy: 3.9}, score: 203.25, wh: 21.06,
+  late: false, ruled: null});
 const decide = (order, offer, changes) => decisionRecord({visit, order, offer, place: "chicago", machine: "D3", kind: "drone",
   t: 812.25, text: "drone order: pickup 512 m, drop 1200 m", template: 1, steps: [stepOf(plan("D3"), null)], choice: "D3",
   by: "planner", why: "not earned yet", rule: "frugal", busy: 1, unseen: 2, unlisted: 0, allowed: 600, made, ...changes});
 const end = (order, offer, changes) => outcomeRecord({id: thoughtId(visit, order, offer), seconds: 139.9, energy: 3.31,
   error: null, taught: true, why: null, ...changes});
 const records = [
-  decide("T1", 1, {steps: [stepOf(plan("D3"), {seconds: 141.23456789012345, energy: 0.1 + 0.2}, {seconds: 18.4, energy: 0.41, count: 40})]}),
+  decide("T1", 1, {steps: [stepOf(plan("D3"), {seconds: 141.23456789012345, energy: 0.1 + 0.2},
+    {seconds: 18.4, energy: 0.41, count: 40})]}),
   decide("T2", 1, {machine: "R1", kind: "rover", choice: "R1", steps: [stepOf(plan("R1", "rover"), null)]}),
   end("T1", 1, {error: {seconds: 1.3333333333333333, energy: -0.06}}),
   decide("T3", 1, {steps: [stepOf(plan("D3"), undefined)], why: "model not ready", place: "S\\u00e3o Paulo \\u{1F681}",
     text: "line one\\nline two\\r\\u2028\\u0085\\u0000\\u001b \\u00e9 \\u4e00 \\u{1F600}"}),
   end("T2", 1, {seconds: 300, energy: 9.5, taught: false, why: "fleet stopped"}),
-  decide("T4", 1, {by: "minimac", why: null, rule: "expected frugal", steps: [stepOf(plan("D1"), {seconds: 90, energy: 2}), stepOf(plan("D2"), null), stepOf(plan("D3"), undefined)]}),
+  decide("T4", 1, {by: "minimac", why: null, rule: "expected frugal", steps: [stepOf(plan("D1"), {seconds: 90, energy: 2}),
+    stepOf(plan("D2"), null), stepOf(plan("D3"), undefined)]}),
   end("T3", 1, {seconds: null, energy: null, taught: false, why: "not delivered"}),
   decide("T5", 2, {}),
   end("T5", 2, {taught: false, why: "not the first offer"}),
@@ -630,7 +655,8 @@ def test_the_browser_store_and_copier_keep_and_copy_thoughts(served: tuple[int, 
     assert seen["pieces"] == [{"orders": ["T5", "T4"], "end": False}, {"orders": ["T3", "T2+"], "end": False},
                               {"orders": [], "end": True}]
     upgrade = seen["afterUpgrade"]
-    assert (upgrade["state"]["kept"], upgrade["state"]["count"], upgrade["state"]["dropped"], upgrade["pending"]) == ("browser", 5, 2, 0)
+    assert (upgrade["state"]["kept"], upgrade["state"]["count"], upgrade["state"]["dropped"],
+            upgrade["pending"]) == ("browser", 5, 2, 0)
     assert (upgrade["again"], upgrade["fresh"], upgrade["pendingNow"]) == ("duplicate", "added", ["dT6"])
     assert seen["older"]["state"]["kept"] == "visit" and seen["older"]["add"] == "added"
     assert seen["shape"] == {"version": 2, "indexes": ["id", "key", "t"], "rows": 6}

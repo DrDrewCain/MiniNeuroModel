@@ -12,7 +12,7 @@ import {bidWeights} from "./dispatch.js";
 /** @typedef {import("./thoughts.js").Estimate} Estimate */
 /** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
 /** @typedef {{decision:Decision,outcome:Outcome|null}} Kept */
-/** @typedef {{waiting?:boolean,answer?:Answer|null}} Moment */
+/** @typedef {{waiting?:boolean,answer?:Answer|null,earlier?:Kept|null}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
 /** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,lately:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,read:string|null,readNote:string}} DecisionView */
 
@@ -78,11 +78,14 @@ function lowest(steps,measure){
 /** @param {Decision} decision */
 const someRuledOut=decision=>decision.steps.some(step=>step.ruled!==null);
 
-/** @param {Step} winner @param {Decision} decision @returns {Said} */
-function onlyOne(winner,decision){
+/** @param {string} scope */
+const theOnly=scope=>scope?"the only one"+scope:"the only machine";
+
+/** @param {Step} winner @param {Decision} decision @param {string} scope @returns {Said} */
+function onlyOne(winner,decision,scope){
   if(decision.unseen&&someRuledOut(decision))return {text:winner.option+" was the only one of those compared that could take it, the others were ruled out",rival:null};
   if(decision.unseen&&winner.score!==null)return {text:"No other free machine was near enough to beat "+winner.option+" under the planner's fixed weights",rival:null};
-  return {text:winner.option+" was the only machine that could take it"+(decision.steps.length>1?", the others were ruled out":""),rival:null};
+  return {text:winner.option+" was "+theOnly(scope)+" that could take it"+(decision.steps.length>1?", the others were ruled out":""),rival:null};
 }
 
 /** @param {number} a @param {number} b */
@@ -98,14 +101,14 @@ function byWeights(winner,pool){
   return {text:capital(weights())+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
 }
 
-/** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @returns {Said|null} */
-function soonest(winner,pool,decision){
+/** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @param {string} scope @returns {Said|null} */
+function soonest(winner,pool,decision,scope){
   const rival=lowest(pool.filter(step=>step!==winner),secondsOf);
   const mine=secondsOf(winner);
   if(mine===null)return null;
   if(!rival&&decision.unseen&&someRuledOut(decision))return {text:winner.option+" was the only one of those compared that could go, in "+duration(mine),rival:null};
   if(!rival&&decision.unseen)return {text:winner.option+" could get there soonest, in "+duration(mine)+UNBEATEN,rival:null};
-  if(!rival)return {text:winner.option+" was the only machine that could go",rival:null};
+  if(!rival)return {text:winner.option+" was "+theOnly(scope)+" that could go",rival:null};
   const theirs=secondsOf(rival);
   if(theirs===null)return null;
   if(mine===theirs)return {text:winner.option+" and "+rival.option+" would both take "+duration(mine)+"; the planner keeps the one it asked first, "+winner.option,rival:rival.option};
@@ -119,11 +122,11 @@ function lateBy(step,allowed){
   return seconds===null||allowed===null?null:duration(seconds-allowed);
 }
 
-/** @param {boolean} crowded @param {boolean} partial */
-const among=(crowded,partial)=>crowded?" of them":partial?" of those compared":"";
+/** @param {boolean} crowded @param {boolean} partial @param {string} scope */
+const among=(crowded,partial,scope)=>crowded?" of them":partial?" of those compared":scope;
 
-/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @param {boolean} partial @returns {Said|null} */
-function acrossKinds(winner,rivals,allowed,crowded,partial){
+/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @param {boolean} partial @param {string} scope @returns {Said|null} */
+function acrossKinds(winner,rivals,allowed,crowded,partial,scope){
   if(winner.late){
     const rival=lowest(rivals,secondsOf),mine=secondsOf(winner),theirs=rival?secondsOf(rival):null;
     if(!rival||mine===null||theirs===null)return null;
@@ -134,7 +137,7 @@ function acrossKinds(winner,rivals,allowed,crowded,partial){
     const rival=lowest(rivals,secondsOf);
     if(!rival)return null;
     const late=lateBy(rival,allowed);
-    return {text:winner.option+" is the only one"+among(crowded,partial)+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late"),rival:rival.option};
+    return {text:winner.option+" is the only one"+among(crowded,partial,scope)+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late"),rival:rival.option};
   }
   const rival=lowest(onTime,step=>step.wh);
   if(!rival||winner.wh===null||rival.wh===null)return null;
@@ -142,34 +145,47 @@ function acrossKinds(winner,rivals,allowed,crowded,partial){
   return {text:winner.option+" and "+rival.option+" could both be on time, and "+winner.option+" needs less energy: "+wattHours(winner.wh)+" against "+wattHours(rival.wh),rival:rival.option};
 }
 
-/** @param {Step} winner @param {Decision} decision @returns {Said|null} */
-function frugal(winner,decision){
+/** @param {Step} winner @param {Decision} decision @param {string} scope @returns {Said|null} */
+function frugal(winner,decision,scope){
   const steps=decision.steps,priced=steps.filter(step=>step.ruled===null);
-  if(priced.length===1)return onlyOne(winner,decision);
+  if(priced.length===1)return onlyOne(winner,decision,scope);
   const champions=championsOf(steps);
   if(champions.length===1)return byWeights(winner,priced);
   const crowded=champions.some(champion=>priced.filter(step=>step.kind===champion.kind).length>1);
-  const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded,decision.unseen>0);
+  const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded,decision.unseen>0,scope);
   if(!across)return null;
   return {text:(crowded?"Each kind put forward its best under the planner's fixed weights. ":"")+capital(across.text),rival:across.rival};
 }
 
-/** @param {Decision} decision @param {Step} winner @returns {Said|null} */
-function sentenceFor(decision,winner){
+/** @param {Decision} decision @param {Step} winner @param {string} scope @returns {Said|null} */
+function sentenceFor(decision,winner,scope){
   const priced=decision.steps.filter(step=>step.ruled===null);
-  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision):byWeights(winner,priced);
-  if(decision.rule==="soonest")return soonest(winner,priced,decision);
-  const said=frugal(winner,decision);
+  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision,scope):byWeights(winner,priced);
+  if(decision.rule==="soonest")return soonest(winner,priced,decision,scope);
+  const said=frugal(winner,decision,scope);
   if(decision.rule==="frugal"||!said)return said;
   return {text:"Standard orders go to a ground machine that can be on time, so no drone was asked. "+capital(said.text),rival:said.rival};
 }
 
-/** @param {Decision} decision @returns {{machine:string,sentence:string,rival:string|null}|null} */
-export function reasonFor(decision){
+/** @param {Decision} decision */
+export const earlierId=decision=>decision.offer>1?decision.id.replace(/#\d+$/,"#"+(decision.offer-1)):null;
+
+/** @param {Decision} decision @param {Kept|null} earlier */
+function leftOut(decision,earlier){
+  if(decision.offer<2)return null;
+  if(!earlier)return {scope:" of those compared",lead:""};
+  const machine=earlier.decision.machine;
+  if(decision.steps.some(step=>step.option===machine))return null;
+  return {scope:" of the rest",lead:machine+" had it before"+(earlier.outcome?.why==="given back"?" and gave it back":"")+", so the planner chose among the rest. "};
+}
+
+/** @param {Decision} decision @param {Kept|null} [earlier] @returns {{machine:string,sentence:string,rival:string|null}|null} */
+export function reasonFor(decision,earlier=null){
   const winner=chosenBy(decision.rule,decision.steps);
   if(!winner||winner.option!==decision.choice)return null;
-  const said=sentenceFor(decision,winner);
-  return said?{machine:winner.option,sentence:said.text+".",rival:said.rival}:null;
+  const left=leftOut(decision,earlier);
+  const said=sentenceFor(decision,winner,left?.scope??"");
+  return said?{machine:winner.option,sentence:(left?.lead??"")+said.text+".",rival:said.rival}:null;
 }
 
 /** @param {Step} step @param {(estimate:{seconds:number,energy:number})=>string} figure @param {string} planned */
@@ -268,11 +284,14 @@ function unmeasuredEnd(decision,outcome){
   return "The trip ended without a measured time.";
 }
 
+/** @param {Decision} decision @param {UntaughtReason} why */
+const untaughtWords=(decision,why)=>why==="placed by hand"&&isVisit(decision)?"the place was chosen by hand":UNTAUGHT[why];
+
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
 function resultLines(decision,outcome,waiting,answer){
   const said=minimacLine(decision,outcome,answer);
   const lines=said?[said]:[];
-  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
+  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
   const chosen=decision.steps.find(step=>step.option===decision.choice);
   if(outcome.seconds===null)lines.push(unmeasuredEnd(decision,outcome));
   else{
@@ -280,17 +299,17 @@ function resultLines(decision,outcome,waiting,answer){
     if(outcome.error)lines.push(missLine(outcome.error.seconds,"MiniMac","expected"));
     if(chosen?.quote)lines.push(missLine(chosen.quote.seconds-outcome.seconds,"The route planner","quoted"));
   }
-  lines.push(outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+UNTAUGHT[outcome.why]+".");
+  lines.push(outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+untaughtWords(decision,outcome.why)+".");
   return lines;
 }
 
 /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] @returns {DecisionView} */
-export function decisionView(decision,outcome,{waiting=true,answer=null}={}){
-  const reason=reasonFor(decision);
+export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=null}={}){
+  const reason=reasonFor(decision,earlier);
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
   return {
-    title:"Why "+decision.machine+" took this order",
+    title:"Why "+decision.machine+(isVisit(decision)?" was sent there":" took this order"),
     places:placesOf(decision),
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
@@ -319,7 +338,7 @@ const ENDS_SAID_AS_KEPT=new Set(["not delivered","called off","given back"]);
 
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
 function endLine(decision,outcome,waiting){
-  if(!outcome)return waiting?"on the way":"no outcome recorded";
+  if(!outcome)return waiting?"on the way":"no end recorded so far";
   if(outcome.seconds!==null)return (isVisit(decision)?"arrived after ":"took ")+duration(outcome.seconds).replace(/ /g,"\u00a0");
   return outcome.why&&ENDS_SAID_AS_KEPT.has(outcome.why)?outcome.why:"ended without a measured time";
 }
@@ -397,8 +416,8 @@ function fill(node,text){
   node.hidden=text===null;
 }
 
-/** @param {HTMLElement} root @param {{back:()=>void}} options */
-export function createDecisionSheet(root,{back}){
+/** @param {HTMLElement} root @param {{back:()=>void,find?:(id:string)=>Kept|null}} options */
+export function createDecisionSheet(root,{back,find=()=>null}){
   installStyle();
   const sheet=make("section","dv-sheet"),button=make("button","dv-back","Back"),title=make("h1",null),places=make("p","dv-quiet"),note=make("p","dv-quiet");
   const who=make("p","dv-who"),why=make("p","dv-quiet"),lately=make("p","dv-quiet"),reason=make("p","dv-reason"),result=make("ol","dv-result");
@@ -422,7 +441,8 @@ export function createDecisionSheet(root,{back}){
   root.append(sheet);
   /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} moment @param {boolean} fresh */
   function paint(decision,outcome,moment,fresh){
-    const view=decisionView(decision,outcome,moment);
+    const earlier=earlierId(decision);
+    const view=decisionView(decision,outcome,{...moment,earlier:earlier?find(earlier):null});
     sheet.dataset.decision=decision.id;
     title.textContent=view.title;
     places.textContent=view.places;
@@ -467,7 +487,9 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,ans
   const box=make("div","dv-record"),note=make("p","dv-small"),list=make("ol",null),empty=make("p","dv-small","No decisions kept yet."),older=make("button","dv-older","Older");
   /** @type {{entry:Kept,said:string}|null} */
   let reading=null;
-  const sheet=createDecisionSheet(root,{back:()=>{closeDecision();}});
+  /** @type {Map<string,Kept>} */
+  const loaded=new Map();
+  const sheet=createDecisionSheet(root,{back:()=>{closeDecision();},find:id=>live(id)??loaded.get(id)??null});
   /** @type {number|null} */
   let next=null;
   let count=0,loading=false;
@@ -508,6 +530,7 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,ans
   }
   /** @param {Kept} entry */
   function item(entry){
+    loaded.set(entry.decision.id,entry);
     const li=make("li",null),button=make("button",null,recordLine(entry,waiting(entry.decision.id)));
     button.type="button";
     button.dataset.decision=entry.decision.id;
@@ -534,7 +557,7 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,ans
     try{
       const got=await history({before:fresh?null:next,limit:piece});
       const focused=document.activeElement instanceof HTMLElement&&list.contains(document.activeElement)?document.activeElement.dataset.decision:null;
-      if(fresh){list.replaceChildren();count=0;}
+      if(fresh){list.replaceChildren();loaded.clear();count=0;}
       list.append(...got.entries.map(item));
       count+=got.entries.length;
       next=got.next;

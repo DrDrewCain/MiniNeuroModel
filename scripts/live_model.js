@@ -67,29 +67,35 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   const lessons=new Map();
   /** @type {string|null} */
   let saving=null;
+  /** @type {Map<unknown,number>} */
+  const taughtIn=new Map();
+  /** @param {unknown} place @param {unknown} job */
+  const lessonKey=(place,job)=>JSON.stringify([place,job]);
   /** @type {Worker|null} */
   let service=null;
   const tell=()=>{try{onChange();}catch{}};
-  /** @param {string|null} job @param {boolean} kept */
-  function settle(job,kept){
-    const lesson=job===null?undefined:lessons.get(job);
-    if(job===null||!lesson)return;
-    lessons.delete(job);
-    if(saving===job)saving=null;
+  /** @param {string|null} key @param {boolean} kept */
+  function settle(key,kept){
+    const lesson=key===null?undefined:lessons.get(key);
+    if(key===null||!lesson)return;
+    lessons.delete(key);
+    if(saving===key)saving=null;
     lesson.settle(kept);
   }
-  const loseAll=()=>{for(const job of [...lessons.keys()])settle(job,false);};
+  const loseAll=()=>{for(const key of [...lessons.keys()])settle(key,false);};
   /** @param {Record<string,unknown>} data */
   function confirm(data){
-    const job=data.type==="scored"&&typeof data.job==="string"?data.job:saving;
-    const lesson=job===null?undefined:lessons.get(job);
-    if(job===null||!lesson||lesson.place!==data.place)return;
-    if(data.type==="saved")settle(job,true);
-    if(data.type==="unkept")settle(job,false);
+    const before=taughtIn.get(data.place)??0;
+    if(data.type==="used"||data.type==="scored")taughtIn.set(data.place,taughtBy(data.taught));
+    const key=data.type==="scored"&&typeof data.job==="string"?lessonKey(data.place,data.job):saving;
+    const lesson=key===null?undefined:lessons.get(key);
+    if(key===null||!lesson||lesson.place!==data.place)return;
+    if(data.type==="saved")settle(key,true);
+    if(data.type==="unkept")settle(key,false);
     if(data.type!=="scored")return;
-    const learned=taughtBy(data.taught)>state.lessons,unkept=data.place===state.place&&state.unkept!==null;
-    if(learned&&!unkept)saving=job;
-    else settle(job,false);
+    const learned=taughtBy(data.taught)>before,unkept=data.place===state.place&&state.unkept!==null;
+    if(learned&&!unkept)saving=key;
+    else settle(key,false);
   }
   /** @param {Record<string,unknown>} message */
   const send=message=>{service?.postMessage(message);};
@@ -152,10 +158,11 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       const offered=live.has(job);
       expected.delete(job);live.delete(job);
       if(!service||!done.teaches||!offered){send({type:"deliver",place:state.place,job,...done});return Promise.resolve(false);}
+      const key=lessonKey(state.place,job);
       /** @type {Promise<boolean>} */
       const kept=new Promise(resolve=>{
-        const stop=wait(()=>settle(job,false),LESSON_WAIT_MS);
-        lessons.set(job,{place:state.place,settle:value=>{stop();resolve(value);}});
+        const stop=wait(()=>settle(key,false),LESSON_WAIT_MS);
+        lessons.set(key,{place:state.place,settle:value=>{stop();resolve(value);}});
       });
       send({type:"deliver",place:state.place,job,...done});
       return kept;
