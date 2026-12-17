@@ -285,6 +285,15 @@ def test_the_reader_joins_by_id_first_wins_and_counts_the_rest(tmp_path: Path) -
                               "unreadable": 3}
 
 
+def test_the_reader_splits_lines_on_newline_bytes_only(tmp_path: Path) -> None:
+    text = "one\u2028two\u2029three\u0085four\x0bfive\x0csix\x1cseven"
+    raw = json.dumps(decision(text=text), ensure_ascii=False).encode() + b"\n" + line_of(outcome())
+    write_lines(tmp_path / "thoughts" / "2026-12-16.jsonl", raw)
+    reading = read_thoughts(tmp_path / "thoughts")
+    assert reading.counts["unreadable"] == 0 and reading.counts["open"] == 0
+    assert reading.pairs[0].decision["text"] == text
+
+
 def test_the_reader_of_a_missing_directory_reports_nothing() -> None:
     reading = read_thoughts(Path("/nonexistent/thoughts"))
     assert reading.pairs == [] and reading.counts["decisions"] == 0
