@@ -1539,7 +1539,7 @@ function heldFor(track,frames){
 const onward=(track,from)=>from>=track.end?stillTrack(stateAt(track,track.end).pose):{data:track.data.subarray(from*stride),top:track.top>=from?track.top-from:-1,end:track.end-from};
 
 export function asideSpots(space,poses,i,flyable){
-  const p=poses[i],near=poses.filter((q,k)=>k!==i&&distance(p,q)<6*separation.across);
+  const p=poses[i],near=poses.filter((q,k)=>k!==i&&around(p,q));
   const away=[2,4].flatMap(k=>Array.from({length:8},(_,n)=>({dx:Math.cos(n*Math.PI/4),dz:Math.sin(n*Math.PI/4),k})))
     .filter(({dx,dz})=>near.every(q=>dx*(p.x-q.x)+dz*(p.z-q.z)>=0))
     .map(({dx,dz,k})=>({x:p.x+k*separation.across*dx,y:p.y,z:p.z+k*separation.across*dz}));
@@ -1555,11 +1555,12 @@ export const asideFlyable=(space,energy,i,from,target,payload)=>spot=>{
 
 export const PLANNING_LIMIT="its way could not be found within the planning limit";
 
-export function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable,limit},flying=[],asideFirst=[]){
+export function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable,limit,wider=new Map()},flying=[],asideFirst=[]){
   const poses=restingAt(prefix,frames),atRest=poses.map(()=>({x:0,y:0,z:0})),tally={spent:0};
   const tracks=poses.map((p,i)=>flying[i]??stillTrack(p)),aims=poses.map((p,i)=>flying[i]?targets[i]:p);
   const moved=new Set([...poses.keys()].filter(i=>flying[i])),aside=new Set(),reasons=new Map();
-  const left=()=>limit.all-tally.spent;
+  const room=turn.filter(i=>wider.has(i)&&!moved.has(i)).reduce((sum,i)=>sum+(wider.get(i)-1)*limit.each,0);
+  const left=()=>limit.all+room-tally.spent;
   const waiting=()=>turn.filter(i=>!moved.has(i)&&!keeps(poses[i],targets[i]));
   const planFor=(goals,after)=>routeNow(space,poses,aims.map((aim,k)=>goals.get(k)??aim),atRest,tracks.map((track,k)=>goals.has(k)?null:track),after);
   function* send(goals,cap){
@@ -1597,7 +1598,7 @@ export function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flya
   for(const i of turn.filter(k=>asideFirst.includes(k)))yield* stepAside([i]);
   if(!moved.size&&stacked(waiting()))yield* together();
   for(let round=waiting();round.length&&left()>0;round=waiting()){
-    for(const i of round)yield* send(new Map([[i,targets[i]]]),limit.each);
+    for(const i of round)yield* send(new Map([[i,targets[i]]]),limit.each*(wider.get(i)??1));
     if(waiting().length===round.length&&!(yield* stepAside(round)))break;
   }
   const rest=waiting();
@@ -1611,6 +1612,17 @@ export function planningOrder(count,loaded,busy){
 
 export const SETTLE_EFFORT=Object.freeze({each:8e6,all:12e6});
 export const STAND_BY="it waits while the drones around it go first, and plans again once they have moved off",STAND_BY_S=10;
+export const LONG_WAY="its way is long to plan",KEEPS_SEARCHING="it keeps searching",WIDEST=8,CAPPED_ASK_S=60;
+export const NO_WAY_TO_CHARGER="no way to its charger was found",NO_WAY_THERE="no way there was found",ASKS_AGAIN="it asks again every "+CAPPED_ASK_S+" s";
+export function standWords(reason,{crowded,capped,charging}){
+  if(capped)return (charging?NO_WAY_TO_CHARGER:NO_WAY_THERE)+": "+ASKS_AGAIN;
+  if(crowded)return reason+": "+STAND_BY;
+  return (reason===PLANNING_LIMIT?LONG_WAY:reason)+": "+KEEPS_SEARCHING;
+}
+const around=(p,q)=>distance(p,q)<6*separation.across;
+export function crowdsAround(poses,i){
+  return poses.some((q,k)=>k!==i&&around(poses[i],q));
+}
 export const MOVE_ASIDE="it moves aside first, out of the way of the drones around it, and plans again from there";
 
 function stoppingFrames(motion){
@@ -1746,7 +1758,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
   }
   let slots=null,spentAt=null,waiting=[],stalled=false,surveyStalled=false;
   const pinGap=1.3,standReach=[3,4.5,6,8],clickHold=6;
-  const freed=new Set(),sentDuringStop=new Set(),windbound=new Set(),chargerOf=new Map(),said=new Map(),steppedAside=new Set();
+  const freed=new Set(),sentDuringStop=new Set(),windbound=new Set(),chargerOf=new Map(),said=new Map(),steppedAside=new Set(),widened=new Map(),capped=new Map();
   const homes=poses.map(({x,y,z})=>({x,y,z}));
   const velocities=poses.map(()=>({x:0,y:0,z:0}));
   const checks=new Set();
@@ -1850,16 +1862,25 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     }
     const later=values=>values.map(value=>thousandths(value+window*flightStep));
     const {headingAfter,extraDistance,arrivalAfter}=plan.adaptation;
+    widened.clear();capped.clear();
     state.next=plan;
     state.switchAt=window;
     if(announce)log("route",{command:label,headingAfter:later(headingAfter),extraDistance:extraDistance.map(inMetres),arrivalAfter:later(arrivalAfter)});
   }
   function standBy({waiting,aside,reasons}){
-    state.standing=[...waiting,...aside];
+    for(const i of waiting)widen(i,reasons.get(i));
+    state.standing=[...new Set([...waiting,...aside,...capped.keys()])];
     if(state.standing.length)state.again=clock+STAND_BY_S;
     for(const i of [...steppedAside])if(!aside.includes(i))steppedAside.delete(i);
     for(const i of aside){steppedAside.add(i);say(i,MOVE_ASIDE);}
-    for(const i of waiting)say(i,reasons.get(i)+": "+STAND_BY);
+    for(const i of waiting)say(i,standWords(reasons.get(i),{crowded:crowdsAround(poses,i),capped:capped.has(i),charging:chargeTrip(i)}));
+  }
+  function widen(i,reason){
+    if(capped.has(i)){capped.set(i,clock+CAPPED_ASK_S);return;}
+    if(reason!==PLANNING_LIMIT)return;
+    const factor=(widened.get(i)??1)*2;
+    if(factor<=WIDEST){widened.set(i,factor);return;}
+    widened.delete(i);capped.set(i,clock+CAPPED_ASK_S);
   }
   function say(i,message){
     if(!errands.has(i)||said.get(i)===message)return;
@@ -1868,13 +1889,13 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
   }
   function regroup(){
     const index=frameAt(state.clock),current=state.plan.tracks.map(track=>onward(track,index));
-    const resting=state.standing.filter(i=>current[i].end===0);
+    const resting=state.standing.filter(i=>current[i].end===0&&!(capped.get(i)>clock));
     if(!resting.length){state.again=clock+STAND_BY_S;return;}
     state.plan={tracks:current,end:Math.max(...current.map(track=>track.end)),adaptation:null};
     state.clock-=index*flightStep;
     const prefix=current.map(track=>track.data.subarray(0,stride)),flying=current.map((track,i)=>resting.includes(i)?null:track);
     const elapsed=()=>frameAt(state.clock)*flightStep;
-    state.pending={steps:oneAtATime(space,prefix,0,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort()},flying,resting.filter(i=>!steppedAside.has(i))),window:0,prefix:current,label:null,announce:false,settling:true,moving:true};
+    state.pending={steps:oneAtATime(space,prefix,0,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort(),wider:widened},flying,resting.filter(i=>!steppedAside.has(i))),window:0,prefix:current,label:null,announce:false,settling:true,moving:true};
   }
   function inMetres(length){
     return thousandths(length/perMetre);
@@ -1894,20 +1915,21 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     state.plan={tracks,end:frames,adaptation:null};
     state.next=null;
     const elapsed=()=>Math.max(0,frameAt(state.clock)-frames)*flightStep;
-    state.pending={steps:oneAtATime(space,prefix,frames,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort()}),window:frames,prefix:tracks,label,announce,settling:true,moving:false};
+    state.pending={steps:oneAtATime(space,prefix,frames,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort(),wider:widened}),window:frames,prefix:tracks,label,announce,settling:true,moving:false};
   }
   function flyable(i,from,target){
     return asideFlyable(space,energy,i,from,target,carrying(i)?.payload??0);
   }
   function going(group,plan){
-    for(const i of group){state.plan.tracks[i]=plan.tracks[i];said.delete(i);}
+    for(const i of group){state.plan.tracks[i]=plan.tracks[i];said.delete(i);widened.delete(i);capped.delete(i);}
     state.plan.end=Math.max(state.plan.end,...group.map(i=>plan.tracks[i].end));
     const {pending}=state;
     if(!pending.moving&&pending.announce)log("route",{command:pending.label,...metresIn(plan.adaptation)});
     pending.moving=true;
   }
   function turnOrder(){
-    return planningOrder(poses.length,i=>Boolean(carrying(i)),i=>errands.has(i));
+    const order=planningOrder(poses.length,i=>Boolean(carrying(i)),i=>errands.has(i));
+    return [...order.filter(i=>widened.has(i)),...order.filter(i=>!widened.has(i))];
   }
   function release(pending){
     pending?.steps.return();
