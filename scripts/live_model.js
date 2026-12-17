@@ -186,7 +186,6 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       send({type:"deliver",place:state.place,job,...done});
       return kept;
     },
-    /** @param {string} job */
     /** @param {string} job @param {(stated:Stated,joined:Estimate|null)=>void} [scored] @returns {Promise<void>|null} */
     drop(job,scored){
       expected.delete(job);live.delete(job);stated.delete(job);
