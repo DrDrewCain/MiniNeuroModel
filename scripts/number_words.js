@@ -9,7 +9,9 @@ import {GATE} from "./stated_number.js";
 /** @param {unknown} value @returns {value is number} */
 const sayable=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
 /** @param {number} value */
-const charge=value=>String(Number(value.toFixed(1)))+"%";
+const charge=value=>String(value>=1||value===0?Number(value.toFixed(1)):Number(value.toPrecision(2)))+"%";
+/** @param {number} value */
+const offBy=value=>value>=10?duration(value):value<.05?"under 0.1 s":String(Number(value.toFixed(1)))+" s";
 /** @param {ShownSide} side */
 const whose=side=>side.by==="minimac"?"MiniMac":"the route planner";
 /** @param {ShownSide} side */
@@ -40,7 +42,7 @@ function latelySentence(shown){
   if(!lately)return "MiniMac is still learning here: "+(time.lately?.count??0)+" of "+GATE.least+" deliveries.";
   const own=time.by==="minimac"?lately.minimac:lately.planner,theirs=time.by==="minimac"?lately.planner:lately.minimac;
   const mixed=shown.energy.by!==time.by;
-  return "Lately "+(mixed?whose(time)+" ":"")+duration(own)+" off, "+other(time)+" "+duration(theirs)+".";
+  return "Lately "+(mixed?whose(time)+" ":"")+offBy(own)+" off, "+other(time)+" "+offBy(theirs)+".";
 }
 
 /** @param {Shown} shown */

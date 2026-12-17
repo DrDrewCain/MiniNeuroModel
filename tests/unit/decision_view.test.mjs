@@ -477,6 +477,7 @@ test("the text MiniMac read is named for an order or for a place, and the note s
   const click=decided([machine("D1","drone")],{id:"O1",kind:"click",to:{x:40,y:1,z:0},at:0},{text:null,from:null,to:"Millennium Park"}).record;
   const order=decided([machine("D2","drone")],deliver,{text:null}).record;
   assert.deepEqual([decisionView(click,null).readTitle,decisionView(click,null).readNote],["Place text","MiniMac read nothing for this place."]);
+  assert.equal(decisionView(click,null).orders,null,"a clicked place is no order, so nothing is said about who gives out the orders");
   assert.deepEqual([decisionView(order,null).readTitle,decisionView(order,null).readNote],["Order text","MiniMac read nothing for this order."]);
   const textB={...decided([machine("D3","drone")],deliver).record,template:2};
   assert.equal(decisionView(textB,null).readNote,READ_NOTE_B);

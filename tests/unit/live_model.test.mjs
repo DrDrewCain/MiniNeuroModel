@@ -395,7 +395,7 @@ test("once MiniMac is closer by enough, the card states its number after its rea
   await settle();
   const [reading,lately]=live.lines("D2");
   assert.equal(reading,"MiniMac is reading this order. The route planner quoted 1 min.");
-  assert.match(lately,/^Lately (\d+ s|under 1 s) off, the route planner (\d+ s|under 1 s)\.$/);
+  assert.match(lately,/^Lately ([\d.]+ s|under 0\.1 s|\d+ min( \d+ s)?) off, the route planner ([\d.]+ s|under 0\.1 s|\d+ min( \d+ s)?)\.$/);
   model.answer(0,6);
   await settle();
   const said=live.lines("D2")[0];

@@ -111,3 +111,11 @@ test("MiniMac's share is given on the planner's side too once MiniMac has read t
     "MiniMac's reading of the order makes up 4% of its number; the same facts as plain numbers make up the rest."]);
   assert.ok(!sheetLines(plannerAhead,{quote,took:null}).lines.some(line=>line.startsWith("MiniMac's reading")),"not before it has read the order");
 });
+
+test("small errors keep enough digits to be told apart, as in the camp",()=>{
+  const camp={seconds:side("minimac",20,{lately:lately(.39,.98)}),energy:charge("planner",.9,{planner:.9,lately:lately(.018,.025)})};
+  assert.deepEqual(tripLines(camp,21),["MiniMac expects 20 s. The route planner expects 0.9% of its charge.","Lately MiniMac 0.4 s off, the route planner 1 s."]);
+  assert.equal(sheetLines(camp,{quote:{seconds:21,energy:1},took:null}).lines[2],"For charge, the route planner's number: lately 0.025% off, MiniMac 0.018%.");
+  assert.equal(tripLines({...camp,seconds:side("minimac",20,{lately:lately(.03,12.4)})},21)[1],"Lately MiniMac under 0.1 s off, the route planner 12 s.");
+  assert.equal(tripLines({seconds:side("planner",20),energy:charge("planner",.04,{planner:.04})},21)[0],"The route planner expects 20 s and 0.04% of its charge.");
+});

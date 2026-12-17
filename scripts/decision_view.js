@@ -326,7 +326,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
     why:decision.why?PLANNER_WHY[decision.why]:null,
-    orders:decision.by==="planner"?"The route planner still gives out the orders.":null,
+    orders:decision.by==="planner"&&!isVisit(decision)?"The route planner still gives out the orders.":null,
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
     result:resultLines(decision,outcome,waiting,answer),
