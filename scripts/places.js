@@ -6,6 +6,8 @@ const alias=new Map(Object.entries({
   "saint louis":"st louis", kiev:"kyiv", "uk":"united kingdom", usa:"united states"
 }));
 const NAMESAKE=100000;
+const GENERIC=new Set(["north","south","east","west","northern","southern","eastern","western","central","centre","far","upper","lower","middle","plateau","lakes","islands","oriental","northeast","northwest","southeast","southwest"]);
+const generic=name=>name.split(" ").every(word=>GENERIC.has(word));
 const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
 export function placeIndex(data){
   const locations=new Map(),nations=new Map(),regionCodes=new Map(),largest=new Map();
@@ -39,16 +41,29 @@ export function placeIndex(data){
     if(!country&&!clear(rows)&&choices.length>1)return {choices:choices.slice(0,5)};
     return placeOf(rows[0],country);
   }
-  const regionRows=text=>(regionCodes.get(text)??[]).map(code=>largest.get(code)).filter(Boolean).sort((a,b)=>b[3]-a[3]);
+  const regionRows=(key,keep=()=>true)=>(regionCodes.get(key)??[]).filter(keep).map(code=>largest.get(code)).filter(Boolean).sort((a,b)=>b[3]-a[3]);
+  const inCountry=suffix=>code=>{
+    const cc=code.split(".")[0];
+    return [cc.toLowerCase(),normalize(data.countries[cc]?.[0]??"")].includes(alias.get(suffix)??suffix);
+  };
+  const isCapital=city=>normalize(data.countries[city[2].split(".")[0]]?.[1]??"")===normalize(city[0]);
   function byRegion(text){
-    const rows=regionRows(text);
-    return rows.length?pick(rows):null;
+    const rows=generic(text)?[]:regionRows(text);
+    if(rows.length)return pick(rows);
+    const words=text.split(" ");
+    for(let n=words.length-1;n>0;n--){
+      const within=regionRows(words.slice(0,n).join(" "),inCountry(words.slice(n).join(" ")));
+      if(within.length)return pick(within);
+    }
+    return null;
   }
   function overRegion(text,matches){
-    const rows=regionRows(text);
-    if(!rows.length||rows[0][3]<matches[0][3]*4)return null;
-    if(matches[0][3]<NAMESAKE)return pick(rows);
-    return {choices:[...new Set([rows[0],...matches].map(label))].slice(0,5)};
+    const town=matches[0];
+    if(generic(text)||isCapital(town))return null;
+    const rows=regionRows(text,code=>matches.every(city=>city[2]!==code));
+    if(!rows.length||rows[0][3]<=town[3])return null;
+    if(rows[0][3]>=town[3]*4&&town[3]<NAMESAKE)return pick(rows);
+    return {choices:[...new Set([rows[0],...matches].sort((a,b)=>b[3]-a[3]).map(label))].slice(0,5)};
   }
   function resolve(raw){
     let text=normalize(raw);

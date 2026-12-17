@@ -35,8 +35,9 @@ test("New York stays the city",()=>{
   assert.equal(places("New York").label,"New York City, New York, US");
 });
 
-test("Washington stays the city because the state's largest city is not four times as big",()=>{
-  assert.ok(largestIn("US.WA")[3]<4*largestNamed("Washington")[3]);
+test("Washington stays the city because it is the capital of its country",()=>{
+  assert.ok(largestIn("US.WA")[3]>largestNamed("Washington")[3]);
+  assert.equal(data.countries.US[1],"Washington");
   assert.equal(places("Washington").label,"Washington, District of Columbia, US");
 });
 
@@ -65,7 +66,7 @@ test("a region named like a city of 100,000 people or more offers both",()=>{
     assert.ok(city[3]>=100000&&region[3]>=4*city[3],input);
     const offer=places(input);
     assert.ok(Array.isArray(offer?.choices),input+" "+JSON.stringify(offer));
-    assert.ok(offer.choices.includes(labelOf(region)),input+" "+offer.choices);
+    assert.equal(offer.choices[0],labelOf(region),input+" "+offer.choices);
     assert.ok(offer.choices.includes(labelOf(city)),input+" "+offer.choices);
     for(const option of offer.choices)assert.equal(places(option)?.kind,"city",option);
     assert.equal(places(labelOf(region)).seed,region[5],input);
@@ -83,4 +84,45 @@ test("a region name used in two countries goes to the clearly larger city or off
   assert.ok(Array.isArray(offer?.choices),JSON.stringify(offer));
   const seeds=offer.choices.map(label=>places(label)?.seed);
   assert.deepEqual(seeds,pair.map(city=>city[5]));
+});
+
+test("compass and position words alone give what they gave before",()=>{
+  for(const word of ["north","south","east","west","far north","north east","south west","northern","eastern","western","centre","plateau","lakes","islands","oriental","northeast","north-west","southeast","southwest"]){
+    assert.equal(places(word),null,word);
+  }
+  assert.deepEqual(places("central")?.choices,["Central, Louisiana, US","Central, Bahia, BR"]);
+});
+
+test("with a country behind it a region leads to its largest city",()=>{
+  for(const [input,code] of [["Plateau, Benin","BJ.17"],["North, Cameroon","CM.13"],["South Dakota, US","US.SD"],["Georgia, United States","US.GA"],["Victoria, Australia","AU.07"]]){
+    const city=largestIn(code),place=places(input);
+    assert.equal(place?.seed,city[5],input+" "+JSON.stringify(place));
+    assert.equal(place.label,labelOf(city),input);
+  }
+});
+
+test("a city inside the region of the same name keeps priority",()=>{
+  for(const [name,code] of [["Banjul","GM.01"],["Guanajuato","MX.11"],["Goiás","BR.29"],["Yamanashi","JP.46"]]){
+    const city=largestNamed(name);
+    assert.equal(city[2],code,name);
+    assert.ok(largestIn(code)[3]>=4*city[3],name);
+    assert.equal(places(name)?.seed,city[5],name+" "+JSON.stringify(places(name)));
+  }
+});
+
+test("a region whose largest city is bigger than a namesake elsewhere, by less than four times, asks with the larger first",()=>{
+  for(const [input,code] of [["Montana","US.MT"],["Virginia","US.VA"]]){
+    const region=largestIn(code),town=largestNamed(input);
+    assert.ok(town[2]!==code&&region[3]>town[3]&&region[3]<4*town[3],input);
+    const offer=places(input);
+    assert.ok(Array.isArray(offer?.choices),input+" "+JSON.stringify(offer));
+    assert.deepEqual(offer.choices.slice(0,2),[labelOf(region),labelOf(town)],input);
+    for(const option of offer.choices)assert.equal(places(option)?.kind,"city",option);
+  }
+});
+
+test("a namesake inside the region of its name keeps priority even when a larger namesake lies elsewhere",()=>{
+  const inside=largestIn("BS.25");
+  assert.notEqual(inside[0],"Freeport");
+  assert.deepEqual(places("Freeport")?.choices,["Freeport, New York, US","Freeport, Freeport, BS","Freeport, Illinois, US"]);
 });
