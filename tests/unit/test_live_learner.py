@@ -98,8 +98,9 @@ def test_the_readout_moves_no_encoder_weight_and_the_frozen_encoder_never_moves(
         value.grad = None
     loss = readout_loss_only(learner, data, 25)
     loss.backward()
-    assert all(learner.params[name].grad is None or float(learner.params[name].grad.abs().sum()) == 0.0 for name in learner.params if name.startswith("encoder"))
-    assert any(float(learner.params[name].grad.abs().sum()) > 0.0 for name in learner.params if name.startswith("readout"))
+    moved = {name: 0.0 if value.grad is None else float(value.grad.abs().sum()) for name, value in learner.params.items()}
+    assert all(moved[name] == 0.0 for name in moved if name.startswith("encoder"))
+    assert any(moved[name] > 0.0 for name in moved if name.startswith("readout"))
     frozen = create_learner(small("frozen", found), data, [1], [3e-3], [0.0])
     before = {name: value.clone() for name, value in frozen.fixed.items()}
     watch_until(frozen, data, 40, budget=1e9)
