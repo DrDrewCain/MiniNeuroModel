@@ -478,3 +478,32 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
   1. An objective that keeps the sensed facts in the latent. Objective (ii) at μ 0.5 helped little (+0.003, level).
   2. A readout rate of its own for cold.
 - **The live readout on the raw numbers is the strongest learner here.** It beats constant velocity from minute 20 and stays better to the end.
+
+## Finding the cause, on the tuning streams only (fixed 2026-12-16, 23:45, before these runs)
+
+The four held cities are used up for this question. Every run below uses the 12 tuning streams, at context 1, with the stage-one rule.
+- **Score:** Brier of blocked at 3 s over minutes 30 to 60.
+- **Intervals:** paired by stream, as a 95% bootstrap over the 12 streams (10,000 draws). With 12 streams they are wide.
+
+**Check 1: the ceiling.**
+- **Labels only.** The same encoder (width 256, latent 128) and readout, but the readout's gradient goes into the encoder and there is no watching loss. Rates 3e-4, 1e-3 and 3e-3.
+- **Labels and watching.** Both gradients go into the encoder: the readout's, and objective (ii) with μ 0.5. The same three rates.
+- **The comparisons:**
+  - labels only against raw learning live, each at its best rate (raw: 1e-3, 0.0319);
+  - labels and watching against labels only, each at its best rate. The difference is what watching is worth.
+  The rates are chosen on the same streams that score them, a small selection effect with three rates. All rates are reported.
+- **The reading.** With context 1 the encoder sees exactly raw's 96 numbers. If labels only does not beat raw, no loss that only watches will, and question 4 cannot be passed in this set-up.
+
+**Check 2: what the path drops.**
+- **What is read back.** Each of the 96 scaled sensed numbers is read back, by a ridge with folds over time, from three latents:
+  - the untrained encoder;
+  - cold after an hour (the tuning run at μ 0.5, rate 1e-3);
+  - the labels-only encoder after an hour.
+- **How.** Each ridge is fitted on a stream's moments in minutes 0 to 50, with R² taken on minutes 50 to 60, as the mean over streams. Blocked at 3 s is read the same way, as a Brier.
+- **What is reported:** the four numbers blocked depends on (free space ahead, people near, the nearest body's distance ahead and side offset), and every number that the untrained path or learning drops by more than 0.1.
+
+**Check 3: SIGReg's sample.**
+- **Two variants of cold,** at μ 0.5, rate 1e-3:
+  - SIGReg computed on 256 pool moments drawn for it each second, instead of on the batch of 32;
+  - a latent of 32 instead of 128.
+- **Against cold as tuned:** the rank at minute 60, the linear probe of blocked on the final latent, and the live Brier.

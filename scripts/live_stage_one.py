@@ -182,6 +182,10 @@ def main() -> None:
     cli.add_argument("--context", type=int, default=4)
     cli.add_argument("--rates", type=float, nargs="+", default=[1e-3])
     cli.add_argument("--decodes", type=float, nargs="+", default=[0.0])
+    cli.add_argument("--through", action="store_true")
+    cli.add_argument("--no-watch", action="store_true")
+    cli.add_argument("--sigreg-batch", type=int, default=0)
+    cli.add_argument("--latent", type=int, default=128)
     args = cli.parse_args()
     result: dict[str, object]
     if args.step == "streams":
@@ -191,7 +195,7 @@ def main() -> None:
     elif args.step == "score":
         result = score_step(args.folder)
     else:
-        config = Config(kind=args.kind, context=args.context)
+        config = Config(kind=args.kind, context=args.context, latent=args.latent, through=args.through, watch=not args.no_watch, sigreg_batch=args.sigreg_batch)
         starts = tuning_starts(args.rates, args.decodes) if args.set == "tuning" else held_starts(args.rates[0], args.decodes[0])
         result = run_step(args.folder, args.name, starts, config, args.budget)
     print(json.dumps(result, indent=1))
