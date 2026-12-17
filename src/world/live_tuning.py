@@ -111,3 +111,17 @@ def count_table(counts: np.ndarray, signal: np.ndarray, truths: np.ndarray, pool
         key = keys[0][t, now], keys[1][t, now]
         out[t, now] = (sums[key] + weight * rate) / (nums[key] + weight)
     return out
+
+
+def gap_by_count(mine: np.ndarray, table: np.ndarray, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], signal: dict[str, np.ndarray],
+                 closed: dict[str, np.ndarray], window: tuple[int, int]) -> dict[str, float]:
+    parts: dict[str, float] = {}
+    for k, city in enumerate(kept):
+        rows = np.arange(scored[city].shape[0])[:, None]
+        inside = scored[city] & (rows >= window[0]) & (rows < window[1])
+        difference = (mine[k] - truths[city]) ** 2 - (table[k] - truths[city]) ** 2
+        labels = np.where(signal[city], closed[city].astype(str), "unsignalised")
+        for label in np.unique(labels[inside]):
+            share = float(difference[inside & (labels == label)].sum() / inside.sum())
+            parts[str(label)] = parts.get(str(label), 0.0) + share / len(kept)
+    return parts

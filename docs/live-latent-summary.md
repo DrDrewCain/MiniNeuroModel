@@ -48,3 +48,5 @@ The recount reproduced every label (0 of 16,066 asked moments differ), score and
 - **Several best rates sit at 1e-4,** the lowest rate run.
 
 **What stays.** The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`, `table.json`). The plan for one next version is in `docs/live-next-plan.md`.
+
+**After the plan (2026-12-17).** The next version stopped at its gate. With the planned readout, and then with each of three readouts chosen on `data/live-02` (thermometer, range tents, Fourier), the oracle given the closed count stays 0.050 to 0.066 behind the hand-made table. Most of the gap is at counts where the truth is flat, not at the step. Details are in `docs/live-latent.md`.

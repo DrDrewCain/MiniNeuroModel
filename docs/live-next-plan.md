@@ -55,3 +55,9 @@ None of these has been recorded before. They are recorded with the collection's 
   - try 1, 0.3 GB;
   - the width-32 JEPA, 0.1 GB;
   - the dropped stop_8 runs, 0.2 GB.
+
+**2026-12-17: stopped before the fresh-stream comparison.**
+- The gate with the planned readout (tents at ±3 spreads) failed on the fresh streams.
+- A second readout was then chosen under fixed terms on `data/live-02`, from three named designs, and none passed the same gate.
+- So the twin, the 32 s window, the numbers alone and the candidate were not run.
+- Details are in `docs/live-latent.md`, in the sections dated 2026-12-17.

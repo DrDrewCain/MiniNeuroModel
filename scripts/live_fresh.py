@@ -17,9 +17,9 @@ from scripts.live_stage_one import Start, device_now, read_stream, seed_of
 from src.world.live_learner import Config, Learner, create_learner, final_weights, load_learner, save_learner, stream_set, watch_until
 from src.world.live_scores import compared, waits_in
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
-from src.world.live_tuning import (CROSSING, FIRST_MOMENT, TUNING_WINDOW, cells_in, count_table, kept_streams, pick_early, plain_cells, scored_of,
+from src.world.live_tuning import (CROSSING, FIRST_MOMENT, TUNING_WINDOW, cells_in, count_table, gap_by_count, kept_streams, pick_early, plain_cells, scored_of,
                                    stream_groups)
-from scripts.live_events import event_inputs, event_stream, kept_cities, table_forecasts, with_oracle
+from scripts.live_events import closed_path, event_inputs, event_stream, kept_cities, readout_curve, signal_of, table_forecasts, with_oracle
 from scripts.live_stage_one import TUNING_EPISODE
 from src.world.motion import load_motion
 from src.world.trips import Matrix
@@ -182,6 +182,7 @@ OLD = Path("data/live-02")
 OLDER = Path("data/live-01")
 DESIGNS = {"thermometer": 32, "tents": 33, "fourier": 32}
 CHOICE_GROUPS = {"oracle": 1, "raw32": 4}
+QUARTERS = ((60, 900), (900, 1800), (1800, 2700), (2700, 3592))
 
 
 def choice_config(learner: str, design: str) -> Config:
@@ -202,15 +203,54 @@ def choice_step(folder: Path, learner: str, design: str, group: int, budget: flo
     return job(folder, place, choice_config(learner, design), starts, [s.rate for s in starts], stream_of, [], budget)
 
 
-def grouped_cells(place: Path, groups: int, names: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
-                  window: tuple[int, int]) -> dict[tuple[float, float], np.ndarray]:
+def grouped_run(place: Path) -> tuple[np.ndarray, list[tuple[str, tuple[float, float]]]]:
     found = [g for g in sorted(place.glob("group-*")) if (g / "forecasts.npy").exists()]
-    if len(found) != groups:
-        return {}
     setups = [json.loads((g / "setup.json").read_text()) for g in found]
     forecasts = np.concatenate([np.load(g / "forecasts.npy").astype(np.float64) for g in found])
     starts = [(Start(**s), r) for setup in setups for s, r in zip(setup["starts"], setup["readout_rates"], strict=True)]
-    return cells_in(forecasts, [(s.city, (s.rate, r)) for s, r in starts], names, truths, scored, window)
+    return forecasts, [(s.city, (s.rate, r)) for s, r in starts]
+
+
+def grouped_cells(place: Path, groups: int, names: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
+                  window: tuple[int, int]) -> dict[tuple[float, float], np.ndarray]:
+    if len([g for g in place.glob("group-*") if (g / "forecasts.npy").exists()]) != groups:
+        return {}
+    forecasts, starts = grouped_run(place)
+    return cells_in(forecasts, starts, names, truths, scored, window)
+
+
+def picked_forecasts(forecasts: np.ndarray, starts: list[tuple[str, tuple[float, float]]], names: list[str], truths: dict[str, np.ndarray],
+                     scored: dict[str, np.ndarray]) -> tuple[tuple[float, float], np.ndarray]:
+    key = pick_early(cells_in(forecasts, starts, names, truths, scored, SELECTION_WINDOW))
+    order = {start: k for k, start in enumerate(starts)}
+    return key, np.stack([forecasts[order[(c, key)]] for c in names])
+
+
+def early_moments(names: list[str], scored: dict[str, np.ndarray], signal: dict[str, np.ndarray], closed: dict[str, np.ndarray]) -> dict[int, list[int]]:
+    rows = np.arange(SECONDS)[:, None]
+    early = (rows >= SELECTION_WINDOW[0]) & (rows < SELECTION_WINDOW[1])
+    return {count: sorted(int((scored[c] & signal[c] & early & (closed[c] == count)).sum()) for c in names) for count in range(15, 21)}
+
+
+def choice_curve(folder: Path) -> dict[str, object]:
+    names, truths, scored = event_inputs(OLD, OLDER, CROSSING)
+    recordings = Path("data/motion-02")
+    signal = {c: signal_of(recordings, c) for c in names}
+    closed = {c: np.load(closed_path(OLD, c)) for c in names}
+    table = table_forecasts(OLD, recordings, names, truths, scored)
+    old_run = OLD / "runs" / f"{CROSSING}-raw-c1-oracle"
+    runs = {design: grouped_run(folder / "choice" / f"oracle-{design}") for design in DESIGNS}
+    runs["old readout"] = (np.load(old_run / "forecasts.npy").astype(np.float64),
+                           [(s["city"], (s["rate"], s["rate"])) for s in json.loads((old_run / "setup.json").read_text())["starts"]])
+    labels = {c: truths[c][..., 0] for c in names}
+    out: dict[str, object] = {"table_curve": readout_curve(table, names, truths, scored, signal, closed), "early_moments": early_moments(names, scored, signal, closed)}
+    for label, (forecasts, starts) in runs.items():
+        key, mine = picked_forecasts(forecasts, starts, names, truths, scored)
+        out[label] = {"picked": key, "curve": readout_curve(mine, names, truths, scored, signal, closed),
+                      "gap": gap_by_count(mine[..., 0], table[..., 0], names, labels, scored, signal, closed, TUNING_WINDOW),
+                      "gap_by_quarter": {f"{a}-{b}": sum(gap_by_count(mine[..., 0], table[..., 0], names, labels, scored, signal, closed, (a, b)).values())
+                                         for a, b in QUARTERS}}
+    return out
 
 
 def old_raw32(names: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], window: tuple[int, int]) -> dict[tuple[float, float], np.ndarray]:
@@ -309,7 +349,7 @@ def score_step(folder: Path) -> dict[str, object]:
 
 def main() -> None:
     cli = argparse.ArgumentParser(description="The next version on fresh tuning streams: streams, the gate and the learners")
-    cli.add_argument("--step", choices=("streams", "kept", "run", "score", "choice", "choice-score"), required=True)
+    cli.add_argument("--step", choices=("streams", "kept", "run", "score", "choice", "choice-score", "choice-curve"), required=True)
     cli.add_argument("--learner", choices=tuple(CHOICE_GROUPS), default="oracle")
     cli.add_argument("--design", choices=tuple(DESIGNS), default="thermometer")
     cli.add_argument("--variant", choices=tuple(CONFIGS), default="oracle")
@@ -329,6 +369,9 @@ def main() -> None:
     elif args.step == "choice-score":
         result = choice_score(args.folder)
         (args.folder / "choice-score.json").write_text(json.dumps(result, indent=1) + "\n")
+    elif args.step == "choice-curve":
+        result = choice_curve(args.folder)
+        (args.folder / "choice-curve.json").write_text(json.dumps(result, indent=1) + "\n")
     else:
         result = score_step(args.folder)
         (args.folder / "score.json").write_text(json.dumps(result, indent=1) + "\n")

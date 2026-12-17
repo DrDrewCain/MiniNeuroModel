@@ -1341,3 +1341,56 @@ The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These detail
   - On `data/live-02`, raw learning with 32 s given directly and the chosen readout must not be worse than with the old readout by more than 0.01, with its interval.
   - Both take their rates on minutes 1 to 30. The old readout's runs are the existing ones at the four rates.
 - **Where the runs go:** `data/live-03/choice/`. `data/live-02` is only read.
+
+## The second readout: none of the three passes, so the line ends (2026-12-17)
+
+**How it was chosen.**
+- The three designs named above (thermometer, range tents, Fourier features) were each given to the oracle on the 19 kept streams of `data/live-02`.
+- Each oracle ran the four readout rates, picked on minutes 1 to 30, and was scored on minutes 30 to 60 against the table.
+- No encoder, twin or latent was run or looked at.
+- The numbers are in `data/live-03/choice-score.json` and `data/live-03/choice-curve.json`, from `scripts/live_fresh.py --step choice-score` and `--step choice-curve`.
+
+**The table scores 0.0435. The gate needs the oracle within 0.01 of it.**
+
+| Oracle readout | Rate picked | Brier, minutes 30–60 | Against the table, 95% interval | Passes |
+|---|---|---|---|---|
+| Old: no encoding (for reference) | 3e-4 | 0.1262 | −0.0827 [−0.1014, −0.0647] | no |
+| Thermometer, 32 units | 3e-4 | 0.0981 | −0.0546 [−0.0702, −0.0396] | no |
+| Range tents, 33 units | 3e-4 | 0.1100 | −0.0664 [−0.0835, −0.0496] | no |
+| Fourier, 16 frequencies | 3e-4 | 0.0938 | −0.0503 [−0.0681, −0.0332] | no |
+
+- **Late Brier at the other rates** (1e-4, 1e-3, 3e-3):
+  - thermometer 0.1109, 0.1004, 0.1218;
+  - range tents 0.1337, 0.1050, 0.1064;
+  - Fourier 0.1110, 0.0991, 0.1645.
+  - So no rate brings any design near the table.
+- **Not run:**
+  - **The check that the readout does not drown in many inputs.** It was there to clear the way for the encoder, and no encoder runs now.
+  - **The gate on the fresh streams of `data/live-03`,** and so the twin, the 32 s window, the numbers alone and the candidate.
+
+**Where the gap sits.**
+- The oracle's Brier gap to the table is split by the count at each scored moment. Each stream's share is its summed difference over its scored moments, and the shares add up to the gap.
+- The truth at signalised crossings is 0.02 to 0.08 for counts 10 to 17, and 1.00 from 18 on.
+
+| Oracle readout | Counts 1–16 | Counts 17–18 | Counts 19–22 | Unsignalised | Forecast at 17 s / 18 s |
+|---|---|---|---|---|---|
+| Old: no encoding | 0.0348 | 0.0188 | 0.0136 | 0.0156 | 0.52 / 0.61 |
+| Thermometer | 0.0233 | 0.0169 | 0.0070 | 0.0074 | 0.49 / 0.64 |
+| Range tents | 0.0311 | 0.0133 | 0.0105 | 0.0116 | 0.42 / 0.70 |
+| Fourier | 0.0290 | 0.0065 | 0.0059 | 0.0089 | 0.24 / 0.83 |
+| Table (for reference) | | | | | 0.09 / 0.98 |
+
+- **The gap by quarter hour.** Each quarter is scored on its own moments; the first two quarters lie in the window the rates were picked on.
+
+  | Oracle readout | 1–15 | 15–30 | 30–45 | 45–60 |
+  |---|---|---|---|---|
+  | Old: no encoding | 0.086 | 0.134 | 0.090 | 0.077 |
+  | Fourier | 0.098 | 0.110 | 0.054 | 0.047 |
+
+- **Labelled moments.** In minutes 1 to 30, each stream sees a median of 39 to 41 labelled moments at a signalised crossing at each count from 15 to 20, with a range of 2 to 77.
+
+**Why a readout that learns live does not make that step here.**
+
+The encodings did what they were built for: they let the readout place a step between two neighbouring seconds. With Fourier features, the oracle's forecast goes from 0.24 at 17 s to 0.83 at 18 s, where the old readout went from 0.52 to 0.61. The share of the gap at counts 17 and 18 fell from 0.0188 to 0.0065. But the step was never most of the gap. Even for the old readout, counts 1 to 16 carried more of it (0.0348), and they still carry most of it with every encoding: 0.023 to 0.031 out of 0.050 to 0.066. At those counts the truth is flat and low, and the oracle forecasts too high. With Fourier features it gives 0.11 to 0.24 at counts 10 to 16, where the truth is 0.02 to 0.08 and the table gives 0.04 to 0.09. Unsignalised crossings add another 0.007 to 0.012. So the readout's error is spread across the whole range of the count, not held at one second. Changing how the count is encoded moved the error but did not remove it.
+
+The remaining difference is in how fast each one learns, as measured. The table's forecast at a count is the share of the moments seen so far at that count. Each stream sees a median of about 40 labelled moments per count in minutes 1 to 30, and from those few the table already sits within 0.01 of the truth at every count from 10 to 22. The readout moves all its weights by gradient steps at a fixed rate, on the same replayed moments. Its gap to the table was still falling at the end of the hour (Fourier: 0.110, then 0.054, then 0.047 per quarter), so it had not settled. A higher rate did not help: Fourier at 1e-3 scores 0.0991 and at 3e-3 scores 0.1645, against 0.0938 at the picked 3e-4. So within the hour of one stream, at any of the four rates, the readout that learns live stays at least 0.05 behind the table. These runs do not show that no readout could ever close the gap with more time. They show that this one does not within the hour, and the gate measures that hour. By the terms set for it, the line ends here: no run on the fresh streams, and the candidate is not run.

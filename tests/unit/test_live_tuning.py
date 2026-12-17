@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from src.world.live_streams import Stream
-from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
+from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, gap_by_count, kept_streams, per_stream, plain_cells,
                                    rate_cells, restricted, scored_of, stream_groups, covers, count_table, pick_early, cells_in)
 
 
@@ -149,3 +149,19 @@ def test_cells_in_scores_each_key_per_stream_inside_the_window_only() -> None:
     early = cells_in(forecasts, starts, ["a", "b"], truths, scored, (0, 5))
     late = cells_in(forecasts, starts, ["a", "b"], truths, scored, (5, 10))
     assert np.allclose(early[(1e-4, 3e-4)], [0.25, 0.25]) and np.allclose(late[(1e-4, 3e-4)], [1.0, 1.0])
+
+
+def test_the_gap_by_count_splits_each_stream_s_brier_difference_into_parts_that_add_up_to_it() -> None:
+    truths = {"a": np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]]), "b": np.array([[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]])}
+    scored = {"a": np.array([[True, True], [True, False], [True, True]]), "b": np.ones((3, 2), dtype=bool)}
+    signal = {"a": np.array([[True, False], [True, True], [False, True]]), "b": np.ones((3, 2), dtype=bool)}
+    closed = {"a": np.array([[17, 0], [18, 18], [3, 17]]), "b": np.array([[0, 17], [18, 18], [17, 0]])}
+    mine = np.array([[[0.2, 0.5], [0.4, 0.9], [0.6, 0.1]], [[0.3, 0.7], [0.5, 0.2], [0.8, 0.6]]])
+    table = np.array([[[0.9, 0.1], [0.1, 0.8], [0.7, 0.3]], [[0.1, 0.2], [0.9, 0.9], [0.2, 0.4]]])
+    parts = gap_by_count(mine, table, ["a", "b"], truths, scored, signal, closed, (0, 3))
+    per = [float(np.mean(((mine[k] - truths[c]) ** 2 - (table[k] - truths[c]) ** 2)[scored[c]])) for k, c in enumerate(["a", "b"])]
+    assert np.isclose(sum(parts.values()), np.mean(per))
+    a_17 = (((0.2 - 1.0) ** 2 - (0.9 - 1.0) ** 2) + ((0.1 - 0.0) ** 2 - (0.3 - 0.0) ** 2)) / 5
+    b_17 = (((0.7 - 0.0) ** 2 - (0.2 - 0.0) ** 2) + ((0.8 - 0.0) ** 2 - (0.2 - 0.0) ** 2)) / 6
+    assert np.isclose(parts["17"], (a_17 + b_17) / 2)
+    assert set(parts) == {"unsignalised", "0", "17", "18"}
