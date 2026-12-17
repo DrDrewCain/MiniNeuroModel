@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MiniMac · Drone simulator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101820'/%3E%3Cg fill='none' stroke='%2351ceff' stroke-width='2.5'%3E%3Ccircle cx='9' cy='9' r='4.5'/%3E%3Ccircle cx='23' cy='9' r='4.5'/%3E%3Ccircle cx='9' cy='23' r='4.5'/%3E%3Ccircle cx='23' cy='23' r='4.5'/%3E%3Cpath d='M12 12l8 8M20 12l-8 8'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#0a1015;color:#e6eff3;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}
@@ -1338,9 +1339,11 @@ function updateLabels(){
 }
 function showCharge(){
   const {charge,drones}=drone.energy;
+  let stateChanged=false;
   [...$("flightLabels").children].forEach((label,i)=>{
     const percent=Math.round(charge[i]);
     if(label.dataset.charge===String(percent)&&label.dataset.state===drones[i])return;
+    if(label.dataset.state!==drones[i])stateChanged=true;
     label.dataset.charge=String(percent);label.dataset.state=drones[i];
     label.textContent="D"+(i+1)+" "+percent+"%";
     label.style.setProperty("--charge",percent+"%");
@@ -1349,6 +1352,7 @@ function showCharge(){
   });
   const going=new Set(drone.errands.filter(e=>!e.arrived).map(e=>e.index));
   [...$("flightLabels").children].forEach((label,i)=>label.classList.toggle("errand",going.has(i)));
+  if(stateChanged)lab.observatory.refresh();
 }
 let energyShownAt=0;
 function showEnergy(){
@@ -2079,7 +2083,7 @@ lab.model=()=>fleetModel?.status()??null;
 lab.live=()=>live?.summary()??null;
 lab.senses=()=>senses?.summary()??null;
 lab.lighting = lighting;
-lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), decisions: decisions.keeper, running: () => modelRunning(), decisionSheet: (root, back) => createDecisionSheet(root, {back, find: id => decisions.keeper.entry(id)}), lineOf: recordLine, allDecisions: () => { showView("record"); void decisionRecord.refresh(); }, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, energyState: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; return drone && i >= 0 ? drone.energy.drones[i] ?? null : null; }, models: id => machines.of(id).status(), decisions: decisions.keeper, running: () => modelRunning(), decisionSheet: (root, back) => createDecisionSheet(root, {back, find: id => decisions.keeper.entry(id)}), lineOf: recordLine, allDecisions: () => { showView("record"); void decisionRecord.refresh(); }, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }
 try{droneModule=await import("/drone.js");}

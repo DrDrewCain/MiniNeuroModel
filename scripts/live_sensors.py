@@ -163,7 +163,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         policy = ("default-src 'none'; script-src 'self' 'unsafe-inline'" + (" 'wasm-unsafe-eval'" if wasm else "") + "; "
-                  "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                  "style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.send_header("Content-Security-Policy", policy + ("; font-src 'self'" if self.local_fonts else ""))
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="minimac-{filename}"')

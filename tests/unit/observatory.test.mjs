@@ -228,3 +228,33 @@ test("the page tells the board's sheet and the Flight Record whether the model i
   assert.match(page, /createDecisionRecord\(\$\("decisionRecord"\),\{running:\(\)=>modelRunning\(\),/);
   assert.match(page, /createObservatory\(\$\("observatory"\), \{[^\n]*running: \(\) => modelRunning\(\),/);
 });
+
+test("a drone with no order that was sent to charge says so on the board and in its record, and an order comes first", () => {
+  const states = {D1: "to charger", D2: "queued", D3: "charging", A1: "charging"};
+  const orders = [order(1, "A1", "carrying", {to: place("Union Station")})];
+  const rows = standings.map(row => ({...row, energyState: states[row.id] ?? null}));
+  const byId = Object.fromEntries(ranking(rows, orders, "all").map(r => [r.id, r.doing]));
+  assert.deepEqual(byId, {D1: "Going to charge", D2: "Going to charge", D3: "Charging", A1: "Carrying to Union Station", R1: "Waiting for an order"});
+  assert.equal(vehicleRecord("D3", rows, []).doing, "Charging");
+  assert.equal(vehicleRecord("D1", rows.map(row => ({...row, energyState: "charged"})), []).doing, "Waiting for an order");
+});
+
+test("the board reads each drone's charge state from the page when it draws", () => withFakeDom(({root}) => {
+  const rows = [standing("D1", "drone", 0, null), standing("D2", "drone", 0, null)];
+  const ledger = {standings: () => rows, orders: () => [], totals: () => ({delivered: 0, failed: 0, open: 0, byKind: {}}), subscribe: () => () => {}, restarted: null};
+  const states = {D1: "to charger"};
+  const observatory = createObservatory(root, {ledger: () => ledger, follow() {}, energyState: id => states[id] ?? null});
+  observatory.render();
+  assert.match(root.textContent, /Going to charge/);
+  states.D1 = "charging";
+  observatory.render();
+  assert.match(root.textContent, /Charging/);
+  assert.doesNotMatch(root.textContent, /Going to charge/);
+}));
+
+test("the page gives the board each drone's charge state and redraws it when a state changes", () => {
+  const page = readFileSync(new URL("../../scripts/world_lab.html", import.meta.url), "utf8");
+  assert.ok(page.includes("energyState: id => { const i = Number(/^D(\\d+)$/.exec(String(id))?.[1] ?? 0) - 1; return drone && i >= 0 ? drone.energy.drones[i] ?? null : null; }"));
+  const showCharge = page.slice(page.indexOf("function showCharge(){"), page.indexOf("let energyShownAt"));
+  assert.ok(showCharge.includes("if(stateChanged)lab.observatory.refresh();"));
+});

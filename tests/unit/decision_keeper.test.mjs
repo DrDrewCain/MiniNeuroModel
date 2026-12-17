@@ -152,7 +152,8 @@ test("the record never says taught where the learner's rule does not teach: seco
 test("a trip that charged or waited for the wind on the way says so at once, without waiting on the learner, one also held by a Stop says fleet stopped, and one placed by a click says placed by hand",async()=>{
   const still={signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0};
   for(const [held,waited,placed,why] of [[0,{wind:30},"auto","waited for wind or charge"],[0,{charging:5},"auto","waited for wind or charge"],[120,{wind:30},"auto","fleet stopped"],
-    [0,{wind:30},"click","placed by hand"],[0,{giveWay:30,pointTaken:12,planner:4},"auto",null]]){
+    [0,{wind:30},"click","placed by hand"],[0,{giveWay:30,pointTaken:12,planner:4},"auto",null],[0,{planner:12},"auto","waited for the planner"],
+    [0,{wind:30,planner:12},"auto","waited for wind or charge"],[120,{planner:12},"auto","fleet stopped"]]){
     const unanswered=why===null?new Map():new Map([["S1 D1",new Promise(()=>{})]]);
     const {written,order,dispatch,assign,trip}=world({answers:new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7}}]]),lessons:unanswered});
     order("S1");dispatch("S1","D1");assign("S1","D1");
