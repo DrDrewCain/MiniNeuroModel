@@ -124,12 +124,12 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 **"Worse"** means the whole 95% interval lies on the worse side.
 
 **Stage one answers questions 1 and 4:**
-1. **Does it learn from nothing?** Cold at 60 minutes, against constant velocity and against the untrained frozen encoder. It must beat both.
-4. **Is the latent worth having, for a learner that starts from nothing?** Cold against raw learning live, at 60 minutes, at 95%.
+- **Question 1: does it learn from nothing?** Cold at 60 minutes, against constant velocity and against the untrained frozen encoder. It must beat both.
+- **Question 4: is the latent worth having, for a learner that starts from nothing?** Cold against raw learning live, at 60 minutes, at 95%.
 
 **Stage two answers questions 2 and 3,** and only asks whether a head start helps:
-2. **Does earlier training help it learn?** Warm against cold over the first 30 minutes, which warm must win. And warm must not be worse at 60 minutes.
-3. **Does going on learning matter?** Warm against warm frozen, at 60 minutes.
+- **Question 2: does earlier training help it learn?** Warm against cold over the first 30 minutes, which warm must win. And warm must not be worse at 60 minutes.
+- **Question 3: does going on learning matter?** Warm against warm frozen, at 60 minutes.
 
 **Secondary, where a win needs 99.4%:**
 - warm against raw learning live, at 60 minutes (stage two);

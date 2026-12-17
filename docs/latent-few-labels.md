@@ -516,7 +516,7 @@ These are on the same held-back rows and the same probe as the encoder settings.
 | Trained | 0.70 | 0.42 |
 | Untrained | 9.9 (the predictor is far worse than copying) | 9.7 |
 
-- **Reading the coordinator's hypothesis,** "the part that predicts throws the facts away":
+- **Reading the coordinator's hypothesis,** that the predicting part discards the facts:
   - The trained predictor removes only 30% of what copying gets wrong. 42% of the latent's variance is left unpredicted, with only the pace now to go on.
   - This fits the hypothesis, but it does not prove it.
 
