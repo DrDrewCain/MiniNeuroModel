@@ -64,15 +64,22 @@ async function clickedPlaces(page) {
       written: window.lab.decisions().written, missed: window.lab.decisions().missed, at: document.elementFromPoint(640, 470)?.tagName}));
     throw new Error("no clicked place became a decision: " + JSON.stringify(seen));
   };
-  const first = await clickPlace([[640, 470], [560, 380], [820, 420], [700, 300]], []);
-  const [x, y] = first.point;
-  const second = await clickPlace([[x + 40, y + 30], [x - 40, y - 30], [900, 600], [780, 560]], [first.id]);
-  const ends = await until(async () => {
-    const now = await visits(), both = [first, second].map(one => now.find(entry => entry.id === one.id));
-    return both.every(entry => entry?.ended) ? both : null;
-  }, 120000, "both clicked places to end");
-  assert.equal(ends[1].why, "placed by hand", "the last click is reached");
-  assert.ok(["called off", "placed by hand"].includes(ends[0].why), "the first click is called off by the second or reached before it: " + ends[0].why);
+  const endOf = (one, ms) => until(async () => (await visits()).find(entry => entry.id === one.id && entry.ended) ?? null, ms, "a clicked place to end");
+  const points = [[640, 470], [700, 300], [900, 600], [560, 380], [820, 420], [780, 560]];
+  let current = await clickPlace(points, []);
+  const seen = [current.id], ended = [];
+  for (let tries = 0; tries < 5 && !ended.some(entry => entry.why === "called off"); tries++) {
+    await page.waitForTimeout(1000);
+    const next = await clickPlace([...points.slice(tries + 1), ...points.slice(0, tries + 1)], seen);
+    seen.push(next.id);
+    ended.push(await endOf(current, 20000));
+    current = next;
+  }
+  ended.push(await endOf(current, 120000));
+  const calledOff = ended.find(entry => entry.why === "called off"), reached = ended.filter(entry => entry.why === "placed by hand").at(-1);
+  assert.ok(calledOff, "a click is called off by the next one: " + JSON.stringify(ended.map(entry => entry.why)));
+  assert.ok(reached, "a clicked place is reached: " + JSON.stringify(ended.map(entry => entry.why)));
+  const ends = [calledOff, reached];
   await page.click('button[data-view="record"]');
   const said = [];
   for (const entry of ends) {
@@ -90,7 +97,7 @@ async function clickedPlaces(page) {
     await sheet.waitFor({timeout: 5000});
     const result = (await sheet.locator(".dv-result").innerText()).split("\n");
     said.push({why: entry.why, line: text, result});
-    if (entry.why === "placed by hand") await shoot(page, "visit.png");
+    await shoot(page, entry.why === "called off" ? "visit-called-off.png" : "visit.png");
     await page.keyboard.press("Escape");
     await page.locator("#decisionRecord .dv-record").waitFor({timeout: 5000});
   }
