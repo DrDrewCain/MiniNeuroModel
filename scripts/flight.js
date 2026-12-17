@@ -1880,7 +1880,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     if(reason!==PLANNING_LIMIT)return;
     const factor=(widened.get(i)??1)*2;
     if(factor<=WIDEST){widened.set(i,factor);return;}
-    widened.delete(i);capped.set(i,clock+CAPPED_ASK_S);
+    widened.set(i,2);capped.set(i,clock+CAPPED_ASK_S);
   }
   function say(i,message){
     if(!errands.has(i)||said.get(i)===message)return;
