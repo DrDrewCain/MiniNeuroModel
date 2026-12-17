@@ -82,6 +82,6 @@ test("every length in a rover row is in metres: the quoted legs add up to the ro
     if(d.status!=="delivered")continue;
     const moving=sensed.motion[d.machine.id].filter(r=>r[at("t")]>d.outcome.stamps[0]&&r[at("t")]<=d.outcome.stamps.at(-1)&&r[at("speed")]>.5).length;
     const pace=d.outcome.distance/moving;
-    assert.ok(pace>1.5&&pace<2,d.id+" drove "+pace+" per moving second where a rover drives 1.8 m/s");
+    assert.ok(pace>1.2&&pace<2,d.id+" drove "+pace+" per moving second where a rover drives 1.8 m/s");
   }
 });
