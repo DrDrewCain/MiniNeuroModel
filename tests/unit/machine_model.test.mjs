@@ -138,7 +138,7 @@ test("the page's model client reports megabytes read, experts in memory and the 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const blank=new Uint8Array(160*96*4);
 
-const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,held:0,legs:[],
+const tripReport=(outcome,job,extra={})=>({id:"R1",kind:"rover",outcome,distance:812,energy:3.25,seconds:41.5,held:0,legs:[{distance:812,energy:3.25,seconds:41.5,waits:{signal:0,giveWay:0,start:0,handling:0,chosen:0,charging:0,wind:0}}],
   quoted:{length:800,seconds:38,energy:3.1,climb:0},job,...extra});
 const jobOf=(offer,placed)=>({id:"O7",kind:"deliver",at:12,due:null,offer,placed});
 

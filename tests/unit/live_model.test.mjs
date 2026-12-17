@@ -41,7 +41,7 @@ function world({model=fakeModel(),store=mapStore(),lineLimit,rate}={}){
     live.booked({type:"assigned",id:job,vehicle:machine,at});
   };
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto"}={})=>{
-    for(const listener of listeners)listener({id:machine,kind:"drone",outcome,seconds,energy,distance:300,held:0,legs:[],quoted:{seconds:60,energy:20},job:{id:job,kind:"deliver",at:10,due:610,offer,placed}});
+    for(const listener of listeners)listener({id:machine,kind:"drone",outcome,seconds,energy,distance:300,held:0,legs:[{distance:300,energy,seconds,waits:{signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0}}],quoted:{seconds:60,energy:20},job:{id:job,kind:"deliver",at:10,due:610,offer,placed}});
   };
   return {live,learner,model,store,offer,trip};
 }

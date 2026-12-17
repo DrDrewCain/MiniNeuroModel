@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {teaches} from "../../scripts/policy.js";
 
 test("a trip teaches only when it delivered a first offer that was placed automatically and was never held by a Stop, and anything missing or unknown teaches nothing",()=>{
-  const trip=(outcome,offer,placed)=>({id:"D1",kind:"drone",outcome,distance:1,energy:1,seconds:1,held:0,legs:[],quoted:null,job:{id:"A",kind:"deliver",at:0,due:9,offer,placed}});
+  const trip=(outcome,offer,placed)=>({id:"D1",kind:"drone",outcome,distance:1,energy:1,seconds:1,held:0,legs:[{distance:1,energy:1,seconds:1,waits:{signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0}}],quoted:null,job:{id:"A",kind:"deliver",at:0,due:9,offer,placed}});
   assert.equal(teaches(trip("delivered",1,"auto")),true);
   for(const [outcome,offer,placed] of [["failed",1,"auto"],["released",1,"auto"],[null,1,"auto"],["delivered",2,"auto"],["delivered",null,"auto"],["delivered","1","auto"],["delivered",0,"auto"],
     ["delivered",1,"click"],["delivered",1,"demo"],["delivered",1,null],["delivered",1,"Auto"],["delivered",1,undefined]])
@@ -14,7 +14,7 @@ test("a trip teaches only when it delivered a first offer that was placed automa
   assert.equal(teaches(undefined),false);
 });
 
-test("a trip that waited for the wind or charged on the way teaches nothing, the waits that belong to a trip still teach, and a leg without its wind or charging seconds teaches nothing",()=>{
+test("a trip that waited for the wind or charged on the way teaches nothing, the waits that belong to a trip still teach, and a report without its legs or a leg without its wind or charging seconds teaches nothing",()=>{
   const still={signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0};
   const leg=waits=>({distance:1,energy:1,seconds:1,waits});
   const trip=(...legs)=>({id:"D1",kind:"drone",outcome:"delivered",distance:2,energy:2,seconds:2,held:0,legs,quoted:null,job:{id:"A",kind:"deliver",at:0,due:9,offer:1,placed:"auto"}});
@@ -29,4 +29,5 @@ test("a trip that waited for the wind or charged on the way teaches nothing, the
   }
   assert.equal(teaches(trip(leg(still),{distance:1,energy:1,seconds:1})),false,"a leg without waits");
   assert.equal(teaches({...trip(leg(still)),legs:undefined}),false,"a report without legs");
+  assert.equal(teaches({...trip(leg(still)),legs:[]}),false,"a report with no legs");
 });

@@ -8,5 +8,5 @@ export function brokenOff(trip) {
 
 export function teaches(trip) {
   return trip?.outcome === "delivered" && trip.job?.offer === 1 && trip.job?.placed === "auto" && trip.held === 0 &&
-    Array.isArray(trip.legs) && trip.legs.every(unbroken);
+    Array.isArray(trip.legs) && trip.legs.length > 0 && trip.legs.every(unbroken);
 }
