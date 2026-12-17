@@ -58,10 +58,11 @@ function chargeSentence(shown,ended){
   return "For charge, "+whose(energy)+"'s number: "+(ended?"at that time ":"lately ")+charge(own)+" off, "+other(energy)+" "+charge(theirs)+".";
 }
 
-/** @param {ShownSide} time */
-function closerSentence(time){
+/** @param {ShownSide} time @param {boolean} ended */
+function closerSentence(time,ended){
   const lately=compared(time);
-  return time.by==="planner"&&lately&&lately.minimac<lately.planner?"MiniMac was closer lately, but not by enough to be sure.":null;
+  if(time.by!=="planner"||!lately||lately.minimac>=lately.planner)return null;
+  return ended?"MiniMac had been closer lately, but not by enough to be sure.":"MiniMac was closer lately, but not by enough to be sure.";
 }
 
 /** @param {ShownSide} time @param {Estimate|null} quote */
@@ -130,6 +131,6 @@ export function sheetLines(shown,{quote,took,reading="reading"}){
   const first=ended?statedMiss(time,took):numberSentence(shown,quote?.seconds??null,reading);
   if(!first)return {lines:[],other:null};
   const off=!ended&&reading==="off";
-  const lines=off?[first,plannerSentence(time,quote)]:[first,latelySentence(shown,ended),chargeSentence(shown,ended),closerSentence(time),plannerSentence(time,quote),shareSentence(shown)];
+  const lines=off?[first,plannerSentence(time,quote)]:[first,latelySentence(shown,ended),chargeSentence(shown,ended),closerSentence(time,ended),plannerSentence(time,quote),shareSentence(shown)];
   return {lines:lines.filter(line=>line!==null),other:ended?otherMiss(time,took):null};
 }

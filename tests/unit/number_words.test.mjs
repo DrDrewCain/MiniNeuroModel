@@ -55,6 +55,9 @@ test("the sheet under way: the number and whose, both errors, how the planner's 
     "MiniMac was closer lately, but not by enough to be sure.",
     "The route planner's number is its quote of 2 min 5 s less the 20 s it is usually over."]);
   assert.ok(!sheetLines(plannerAhead,{quote,took:null}).lines.some(line=>line.includes("closer")));
+  const ended=sheetLines(closer,{quote,took:110}).lines;
+  assert.ok(ended.includes("MiniMac had been closer lately, but not by enough to be sure."),ended.join("\n"));
+  assert.ok(!ended.includes("MiniMac was closer lately, but not by enough to be sure."));
 });
 
 test("the sheet gives MiniMac's share also when it is small, the planner's usual miss either way, and the charge where its side differs",()=>{
