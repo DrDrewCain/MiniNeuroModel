@@ -12,7 +12,7 @@ import {sheetLines} from "./number_words.js";
 /** @typedef {import("./thoughts.js").PlannerReason} PlannerReason */
 /** @typedef {import("./thoughts.js").UntaughtReason} UntaughtReason */
 /** @typedef {import("./thoughts.js").Estimate} Estimate */
-/** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
+/** @typedef {{heard:boolean,reading?:boolean,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
 /** @typedef {{decision:Decision,outcome:Outcome|null}} Kept */
 /** @typedef {{waiting?:boolean,answer?:Answer|null,earlier?:Kept|null}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
@@ -292,7 +292,7 @@ const learnedLine=(decision,outcome)=>outcome.taught||!outcome.why?"MiniMac lear
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
 function resultLines(decision,outcome,waiting,answer){
   const shown=shownNumber({answer,outcome});
-  if(shown)return numberedLines(decision,outcome,waiting,shown);
+  if(shown)return numberedLines(decision,outcome,waiting,shown,answer?.reading??true);
   const said=minimacLine(decision,outcome,answer);
   const lines=said?[said]:[];
   if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
@@ -306,10 +306,10 @@ function resultLines(decision,outcome,waiting,answer){
   return lines;
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {import("./stated_number.js").Shown} shown */
-function numberedLines(decision,outcome,waiting,shown){
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {import("./stated_number.js").Shown} shown @param {boolean} reading */
+function numberedLines(decision,outcome,waiting,shown,reading){
   const quote=decision.steps.find(step=>step.option===decision.choice)?.quote??null;
-  if(!outcome)return [...sheetLines(shown,{quote,took:null}).lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
+  if(!outcome)return [...sheetLines(shown,{quote,took:null,reading}).lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
   if(outcome.seconds===null)return [tookLine(decision,outcome),learnedLine(decision,outcome)];
   const {lines,other}=sheetLines(shown,{quote,took:outcome.seconds});
   return [tookLine(decision,outcome),...lines,...(other?[other]:[]),learnedLine(decision,outcome)];

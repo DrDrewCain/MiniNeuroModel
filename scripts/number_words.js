@@ -23,10 +23,10 @@ const unread=side=>side.by==="minimac"&&!side.read;
 /** @param {ShownSide} side */
 const compared=side=>side.lately!==null&&side.lately.count>=GATE.least?side.lately:null;
 
-/** @param {Shown} shown @param {number|null} quoted @returns {string|null} */
-function numberSentence(shown,quoted){
+/** @param {Shown} shown @param {number|null} quoted @param {boolean} reading @returns {string|null} */
+function numberSentence(shown,quoted,reading){
   const time=shown.seconds,energy=shown.energy;
-  if(pending(time))return "MiniMac is reading this order."+(sayable(quoted)?" The route planner quoted "+duration(quoted)+".":"");
+  if(pending(time))return (reading?"MiniMac is reading this order.":"MiniMac will not read this order.")+(sayable(quoted)?" The route planner quoted "+duration(quoted)+".":"");
   if(!sayable(time.value))return null;
   const expects=capital(whose(time))+" expects "+duration(time.value);
   if(pending(energy)||!sayable(energy.value))return expects+".";
@@ -98,10 +98,10 @@ function otherMiss(time,took){
   return sayable(time.minimac)?"MiniMac had expected "+duration(time.minimac)+", "+missText(time.minimac,took)+".":null;
 }
 
-/** @param {Shown|null} shown @param {number|null} quoted @returns {string[]} */
-export function tripLines(shown,quoted){
+/** @param {Shown|null} shown @param {number|null} quoted @param {boolean} [reading] @returns {string[]} */
+export function tripLines(shown,quoted,reading=true){
   if(!shown)return sayable(quoted)?["The route planner quoted "+duration(quoted)+"."]:[];
-  const said=numberSentence(shown,quoted);
+  const said=numberSentence(shown,quoted,reading);
   return said?[said,latelySentence(shown)]:[];
 }
 
@@ -115,10 +115,10 @@ export function lastLine(took,shown){
   return sayable(time.value)?line+", "+whose(time)+" had expected "+duration(time.value)+".":line+".";
 }
 
-/** @param {Shown} shown @param {{quote:Estimate|null,took:number|null}} trip @returns {{lines:string[],other:string|null}} */
-export function sheetLines(shown,{quote,took}){
+/** @param {Shown} shown @param {{quote:Estimate|null,took:number|null,reading?:boolean}} trip @returns {{lines:string[],other:string|null}} */
+export function sheetLines(shown,{quote,took,reading=true}){
   const time=shown.seconds,ended=sayable(took);
-  const first=ended?statedMiss(time,took):numberSentence(shown,quote?.seconds??null);
+  const first=ended?statedMiss(time,took):numberSentence(shown,quote?.seconds??null,reading);
   if(!first)return {lines:[],other:null};
   const lines=[first,latelySentence(shown),chargeSentence(shown),closerSentence(time),plannerSentence(time,quote),shareSentence(shown)];
   return {lines:lines.filter(line=>line!==null),other:ended?otherMiss(time,took):null};

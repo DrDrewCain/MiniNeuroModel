@@ -11,7 +11,7 @@ import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
 /** @typedef {import("./stated_number.js").Stated} Stated */
 /** @typedef {import("./stated_number.js").Shown} Shown */
-/** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null}} Answer */
+/** @typedef {{heard:boolean,reading:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null}} Answer */
 /** @typedef {import("./offer_facts.js").Route} Route */
 /** @typedef {import("./live_learner.js").Scored} Scored */
 /** @typedef {{lessons:number,taught:Record<string,number>,errors:Record<string,{seconds:{paired:number,mean:number|null,quote:number|null},energy:{paired:number,mean:number|null,quote:number|null}}>,recent:Scored[]}} Standing */
@@ -246,6 +246,8 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const trim=(map,limit)=>{while(map.size>limit){const first=map.keys().next();if(first.done)break;map.delete(first.value);}};
   /** @param {string} key */
   const ownOf=key=>learner.expected(key,JOINED)??null;
+  /** @param {string} key */
+  const readingOf=key=>heard.has(key)||passing?.item.key===key||line.some(item=>item.key===key);
 
   /** @param {string} key @param {Surroundings} surroundings */
   function use(key,surroundings){
@@ -376,9 +378,9 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   /** @param {string} job @param {string} machine @returns {Answer|null} */
   function answerOf(job,machine){
     const known=open.get(job);
-    if(known)return known.machine===machine?{heard:heard.has(known.key),expected:learner.expected(known.key),stated:learner.stated(known.key),minimac:ownOf(known.key)}:null;
+    if(known)return known.machine===machine?{heard:heard.has(known.key),reading:readingOf(known.key),expected:learner.expected(known.key),stated:learner.stated(known.key),minimac:ownOf(known.key)}:null;
     const done=finished.get(job);
-    return done&&done.machine===machine?{heard:done.heard,expected:done.expected,stated:done.stated,minimac:done.minimac}:null;
+    return done&&done.machine===machine?{heard:done.heard,reading:false,expected:done.expected,stated:done.stated,minimac:done.minimac}:null;
   }
   /** @param {number} next */
   function setRate(next){
@@ -403,7 +405,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     const out=[];
     const job=current.get(machine),known=job?open.get(job):undefined;
-    if(known)out.push(...tripLines(shownNumber({answer:{stated:learner.stated(known.key),minimac:ownOf(known.key)}}),known.quote.seconds));
+    if(known)out.push(...tripLines(shownNumber({answer:{stated:learner.stated(known.key),minimac:ownOf(known.key)}}),known.quote.seconds,readingOf(known.key)));
     const done=last.get(machine),lastSaid=done?lastLine(done.took,done.shown):null;
     if(lastSaid)out.push(lastSaid);
     const standing=kind?learner.kind(kind):null,own=learner.machine(machine),taught=standing?.taught[MINIMAC_HEAD]??0;

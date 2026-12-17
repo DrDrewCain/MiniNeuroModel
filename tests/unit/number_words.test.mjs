@@ -92,3 +92,10 @@ test("the sheet after the trip: what the stated number missed by, and the other 
   assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",98.4)},{quote,took:98}).lines[0],"MiniMac had expected 1 min 38 s, right to the second.");
   assert.deepEqual(sheetLines({...plannerAhead,seconds:side("planner",-2,{planner:-2})},{quote,took:98}),{lines:[],other:null});
 });
+
+test("an order MiniMac will not read is not said to be read",()=>{
+  const reading={seconds:side("minimac",null),energy:charge("minimac",null)};
+  assert.deepEqual(tripLines(reading,125,false),["MiniMac will not read this order. The route planner quoted 2 min 5 s.","Lately 24 s off, the route planner 25 s."]);
+  assert.equal(sheetLines(reading,{quote,took:null,reading:false}).lines[0],"MiniMac will not read this order. The route planner quoted 2 min 5 s.");
+  assert.equal(sheetLines(reading,{quote,took:null}).lines[0],"MiniMac is reading this order. The route planner quoted 2 min 5 s.");
+});
