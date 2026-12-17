@@ -619,7 +619,7 @@ The coordinator accepted that question 4 cannot be passed on blocked within 3 s 
   - **Answer 0:** otherwise.
   - **A check, not an input.** On signalised crossings, the label agrees with the simulator's hidden time to the next change (`crossing_change` ≤ 5) at every one of the 14,728 signalised moments counted below (all 24 streams, minutes 30 to 60).
     - The hidden field is used for this check only. It is not a label and not an input.
-    - No moment ended up not asked.
+    - Five moments, all in berlin, were left not asked because the crossing ahead changed away from the line.
 - **What the frame shows.** It shows the crossing's distance, whether it is signalised, and whether it is open now. It does not show for how long the crossing has been closed.
   - On these streams, the share that opens within 5 s by seconds closed so far is:
 
@@ -810,18 +810,21 @@ Three memory learners of 76 starts each (19 streams × 4 rates), plus raw with 1
 
 ### The candidate minus each opponent (positive means the candidate is better)
 
-| Opponent | At each one's best rate | At 3e-4 | At 1e-3 |
-|---|---|---|---|
-| The numbers alone | +0.0001 [−0.0040, +0.0045] | +0.0043 [−0.0056, +0.0149] | +0.0149 [−0.0005, +0.0310] |
-| The untrained memory | +0.0000 [−0.0024, +0.0023] | +0.0058 [−0.0015, +0.0133] | +0.0154 [+0.0014, +0.0288] |
-| 32 s given directly | −0.0885 [−0.1143, −0.0595] | −0.1001 [−0.1241, −0.0729] | −0.1166 [−0.1409, −0.0901] |
-| The plain rate | −0.0020 [−0.0166, +0.0125] | | |
+| Opponent | At each one's best rate | At 3e-4 | At 1e-3 | At 3e-3 |
+|---|---|---|---|---|
+| The numbers alone | +0.0001 [−0.0040, +0.0045] | +0.0043 [−0.0056, +0.0149] | +0.0149 [−0.0005, +0.0310] | −0.0002 [−0.0168, +0.0149] |
+| The untrained memory | +0.0000 [−0.0024, +0.0023] | +0.0058 [−0.0015, +0.0133] | +0.0154 [+0.0014, +0.0288] | −0.0061 [−0.0267, +0.0117] |
+| 32 s given directly | −0.0885 [−0.1143, −0.0595] | −0.1001 [−0.1241, −0.0729] | −0.1166 [−0.1409, −0.0901] | −0.1343 [−0.1628, −0.1036] |
+| The plain rate | −0.0020 [−0.0166, +0.0125] | | | |
 
 ### Beside it: the readout's gradient let into the memory
 
-At 3e-4, its best rate:
-- against the untrained memory: +0.0102 [−0.0244, +0.0434] at each one's best rate, and +0.0667 [+0.0390, +0.0938] at a matched 1e-3;
-- against 32 s given directly: −0.0784 [−0.1007, −0.0550].
+Its best rate is 3e-4.
+- **Against the untrained memory:**
+  - +0.0102 [−0.0244, +0.0434] at each one's best rate;
+  - above zero at matched 3e-4, 1e-3 and 3e-3, for example +0.0667 [+0.0390, +0.0938] at 1e-3.
+- **Against 32 s given directly:** −0.0784 [−0.1007, −0.0550].
+- **The candidate minus this variant,** at each one's best rate: −0.0102 [−0.0430, +0.0242].
 
 ### Reading the memory back
 
@@ -840,10 +843,18 @@ At 3e-4, its best rate:
   - At its best rate it is level with the same memory untrained, and with the numbers alone.
   - It is far behind 32 seconds given directly: −0.0885 [−0.1143, −0.0595].
   - Only at 1e-3 does watching pull ahead of the untrained memory (+0.015), and every learner is worse at that rate.
-- **Letting the readout's gradient in helps more,** but it is still far behind 32 seconds given directly.
+- **Letting the readout's gradient in helps more, but only at matched rates.** At each one's best rate it spans zero against the untrained memory and against the candidate. It is still far behind 32 seconds given directly.
+- **The best-rate comparison is close to empty.**
+  - At 1e-4 the candidate, the untrained memory and the numbers alone sit at 0.2158, 0.2158 and 0.2159, beside a plain rate of 0.2138. They have learned almost nothing.
+  - The best-rate rule picks "learn least" for a learner whose inputs do not help it.
+- **The untrained memory is not an independent opponent.** It matches the numbers alone at every rate. Its gates start near one half, so it likely forgets within seconds.
+- **Step 1 on the four-rate grid.**
+  - Raw with 32 s and raw with 1 s both do best at 1e-4 (0.1272 against 0.2159). So 32 s leads by about +0.089 rather than +0.1045.
+  - That margin has no interval yet, but it still holds clearly.
 - **Every learner but one did best at the grid's new lower edge, 1e-4.** The exception is the gradient-let-in variant, at 3e-4. As fixed before the runs, the grid is not moved again.
 - **Possible causes, none tested yet:**
+  - **One shared rate for the cell and the readout.** At 1e-4 the memory is barely trained either. Matched 1e-3 is the only place watching shows (+0.0154 [+0.0014, +0.0288] against the untrained memory), and there the readout learns worse.
+    - Separate rates would be a design change, for the coordinator to decide.
   - **The open state is one number of 96, at five horizons.** Its squared error is small beside the rest, so watching may spend the memory on other numbers.
-  - **The cell starts cold.** At the rates where the memory learns at all, the readout learns worse.
   - **The replay starts from stored states** that older weights made.
 - **The marks are the coordinator's.** On this first look, the candidate does not beat 32 seconds given directly, nor the untrained memory at its best rate.
