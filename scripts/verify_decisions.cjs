@@ -72,6 +72,8 @@ async function verify(browser) {
   const lines = kept ? await until(() => { const found = serverLines(id); return found.some(r => r.type === "outcome") && found.some(r => r.type === "decision") ? found : null; }, 30000, "both lines in the server's file") : [];
   const state = await decisions(page);
   assert.equal(state.failure, null, "nothing failed: " + state.failure);
+  const model = await page.evaluate(() => ({state: window.lab.model()?.state ?? null, reason: window.lab.model()?.reason ?? "", answered: window.lab.live()?.answered ?? null}));
+  assert.notEqual(model.state, "failed", "the model package loads: " + model.reason);
   await page.reload();
   await page.waitForFunction(() => window.lab?.decisions?.() != null, null, {timeout: 60000});
   await page.click('button[data-view="record"]');
@@ -96,7 +98,7 @@ async function verify(browser) {
   await shoot(page, "record-open.png");
   assert.deepEqual(errors, []);
   await context.close();
-  return {id, line, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
+  return {id, line, model, written: state.written, missed: state.missed, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
 }
 
 (async () => {
