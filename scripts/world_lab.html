@@ -2076,7 +2076,7 @@ lab.model=()=>fleetModel?.status()??null;
 lab.live=()=>live?.summary()??null;
 lab.senses=()=>senses?.summary()??null;
 lab.lighting = lighting;
-lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), decisions: decisions.keeper, decisionSheet: (root, back) => createDecisionSheet(root, {back}), lineOf: recordLine, allDecisions: () => { showView("record"); void decisionRecord.refresh(); }, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
+lab.observatory = createObservatory($("observatory"), {ledger: () => drone?.ledger ?? null, models: id => machines.of(id).status(), decisions: decisions.keeper, decisionSheet: (root, back) => createDecisionSheet(root, {back, find: id => decisions.keeper.entry(id)}), lineOf: recordLine, allDecisions: () => { showView("record"); void decisionRecord.refresh(); }, follow: id => { const i = Number(/^D(\d+)$/.exec(String(id))?.[1] ?? 0) - 1; if (ground?.has(id)) { ground.follow(id); setCam("follow"); return true; } if (!drone || !(i >= 0 && i < drone.poses.length)) return false; ground?.follow(-1); drone.follow(i); setCam("follow"); return true; }});
 try { [driveModule,selector]=await Promise.all([import("/site_drive.js"),import("/model_select.js")]); }
 catch { put("mission","Viewer only"); }
 try{droneModule=await import("/drone.js");}

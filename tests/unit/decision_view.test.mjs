@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {reasonFor,decisionView,decisionLine,recordLine,UNEXPLAINED} from "../../scripts/decision_view.js";
+import {reasonFor,decisionView,decisionLine,recordLine,earlierId,UNEXPLAINED} from "../../scripts/decision_view.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
 import {chooseVehicle,bidRow} from "../../scripts/dispatch.js";
 
@@ -33,9 +33,9 @@ function decided(vehicles,order,{heard=()=>undefined,text=TEXT,rule=null,n=1,fro
 const row=(vehicle,kind,value,changes={})=>({vehicle,kind,value,reason:null,cause:null,seconds:value/2,energy:value/100,wh:value/10,late:false,...changes});
 const unable=(vehicle,kind,cause)=>({vehicle,kind,value:null,reason:vehicle+" cannot",cause,seconds:null,energy:null,wh:null,late:null});
 
-function fromRows(bids,{vehicle=bids[0].vehicle,rule="frugal",allowed=600,busy=0,unseen=0}={}){
+function fromRows(bids,{vehicle=bids[0].vehicle,rule="frugal",allowed=600,busy=0,unseen=0,offer=1}={}){
   const parts=compared({vehicle,bids,rule,busy,unseen,allowed},()=>undefined);
-  return decisionRecord({visit:VISIT,order:"S1",offer:1,place:"chicago",from:"Jimmy John's",to:"Gateway Center IV",machine:vehicle,kind:bids.find(bid=>bid.vehicle===vehicle).kind,t:100,
+  return decisionRecord({visit:VISIT,order:"S1",offer,place:"chicago",from:"Jimmy John's",to:"Gateway Center IV",machine:vehicle,kind:bids.find(bid=>bid.vehicle===vehicle).kind,t:100,
     text:TEXT,template:1,...parts,by:"planner",why:"not earned yet",made});
 }
 
@@ -348,4 +348,32 @@ test("a sentence about the machines compared never leaves out one of them that c
     }
   }
   assert.ok(compared>0&&near>0,"both sentences were seen: "+compared+" and "+near);
+});
+
+test("an offer after a give-back names the machine that gave it back and says the choice was among the rest",()=>{
+  const first=fromRows([row("D1","drone",80),row("R2","rover",95)]);
+  const earlier={decision:first,outcome:outcomeRecord({id:first.id,seconds:null,energy:null,error:null,taught:false,why:"given back"})};
+  const alone=fromRows([row("R2","rover",95),unable("W1","walker","parcel")],{offer:2});
+  assert.equal(earlierId(alone),first.id);
+  assert.equal(earlierId(first),null);
+  assert.equal(reasonFor(alone,earlier)?.sentence,"D1 had it before and gave it back, so the planner chose among the rest. R2 was the only one of the rest that could take it, the others were ruled out.");
+  assert.equal(decisionView(alone,null,{earlier}).reason,reasonFor(alone,earlier)?.sentence);
+  const across=fromRows([row("R2","rover",95),row("D3","drone",400,{seconds:700,late:true})],{offer:2});
+  assert.equal(reasonFor(across,earlier)?.sentence,"D1 had it before and gave it back, so the planner chose among the rest. R2 is the only one of the rest that can be on time, and D3 would be 1 min 40 s late.");
+  const soon=fromRows([row("R2","rover",95)],{offer:2,rule:"soonest"});
+  assert.equal(reasonFor(soon,earlier)?.sentence,"D1 had it before and gave it back, so the planner chose among the rest. R2 was the only one of the rest that could go.");
+});
+
+test("an offer after a give-back without the earlier decision at hand claims nothing about machines it did not compare",()=>{
+  const alone=fromRows([row("R2","rover",95)],{offer:2});
+  assert.equal(reasonFor(alone)?.sentence,"R2 was the only one of those compared that could take it.");
+  const across=fromRows([row("R2","rover",95),row("D3","drone",400,{seconds:700,late:true})],{offer:3});
+  assert.equal(reasonFor(across)?.sentence,"R2 is the only one of those compared that can be on time, and D3 would be 1 min 40 s late.");
+});
+
+test("an offer that compared the machine which had it before again reads like a first offer",()=>{
+  const first=fromRows([row("D1","drone",80)]);
+  const earlier={decision:first,outcome:outcomeRecord({id:first.id,seconds:null,energy:null,error:null,taught:false,why:"given back"})};
+  const again=fromRows([row("R2","rover",95),unable("D1","drone","charge")],{offer:2});
+  assert.equal(reasonFor(again,earlier)?.sentence,"R2 was the only machine that could take it, the others were ruled out.");
 });
