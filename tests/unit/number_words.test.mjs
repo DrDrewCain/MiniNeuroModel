@@ -16,8 +16,8 @@ test("the card says the stated number and whose in one line, and both recent err
 
 test("the card says how far MiniMac is from being compared, says when it is still reading, and mixes sides in one line",()=>{
   const few={...plannerAhead,seconds:side("planner",105,{lately:lately(31,25,6)})};
-  assert.deepEqual(tripLines(few,125),["The route planner expects 1 min 45 s and 3% of its charge.","MiniMac is still learning here: 6 of 10 deliveries."]);
-  assert.equal(tripLines({...few,seconds:side("planner",105,{lately:null})},125)[1],"MiniMac is still learning here: 0 of 10 deliveries.");
+  assert.deepEqual(tripLines(few,125),["The route planner expects 1 min 45 s and 3% of its charge.","MiniMac is still learning here: 6 of 10 deliveries compared."]);
+  assert.equal(tripLines({...few,seconds:side("planner",105,{lately:null})},125)[1],"MiniMac is still learning here: 0 of 10 deliveries compared.");
   const reading={seconds:side("minimac",null),energy:charge("minimac",null)};
   assert.deepEqual(tripLines(reading,125),["MiniMac is reading this order. The route planner quoted 2 min 5 s.","Lately 24 s off, the route planner 25 s."]);
   assert.deepEqual(tripLines({...minimacAhead,energy:charge("planner",3)},125),["MiniMac expects 1 min 40 s. The route planner expects 3% of its charge.","Lately MiniMac 24 s off, the route planner 25 s."]);
@@ -137,7 +137,7 @@ test("while the model loads MiniMac has not read the order yet, and with the mod
 
 test("after the trip the errors and the count are those at the time of the offer",()=>{
   const few={...plannerAhead,seconds:side("planner",105,{read:true,lately:lately(31,25,6)})};
-  assert.equal(sheetLines(few,{quote,took:110}).lines[1],"MiniMac was still learning here: 6 of 10 deliveries.");
+  assert.equal(sheetLines(few,{quote,took:110}).lines[1],"MiniMac was still learning here: 6 of 10 deliveries compared.");
   const mixed={...minimacAhead,energy:charge("planner",3,{lately:lately(1.8,1.5)})};
   assert.deepEqual(sheetLines(mixed,{quote,took:98}).lines.slice(1,3),[
     "At that time MiniMac 24 s off, the route planner 25 s.",
