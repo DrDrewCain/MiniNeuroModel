@@ -2066,7 +2066,7 @@ world.start();
 requestAnimationFrame(frame);
 if(modelChoice.on&&droneModule&&!startGround)Promise.all([import("/fleet_inference.js"),import("/live_model.js")]).then(([m,l])=>{
   fleetModel=m.startModel({hidden:()=>document.hidden,onChange:()=>{live?.pump();lab.observatory.refresh();}});
-  live=l.createLiveModel({model:fleetModel,learner:l.startLearner({onChange:()=>lab.observatory.refresh()}),onChange:()=>lab.observatory.refresh()});
+  live=l.createLiveModel({model:fleetModel,learner:l.startLearner({onChange:()=>lab.observatory.refresh()}),rate:flightRate,onChange:()=>lab.observatory.refresh()});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)fleetModel?.wake();});
   joinLive();
 },()=>{fleetModel={status:()=>statusOf("failed","the model code did not load")};lab.observatory.refresh();});

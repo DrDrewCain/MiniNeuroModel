@@ -27,9 +27,9 @@ function fakeModel(){
 }
 
 let clock=0;
-function world({model=fakeModel(),store=mapStore(),lineLimit}={}){
+function world({model=fakeModel(),store=mapStore(),lineLimit,rate}={}){
   const learner=startLearner({worker:()=>learnerWorker(store)});
-  const live=createLiveModel({model,learner,now:()=>clock,...(lineLimit?{lineLimit}:{})});
+  const live=createLiveModel({model,learner,now:()=>clock,...(lineLimit?{lineLimit}:{}),...(rate?{rate}:{})});
   const listeners=new Set();
   const fleet={onTrip:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);}};
   const kinds={D1:"drone",D2:"drone",R1:"rover"};
@@ -72,6 +72,36 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   const second=learner.expected("S2#1");
   assert.ok(second&&Math.abs(second.seconds-55)<1e-6,"after one lesson the head says that lesson");
   assert.equal(live.summary().answered,2);
+});
+
+const firstRead=model=>/pickup (\d+) m/.exec(model.calls[0]?.texts[0]??"")?.[1];
+
+test("a trip's end is counted on one clock, so at four times the speed MiniMac does not pick an order whose trip is already over",async()=>{
+  for(const [rate,picked] of [[1,"100"],[4,"300"]]){
+    clock=0;
+    const {live,model,offer}=world({rate});
+    await settle();
+    offer("S1","D1",{seconds:400,pickup:{x:300,z:0}});
+    offer("S2","D2",{seconds:60,pickup:{x:100,z:0}});
+    clock=20000;
+    model.state="ready";live.pump();
+    assert.equal(firstRead(model),picked,"at rate "+rate);
+  }
+});
+
+test("a waiting order follows a change of speed during the visit",async()=>{
+  for(const [from,to,picked] of [[1,4,"300"],[4,1,"100"],[1,1,"100"]]){
+    clock=0;
+    const {live,model,offer}=world({rate:from});
+    await settle();
+    offer("S1","D1",{seconds:400,pickup:{x:300,z:0}});
+    offer("S2","D2",{seconds:60,pickup:{x:100,z:0}});
+    clock=4000;
+    live.setRate(to);
+    clock=20000;
+    model.state="ready";live.pump();
+    assert.equal(firstRead(model),picked,"from rate "+from+" to "+to);
+  }
 });
 
 test("the facts of an offer come from one function, so the record and the pass read the same text",async()=>{

@@ -149,9 +149,10 @@ export function offerFor(row,order,t,around){
 }
 
 /**
- * @param {{model:ModelClient,learner:LearnerClient,now?:()=>number,lineLimit?:number,onChange?:()=>void}} options
+ * @param {{model:ModelClient,learner:LearnerClient,now?:()=>number,lineLimit?:number,rate?:number,onChange?:()=>void}} options
  */
-export function createLiveModel({model,learner,now=()=>performance.now(),lineLimit=LINE_LIMIT,onChange=()=>{}}){
+export function createLiveModel({model,learner,now=()=>performance.now(),lineLimit=LINE_LIMIT,rate=1,onChange=()=>{}}){
+  let speed=rate>0?rate:1;
   /** @type {string|null} */
   let place=null;
   /** @type {Surroundings} */
@@ -247,7 +248,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     opened(job,{key,machine,kind,quote,stopped:false});
     current.set(machine,job);
     learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.a}});
-    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds,place:here});
+    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
     if(line.length>lineLimit){line.shift();counts.leftOut++;}
     pump();
     tell();
@@ -312,6 +313,13 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const done=finished.get(job);
     return done&&done.machine===machine?{heard:done.heard,expected:done.expected}:null;
   }
+  /** @param {number} next */
+  function setRate(next){
+    if(!(next>0)||next===speed)return;
+    const t=now();
+    for(const item of line)item.ends=t+(item.ends-t)*speed/next;
+    speed=next;
+  }
   function halted(){
     for(const known of open.values())known.stopped=true;
     tell();
@@ -359,5 +367,5 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     return {place,...counts,waiting:line.length,passing:passing!==null,passMs,lastAnswered,lessons:shown.lessons,saved:shown.saved,ready:shown.ready,unkept:shown.unkept,failed:shown.failed};
   }
-  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf};
+  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,setRate};
 }
