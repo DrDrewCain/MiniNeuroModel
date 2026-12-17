@@ -95,7 +95,7 @@ function missText(expected,took){
 function statedMiss(time,took){
   if(!sayable(time.value))return null;
   const said=duration(time.value)+", "+missText(time.value,took)+".";
-  return unread(time)?"MiniMac had not read this order. The same facts as plain numbers gave "+said:capital(whose(time))+" had expected "+said;
+  return unread(time)?"The same facts as plain numbers gave "+said:capital(whose(time))+" had expected "+said;
 }
 
 /** @param {ShownSide} time @param {number} took */

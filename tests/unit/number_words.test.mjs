@@ -87,7 +87,7 @@ test("the sheet after the trip: what the stated number missed by, and the other 
   assert.equal(sheetLines({...planner,seconds:side("planner",105,{read:true,minimac:null})},{quote,took:110}).other,null);
   const unread={seconds:side("minimac",100,{read:false,share:0}),energy:charge("minimac",3.1,{read:false,share:0})};
   const said=sheetLines(unread,{quote,took:98});
-  assert.equal(said.lines[0],"MiniMac had not read this order. The same facts as plain numbers gave 1 min 40 s, 2 s more than it took.");
+  assert.equal(said.lines[0],"The same facts as plain numbers gave 1 min 40 s, 2 s more than it took.","that MiniMac had not read the order is said where it is the reason it did not learn");
   assert.ok(!said.lines.some(line=>line.startsWith("MiniMac's reading")));
   assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",98.4)},{quote,took:98}).lines[0],"MiniMac had expected 1 min 38 s, right to the second.");
   assert.equal(sheetLines({...minimacAhead,seconds:side("minimac",18.4)},{quote,took:19.3}).lines[0],"MiniMac had expected 18 s, 1 s less than it took.","the miss agrees with the seconds the page shows");
