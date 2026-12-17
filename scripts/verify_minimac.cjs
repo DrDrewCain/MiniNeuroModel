@@ -1,4 +1,3 @@
-// Requires locally installed Playwright, Chrome and the MiniMac-13 web package. Uses only the loopback simulator.
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const origin = "http://127.0.0.1:" + (process.env.PORT || "7465") + "/";
@@ -25,14 +24,9 @@ async function card(page, machine) {
 async function verify(browser) {
   const errors = [];
   const context = await browser.newContext({viewport: {width: 1400, height: 900}});
-  let page = await openPage(context, origin, errors);
+  const page = await openPage(context, origin, errors);
   assert.equal(await page.evaluate(() => navigator.webdriver), false, "the page must see a visitor, not an automated browser");
-  const drawn = await page.evaluate(() => ({kind: window.lab.site.kind, size: window.lab.site.size, seed: window.lab.site.seed, pickups: (window.lab.site.points ?? []).filter(point => point.role === "pickup").length}));
-  if (!drawn.pickups) {
-    console.error(JSON.stringify({noOrders: drawn, reason: "this site has no pickup point, so no order comes; going on with a camp"}));
-    await page.close();
-    page = await openPage(context, origin + "?kind=camp", errors);
-  }
+  assert.ok(await page.evaluate(() => (window.lab.site.points ?? []).some(point => point.role === "pickup")), "a plain visit draws a site with a pickup point");
   await page.waitForFunction(() => window.lab.live().answered >= 1, null, {timeout: 90000});
   const answered = await live(page);
   const place = answered.place;
