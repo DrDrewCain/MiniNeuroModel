@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {expedition,airspace,packagesFor,formation,oneAtATime,SETTLE_EFFORT,STAND_BY,STAND_BY_S,PLANNING_LIMIT} from "../../scripts/flight.js";
+import {expedition,airspace,packagesFor,formation,oneAtATime,planningOrder,SETTLE_EFFORT,STAND_BY,STAND_BY_S,PLANNING_LIMIT} from "../../scripts/flight.js";
 import {placeChargers} from "../../scripts/energy.js";
 import {placeDeliveryPoints} from "../../scripts/delivery.js";
 import * as LW from "../../scripts/living_world.js";
@@ -101,4 +101,17 @@ test("when only the first search of the Tokyo seed 2 trapped group is given the 
   assert.deepEqual(stood.flatMap(i=>starts[i].filter(n=>n>toldAt&&n<again).map(n=>"D"+(i+1)+" set off at frame "+n)),[]);
   assert.deepEqual(stood.filter(i=>!starts[i].some(n=>n>=again)).map(i=>"D"+(i+1)),[],"these never set off after the retry");
   assert.deepEqual(unfinished.map(i=>"D"+(i+1)),[],"these never arrived");
+});
+
+test("of two drones at rest with places to go, one empty and one loaded, the loaded one is planned and sent first",()=>{
+  const {space}=camp();
+  const [empty,,,,,loaded]=formation(space,space.home,6);
+  const targets=[empty,loaded].map(p=>openTarget(space,p,20));
+  assert.ok(targets.every(Boolean),"no open way of 20 m from one of the two");
+  const turn=planningOrder(2,i=>i===1,()=>true);
+  assert.deepEqual(turn,[1,0]);
+  const sent=[],prefix=[empty,loaded].map(p=>Float64Array.of(p.x,p.y,p.z,0,0,0,0));
+  const steps=oneAtATime(space,prefix,0,targets,turn,{elapsed:()=>0,going:group=>sent.push(group),flyable:()=>()=>true,limit:SETTLE_EFFORT});
+  for(let result=steps.next();!result.done;result=steps.next());
+  assert.deepEqual(sent,[[1],[0]]);
 });

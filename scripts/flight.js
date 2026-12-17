@@ -1605,6 +1605,10 @@ export function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flya
   return {waiting:waiting(),aside:[...aside],reasons:new Map(waiting().map(i=>[i,reasons.get(i)??PLANNING_LIMIT]))};
 }
 
+export function planningOrder(count,loaded,busy){
+  return Array.from({length:count},(_,i)=>i).sort((i,j)=>Number(loaded(j))-Number(loaded(i))||Number(busy(j))-Number(busy(i))||i-j);
+}
+
 export const SETTLE_EFFORT=Object.freeze({each:8e6,all:12e6});
 export const STAND_BY="it waits while the drones around it go first, and plans again once they have moved off",STAND_BY_S=10;
 export const MOVE_ASIDE="it moves aside first, out of the way of the drones around it, and plans again from there";
@@ -1903,8 +1907,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     pending.moving=true;
   }
   function turnOrder(){
-    const loaded=i=>Number(Boolean(carrying(i))),busy=i=>Number(errands.has(i));
-    return poses.map((_,i)=>i).sort((i,j)=>loaded(j)-loaded(i)||busy(j)-busy(i)||i-j);
+    return planningOrder(poses.length,i=>Boolean(carrying(i)),i=>errands.has(i));
   }
   function release(pending){
     pending?.steps.return();
