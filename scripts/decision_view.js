@@ -2,6 +2,8 @@
 import {duration,placeName} from "./observatory.js";
 import {championsOf,chosenBy} from "./thoughts.js";
 import {bidWeights} from "./dispatch.js";
+import {shownNumber} from "./stated_number.js";
+import {sheetLines} from "./number_words.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
 /** @typedef {import("./thoughts.js").Outcome} Outcome */
@@ -10,14 +12,15 @@ import {bidWeights} from "./dispatch.js";
 /** @typedef {import("./thoughts.js").PlannerReason} PlannerReason */
 /** @typedef {import("./thoughts.js").UntaughtReason} UntaughtReason */
 /** @typedef {import("./thoughts.js").Estimate} Estimate */
-/** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
+/** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
 /** @typedef {{decision:Decision,outcome:Outcome|null}} Kept */
 /** @typedef {{waiting?:boolean,answer?:Answer|null,earlier?:Kept|null}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
-/** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,lately:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,read:string|null,readNote:string}} DecisionView */
+/** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,orders:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,readTitle:string,read:string|null,readNote:string}} DecisionView */
 
 export const UNEXPLAINED="The record does not explain this choice.";
 export const READ_NOTE="Exactly as MiniMac reads it. Head and across are the two parts of the wind.";
+export const READ_NOTE_B="Exactly as MiniMac reads it. Head and across are the two parts of the wind; route, climb and crossings are from the route planner's route.";
 const UNBEATEN="; no other free machine was near enough to beat it";
 /** @type {Readonly<Record<Limit,readonly [string,string]>>} */
 const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carry the weight"],parcel:["does not carry this parcel","do not carry this parcel"],
@@ -241,12 +244,6 @@ function countsLine(decision){
   return parts.length?"Also: "+parts.join(" · "):null;
 }
 
-/** @param {Decision} decision */
-function latelyLine(decision){
-  const lately=decision.steps.find(step=>step.option===decision.choice)?.lately;
-  return lately?"MiniMac has been off by "+duration(lately.seconds)+" and "+percent(lately.energy)+" of charge over its last "+lately.count+".":null;
-}
-
 /** @param {{from:string|null,to:string|null}} decision */
 export function placesOf(decision){
   return (decision.from!==null?placeName({name:decision.from})+" to ":"to ")+placeName({name:decision.to});
@@ -254,7 +251,7 @@ export function placesOf(decision){
 
 /** @param {number} difference @param {string} who @param {string} verb */
 function missLine(difference,who,verb){
-  if(difference===0)return who+" "+verb+" exactly what it took.";
+  if(Math.abs(difference)<1)return who+" was right to the second.";
   return who+" "+verb+" "+duration(Math.abs(difference))+(difference>0?" more":" less")+" than it took.";
 }
 
@@ -287,20 +284,35 @@ function unmeasuredEnd(decision,outcome){
 /** @param {Decision} decision @param {UntaughtReason} why */
 const untaughtWords=(decision,why)=>why==="placed by hand"&&isVisit(decision)?"the place was chosen by hand":UNTAUGHT[why];
 
+/** @param {Decision} decision @param {Outcome} outcome */
+const tookLine=(decision,outcome)=>outcome.seconds===null?unmeasuredEnd(decision,outcome):(isVisit(decision)?"Arrived after ":"Took ")+duration(outcome.seconds)+(outcome.energy!==null?" and "+percent(outcome.energy)+" of its charge":"")+".";
+/** @param {Decision} decision @param {Outcome} outcome */
+const learnedLine=(decision,outcome)=>outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+untaughtWords(decision,outcome.why)+".";
+
 /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
 function resultLines(decision,outcome,waiting,answer){
+  const shown=shownNumber({answer,outcome});
+  if(shown)return numberedLines(decision,outcome,waiting,shown);
   const said=minimacLine(decision,outcome,answer);
   const lines=said?[said]:[];
   if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
   const chosen=decision.steps.find(step=>step.option===decision.choice);
-  if(outcome.seconds===null)lines.push(unmeasuredEnd(decision,outcome));
-  else{
-    lines.push((isVisit(decision)?"Arrived after ":"Took ")+duration(outcome.seconds)+(outcome.energy!==null?" and "+percent(outcome.energy)+" of its charge":"")+".");
+  lines.push(tookLine(decision,outcome));
+  if(outcome.seconds!==null){
     if(outcome.error)lines.push(missLine(outcome.error.seconds,"MiniMac","expected"));
     if(chosen?.quote)lines.push(missLine(chosen.quote.seconds-outcome.seconds,"The route planner","quoted"));
   }
-  lines.push(outcome.taught||!outcome.why?"MiniMac learned from this trip.":"MiniMac did not learn from it: "+untaughtWords(decision,outcome.why)+".");
+  lines.push(learnedLine(decision,outcome));
   return lines;
+}
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {import("./stated_number.js").Shown} shown */
+function numberedLines(decision,outcome,waiting,shown){
+  const quote=decision.steps.find(step=>step.option===decision.choice)?.quote??null;
+  if(!outcome)return [...sheetLines(shown,{quote,took:null}).lines,waiting?"The trip has not ended yet.":"No end of the trip has been recorded so far."];
+  if(outcome.seconds===null)return [tookLine(decision,outcome),learnedLine(decision,outcome)];
+  const {lines,other}=sheetLines(shown,{quote,took:outcome.seconds});
+  return [tookLine(decision,outcome),...lines,...(other?[other]:[]),learnedLine(decision,outcome)];
 }
 
 /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] @returns {DecisionView} */
@@ -314,7 +326,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
     why:decision.why?PLANNER_WHY[decision.why]:null,
-    lately:latelyLine(decision),
+    orders:decision.by==="planner"?"The route planner still gives out the orders.":null,
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
     result:resultLines(decision,outcome,waiting,answer),
@@ -323,8 +335,9 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     more,
     moreLabel:hidden?hidden+" more":null,
     counts:countsLine(decision),
+    readTitle:isVisit(decision)?"Place text":"Order text",
     read:decision.text,
-    readNote:decision.text===null?"MiniMac read nothing for this order.":READ_NOTE
+    readNote:decision.text===null?"MiniMac read nothing for this "+(isVisit(decision)?"place.":"order."):decision.template>=2?READ_NOTE_B:READ_NOTE
   };
 }
 
@@ -420,9 +433,9 @@ function fill(node,text){
 export function createDecisionSheet(root,{back,find=()=>null}){
   installStyle();
   const sheet=make("section","dv-sheet"),button=make("button","dv-back","Back"),title=make("h1",null),places=make("p","dv-quiet"),note=make("p","dv-quiet");
-  const who=make("p","dv-who"),why=make("p","dv-quiet"),lately=make("p","dv-quiet"),reason=make("p","dv-reason"),result=make("ol","dv-result");
+  const who=make("p","dv-who"),why=make("p","dv-quiet"),orders=make("p","dv-quiet"),reason=make("p","dv-reason"),result=make("ol","dv-result");
   const legend=make("p","dv-small"),shown=make("ol","dv-machines"),more=make("ol","dv-machines"),counts=make("p","dv-counts"),toggle=make("button","dv-toggle");
-  const read=make("p","dv-read"),readNote=make("p","dv-small");
+  const readTitle=make("h2",null,"Order text"),read=make("p","dv-read"),readNote=make("p","dv-small");
   let label="",open=false;
   button.type=toggle.type="button";
   button.onclick=()=>back();
@@ -436,8 +449,8 @@ export function createDecisionSheet(root,{back,find=()=>null}){
   toggle.onclick=()=>{open=!open;reveal();};
   sheet.setAttribute("aria-label","Why this decision was made");
   sheet.hidden=true;
-  sheet.append(button,title,places,note,who,why,lately,make("h2",null,"What settled it"),reason,make("h2",null,"How it went"),result,
-    make("h2",null,"Machines compared"),legend,shown,more,counts,toggle,make("h2",null,"Order text"),read,readNote);
+  sheet.append(button,title,places,note,who,why,orders,make("h2",null,"What settled it"),reason,make("h2",null,"How it went"),result,
+    make("h2",null,"Machines compared"),legend,shown,more,counts,toggle,readTitle,read,readNote);
   root.append(sheet);
   /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} moment @param {boolean} fresh */
   function paint(decision,outcome,moment,fresh){
@@ -449,7 +462,7 @@ export function createDecisionSheet(root,{back,find=()=>null}){
     fill(note,view.note);
     who.textContent=view.who;
     fill(why,view.why);
-    fill(lately,view.lately);
+    fill(orders,view.orders);
     reason.textContent=view.reason;
     reason.classList.toggle("dv-unexplained",!view.explained);
     result.replaceChildren(...view.result.map(line=>make("li",null,line)));
@@ -460,6 +473,7 @@ export function createDecisionSheet(root,{back,find=()=>null}){
     label=view.moreLabel??"";
     if(fresh)open=false;
     reveal();
+    readTitle.textContent=view.readTitle;
     read.textContent=view.read??view.readNote;
     read.classList.toggle("dv-none",view.read===null);
     fill(readNote,view.read===null?null:view.readNote);
