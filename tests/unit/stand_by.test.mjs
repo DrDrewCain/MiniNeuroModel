@@ -149,7 +149,7 @@ test("an empty drone alone in Chicago seed 6 whose way to its charger needs more
   assert.ok(scene.searches.length<=4,"D2 needed "+scene.searches.length+" searches, more than the first and three retries");
 });
 
-test("the same drone with a planning limit too small for its way at eight times: its limit doubles three times, then it asks again only every 60 s and with the normal limit, never eight times it again",()=>{
+test("the same drone with a planning limit too small for its way at eight times: its limit doubles three times, then it asks again only every 60 s and with twice the normal limit, never eight times it again",()=>{
   const scene=longWayScene(()=>({each:1e6,all:1.5e6}));
   const from={...scene.poses[1]};
   assert.equal(scene.fleet.send("D2 go recharge"),null);
@@ -158,15 +158,34 @@ test("the same drone with a planning limit too small for its way at eight times:
   assert.ok(later.length>=3,"only "+scene.searches.length+" searches in 400 s");
   const times=search=>search.steps/first.steps,grown=[1,...rest.slice(0,3).map(times)];
   assert.ok(grown.every((x,k)=>!k||x>1.15*grown[k-1]),"the three retries were not given a growing limit: "+grown.map(x=>x.toFixed(2)).join(", ")+" times the first search");
-  assert.deepEqual(later.map(times).filter(x=>x>1.25).map(x=>x.toFixed(2)),[],"a search after the third retry was given more than the normal limit");
+  assert.deepEqual(later.map(search=>search.steps/rest[0].steps).filter(x=>x>1.25).map(x=>x.toFixed(2)),[],"a search after the third retry was given more than twice the normal limit");
+  assert.deepEqual(later.map(times).filter(x=>x<1.15).map(x=>x.toFixed(2)),[],"a search after the third retry was given less than twice the normal limit");
   assert.deepEqual(later.map((search,k)=>Math.round(search.at-scene.searches[k+3].at)).filter(gap=>gap<60||gap>60+STAND_BY_S),[]);
   assert.ok(Math.hypot(scene.poses[1].x-from.x,scene.poses[1].z-from.z)<20,"D2 flew off with no way found");
+});
+
+test("the same drone held at its cap for its first four searches then asks with twice the normal limit and finds its way at the first ask after the cap",()=>{
+  let asked=0;
+  const scene=longWayScene(()=>asked++<4?{each:1e6,all:1.5e6}:SETTLE_EFFORT);
+  assert.equal(scene.fleet.send("D2 go recharge"),null);
+  const docked=()=>scene.energy.snapshot(scene.poses).drones[1]==="charging";
+  assert.ok(scene.run(300,docked),"D2 had not reached its charger after "+scene.seconds.toFixed(0)+" s and "+scene.searches.length+" searches");
+  assert.ok(scene.searches.length<=5,"D2 needed "+scene.searches.length+" searches, more than the four before its cap and the first ask after it");
 });
 
 test("every drone of the Tokyo seed 2 trapped group sent with a limit too small to find any way, once its limit has doubled three times, says that no way there was found and that it asks again every 60 s",()=>{
   const {sent,rows}=flyGroup(trappedGroup,{settleEffort:()=>({each:1,all:1})});
   const last=sent.map(i=>rows.filter(row=>row.event==="retrying"&&row.drone===i+1).at(-1)?.message??"D"+(i+1)+" has no row");
   assert.deepEqual([...new Set(last)],["no way there was found: it asks again every 60 s"]);
+});
+
+test("a drone of the Tokyo seed 2 trapped group that steps aside says it moves out of the way of the drones around it only when another is within 7.2 units across, and otherwise that it flies a little way first",()=>{
+  const {rows}=flyGroup(trappedGroup,{settleEffort:()=>({each:1e6,all:1.5e6})});
+  const aside=rows.filter(row=>row.event==="retrying"&&row.message.endsWith(" and plans again from there"));
+  const near=aside.filter(row=>row.across<7.2),alone=aside.filter(row=>row.across>=7.2);
+  assert.ok(near.length>0&&alone.length>0,near.length+" rows with a drone near and "+alone.length+" with nobody near");
+  assert.deepEqual([...new Set(near.map(row=>row.message))],["it moves aside first, out of the way of the drones around it, and plans again from there"]);
+  assert.deepEqual([...new Set(alone.map(row=>row.message))],["it flies a little way first and plans again from there"]);
 });
 
 test("the words for a drone that stands: the drones around it only when there are some, and a way too long for the limit said as such",()=>{
