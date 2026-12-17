@@ -15,7 +15,6 @@ from src.world.live_scores import compared, window_errors
 from src.world.live_streams import Stream, running_scale
 from src.world.motion import NEIGHBOUR_KINDS, STAGES, input_columns, load_motion
 
-WATCHED = ("free_0", "people_near", "n0_f", "n0_s")
 GROUPS = ["tuning"] * len(TUNING_CITIES)
 FIT_END, TEST = 3000, (3000, 3592)
 

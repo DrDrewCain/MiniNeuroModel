@@ -152,7 +152,7 @@ def load_watch(setting: Setting, seed: int, checkpoint: Path) -> WatchRun:
     run = fresh_watch(setting, seed)
     if not checkpoint.exists():
         return run
-    state = torch.load(checkpoint, weights_only=False)
+    state = torch.load(checkpoint, weights_only=True)
     run.model.load_state_dict(state["model"])
     run.optimizer.load_state_dict(state["optimizer"])
     run.picker.bit_generator.state = json.loads(state["picker"])

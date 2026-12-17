@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from scripts.latent_few_labels import frame_fields, load_train_set, raw_rows
+from scripts.latent_few_labels import frame_fields, load_train_set
 from scripts.readouts_experiment import HELD, limit_threads
 from src.world.live_stream import evaluation_rows, labelled_deliveries, labelled_moments, thinned_trips
 from src.world.readouts import CONTEXT

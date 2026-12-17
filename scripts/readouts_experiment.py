@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from src.world.heads import PENALTIES, Scaler, ridge_weights
+from src.world.heads import PENALTIES, Scaler
 from src.world.jepa import Encoder, Predictor, sigreg, unit_directions
 from src.world.motion import input_columns, load_motion
 from src.world.readouts import AHEAD, BINARY, CONTEXT, HORIZONS, TARGETS, Table, brier, episode_block, judge, nearest_at_anchor, rank_score, target_index
@@ -270,7 +270,7 @@ def load_or_fresh(arm: str, data: Data, rows: np.ndarray, ridge: Fitted, seed: i
     run = fresh(arm, data, ridge, seed)
     if not checkpoint.exists():
         return run
-    state = torch.load(checkpoint, weights_only=False)
+    state = torch.load(checkpoint, weights_only=True)
     run.model.load_state_dict(state["model"])
     run.optimizer.load_state_dict(state["optimizer"])
     run.picker.bit_generator.state = json.loads(state["picker"])

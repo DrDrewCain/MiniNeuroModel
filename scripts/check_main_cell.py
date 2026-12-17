@@ -36,7 +36,7 @@ def facts(now: np.ndarray, names: list[str]) -> np.ndarray:
 
 
 def states(folder: Path, place: str) -> tuple[np.ndarray, np.ndarray]:
-    parts = [torch.load(p, weights_only=False) for p in sorted(folder.glob(f"short-{place}-*.pt"))]
+    parts = [torch.load(p, weights_only=True) for p in sorted(folder.glob(f"short-{place}-*.pt"))]
     rows = np.concatenate([p["rows"].numpy() for p in parts])
     values = np.concatenate([p["states"].float().numpy() for p in parts]).astype(np.float64)
     order = np.argsort(rows)

@@ -171,7 +171,7 @@ def latent_readback(folder: Path, old: Path, variant: str) -> dict[str, dict[str
             continue
         setup = json.loads((group / "setup.json").read_text())
         starts = {s["name"]: Start(**s) for s in setup["starts"]}
-        weights = torch.load(group / "weights.pt", weights_only=False)
+        weights = torch.load(group / "weights.pt", weights_only=True)
         for k, name in enumerate(setup["weights_for"]):
             encoder = {key: value[k: k + 1].double() for key, value in weights.items() if key.startswith("encoder")}
             out[name] = start_readback(folder, old, starts[name], encoder)

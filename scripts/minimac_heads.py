@@ -83,7 +83,7 @@ def random_map(width: int) -> Encoder:
 
 
 def stored_states(out: Path, kind: str, place: str) -> tuple[np.ndarray, Matrix, np.ndarray, np.ndarray]:
-    parts = [torch.load(path, weights_only=False) for path in sorted((out / "minimac").glob(f"{kind}-{place}-*.pt"))]
+    parts = [torch.load(path, weights_only=True) for path in sorted((out / "minimac").glob(f"{kind}-{place}-*.pt"))]
     if not parts:
         return np.array([], dtype=np.int64), np.zeros((0, 0)), np.array([], dtype=np.int64), np.array([], dtype=np.int64)
     rows = np.concatenate([part["rows"].numpy() for part in parts])

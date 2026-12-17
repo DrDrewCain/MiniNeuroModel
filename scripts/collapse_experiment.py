@@ -118,7 +118,7 @@ def load_run(prep: Prepared, seed: int, path: Path) -> Run:
     run = fresh_run(prep, seed)
     if not path.exists():
         return run
-    state = torch.load(path, weights_only=False)
+    state = torch.load(path, weights_only=True)
     run.encoder.load_state_dict(state["encoder"])
     run.target.load_state_dict(state["target"])
     run.predictor.load_state_dict(state["predictor"])
