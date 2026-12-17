@@ -6,6 +6,7 @@ import {TEMPLATE_VERSION} from "../../scripts/offer_facts.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
 import {mapStore} from "./lesson_store.mjs";
+import {isRunning,statusOf} from "../../scripts/machine_model.js";
 
 const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve));};
 
@@ -476,6 +477,17 @@ test("a model that stops after the comparison opened leaves every new trip to th
   assert.equal(made.learner.stated("S99#1")?.seconds.by,"planner");
   assert.equal(made.live.lines("D2").length,1);
   assert.match(made.live.lines("D2")[0],/^The route planner expects /);
+});
+
+test("whether MiniMac reads a new order follows the one rule of whether its model is running",async()=>{
+  for(const state of ["loading","ready","restarting","failed","off"]){
+    const made=world();
+    await openComparison(made);
+    made.model.state=state;
+    made.offer("S99","D2",{pickup:{x:600,z:0}});
+    await settle();
+    assert.equal(made.learner.stated("S99#1")?.seconds.by,isRunning(statusOf(state))?"minimac":"planner",state);
+  }
 });
 
 test("while the model loads, an order MiniMac will read has not been read yet",async()=>{

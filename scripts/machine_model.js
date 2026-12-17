@@ -32,7 +32,7 @@ export function statusOf(state,reason=""){
 /** @param {string} reason */
 export const offStatus=reason=>statusOf("off",reason);
 
-/** @param {ModelStatus} status */
+/** @param {{state:string}} status */
 export const isRunning=status=>status.state==="loading"||status.state==="ready"||status.state==="restarting";
 
 /** @param {number} bytes */

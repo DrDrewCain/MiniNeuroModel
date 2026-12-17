@@ -7,6 +7,7 @@ import {JOINED} from "./live_learner.js";
 import {shownNumber} from "./stated_number.js";
 import {tripLines,lastLine} from "./number_words.js";
 import {QUOTE_VERSION} from "./dispatch.js";
+import {isRunning} from "./machine_model.js";
 /** @typedef {import("./live_learner.js").Estimate} Estimate */
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
 /** @typedef {import("./stated_number.js").Stated} Stated */
@@ -273,7 +274,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const trim=(map,limit)=>{while(map.size>limit){const first=map.keys().next();if(first.done)break;map.delete(first.value);}};
   /** @param {string} key */
   const ownOf=key=>learner.expected(key,JOINED)??null;
-  const able=()=>{const state=model.status().state;return state==="ready"||state==="loading"||state==="restarting";};
+  const able=()=>isRunning(model.status());
   /** @param {string} key @returns {Reading} */
   const readingOf=key=>{
     if(heard.has(key))return "reading";
