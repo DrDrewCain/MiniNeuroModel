@@ -617,3 +617,20 @@ test("a delivery placed after Home teaches: the page marks no open order stopped
   assert.equal(markedStopped.size,0,"the page marked "+markedStopped.size+" open orders as stopped after Home");
   assert.ok(taughtAfterHome(),"no delivery placed after Home taught");
 });
+
+for(const way of ["just before","just after"])
+  test("an order handed out in the same tick as Stop, "+way+" it, moves nobody beyond braking, keeps the button on Resume and the line on Holding position, and is delivered after Resume",()=>{
+    const flight=fleetOf(camp(),[100,100,100,100,100,100],3),{fleet}=flight;
+    flight.feed(false);
+    assert.ok(flight.runUntil(60,()=>!stands(flight)),"the survey never set off");
+    const order=createOrderStream(camp(),{seed:5}).next(Infinity,0);
+    if(way==="just before"){fleet.deliver(order);fleet.stop();}
+    else{fleet.stop();fleet.deliver(order);}
+    assert.equal(fleet.stopped,true,"the button read Stop in the same tick");
+    const hold=flight.watch.holding(60,{...flight,placing:true});
+    assert.deepEqual(hold.problems,[]);
+    const handed=flight.rows.filter(row=>row.event==="dispatch"&&row.id===order.id).length;
+    assert.equal(handed,way==="just before"?1:0,order.id+" was handed out "+handed+" times before Resume");
+    assert.equal(fleet.send("resume"),null);
+    assert.ok(flight.runUntil(900,()=>flight.books.some(book=>book.type==="delivered"&&book.id===order.id)),order.id+" was not delivered after Resume");
+  });
