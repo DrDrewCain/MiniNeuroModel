@@ -145,3 +145,11 @@ test("the mapped city site keeps the population of its request",async()=>{
     assert.equal((await loadCitySite({city:{slug:"kyiv",area:0},seed:7,label:"Kyiv"},null)).population,null);
   }finally{globalThis.fetch=fetched;}
 });
+
+test("a generated place's request carries the same demand population as a mapped one",()=>{
+  assert.equal(gazetteer("Sioux Falls").population,SIOUX_FALLS);
+  assert.equal(gazetteer("South Dakota").population,SIOUX_FALLS);
+  assert.equal(gazetteer("Paris, Texas").population,populationOf("Paris","US.TX"));
+  const tokyo=mapped.find(city=>city.slug==="tokyo");
+  assert.equal(gazetteer("Tokyo").population,gazetteer.population([tokyo.name],tokyo.center[0]));
+});

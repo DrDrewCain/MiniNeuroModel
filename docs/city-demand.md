@@ -27,9 +27,9 @@ So the exponent describes food, in China, in 2018, against city population. The 
 
 ## Population
 
-P is the population within the city limits from GeoNames cities15000 (`assets/places.json`, CC BY 4.0). A generated place carries it in its profile. A mapped city takes the row with its name, or one of its aliases, whose latitude band lies within 3° of the map's centre, the same match `cityRequest` uses.
+P is the population within the city limits from GeoNames cities15000 (`assets/places.json`, CC BY 4.0). Every request carries it as `population`, read through one accessor in `scripts/places.js`. A generated place takes it from its own row. A mapped city takes the row with its name, or one of its aliases, whose latitude band lies within 3° of the map's centre, the same match `cityRequest` uses.
 
-City limits make Miami, Boston and San Francisco look small and count the rural counties of Shanghai and Beijing. The population within about 15 km of the centre is chosen instead and waits for the GeoNames file. It will replace this population column only. `DEMAND.reference.population` must then be Chicago's new figure; a test checks that the two agree.
+City limits make Miami, Boston and San Francisco look small and count the rural counties of Shanghai and Beijing. The population within about 15 km of the centre is chosen instead and waits for the GeoNames file. It comes as a second figure per row, read by that accessor only; the city-limits figure stays, because it also shapes the generated scenery and decides which city a name leads to. `DEMAND.reference.population` must then be Chicago's new figure; a test checks that the two agree.
 
 ## The two streams
 

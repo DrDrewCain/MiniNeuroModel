@@ -987,7 +987,7 @@ async function loadSite(kind, seed, size, request={}) {
     const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
     const layout=request.layout??droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile)));
     if(request.label)layout.place=request.label;
-    layout.population=request.profile?.population??null;
+    layout.population=request.population??null;
     skyPlace=await skyFor(kind,seed,request);
     await loadSiteData(layout);
     put("status","");return true;

@@ -26,11 +26,12 @@ export function placeIndex(data){
     regionCodes.get(key).push(code);
   }
   const label=city=>[city[0],data.regions[city[2]],city[2].split(".")[0]].filter(Boolean).join(", ");
+  const demandOf=city=>city[3];
   const clear=rows=>rows.length<2||rows[0][3]>=rows[1][3]*4;
   function placeOf(city,country){
     const [name,,area,population,latitude,id]=city;
     const cc=area.split(".")[0], countryName=data.countries[cc][0];
-    return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),
+    return {kind:"city",size:"small",seed:id,label:country?name+", "+countryName:label(city),population:demandOf(city),
       profile:{id,population,latitude,map:data.maps?.[id],continent:data.countries[cc][2],country:cc}};
   }
   function pick(rows,country){
@@ -82,7 +83,7 @@ export function placeIndex(data){
   function population(names,latitude){
     const rows=names.map(normalize).flatMap(key=>locations.get(alias.get(key)??key)??[])
       .filter(city=>Math.abs(city[4]-latitude)<=3).sort((a,b)=>b[3]-a[3]);
-    return rows.length?rows[0][3]:null;
+    return rows.length?demandOf(rows[0]):null;
   }
   return Object.assign(resolve,{population});
 }
