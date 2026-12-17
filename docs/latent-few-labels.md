@@ -584,3 +584,10 @@ R² of each fact read back on the held cities' evaluation rows. Facts that never
   - MiniMac's state varies in many directions that six minutes do not pin down, so a head fitted on them swings wildly elsewhere.
   - The random map's 896 columns are a smooth function of the 21 facts and have no such directions.
 - **What this means for Track A.** The loss is about getting the facts out with few labels, not about MiniMac never reading them. A read-out fitted once on varied rows, without any labels, can recover the facts. But that only gives back numbers we already have, so it is no reason to use the state in their place.
+
+**Fixed before it runs (2026-12-16): count against narrowness.**
+- The 2,000 training rows are many and varied; the 300 labels are few and narrow, about six minutes of one episode. The read-back above does not separate the two.
+- **Secondary check:** 300 rows drawn at random from the 2,000 training rows, 20 draws (seeds 0 to 19). Each is read back with five folds of contiguous rows and scored on the same evaluation rows.
+  - High R² here: 300 varied rows are enough, and the trouble is that six minutes are narrow.
+  - Low R²: 300 rows are too few for MiniMac's state, however varied.
+- **Per-start and per-draw values are kept.** The median and the share below zero are reported beside each mean, because a mean of R² can be set by a few starts.
