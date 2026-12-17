@@ -473,3 +473,44 @@ test("with two tabs on one place only the tab whose lessons are saved says MiniM
   assert.equal(second.kept,false);
   assert.match(second.made.learner.state().unkept??"",/another tab/);
 });
+
+const otherPlace={kindOf:id=>({D1:"drone",D2:"drone",R1:"rover"})[id]??null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
+
+function heldWorker(store,hold){
+  const worker={onmessage:null,onerror:null,held:[],terminate(){}};
+  const serve=serveLearner({post:message=>{const send=()=>worker.onmessage?.({data:structuredClone(message)});if(hold(message))worker.held.push(send);else setImmediate(send);},store});
+  worker.postMessage=message=>{serve(structuredClone(message));};
+  return worker;
+}
+
+test("a lesson is counted against its own place, so a change of place while two trips end does not make a lost lesson look kept",async()=>{
+  const made=world({wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer(0,1);await settle();
+  made.offer("S2","D2");made.live.pump();made.model.answer(0,Number.NaN);await settle();
+  made.trip("S1","D1");made.trip("S2","D2");
+  const kept=[made.live.lessonOf("S1","D1"),made.live.lessonOf("S2","D2")];
+  made.live.use("site:other",otherPlace);
+  assert.deepEqual(await Promise.all(kept),[true,false]);
+});
+
+test("the same order number ending in two places keeps the two lessons apart, and the slow one still settles",async()=>{
+  const workers=[];
+  let holding=true;
+  const hold=message=>holding&&message.place==="site:camp"&&(message.type==="scored"||message.type==="saved");
+  const made=world({worker:store=>{const worker=heldWorker(store,hold);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  const first=made.live.lessonOf("S1","D1");
+  made.live.use("site:other",otherPlace);
+  await settle();
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  assert.equal(await made.live.lessonOf("S1","D1"),true);
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  assert.equal(await Promise.race([first,settle().then(()=>"never settled")]),true);
+});
