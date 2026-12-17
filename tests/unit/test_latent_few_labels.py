@@ -147,3 +147,52 @@ def test_the_prediction_part_of_the_loss_is_measured_without_the_regulariser(tmp
         for parameter in run.model.predictor.net[-1].parameters():
             parameter.zero_()
     assert prediction_loss(run, data, check) < 1e-6
+
+
+def factor_set(facts_follow_the_largest_variance: bool) -> TrainSet:
+    rng = np.random.default_rng(4)
+    seeds = np.repeat(np.arange(1, 15), 50)
+    n = len(seeds)
+    now = np.zeros((n, 96))
+    if facts_follow_the_largest_variance:
+        factors = rng.normal(size=(n, 3))
+        now = factors @ rng.normal(size=(3, 96)) + 0.01 * rng.normal(size=(n, 96))
+    else:
+        now[:, :7] = rng.normal(size=(n, 7))
+        now[:, 7:] = rng.normal(size=(n, 1)) + 0.01 * rng.normal(size=(n, 89))
+    frames = np.repeat(now[:, None, :], 12, axis=1)
+    return TrainSet(frames=frames, seeds=seeds, pace_column=1, mean=np.zeros(96), scale=np.ones(96))
+
+
+def test_pca_keeps_the_facts_only_when_they_lie_along_the_largest_variance() -> None:
+    from scripts.latent_few_labels import pca_health, probe_for
+
+    kept = factor_set(True)
+    assert pca_health(kept, probe_for(kept, list(range(7))), 3)["present"] > 0.95
+    lost = factor_set(False)
+    assert pca_health(lost, probe_for(lost, list(range(7))), 1)["present"] < 0.05
+
+
+def test_the_ceilings_give_raw_pca_and_anchor_on_the_same_probe(tmp_path: Path) -> None:
+    from scripts.latent_few_labels import BEST, ceilings, probe_for, raw_rows
+
+    data = still_set(tmp_path)
+    columns = [0, 5, 9, 11, 20, 30, 40]
+    found = ceilings(data, columns, fresh_watch(BEST, 2), fresh_watch(BEST, 1))
+    probe = probe_for(data, columns)
+    assert found["raw_present"] == probe.present(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows))
+    pca = found["pca"]
+    assert isinstance(pca, dict) and set(pca) == {"64", "128", "256"}
+    assert set(found) == {"raw_present", "pca", "anchor_frame", "prediction_loss", "against_copy"}
+
+
+def test_a_predictor_that_copies_scores_exactly_one_against_copying_when_the_scene_moves(tmp_path: Path) -> None:
+    from scripts.latent_few_labels import BEST, against_copy
+
+    data = small_set(tmp_path)
+    copying = fresh_watch(BEST, 2)
+    with torch.no_grad():
+        for parameter in copying.model.predictor.net[-1].parameters():
+            parameter.zero_()
+    found = against_copy(copying, data, np.arange(64))
+    assert found["copy"] > 0 and found["against_copy"] == pytest.approx(1.0)

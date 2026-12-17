@@ -107,18 +107,16 @@ def place_windows(cache: Path, out: Path, place: str, rows: np.ndarray) -> np.nd
     return found
 
 
-def place_features(cache: Path, out: Path, layout: Layout, place: str, pace_column: int) -> tuple[Features, dict[str, int]]:
-    short_rows, short_states, _, _ = stored_states(out, "short", place)
-    if not np.array_equal(short_rows, wanted_rows(out, "short", place)):
-        raise ValueError(f"{place}: the short states are not all written")
-    long_rows, long_states, kept, dropped = stored_states(out, "long", place)
-    if not np.array_equal(long_rows, wanted_rows(out, "long", place)):
-        long_rows, long_states, kept, dropped = long_rows[:0], long_states[:0], kept[:0], dropped[:0]
-    windows = place_windows(cache, out, place, short_rows)
+Stored = tuple[np.ndarray, Matrix, np.ndarray, np.ndarray]
+
+
+def features_from(short: Stored, long: Stored, windows: np.ndarray, layout: Layout, pace_column: int) -> tuple[Features, dict[str, int]]:
+    short_rows, short_states, _, _ = short
+    long_rows, long_states, kept, dropped = long
     kept_all = np.full(len(short_rows), SLOTS)
     long_index = np.searchsorted(short_rows, long_rows)
     if len(long_rows) and not np.array_equal(short_rows[np.clip(long_index, 0, len(short_rows) - 1)], long_rows):
-        raise ValueError(f"{place}: long rows are not among the short rows")
+        raise ValueError("long rows are not among the short rows")
     kept_all[long_index] = kept
     values = {"minimac_short": short_states} | raw_values(windows, layout, pace_column, kept_all)
     if len(long_rows):
@@ -127,6 +125,20 @@ def place_features(cache: Path, out: Path, layout: Layout, place: str, pace_colu
         values["minimac_long"] = full
     counts = {"long_rows": len(long_rows), "rows_with_bodies_dropped": int((dropped > 0).sum()), "bodies_dropped": int(dropped.sum())}
     return Features(rows=short_rows, values=values), counts
+
+
+def complete(found: Stored, wanted: np.ndarray) -> Stored:
+    if np.array_equal(found[0], wanted):
+        return found
+    return found[0][:0], found[1][:0], found[2][:0], found[3][:0]
+
+
+def place_features(cache: Path, out: Path, layout: Layout, place: str, pace_column: int) -> tuple[Features, dict[str, int]]:
+    short = stored_states(out, "short", place)
+    if not np.array_equal(short[0], wanted_rows(out, "short", place)):
+        raise ValueError(f"{place}: the short states are not all written")
+    long = complete(stored_states(out, "long", place), wanted_rows(out, "long", place))
+    return features_from(short, long, place_windows(cache, out, place, short[0]), layout, pace_column)
 
 
 @dataclass(frozen=True)
@@ -157,20 +169,23 @@ def training_raw(out: Path, layout: Layout) -> dict[str, Matrix]:
     return found
 
 
-def scaling_from(cache: Path, out: Path, layout: Layout, pace_column: int) -> tuple[Scaling, dict[str, float]]:
-    raw = training_raw(out, layout)
-    minimac, _ = place_features(cache, out, layout, "train", pace_column)
+def scaling_of(raw: dict[str, Matrix], minimac: dict[str, Matrix]) -> tuple[Scaling, dict[str, float]]:
     mean, scale = {}, {}
     for name, values in raw.items():
         mean[name], scale[name] = scale_of(values)
     for name in ("minimac_short", "minimac_long"):
-        if name in minimac.values:
-            mean[name], scale[name] = scale_of(minimac.values[name])
-    mapper = random_map(minimac.values["minimac_short"].shape[1])
+        if name in minimac:
+            mean[name], scale[name] = scale_of(minimac[name])
+    mapper = random_map(minimac["minimac_short"].shape[1])
     partial = Scaling(mean=mean, scale=scale, mapper=mapper)
     mean["random_short"], scale["random_short"] = scale_of(partial.mapped(raw["raw_short"]))
     smallest = {name: float(raw[name].std(0)[raw[name].std(0) > 1e-9].min()) for name in raw}
     return Scaling(mean=mean, scale=scale, mapper=mapper), smallest
+
+
+def scaling_from(cache: Path, out: Path, layout: Layout, pace_column: int) -> tuple[Scaling, dict[str, float]]:
+    minimac, _ = place_features(cache, out, layout, "train", pace_column)
+    return scaling_of(training_raw(out, layout), minimac.values)
 
 
 def inputs_at(features: Features, scaling: Scaling, names: tuple[str, ...], rows: np.ndarray) -> dict[str, Matrix]:

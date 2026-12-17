@@ -331,14 +331,35 @@ def prediction_loss(run: WatchRun, data: TrainSet, check: np.ndarray) -> float:
 BEST = Setting(context=1, width=256, latent=128, weight=0.5)
 
 
+@torch.no_grad()
+def against_copy(run: WatchRun, data: TrainSet, rows: np.ndarray) -> dict[str, float]:
+    model = run.model.eval()
+    frames, pace = scaled_frames(data, rows)
+    z = model.encoder(encoder_input(frames, run.setting.context, 0))
+    rolled, kept = z, []
+    for step in range(1, max(HORIZONS) + 1):
+        rolled = model.predictor(rolled, pace)
+        if step in HORIZONS:
+            kept.append(rolled)
+    goals = torch.stack([model.encoder(encoder_input(frames, run.setting.context, k)) for k in HORIZONS])
+    predicted, copied = float(((torch.stack(kept) - goals) ** 2).mean()), float(((z.unsqueeze(0) - goals) ** 2).mean())
+    spread = float(goals.var(dim=1).mean())
+    return {"prediction": predicted, "copy": copied, "against_copy": predicted / copied if copied > 0 else math.inf, "share_of_variance": predicted / spread if spread > 0 else math.inf}
+
+
+def ceilings(data: TrainSet, columns: list[int], trained: WatchRun, untrained: WatchRun) -> dict[str, object]:
+    probe = probe_for(data, columns)
+    rows = probe.check_rows[:4096]
+    return {"raw_present": probe.present(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows)),
+            "pca": {str(width): pca_health(data, probe, width) for width in (64, 128, 256)}, "anchor_frame": asdict(anchor_health(data, probe)),
+            "prediction_loss": {"trained": prediction_loss(trained, data, rows), "untrained": prediction_loss(untrained, data, rows)},
+            "against_copy": {"trained": against_copy(trained, data, rows), "untrained": against_copy(untrained, data, rows)}}
+
+
 def ceilings_step(out: Path, data_folder: Path) -> dict[str, object]:
     data = load_train_set(out)
-    probe = probe_for(data, fact_columns(*frame_fields(data_folder)))
-    run = load_watch(BEST, 1, out / "encoders" / f"{setting_name(BEST)}-s1.pt")
-    result: dict[str, object] = {"raw_present": probe.present(raw_rows(data, probe.fit_rows), raw_rows(data, probe.check_rows)),
-                                 "pca": {str(width): pca_health(data, probe, width) for width in (64, 128, 256)}, "anchor_frame": asdict(anchor_health(data, probe)),
-                                 "prediction_loss": {"trained": prediction_loss(run, data, probe.check_rows[:4096]),
-                                                     "untrained": prediction_loss(fresh_watch(BEST, 1), data, probe.check_rows[:4096])}}
+    trained = load_watch(BEST, 1, out / "encoders" / f"{setting_name(BEST)}-s1.pt")
+    result = ceilings(data, fact_columns(*frame_fields(data_folder)), trained, fresh_watch(BEST, 1))
     (out / "health" / "ceilings.json").write_text(json.dumps(result, indent=1) + "\n")
     return result
 
