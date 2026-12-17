@@ -229,3 +229,17 @@ def test_the_verdict_step_reads_every_city_and_reports_the_main_cell_the_control
     assert isinstance(deliveries, dict) and deliveries["minimac_short_vs_raw_short_5"]["mean"] == pytest.approx(3.0)
     assert deliveries["raw_short_vs_plain_mean_50"]["mean"] == pytest.approx(16.0)
     assert (folder / "verdict.json").exists()
+
+
+def test_reading_the_facts_back_gives_one_for_a_planted_state_and_nothing_for_noise() -> None:
+    from scripts.minimac_heads import readback
+
+    rng = np.random.default_rng(11)
+    raw, _ = training_inputs(True)
+    facts = raw["raw_short"]
+    test = np.stack([short_raw(w[-1], LAYOUT) for w in windows_for(rng, 500)])
+    folds = (np.arange(2000) * 5) // 2000
+    kept = readback(planted(facts, rng, True, 0.01), facts, planted(test, rng, True, 0.01), test, folds)
+    assert all(r is None or r > 0.99 for r in kept) and sum(r is not None for r in kept) == 21
+    lost = readback(planted(facts, rng, False), facts, planted(test, rng, False), test, folds)
+    assert all(r is None or r < 0.05 for r in lost)

@@ -13,6 +13,7 @@ from scripts.minimac_few_labels import LAST_LABEL_SEED, STARTS, City, load_city,
 from scripts.readouts_experiment import HELD, limit_threads
 from src.world.few_heads import Interval, delivery_folds, fit_head, machine_folds, main_verdict, stratified_interval, two_way_interval
 from src.world.jepa import Encoder, effective_rank
+from src.world.latent_health import fact_r2
 from src.world.live_stream import labelled_deliveries
 from src.world.readouts import CONTEXT, target_index
 from src.world.row_facts import SLOTS, Layout, layout_of, long_raw, short_raw
@@ -263,6 +264,55 @@ def heads_step(cache: Path, out: Path, data_folder: Path, place: str, part: str,
     return {"place": place, "part": part, "counts": counts, "smallest_raw_spread": smallest}
 
 
+def readback(train_x: Matrix, train_y: Matrix, test_x: Matrix, test_y: Matrix, folds: np.ndarray) -> list[float | None]:
+    return fact_r2(fit_head(train_x, train_y, folds).predict(test_x), test_y)
+
+
+FACT_NAMES = tuple(f"stage_{k}" for k in range(9)) + ("speed", "pace", "crossing_m", "crossing_open", "free_0", "people_near", "cars_near",
+                                                       "n0_person", "n0_car", "n0_machine", "n0_f", "n0_s")
+READBACK_FOLDS = 5
+
+
+def mean_known(values: list[list[float | None]]) -> list[float | None]:
+    out: list[float | None] = []
+    for column in zip(*values, strict=True):
+        known = [v for v in column if v is not None]
+        out.append(float(np.mean(known)) if known else None)
+    return out
+
+
+def readback_step(cache: Path, out: Path, data_folder: Path) -> dict[str, object]:
+    layout = layout_of(*frame_fields(data_folder))
+    pace_column = load_train_set(out).pace_column
+    scaling, _ = scaling_from(cache, out, layout, pace_column)
+    train, _ = place_features(cache, out, layout, "train", pace_column)
+    folds = (np.arange(len(train.rows)) * READBACK_FOLDS) // len(train.rows)
+    facts = train.values["raw_short"]
+    inputs = {"minimac_short": scaling.apply("minimac_short", train.values["minimac_short"]), "random_short": scaling.apply("random_short", facts)}
+    from_training: dict[str, list[list[float | None]]] = {name: [] for name in inputs}
+    from_labels: dict[str, list[list[float | None]]] = {name: [] for name in inputs}
+    for place in HELD:
+        city = load_city(cache, out / "moments", place)
+        with np.load(out / "minimac" / f"select-{place}.npz") as z:
+            selection = {k: z[k] for k in z.files}
+        features, _ = place_features(cache, out, layout, place, pace_column)
+        evaluation = selection["evaluation"]
+        test = inputs_at(features, scaling, tuple(inputs), evaluation)
+        truth = features.at("raw_short", evaluation)
+        for name in inputs:
+            from_training[name].append(readback(inputs[name], facts, test[name], truth, folds))
+            starts = []
+            for start in STARTS:
+                labels = selection[f"labels_s{start}"][:MAIN_COUNT]
+                found = inputs_at(features, scaling, (name,), labels)[name]
+                starts.append(readback(found, features.at("raw_short", labels), test[name], truth, machine_folds(city.machines[labels])))
+            from_labels[name].append(mean_known(starts))
+    result: dict[str, object] = {"facts": list(FACT_NAMES), "from_2000_training_rows": {name: mean_known(v) for name, v in from_training.items()},
+                                 "from_300_labels": {name: mean_known(v) for name, v in from_labels.items()}}
+    (out / "minimac" / "readback.json").write_text(json.dumps(result, indent=1) + "\n")
+    return result
+
+
 def paired_differences(scores: Scores, part: str, candidate: str, opponent: str, count: int, measure: int) -> dict[str, np.ndarray]:
     found = {}
     for city, parts in scores.items():
@@ -335,7 +385,7 @@ def parser() -> argparse.ArgumentParser:
     cli.add_argument("--data", type=Path, default=Path("data/motion-02"))
     cli.add_argument("--cache", type=Path, default=Path("data/readouts-01/cache"))
     cli.add_argument("--out", type=Path, default=Path("data/latent-01"))
-    cli.add_argument("--step", choices=("heads", "verdict"), required=True)
+    cli.add_argument("--step", choices=("heads", "verdict", "readback"), required=True)
     cli.add_argument("--place", choices=HELD, default=HELD[0])
     cli.add_argument("--part", choices=("main", "deliveries"), default="main")
     cli.add_argument("--count", type=int, choices=DELIVERY_COUNTS, default=None)
@@ -345,7 +395,12 @@ def parser() -> argparse.ArgumentParser:
 def main() -> None:
     limit_threads()
     args = parser().parse_args()
-    result = heads_step(args.cache, args.out, args.data, args.place, args.part, args.count) if args.step == "heads" else verdict_step(args.out)
+    if args.step == "heads":
+        result = heads_step(args.cache, args.out, args.data, args.place, args.part, args.count)
+    elif args.step == "readback":
+        result = readback_step(args.cache, args.out, args.data)
+    else:
+        result = verdict_step(args.out)
     print(json.dumps(result, indent=1), flush=True)
 
 
