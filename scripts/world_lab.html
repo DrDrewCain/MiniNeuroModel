@@ -1123,7 +1123,7 @@ function closeInnermost(){
 }
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){
-    if(!closeInnermost())stopMotion("Stopped");
+    if(!closeInnermost()&&!e.repeat)stopMotion("Stopped");
     return;
   }
   if (drone) return;
