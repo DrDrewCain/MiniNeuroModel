@@ -4,9 +4,11 @@ import {manifestHash} from "./minimac_web.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {teaches} from "./policy.js";
 import {duration} from "./observatory.js";
+import {USUAL_QUOTE} from "./live_learner.js";
 /** @typedef {import("./live_learner.js").Estimate} Estimate */
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
-/** @typedef {{lessons:number,taught:Record<string,number>,errors:Record<string,{seconds:{paired:number,mean:number|null,quote:number|null},energy:{paired:number,mean:number|null,quote:number|null}}>}} Standing */
+/** @typedef {import("./live_learner.js").Scored} Scored */
+/** @typedef {{lessons:number,taught:Record<string,number>,errors:Record<string,{seconds:{paired:number,mean:number|null,quote:number|null},energy:{paired:number,mean:number|null,quote:number|null}}>,recent:Scored[]}} Standing */
 /** @typedef {import("./fleet_inference.js").Refused} Refused */
 /** @typedef {{status:()=>{state:string},hidden:(texts:string[])=>Promise<Hidden|Refused|null>}} ModelClient */
 /** @typedef {{x:number,z:number}} Spot */
@@ -32,7 +34,16 @@ const isSpot=v=>isRecord(v)&&finite(v.x)&&finite(v.z);
 /** @param {unknown} v @returns {v is Estimate} */
 const isEstimate=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy);
 /** @param {unknown} v @returns {v is Standing} */
-const isStanding=v=>isRecord(v)&&finite(v.lessons)&&isRecord(v.taught)&&isRecord(v.errors);
+const isStanding=v=>isRecord(v)&&finite(v.lessons)&&isRecord(v.taught)&&isRecord(v.errors)&&Array.isArray(v.recent);
+
+/** @param {Scored[]} recent @returns {{count:number,minimac:number,quote:number,usual:number,raw:number|null}|null} */
+export function fairComparison(recent){
+  const rows=recent.filter(s=>s.error[MINIMAC_HEAD]&&s.error.quote&&s.error[USUAL_QUOTE]);
+  if(!rows.length)return null;
+  /** @param {string} source */
+  const mean=source=>rows.reduce((sum,s)=>sum+Math.abs(s.error[source]?.seconds??0),0)/rows.length;
+  return {count:rows.length,minimac:mean(MINIMAC_HEAD),quote:mean("quote"),usual:mean(USUAL_QUOTE),raw:rows.every(s=>s.error[RAW_HEAD])?mean(RAW_HEAD):null};
+}
 
 /** @param {unknown} taught */
 const taughtBy=taught=>isRecord(taught)&&finite(taught[MINIMAC_HEAD])?taught[MINIMAC_HEAD]:0;
@@ -308,8 +319,11 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
       const mine=own?.taught[MINIMAC_HEAD]??0;
       const whose=!mine?"none by "+machine+" yet":taught===1?"it was "+machine+"'s own":mine+(mine===1?" was ":" were ")+machine+"'s own";
       out.push("Learned from "+taught+" "+kind+(taught===1?" delivery":" deliveries")+", shared by all "+kind+"s · "+whose);
-      const minimac=standing.errors[MINIMAC_HEAD]?.seconds;
-      if(minimac&&minimac.paired&&minimac.mean!==null&&minimac.quote!==null)out.push("Over the last "+minimac.paired+" · MiniMac off by "+said(minimac.mean)+", the route planner by "+said(minimac.quote));
+      const fair=fairComparison(standing.recent);
+      if(fair){
+        out.push("Over the last "+fair.count+" · MiniMac off by "+said(fair.minimac)+" · the route planner by "+said(fair.quote)+", or "+said(fair.usual)+" once its usual miss is added");
+        if(fair.raw!==null&&fair.raw<fair.minimac)out.push("The same facts as plain numbers: off by "+said(fair.raw));
+      }
     }
     if(shown.unkept)out.push("Lessons are kept for this visit only · "+shown.unkept);
     if(shown.failed)out.push("Learning stopped · "+shown.failed);

@@ -1,6 +1,7 @@
 // @ts-check
 export const LEARNER_FORMAT="minimac-live-learner",LEARNER_VERSION=2;
 export const KIND_CAP=300,SCORED_WINDOW=40;
+export const USUAL_QUOTE="quote with its usual miss";
 export const WINDOWS=Object.freeze([300,100,30]);
 export const HEAD_RATIOS=Object.freeze([.01,1,100]);
 export const MACHINE_RATIOS=Object.freeze([1,10,100]);
@@ -14,6 +15,7 @@ export const MACHINE_RATIOS=Object.freeze([1,10,100]);
 /** @typedef {{x?:Float32Array|Float64Array,bank:(number[]|null)[],shift:{residual:number[],each:number[][]}|null}} LessonHead */
 /** @typedef {{seq:number,kind:string,machine:string,t:number,y:number[],scored:Scored,heads:Record<string,LessonHead>}} Lesson */
 /** @typedef {Readonly<Record<string,string|number>>} Identity */
+/** @typedef {{seconds:number,energy:number,count:number}} Usual */
 /** @typedef {{kind:string,machine:string,t:number,quote:Estimate,inputs:Map<string,Float64Array>,bases:Map<string,Float64Array>,predictions:Map<string,Estimate>}} Offer */
 
 const TARGETS=2;
@@ -38,6 +40,19 @@ const isLessonHead=v=>isRecord(v)&&(v.x===undefined||isVector(v.x))&&Array.isArr
   &&(v.shift===null||isRecord(v.shift)&&isPair(v.shift.residual)&&Array.isArray(v.shift.each)&&v.shift.each.length===WINDOWS.length*MACHINE_RATIOS.length&&v.shift.each.every(isPair));
 /** @param {unknown} v @returns {v is Lesson} */
 const isLesson=v=>isRecord(v)&&Number.isInteger(v.seq)&&typeof v.kind==="string"&&typeof v.machine==="string"&&finite(v.t)&&isPair(v.y)&&isScored(v.scored)&&isRecord(v.heads)&&Object.values(v.heads).every(isLessonHead);
+/** @param {unknown} v @returns {v is Usual} */
+const isUsual=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy)&&Number.isInteger(v.count)&&typeof v.count==="number"&&v.count>=0;
+
+/**
+ * @param {Estimate} miss
+ * @param {Usual} [usual]
+ * @returns {{corrected:Estimate|null,usual:Usual}}
+ */
+export function withUsualMiss(miss,usual={seconds:0,energy:0,count:0}){
+  const corrected=usual.count?{seconds:miss.seconds-usual.seconds/usual.count,energy:miss.energy-usual.energy/usual.count}:null;
+  return {corrected,usual:{seconds:usual.seconds+miss.seconds,energy:usual.energy+miss.energy,count:usual.count+1}};
+}
+
 /** @param {Float64Array} x @returns {Float32Array|Float64Array} */
 const packed=x=>x.every(v=>Math.fround(v)===v)?Float32Array.from(x):Float64Array.from(x);
 
@@ -222,6 +237,8 @@ export function createLiveLearner({heads}){
   const offers=new Map();
   /** @type {Map<string,Tally>} */
   const tallies=new Map();
+  /** @type {Map<string,Usual>} */
+  const usuals=new Map();
   let lastSeq=0;
   /** @param {string} head */
   function stateOf(head){
@@ -305,7 +322,15 @@ export function createLiveLearner({heads}){
     if(!teaches||!isEstimate(outcome))return null;
     /** @param {Estimate|null} p @returns {Estimate|null} */
     const miss=p=>p?{seconds:p.seconds-outcome.seconds,energy:p.energy-outcome.energy}:null;
-    const scored={t:known.t,error:Object.fromEntries(Object.entries(predictionsOf(known)).map(([source,p])=>[source,miss(p)]))};
+    /** @type {Record<string,Estimate|null>} */
+    const error=Object.fromEntries(Object.entries(predictionsOf(known)).map(([source,p])=>[source,miss(p)]));
+    const quoted=error.quote;
+    if(quoted){
+      const step=withUsualMiss(quoted,usuals.get(known.kind));
+      error[USUAL_QUOTE]=step.corrected;
+      usuals.set(known.kind,step.usual);
+    }
+    const scored={t:known.t,error};
     const y=Float64Array.of(outcome.seconds,outcome.energy),seq=++lastSeq;
     /** @type {Record<string,LessonHead>} */
     const parts={};
@@ -333,7 +358,8 @@ export function createLiveLearner({heads}){
         quote:paired.length?paired.reduce((sum,s)=>sum+Math.abs(s.error.quote?.[target]??0),0)/paired.length:null};
     };
     return {lessons:tally.lessons,taught:Object.fromEntries(names.map(head=>[head,stateOf(head).taught.get(key)??0])),
-      errors:Object.fromEntries(sources.map(source=>[source,{seconds:against(source,"seconds"),energy:against(source,"energy")}]))};
+      errors:Object.fromEntries(sources.map(source=>[source,{seconds:against(source,"seconds"),energy:against(source,"energy")}])),
+      recent:tally.scored.map(s=>({t:s.t,error:{...s.error}}))};
   }
   function save(){
     return {format:LEARNER_FORMAT,version:LEARNER_VERSION,
@@ -341,7 +367,8 @@ export function createLiveLearner({heads}){
         const s=stateOf(name);
         return [name,{identity:heads[name],width:s.width,taught:Object.fromEntries(s.taught)}];
       })),
-      tallies:Object.fromEntries([...tallies].map(([key,t])=>[key,{lessons:t.lessons}]))};
+      tallies:Object.fromEntries([...tallies].map(([key,t])=>[key,{lessons:t.lessons}])),
+      usual:Object.fromEntries(usuals)};
   }
   function needed(){
     /** @type {Set<number>} */
@@ -396,6 +423,7 @@ export function createLiveLearner({heads}){
       tally.lessons=t.lessons;
       tallies.set(key,tally);
     }
+    if(isRecord(saved.usual))for(const [kind,usual] of Object.entries(saved.usual))if(isUsual(usual))usuals.set(kind,{seconds:usual.seconds,energy:usual.energy,count:usual.count});
     for(const name of loaded)for(const bank of stateOf(name).kinds.values())refit(bank);
     return {loaded,refused};
   }

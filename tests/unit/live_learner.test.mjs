@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveLearner,createBank,predictBank,learnBank,KIND_CAP} from "../../scripts/live_learner.js";
+import {createLiveLearner,createBank,predictBank,learnBank,withUsualMiss,KIND_CAP,USUAL_QUOTE} from "../../scripts/live_learner.js";
 
 function seeded(seed){
   let a=seed>>>0;
@@ -167,4 +167,26 @@ test("the same lessons give the same learner, and a kind keeps at most its cap o
   assert.deepEqual(a.lessons,b.lessons);
   assert.equal(a.live.memory("raw","drone"),KIND_CAP);
   assert.deepEqual([...a.live.needed()].sort((p,q)=>p-q),a.lessons.slice(5).map(lesson=>lesson.seq),"only the lessons still in a memory are needed");
+});
+
+test("the quote's usual miss is the mean of its earlier misses only: a constant miss is gone after the first, and nothing is said before it",()=>{
+  const run=misses=>{let usual;return misses.map(seconds=>{const step=withUsualMiss({seconds,energy:seconds/10},usual);usual=step.usual;return step.corrected&&step.corrected.seconds;});};
+  assert.deepEqual(run([-39,-39,-39,-39]),[null,0,0,0]);
+  assert.deepEqual(run([-30,-50,-40]),[null,-50+30,-40+40]);
+  assert.deepEqual(run([10]),[null]);
+});
+
+test("each scored delivery carries the quote with its usual miss for that kind, and a reload goes on from the same usual miss",()=>{
+  const live=learner({raw:identity}),random=seeded(29),lessons=[];
+  const late=x=>({seconds:rule(x).seconds,energy:rule(x).energy});
+  teach(live,{count:3,random,into:lessons,outcome:late});
+  const errors=lessons.map(lesson=>lesson.scored.error);
+  assert.equal(errors[0][USUAL_QUOTE],null);
+  const quoteMisses=errors.map(error=>error.quote.seconds);
+  assert.ok(Math.abs(errors[2][USUAL_QUOTE].seconds-(quoteMisses[2]-(quoteMisses[0]+quoteMisses[1])/2))<1e-9);
+  const again=learner({raw:identity});
+  again.restore(structuredClone(live.save()),structuredClone(lessons));
+  const x=facts(random);
+  for(const one of [live,again])one.offer({job:"N",kind:"drone",machine:"D1",t:9,quote:quoteOf(x),inputs:{raw:x}});
+  assert.deepEqual(again.deliver("N",{outcome:late(x),teaches:true}).error[USUAL_QUOTE],live.deliver("N",{outcome:late(x),teaches:true}).error[USUAL_QUOTE]);
 });

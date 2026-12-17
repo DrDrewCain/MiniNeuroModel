@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveModel,startLearner,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {createLiveModel,startLearner,fairComparison,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {USUAL_QUOTE} from "../../scripts/live_learner.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
 import {mapStore} from "./lesson_store.mjs";
@@ -206,7 +207,7 @@ test("the card says what MiniMac expected, what the planner quoted and what it t
   trip("S2","D2",{seconds:50});
   await settle();
   assert.deepEqual(live.lines("D2"),["Last delivery took 50 s · MiniMac expected 55 s · the route planner quoted 1 min 10 s","Learned from 2 drone deliveries, shared by all drones · 1 was D2's own",
-    "Over the last 1 · MiniMac off by 5 s, the route planner by 20 s","The route planner still gives out the orders"]);
+    "Over the last 1 · MiniMac off by 5 s · the route planner by 20 s, or 15 s once its usual miss is added","The route planner still gives out the orders"]);
   assert.deepEqual(live.lines("R1"),["No rover delivery has taught MiniMac yet","The route planner still gives out the orders"]);
   offer("S3","D1");trip("S3","D1",{seconds:48});
   await settle();
@@ -312,4 +313,30 @@ test("an order offered again to another machine becomes that machine's own: the 
   const s=live.summary();
   assert.equal(s.withdrawn,2);
   assert.equal(s.offered,s.answered+s.late+s.leftOut+s.refused+s.withdrawn+s.waiting+(s.passing?1:0));
+});
+
+test("the comparison uses the same deliveries for MiniMac, the quote and the quote with its usual miss, and names the raw head only when it is closer",()=>{
+  const miss=seconds=>seconds===null?null:{seconds,energy:0};
+  const row=(minimac,quote,usual,raw)=>({t:0,error:{[MINIMAC_HEAD]:miss(minimac),quote:miss(quote),[USUAL_QUOTE]:miss(usual),[RAW_HEAD]:miss(raw)}});
+  const recent=[row(null,-40,null,null),row(10,-40,null,12),row(-20,-30,10,8),row(14,-50,-10,-18),row(null,-38,2,5)];
+  assert.deepEqual(fairComparison(recent),{count:2,minimac:17,quote:40,usual:10,raw:13});
+  assert.deepEqual(fairComparison([row(5,-40,0,9)]),{count:1,minimac:5,quote:40,usual:0,raw:9});
+  assert.equal(fairComparison([row(5,-40,null,9)]),null);
+});
+
+test("the card gives the quote with its usual miss beside the bare quote, and names the raw head when it is closer over the same deliveries",async()=>{
+  const {live,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  const far=[100,900,300,1100,500,700];
+  for(const [n,x] of far.entries()){
+    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,n%2?1:-1);await settle();trip("S"+n,"D1",{seconds:30+x/20});await settle();
+  }
+  const lines=live.lines("D1");
+  const at=lines.findIndex(line=>line.startsWith("Over the last"));
+  assert.match(lines[at]??"",/^Over the last 5 · MiniMac off by (\d+) s · the route planner by .+, or .+ once its usual miss is added$/,lines.join(" / "));
+  const minimac=Number(/MiniMac off by (\d+) s/.exec(lines[at])?.[1]);
+  const raw=/^The same facts as plain numbers: off by (\d+) s$/.exec(lines[at+1]);
+  assert.ok(raw,"the raw head, closer here, is named: "+lines.join(" / "));
+  assert.ok(Number(raw[1])<minimac);
 });
