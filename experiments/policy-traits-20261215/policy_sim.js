@@ -1,5 +1,5 @@
 import {createPolicy} from "./policy.js";
-import {orderReward} from "./ledger.js";
+import {orderReward} from "../../scripts/ledger.js";
 import {bidWeights} from "./dispatch.js";
 
 export const SIM = Object.freeze({size: 1000, hours: 8, step: 2, every: 60, expire: 900, reserve: 20, recharge: 0.6, chargeBelow: 50, heavyShare: 0.15, dueFrom: 120, dueSpan: 240, stranded: 5});
