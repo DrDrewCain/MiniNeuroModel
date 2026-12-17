@@ -199,3 +199,35 @@ def test_a_rebuilt_replay_needs_its_warm_up_and_unroll_behind_the_first_moment()
     data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, config.unroll + config.warmup - 2)
     with pytest.raises(ValueError):
         create_memory_learner(config, data, [1], [3e-3], [3e-3])
+
+
+def test_the_chrono_start_gives_each_memory_number_its_own_time_scale_from_2_to_32_seconds() -> None:
+    found = event_streams([1, 2], 50, 1)
+    plain, _ = labels_run(found, [3, 4], 0, [3e-3] * 2, [3e-3] * 2)
+    chrono, _ = labels_run(found, [3, 4], 0, [3e-3] * 2, [3e-3] * 2, replace(LABELS, frame=found[0].frames.shape[2], memory=16, chrono=32))
+    bias = chrono.params["memory.0.b"][:, 0].detach()
+    kept = 1 - torch.sigmoid(bias[:, :16])
+    assert float(kept.min()) >= 0.5 - 1e-12 and float(kept.max()) <= 31 / 32 + 1e-12
+    assert float(kept.min()) < 0.75 and float(kept.max()) > 0.95 and not torch.equal(kept[0], kept[1])
+    wider, _ = labels_run(found, [3, 4], 0, [3e-3] * 2, [3e-3] * 2, replace(LABELS, frame=found[0].frames.shape[2], memory=16))
+    assert torch.equal(bias[:, 16:], wider.params["memory.0.b"][:, 0, 16:])
+    assert torch.equal(chrono.params["memory.0.w"], wider.params["memory.0.w"]) and torch.equal(chrono.params["memory.1.w"], wider.params["memory.1.w"])
+    assert plain.params["memory.0.b"].shape[-1] == 2 * LABELS.memory
+
+
+def test_a_rebuilt_replay_run_saves_its_current_memory_and_a_half_precision_history_and_resumes_exactly(tmp_path: Path) -> None:
+    found = event_streams([1, 2], 60, 1)
+    config = replace(LABELS, frame=found[0].frames.shape[2], history_from=30)
+    whole, data = labels_run(found, [1, 2], 55, [3e-3] * 2, [1e-3] * 2, config)
+    part, _ = labels_run(found, [1, 2], 45, [3e-3] * 2, [1e-3] * 2, config)
+    save_memory_learner(part, tmp_path)
+    saved = torch.load(tmp_path / "state.pt", weights_only=False)
+    assert "states" not in saved and saved["states_now"].dtype == torch.float64 and saved["states_now"].shape == (2, 4, LABELS.memory)
+    assert saved["history"].dtype == torch.float16 and saved["history"].shape == (2, 15, 4, LABELS.memory)
+    resumed = load_memory_learner(tmp_path, data)
+    assert torch.allclose(resumed.states[:, 31:46], part.states[:, 31:46], atol=1e-2)
+    watch_until(resumed, data, 55, budget=1e9)
+    assert np.array_equal(np.nan_to_num(whole.forecasts, nan=-9.0), np.nan_to_num(resumed.forecasts, nan=-9.0))
+    assert np.array_equal(np.nan_to_num(whole.fresh, nan=-9.0), np.nan_to_num(resumed.fresh, nan=-9.0))
+    for name in whole.params:
+        assert torch.equal(whole.params[name], resumed.params[name])

@@ -8,8 +8,8 @@ import pytest
 import torch
 
 from src.world.jepa import effective_rank
-from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, health_of, load_learner, picks, readout_loss_only, save_learner, stream_set,
-                                    watch_until)
+from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, health_of, layers, load_learner, mlp, picks, readout_loss_only,
+                                    save_learner, stream_set, watch_until)
 from src.world.live_streams import EVENTS, Stream, episode_events, episode_stream
 from src.world.motion import MOVING_STAGES
 from tests.unit.test_live_streams import FIELDS, episode
@@ -254,3 +254,22 @@ def test_with_a_long_context_nothing_after_second_t_changes_a_forecast_or_a_weig
     assert np.isfinite(first.forecasts[:, context:31]).any()
     for name in first.params:
         assert torch.equal(first.params[name], second.params[name])
+
+
+@pytest.mark.parametrize("now", [False, True])
+def test_the_decoder_reproduces_the_numbers_ahead_and_with_decode_now_this_second_s_numbers_from_the_current_latent(now: bool) -> None:
+    found = event_streams([1, 2], 50, 0)
+    config = replace(small("latent", found), context=6, measures=(EVENTS[0],), decode_now=now)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [3e-3, 3e-3], [0.5, 0.25])
+    generator = torch.Generator().manual_seed(0)
+    window = torch.randn(2, 3, 6 + 8, config.frame, generator=generator, dtype=torch.float64)
+    z = torch.randn(2, 3, config.latent, generator=generator, dtype=torch.float64)
+    predicted = torch.randn(2, 15, config.latent, generator=generator, dtype=torch.float64)
+    decoder = layers(learner.params, "decoder")
+    ahead = torch.cat([window[:, :, 5 + k] for k in (1, 2, 3, 5, 8)], dim=1)
+    squared = [((mlp(decoder, predicted) - ahead) ** 2).sum(dim=(1, 2))]
+    if now:
+        squared.append(((mlp(decoder, z) - window[:, :, 5]) ** 2).sum(dim=(1, 2)))
+    expected = torch.tensor([0.5, 0.25], dtype=torch.float64) * sum(squared) / ((18 if now else 15) * config.frame)
+    assert torch.allclose(decode_loss(learner, z, predicted, window), expected, atol=1e-12)

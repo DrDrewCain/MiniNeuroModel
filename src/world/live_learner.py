@@ -38,6 +38,7 @@ class Config:
     watch: bool = True
     sigreg_batch: int = 0
     measures: tuple[str, ...] = MEASURES
+    decode_now: bool = False
 
 
 @dataclass(frozen=True)
@@ -234,9 +235,18 @@ def watch_losses(learner: Learner, window: torch.Tensor, pace: torch.Tensor, sec
     spread_from = z if sample is None else mlp(encoder, inputs_at(sample, config.context, 0))
     loss = (1 - config.weight) * ((predicted - goals) ** 2).mean(dim=(1, 2)) + config.weight * sigreg_each(spread_from, directions)
     if "decoder.0.w" in weights:
-        sensed = torch.cat([window[:, :, window.shape[2] - AHEAD - 1 + k] for k in HORIZONS], dim=1)
-        loss = loss + learner.decodes * ((mlp(layers(weights, "decoder"), predicted) - sensed) ** 2).mean(dim=(1, 2))
+        loss = loss + decode_loss(learner, z, predicted, window)
     return loss
+
+
+def decode_loss(learner: Learner, z: torch.Tensor, predicted: torch.Tensor, window: torch.Tensor) -> torch.Tensor:
+    span = window.shape[2] - AHEAD
+    decoded, targets = [predicted], [torch.cat([window[:, :, span - 1 + k] for k in HORIZONS], dim=1)]
+    if learner.config.decode_now:
+        decoded.append(z)
+        targets.append(window[:, :, span - 1])
+    out: torch.Tensor = learner.decodes * ((mlp(layers(learner.params, "decoder"), torch.cat(decoded, dim=1)) - torch.cat(targets, dim=1)) ** 2).mean(dim=(1, 2))
+    return out
 
 
 def progress_now(data: StreamSet, second: int, like: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
