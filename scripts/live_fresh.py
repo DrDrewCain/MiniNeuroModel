@@ -17,7 +17,7 @@ from scripts.live_stage_one import Start, device_now, read_stream, seed_of
 from src.world.live_learner import Config, Learner, create_learner, final_weights, load_learner, save_learner, stream_set, watch_until
 from src.world.live_scores import compared, waits_in
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
-from src.world.live_tuning import (CROSSING, FIRST_MOMENT, TUNING_WINDOW, cells_in, count_table, gap_by_count, kept_streams, pick_early, plain_cells, scored_of,
+from src.world.live_tuning import (CROSSING, FIRST_MOMENT, TUNING_WINDOW, cells_in, count_table, gap_by_count, kept_streams, last_rise, pick_early, plain_cells, scored_of,
                                    stream_groups)
 from scripts.live_events import closed_path, event_inputs, event_stream, kept_cities, readout_curve, signal_of, table_forecasts, with_oracle
 from scripts.live_stage_one import TUNING_EPISODE
@@ -219,11 +219,15 @@ def grouped_cells(place: Path, groups: int, names: list[str], truths: dict[str, 
     return cells_in(forecasts, starts, names, truths, scored, window)
 
 
+def forecasts_at(forecasts: np.ndarray, starts: list[tuple[str, tuple[float, float]]], names: list[str], key: tuple[float, float]) -> np.ndarray:
+    order = {start: k for k, start in enumerate(starts)}
+    return np.stack([forecasts[order[(c, key)]] for c in names])
+
+
 def picked_forecasts(forecasts: np.ndarray, starts: list[tuple[str, tuple[float, float]]], names: list[str], truths: dict[str, np.ndarray],
                      scored: dict[str, np.ndarray]) -> tuple[tuple[float, float], np.ndarray]:
     key = pick_early(cells_in(forecasts, starts, names, truths, scored, SELECTION_WINDOW))
-    order = {start: k for k, start in enumerate(starts)}
-    return key, np.stack([forecasts[order[(c, key)]] for c in names])
+    return key, forecasts_at(forecasts, starts, names, key)
 
 
 def early_moments(names: list[str], scored: dict[str, np.ndarray], signal: dict[str, np.ndarray], closed: dict[str, np.ndarray]) -> dict[int, list[int]]:
@@ -243,10 +247,16 @@ def choice_curve(folder: Path) -> dict[str, object]:
     runs["old readout"] = (np.load(old_run / "forecasts.npy").astype(np.float64),
                            [(s["city"], (s["rate"], s["rate"])) for s in json.loads((old_run / "setup.json").read_text())["starts"]])
     labels = {c: truths[c][..., 0] for c in names}
-    out: dict[str, object] = {"table_curve": readout_curve(table, names, truths, scored, signal, closed), "early_moments": early_moments(names, scored, signal, closed)}
+    out: dict[str, object] = {"table_curve": readout_curve(table, names, truths, scored, signal, closed), "early_moments": early_moments(names, scored, signal, closed),
+                              "last_rise": {c: last_rise(closed[c]) for c in names}}
     for label, (forecasts, starts) in runs.items():
         key, mine = picked_forecasts(forecasts, starts, names, truths, scored)
-        out[label] = {"picked": key, "curve": readout_curve(mine, names, truths, scored, signal, closed),
+        late = cells_in(forecasts, starts, names, truths, scored, TUNING_WINDOW)
+        by_rate = {str(k): {"curve": readout_curve(forecasts_at(forecasts, starts, names, k), names, truths, scored, signal, closed),
+                            "gap": gap_by_count(forecasts_at(forecasts, starts, names, k)[..., 0], table[..., 0], names, labels, scored, signal, closed, TUNING_WINDOW)}
+                   for k in sorted(set(late))}
+        out[label] = {"picked": key, "late_by_stream": dict(zip(names, late[key].tolist(), strict=True)), "by_rate": by_rate,
+                      "curve": readout_curve(mine, names, truths, scored, signal, closed),
                       "gap": gap_by_count(mine[..., 0], table[..., 0], names, labels, scored, signal, closed, TUNING_WINDOW),
                       "gap_by_quarter": {f"{a}-{b}": sum(gap_by_count(mine[..., 0], table[..., 0], names, labels, scored, signal, closed, (a, b)).values())
                                          for a, b in QUARTERS}}

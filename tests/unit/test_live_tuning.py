@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from src.world.live_streams import Stream
-from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, gap_by_count, kept_streams, per_stream, plain_cells,
+from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, gap_by_count, kept_streams, last_rise, per_stream, plain_cells,
                                    rate_cells, restricted, scored_of, stream_groups, covers, count_table, pick_early, cells_in)
 
 
@@ -165,3 +165,9 @@ def test_the_gap_by_count_splits_each_stream_s_brier_difference_into_parts_that_
     b_17 = (((0.7 - 0.0) ** 2 - (0.2 - 0.0) ** 2) + ((0.8 - 0.0) ** 2 - (0.2 - 0.0) ** 2)) / 6
     assert np.isclose(parts["17"], (a_17 + b_17) / 2)
     assert set(parts) == {"unsignalised", "0", "17", "18"}
+
+
+def test_last_rise_is_the_second_at_which_the_largest_value_seen_on_any_machine_last_grew() -> None:
+    closed = np.array([[0, 1], [2, 0], [0, 2], [3, 1], [1, 0], [0, 3]])
+    assert last_rise(closed) == 3
+    assert last_rise(np.zeros((4, 2), dtype=int)) == 0

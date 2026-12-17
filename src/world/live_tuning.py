@@ -125,3 +125,8 @@ def gap_by_count(mine: np.ndarray, table: np.ndarray, kept: list[str], truths: d
             share = float(difference[inside & (labels == label)].sum() / inside.sum())
             parts[str(label)] = parts.get(str(label), 0.0) + share / len(kept)
     return parts
+
+
+def last_rise(closed: np.ndarray) -> int:
+    rises = np.nonzero(np.diff(np.maximum.accumulate(closed.max(axis=1))) > 0)[0]
+    return int(rises[-1] + 1) if len(rises) else 0
