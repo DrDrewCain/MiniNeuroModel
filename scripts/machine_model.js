@@ -1,14 +1,16 @@
 // @ts-check
 import {teaches} from "./policy.js";
+import {duration} from "./observatory.js";
 export const modelName="MiniMac-13";
 export const modelSize="1.01B MoE";
 
-/** @typedef {{state:"loading"|"ready"|"failed"|"off",bytes:number,reason:string,readyMs:number|null,experts:number,expertTotal:number}} ModelStatus */
+/** @typedef {{state:"loading"|"ready"|"restarting"|"failed"|"off",bytes:number,reason:string,readyMs:number|null,experts:number,expertTotal:number,restarts:number,retryMs:number|null}} ModelStatus */
 /** @typedef {{state:string,lines:string[]}} Card */
 /** @typedef {{vehicle:string,order:string,took:number,spent:number}} Trip */
 /** @typedef {{took:number,quoted:number}} Comparison */
 /** @typedef {(id:string,trip:Trip)=>boolean} Learner */
 /** @typedef {{id:string,status:()=>Card}} MachineModel */
+/** @typedef {{lines:(id:string)=>string[]}} Told */
 
 const automatedRuns=[["check","check run"],["snap","snapshot run"],["patrol","patrol run"]];
 
@@ -24,7 +26,7 @@ export function modelWanted(params,automated){
 
 /** @param {ModelStatus["state"]} state @param {string} [reason] @returns {ModelStatus} */
 export function statusOf(state,reason=""){
-  return {state,bytes:0,reason,readyMs:null,experts:0,expertTotal:0};
+  return {state,bytes:0,reason,readyMs:null,experts:0,expertTotal:0,restarts:0,retryMs:null};
 }
 
 /** @param {string} reason */
@@ -33,21 +35,32 @@ export const offStatus=reason=>statusOf("off",reason);
 /** @param {number} bytes */
 const megabytes=bytes=>Math.round(bytes/1e6).toLocaleString("en-US")+" MB read";
 
+/** @param {string} reason */
+function plainly(reason){
+  const file=/shard (?:size )?mismatch (\S+)/.exec(reason)?.[1];
+  if(/shard size mismatch/.test(reason)&&file)return "the file "+file+" is not the size the package lists";
+  if(file)return "the file "+file+" does not match the package's list of files";
+  if(/manifest mismatch/.test(reason))return "the package's list of files is not the one this page was built for";
+  return reason;
+}
+
 /** @param {ModelStatus} status */
 function loadLine(status){
   if(status.state==="off")return "Off on this page · "+status.reason;
-  if(status.state==="failed")return "Could not load · "+status.reason;
+  if(status.state==="failed")return "Could not load · "+plainly(status.reason)+" · the simulator goes on without it";
+  if(status.state==="restarting")return "Starting again "+(status.retryMs?"in "+duration(status.retryMs/1000):"now")+" · "+status.reason;
   if(status.state==="loading")return "Loading · "+megabytes(status.bytes);
   return "Ready · "+status.experts+" of "+status.expertTotal+" experts · "+megabytes(status.bytes);
 }
 
-/** @param {ModelStatus} status @param {Comparison|null} [last] @returns {Card} */
-export function modelCard(status,last=null){
+/** @param {ModelStatus} status @param {Comparison|null} [last] @param {string[]|null} [told] @returns {Card} */
+export function modelCard(status,last=null,told=null){
   return {state:modelName+" · "+modelSize,lines:[
     loadLine(status),
-    "Not yet trained on this world",
-    "The route planner decides its orders",
-    ...(last?["Last delivery "+Math.round(last.took)+" s · the route planner quoted "+Math.round(last.quoted)+" s"]:[])
+    ...(told??[
+      "The route planner decides its orders",
+      ...(last?["Last delivery "+Math.round(last.took)+" s · the route planner quoted "+Math.round(last.quoted)+" s"]:[])
+    ])
   ]};
 }
 
@@ -70,8 +83,8 @@ function comparison(report){
   return {took:seconds,quoted:quoted.seconds};
 }
 
-/** @param {()=>ModelStatus} status @param {{learner?:Learner|null}} [options] */
-export function createMachines(status,{learner=null}={}){
+/** @param {()=>ModelStatus} status @param {{learner?:Learner|null,told?:()=>Told|null}} [options] */
+export function createMachines(status,{learner=null,told=()=>null}={}){
   /** @type {Map<string,MachineModel>} */
   const machines=new Map();
   /** @type {Map<string,Comparison>} */
@@ -80,7 +93,7 @@ export function createMachines(status,{learner=null}={}){
   function of(id){
     const known=machines.get(id);
     if(known)return known;
-    const machine={id,status:()=>modelCard(status(),last.get(id)??null)};
+    const machine={id,status:()=>modelCard(status(),last.get(id)??null,told()?.lines(id)??null)};
     machines.set(id,machine);
     return machine;
   }

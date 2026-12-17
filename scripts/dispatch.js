@@ -103,6 +103,8 @@ function shortOf(vehicle,legs){
   return Number.isFinite(vehicle.charge)?vehicle.id+" is nearer but at "+percent(vehicle.charge):vehicle.id+" is nearer but lacks the charge";
 }
 
+export const QUOTE_VERSION=1;
+
 export function bid(vehicle,order){
   const base={vehicle:vehicle.id,kind:vehicle.kind,nearness:nearness(vehicle,order.from??order.to)};
   if((order.payload??0)>vehicle.payload)return {...base,value:Infinity,cause:"payload",reason:vehicle.id+" cannot carry "+order.payload+" kg"};

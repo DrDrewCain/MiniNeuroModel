@@ -1,6 +1,7 @@
 // @ts-check
 export const manifestHash="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
 export const width=896, inner=3584, vocab=8000, layerCount=16;
+export const tokenLimit=128;
 /** @typedef {Float32Array} Vector */
 /** @typedef {{octets:number[],merges:number[][]}} Dictionary */
 /** @typedef {(name:string,size:number|null)=>Promise<ArrayBuffer>} Reader */
@@ -10,7 +11,7 @@ export async function digest(data){
 }
 
 /** @param {Dictionary} dictionary */
-function tokenizer({octets,merges}){
+export function tokenizer({octets,merges}){
   const ranks=new Map(merges.map(([a,b,id],rank)=>[a*vocab+b,{rank,id}]));
   const words=/'s|'t|'re|'ve|'m|'ll|'d|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+/giu;
   /** @param {string} text */
@@ -83,12 +84,21 @@ function attend(q,keys,values){
 
 export const fileLimit=10_000_000;
 
-/** @typedef {{ok:boolean,headers:Headers,body:{cancel:()=>Promise<void>}|null,arrayBuffer:()=>Promise<ArrayBuffer>}} Answer */
+/** @typedef {{ok:boolean,status:number,headers:Headers,body:{cancel:()=>Promise<void>}|null,arrayBuffer:()=>Promise<ArrayBuffer>}} Answer */
+
+export class Unreached extends Error{}
+
+/** @param {(url:string,options:RequestInit)=>Promise<Answer>} get @param {string} name */
+async function reach(get,name){
+  try{return await get("/brain/"+name,{credentials:"same-origin",redirect:"error"});}
+  catch{throw new Unreached("the page could not reach the model's file "+name);}
+}
 
 /** @param {(url:string,options:RequestInit)=>Promise<Answer>} get @returns {Reader} */
 export function brainReader(get){
   return async(name,size)=>{
-    const response=await get("/brain/"+name,{credentials:"same-origin",redirect:"error"});
+    const response=await reach(get,name);
+    if(response.status>=500){await response.body?.cancel().catch(()=>{});throw new Unreached("the server answered "+response.status+" for "+name);}
     if(!response.ok)throw Error("missing "+name);
     const said=response.headers.get("Content-Length");
     const length=said!==null&&/^\d{1,10}$/.test(said)?Number(said):null;
@@ -97,8 +107,8 @@ export function brainReader(get){
     if(length===null)return refuse("did not say its size");
     if(size===null&&length>fileLimit)return refuse("is "+length+" bytes, over the limit");
     if(size!==null&&length!==size)return refuse("is "+length+" bytes, not "+size);
-    const data=await response.arrayBuffer();
-    if(data.byteLength!==length)throw Error("MiniMac-13 "+name+" ended after "+data.byteLength+" of "+length+" bytes");
+    const data=await response.arrayBuffer().catch(()=>{throw new Unreached("the download of "+name+" broke off");});
+    if(data.byteLength!==length)throw new Unreached("the download of "+name+" ended after "+data.byteLength+" of "+length+" bytes");
     return data;
   };
 }
@@ -231,7 +241,7 @@ export async function loadMiniMac(read,progress=()=>{},{limit=memoryLimit}={}){
   /** @param {Vector[][]} sequences */
   async function forward(sequences){
     const tokens=sequences.reduce((n,seq)=>n+seq.length,0);
-    if(!tokens||tokens>64||sequences.some(seq=>!seq.length||seq.some(x=>x.length!==width||!x.every(Number.isFinite))))throw Error("Invalid inference batch");
+    if(!tokens||tokens>tokenLimit||sequences.some(seq=>!seq.length||seq.some(x=>x.length!==width||!x.every(Number.isFinite))))throw Error("Invalid inference batch");
     const runs=sequences.map(seq=>seq.map(x=>x.slice()));
     const routes=runs.map(seq=>seq.map(()=>/** @type {number[]} */([])));
     for(let i=0;i<layerCount;i++){
