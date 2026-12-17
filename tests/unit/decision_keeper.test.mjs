@@ -415,3 +415,26 @@ test("an order still on the way says so in the keeper, the line and the sheet",(
   const now=said(keeper,"S1","D1");
   assert.deepEqual([now.why,now.waiting,now.line,now.sheet],[null,true,"on the way",["The trip has not ended yet."]]);
 });
+
+test("a measured trip that taught nothing keeps MiniMac's expectation and its miss beside the reason it did not learn",async()=>{
+  const expected={heard:true,expected:{seconds:50,energy:7}};
+  const answers=new Map([["S1 D1",expected],["S2 D1",expected],["S3 D1",expected],["S4 D1",{heard:false,expected:undefined}]]);
+  const {keeper,written,order,dispatch,assign,trip}=world({answers});
+  for(const job of ["S1","S2","S3","S4"]){order(job);dispatch(job,"D1");assign(job,"D1");}
+  trip("S2","D1",{seconds:72,energy:8,offer:2});
+  trip("S3","D1",{seconds:72,energy:8,placed:"click"});
+  trip("S4","D1",{seconds:72,energy:8,offer:2});
+  keeper.halted();
+  trip("S1","D1",{seconds:72,energy:8});
+  await settle();
+  const miss={seconds:-22,energy:-1};
+  const ends=written.filter(record=>record.type==="outcome");
+  assert.ok(ends.every(isThought));
+  assert.deepEqual(ends.map(end=>[end.id.slice(-4),end.why,end.error]),[["S2#1","not the first offer",miss],["S3#1","placed by hand",miss],["S4#1","not the first offer",null],["S1#1","fleet stopped",miss]]);
+  const reasons={S1:"the fleet was stopped",S2:"it was offered to another machine first",S3:"the order was placed by hand"};
+  for(const [job,reason] of Object.entries(reasons)){
+    assert.deepEqual(said(keeper,job,"D1").sheet,["MiniMac expected 50 s and 7% of its charge. The answer came after D1 was sent, so it did not affect the choice.","Took 1 min 12 s and 8% of its charge.","MiniMac expected 22 s less than it took.",
+      "The route planner quoted 12 s less than it took.","MiniMac did not learn from it: "+reason+"."],job);
+  }
+  assert.equal(said(keeper,"S4","D1").sheet[0],"Took 1 min 12 s and 8% of its charge.","without a number from MiniMac there is no miss to keep");
+});

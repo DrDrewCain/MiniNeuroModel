@@ -180,6 +180,11 @@ def test_a_lesson_the_learner_did_not_keep_is_an_outcome_that_did_not_teach_and_
     assert thought_problem(outcome(taught=False, why="lesson not kept")) is None
 
 
+@pytest.mark.parametrize("why", ["not the first offer", "placed by hand", "fleet stopped"])
+def test_a_measured_trip_that_did_not_teach_keeps_minimacs_miss(why: str) -> None:
+    assert thought_problem(outcome(taught=False, why=why)) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",

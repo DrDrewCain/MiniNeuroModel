@@ -161,8 +161,8 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
     const answer=minimac()?.answerOf(job,known.machine)??null;
     const why=untaught(trip,answer,known.stopped),delivered=trip.outcome==="delivered";
     const seconds=delivered&&finite(trip.seconds)?trip.seconds:null,energy=delivered&&finite(trip.energy)?trip.energy:null;
-    if(why!==null){close(known,{seconds,energy,error:null,why});return;}
     const error=missOf(answer,seconds,energy),id=known.entry.decision.id;
+    if(why!==null){close(known,{seconds,energy,error,why});return;}
     settling.set(id,known);
     Promise.resolve().then(()=>minimac()?.lessonOf(job,known.machine)).then(kept=>kept===true,()=>false).then(kept=>{
       if(settling.get(id)!==known)return;
