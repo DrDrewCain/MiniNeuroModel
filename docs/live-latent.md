@@ -712,3 +712,50 @@ The coordinator accepted that question 4 cannot be passed on blocked within 3 s 
   - Twelve new stream files take about 85 MB, and the event files a few MB.
   - The two context-32 learners take about 0.2 GB each, and the others much less.
   - In all, well under the 3 GB allowed.
+
+## Step 1 results (2026-12-17, 00:40)
+
+Six learners of 72 starts each (24 streams × 3 rates) ran the whole hour on the Apple GPU. Each took 50 to 240 seconds.
+
+### The crossing ahead opens within 5 s (19 streams)
+
+| Context | Rate 3e-4 | Rate 1e-3 | Rate 3e-3 |
+|---|---|---|---|
+| 1 s | 0.2385 | 0.2791 | 0.3028 |
+| 4 s | 0.2621 | 0.2969 | 0.3123 |
+| 32 s | **0.1340** | 0.1475 | 0.1687 |
+| Plain rate | 0.2138 | | |
+
+Mean Brier in minutes 30 to 60.
+
+- **32 seconds beat one: +0.1045 [+0.0768, +0.1289].** Both are at their best rate, which is 3e-4 for each. Step 1 holds for this event.
+- **32 s beats 1 s at every matched rate:** +0.1045 at 3e-4, +0.1316 at 1e-3, +0.1341 at 3e-3.
+- **Other comparisons:**
+  - 32 s over 4 s: +0.1281 [+0.0960, +0.1560].
+  - 4 s over 1 s: −0.0236 [−0.0342, −0.0131].
+  - 1 s against the plain rate: −0.0247 [−0.0428, −0.0080]. One second learned live is worse than the plain rate.
+- **By stream,** 32 s is better in 17 of the 19. The two exceptions:
+  - barcelona is worse by 0.046 (97% of its moments open within 5 s);
+  - rome is level.
+- **Against what I expected:** I expected +0.02 to +0.06. The gain is +0.10, close to the lookup ceiling of +0.138.
+  - At the matched rate of 1e-3, raw learning live with 32 seconds reaches 0.148, against a ceiling lookup of 0.042.
+
+### Blocked within 8 s (24 streams)
+
+| Context | Rate 3e-4 | Rate 1e-3 | Rate 3e-3 |
+|---|---|---|---|
+| 1 s | **0.0718** | 0.0743 | 0.0806 |
+| 4 s | 0.0739 | 0.0795 | 0.0880 |
+| 32 s | 0.0945 | 0.1036 | 0.1175 |
+| Plain rate | 0.1279 | | |
+
+- **32 seconds lose to one: −0.0226 [−0.0271, −0.0184].** They lose in every one of the 24 streams. Step 1 does not hold for this event.
+- 4 s also loses to 1 s, by −0.0021 [−0.0035, −0.0007].
+- The ceiling said the past holds at most +0.002 here. Raw learning pays for 32 times the inputs and gets almost nothing back.
+
+### What this settles, and what it leaves open
+
+- **Step 2 runs on the crossing event only.** Blocked within 8 s stays as a reported failure of the longer past.
+- **Every context did best at the lowest rate on the grid,** in both events. So the grid's lower edge may be cutting the results short.
+  - For step 2 the grid gains 1e-4 below it, for every learner: 1e-4, 3e-4, 1e-3 and 3e-3.
+  - The raw opponents with 1 s and 32 s get the extra rate too, so they are chosen on the same grid.
