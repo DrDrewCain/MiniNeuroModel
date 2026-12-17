@@ -617,7 +617,7 @@ The coordinator accepted that question 4 cannot be passed on blocked within 3 s 
   - **Answer 1:** within the next five recorded seconds the crossing is seen open, or it is left behind. Left behind means the distance to the crossing ahead was under 2 m and then rose by more than 2 m, so the machine crossed. Only an open crossing can be crossed.
   - **Not asked:** if the crossing ahead changes while the machine is 2 m or more from it (a new route), the question about the old crossing has no answer.
   - **Answer 0:** otherwise.
-  - **A check, not an input.** On signalised crossings, the label agrees with the simulator's hidden time to the next change (`crossing_change` ≤ 5) at every one of the 14,738 signalised moments scored below.
+  - **A check, not an input.** On signalised crossings, the label agrees with the simulator's hidden time to the next change (`crossing_change` ≤ 5) at every one of the 14,728 signalised moments counted below (all 24 streams, minutes 30 to 60).
     - The hidden field is used for this check only. It is not a label and not an input.
     - No moment ended up not asked.
 - **What the frame shows.** It shows the crossing's distance, whether it is signalised, and whether it is open now. It does not show for how long the crossing has been closed.
