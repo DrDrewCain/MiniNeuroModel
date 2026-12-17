@@ -283,7 +283,7 @@ export function createDecisionSheet(root,{back}){
   sheet.setAttribute("aria-label","Why this decision was made");
   sheet.hidden=true;
   sheet.append(button,title,note,who,why,make("h2",null,"Machines compared"),machines,counts,make("h2",null,"What settled it"),reason,
-    make("h2",null,"What MiniMac read"),read,make("h2",null,"How it went"),result);
+    make("h2",null,"Order text given to MiniMac"),read,make("h2",null,"How it went"),result);
   sheet.addEventListener("keydown",event=>{
     if(event.key!=="Escape")return;
     event.preventDefault();
