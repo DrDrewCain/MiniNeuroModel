@@ -11,6 +11,8 @@ import torch
 
 from scripts.live_stage_one import TUNING_CITIES, TUNING_EPISODE, TUNING_WINDOW, Start, device_now, read_stream, seed_of
 from src.world.live_learner import Config, create_learner, load_learner, save_learner, stream_set, watch_until
+from src.world.live_memory import MemoryConfig, create_memory_learner, load_memory_learner, save_memory_learner
+from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared, plain_rate, waits_in, window_errors
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_events, episode_stream
 from src.world.motion import MOVING_STAGES, load_motion
@@ -23,6 +25,9 @@ CONTEXTS = (1, 4, 32)
 RATES = (3e-4, 1e-3, 3e-3)
 MIN_WAITS = 10
 DRAWS = 10000
+LOWER_RATE = 1e-4
+GRID = (LOWER_RATE,) + RATES
+VARIANTS = {"candidate": (True, False), "untrained": (False, False), "through": (True, True)}
 
 
 def frames_path(folders: list[Path], city: str) -> Path | None:
@@ -74,11 +79,11 @@ def starts_for(rates: tuple[float, ...]) -> list[Start]:
     return [Start(f"{city}-{TUNING_EPISODE}-r{rate:g}", city, TUNING_EPISODE, "", seed_of(city, TUNING_EPISODE), rate, 0.0) for rate in rates for city in CITIES]
 
 
-def run_step(folder: Path, old: Path, event: str, context: int, budget: float) -> dict[str, object]:
+def run_step(folder: Path, old: Path, event: str, context: int, budget: float, name: str = "", starts: list[Start] | None = None) -> dict[str, object]:
     began = time.monotonic()
-    name = run_name(event, context)
+    name = name or run_name(event, context)
     place = folder / "runs" / name
-    starts = starts_for(RATES)
+    starts = starts or starts_for(RATES)
     data = stream_set([event_stream(folder, old, s.city, event) for s in starts], torch.float32, device_now(), (event,), FIRST_MOMENT)
     if (place / "state.pt").exists():
         learner = load_learner(place, data)
@@ -93,6 +98,73 @@ def run_step(folder: Path, old: Path, event: str, context: int, budget: float) -
     spent = time.monotonic() - began
     return {"name": name, "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
             "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
+
+
+def kept_cities(folder: Path) -> list[str]:
+    found = json.loads((folder / "step-one.json").read_text())[EVENTS[1]]["streams_kept"]
+    return [str(c) for c in found]
+
+
+def kept_starts(folder: Path, rates: tuple[float, ...]) -> list[Start]:
+    return [s for s in starts_for(rates) if s.city in kept_cities(folder)]
+
+
+def memory_step(folder: Path, old: Path, variant: str, budget: float) -> dict[str, object]:
+    began = time.monotonic()
+    name = f"{EVENTS[1]}-memory-{variant}"
+    place = folder / "runs" / name
+    starts = kept_starts(folder, GRID)
+    data = stream_set([event_stream(folder, old, s.city, EVENTS[1]) for s in starts], torch.float32, device_now(), (EVENTS[1],), FIRST_MOMENT)
+    if (place / "state.pt").exists():
+        learner = load_memory_learner(place, data)
+    else:
+        watch, through = VARIANTS[variant]
+        config = MemoryConfig(unroll=LONGEST, watch=watch, through=through, measures=(EVENTS[1],))
+        learner = create_memory_learner(config, data, [s.seed for s in starts], [s.rate for s in starts])
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "setup.json").write_text(json.dumps({"config": asdict(config), "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
+    first = learner.next_second
+    memory_watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 25)
+    save_memory_learner(learner, place)
+    spent = time.monotonic() - began
+    return {"name": name, "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
+            "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
+
+
+def run_cells(folder: Path, run: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[float, np.ndarray]:
+    starts = [Start(**s) for s in json.loads((folder / "runs" / run / "setup.json").read_text())["starts"]]
+    forecasts = np.load(folder / "runs" / run / "forecasts.npy").astype(np.float64)
+    found: dict[float, dict[str, float]] = {}
+    for k, start in enumerate(starts):
+        if start.city in kept:
+            error = window_errors(forecasts[k: k + 1], truths[start.city][None], scored[start.city][None], *TUNING_WINDOW, 0)[0]
+            found.setdefault(start.rate, {})[start.city] = float(error)
+    return {rate: np.array([errors[c] for c in kept]) for rate, errors in found.items()}
+
+
+def against(candidate: dict[float, np.ndarray], opponent: dict[float, np.ndarray]) -> dict[str, object]:
+    keep = np.ones(len(next(iter(candidate.values()))), dtype=bool)
+    mine, theirs = best_rate(candidate, keep), best_rate(opponent, keep)
+    return {"best": interval_of(candidate[mine], opponent[theirs], keep), "rates": [mine, theirs],
+            "matched": {f"{rate:g}": interval_of(candidate[rate], opponent[rate], keep) for rate in GRID if rate in candidate and rate in opponent}}
+
+
+def step_two_report(folder: Path, old: Path) -> dict[str, object]:
+    kept = kept_cities(folder)
+    streams = {city: event_stream(folder, old, city, EVENTS[1]) for city in kept}
+    truths = {c: s.truths for c, s in streams.items()}
+    scored = {c: scored_of(s) for c, s in streams.items()}
+    raw = {context: {**run_cells(folder, run_name(EVENTS[1], context), kept, truths, scored),
+                     **run_cells(folder, f"{run_name(EVENTS[1], context)}-lower", kept, truths, scored)} for context in (1, 32)}
+    memory = {v: run_cells(folder, f"{EVENTS[1]}-memory-{v}", kept, truths, scored) for v in VARIANTS}
+    plain = {0.0: np.array([float(window_errors(plain_rate(truths[c][None], scored[c][None]), truths[c][None], scored[c][None], *TUNING_WINDOW, 0)[0])
+                            for c in kept])}
+    opponents = {"numbers_alone": raw[1], "untrained_memory": memory["untrained"], "numbers_32s": raw[32], "plain_rate": plain}
+    table = {name: {f"{r:g}": float(np.nanmean(v)) for r, v in cells.items()} for name, cells in
+             {"candidate": memory["candidate"], "through": memory["through"], **opponents}.items()}
+    return {"streams": kept, "brier": table, "candidate": {o: against(memory["candidate"], cells) for o, cells in opponents.items()},
+            "through": {o: against(memory["through"], cells) for o, cells in opponents.items()},
+            "candidate_vs_through": against(memory["candidate"], memory["through"])}
 
 
 def scored_of(stream: Stream) -> np.ndarray:
@@ -128,19 +200,28 @@ def event_report(folder: Path, old: Path, event: str) -> dict[str, object]:
 
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
-    cli.add_argument("--step", choices=("streams", "run", "score"), required=True)
+    cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two"), required=True)
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
     cli.add_argument("--old", type=Path, default=Path("data/live-01"))
     cli.add_argument("--recordings", type=Path, default=Path("data/motion-02"))
     cli.add_argument("--budget", type=float, default=200.0)
     cli.add_argument("--event", choices=EVENTS, default=EVENTS[1])
     cli.add_argument("--context", type=int, choices=CONTEXTS, default=1)
+    cli.add_argument("--variant", choices=tuple(VARIANTS), default="candidate")
     args = cli.parse_args()
     result: dict[str, object]
     if args.step == "streams":
         result = streams_step(args.recordings, args.folder, args.old, args.budget)
     elif args.step == "run":
         result = run_step(args.folder, args.old, args.event, args.context, args.budget)
+    elif args.step == "lower":
+        result = run_step(args.folder, args.old, EVENTS[1], args.context, args.budget, f"{run_name(EVENTS[1], args.context)}-lower",
+                          kept_starts(args.folder, (LOWER_RATE,)))
+    elif args.step == "memory":
+        result = memory_step(args.folder, args.old, args.variant, args.budget)
+    elif args.step == "score-two":
+        result = step_two_report(args.folder, args.old)
+        (args.folder / "step-two.json").write_text(json.dumps(result, indent=1) + "\n")
     else:
         result = {event: event_report(args.folder, args.old, event) for event in EVENTS}
         (args.folder / "step-one.json").write_text(json.dumps(result, indent=1) + "\n")

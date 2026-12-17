@@ -147,7 +147,9 @@ def learn(learner: MemoryLearner, data: StreamSet, second: int) -> None:
     for value in learner.params.values():
         value.grad = None
     window, _, truths = gather(data, read_pick, mean, spread, config.unroll)
-    loss = (read_loss(learner, window, unrolled(learner, window, starting_states(learner, read_pick)), truths) * mask(reading, window)).sum()
+    with torch.set_grad_enabled(config.through):
+        memory = unrolled(learner, window, starting_states(learner, read_pick))
+    loss = (read_loss(learner, window, memory, truths) * mask(reading, window)).sum()
     if config.watch:
         window, _, _ = gather(data, watch_pick, mean, spread, config.unroll)
         loss = loss + (watch_loss(learner, window, unrolled(learner, window, starting_states(learner, watch_pick))) * mask(watching, window)).sum()
