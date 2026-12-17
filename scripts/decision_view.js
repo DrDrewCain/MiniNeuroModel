@@ -118,7 +118,7 @@ function lateBy(step,allowed){
 }
 
 /** @param {boolean} crowded @param {boolean} partial */
-const among=(crowded,partial)=>partial?" of those compared":crowded?" of them":"";
+const among=(crowded,partial)=>crowded?" of them":partial?" of those compared":"";
 
 /** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @param {boolean} partial @returns {Said|null} */
 function acrossKinds(winner,rivals,allowed,crowded,partial){

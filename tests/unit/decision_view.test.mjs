@@ -308,7 +308,7 @@ test("where the search stopped early, being the only one on time is said of the 
   const record=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:1});
   assert.equal(reasonFor(record)?.sentence,"D1 is the only one of those compared that can be on time, and R1 would be 1 min late.");
   const crowded=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("D2","drone",50,{seconds:5,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:2});
-  assert.match(reasonFor(crowded)?.sentence??"",/D1 is the only one of those compared that can be on time/);
+  assert.match(reasonFor(crowded)?.sentence??"",/D1 is the only one of them that can be on time/,"with two drones compared, only each kind's best is meant");
   const everyone=fromRows([row("D1","drone",40,{seconds:4,wh:2}),row("R1","rover",80,{seconds:120,wh:1,late:true})],{allowed:60,unseen:0});
   assert.equal(reasonFor(everyone)?.sentence,"D1 is the only one that can be on time, and R1 would be 1 min late.");
 });
@@ -324,4 +324,28 @@ test("no machine is said to be too far to beat the chosen one when a free machin
   const going=reasonFor(click)?.sentence??"";
   assert.doesNotMatch(going,/near enough/);
   assert.equal(going,"D1 was the only one of those compared that could go, in 8 s.");
+});
+
+test("a sentence about the machines compared never leaves out one of them that could be on time or was near",()=>{
+  let seed=7;
+  const next=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  const kinds=["drone","rover","walker"];
+  let compared=0,near=0;
+  for(let k=0;k<3000;k++){
+    const fleet=Array.from({length:1+Math.floor(next()*14)},(_,i)=>machine("M"+(i+1),kinds[Math.floor(next()*3)],{x:Math.floor(next()*20)*8-80,z:next()<.5?0:Math.floor(next()*10)*8,
+      speed:[2,2,5][Math.floor(next()*3)],payload:next()<.8?20:1,charge:next()<.9?90:13,busy:next()<.2}));
+    const order={id:"Q",kind:next()<.15?"click":"deliver",to:{x:40,y:1,z:0},payload:next()<.7?1:6,at:0,due:[10,30,60,600][Math.floor(next()*4)]};
+    let record;
+    try{record=decided(fleet,order,{text:null}).record;}catch{continue;}
+    const said=reasonFor(record)?.sentence??"";
+    if(/of those compared that can be on time/.test(said)){
+      compared++;
+      assert.ok(!record.steps.some(step=>step.option!==record.choice&&step.ruled===null&&step.late===false),said);
+    }
+    if(/near enough/.test(said)){
+      near++;
+      assert.ok(!record.steps.some(step=>step.ruled!==null),said);
+    }
+  }
+  assert.ok(compared>0&&near>0,"both sentences were seen: "+compared+" and "+near);
 });
