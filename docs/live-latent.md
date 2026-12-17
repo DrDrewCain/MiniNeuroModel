@@ -1147,7 +1147,11 @@ After these two tries the line is decided.
   - Its R² over all moments is 0.50, not 0.52. The 0.52 came from a scratch script that capped the count at 31 and needed 50 moments on each side. The 0.57 for the other pair is unchanged.
 
 **Changes to try 2's runs (fixed 03:47, before the runs they touch; no result of try 2 has been read).**
-- **Two groups of the candidate ran out of time.** Groups 3 and 4 (3 streams each) reached second 3,558, then stopped at the four-minute limit, and nothing of them was kept. Each is now run again in two parts, which splits by streams as ordered. The grouping does not change any start's forecasts: each start has its own seeds, draws and weights.
+- **Two groups of the candidate ran out of time.** Groups 3 and 4 (3 streams each) reached second 3,558, then stopped at the four-minute limit, and nothing of them was kept.
+  - **Correction at 03:58.** Splitting would not help. The two-stream group 5 took as long as the three-stream groups (57.6 ms a second), because the time per second is almost all fixed cost.
+  - So a job that runs out of time now saves its state in a temporary folder and goes on in the next job. As ordered, that state is deleted once its forecasts are written.
+  - Groups 3 and 4 are run again whole.
+  - The grouping does not change any start's forecasts: each start has its own seeds, draws and weights. Resuming is exact (`tests/unit/test_live_learner.py`).
 - **The untrained frozen encoder runs without training its predictor.** That predictor cannot reach the frozen readout. A test (`test_the_frozen_encoder_readout_is_the_same_with_or_without_training_its_predictor`) shows the readout's forecasts are the same either way.
 - **Bigger groups where the work is lighter.** The frozen encoder and the encoder trained by the labels need much less work per second, so each runs in 2 groups instead of 7.
 - **The scorer** takes a learner only when its groups cover every kept stream at every rate exactly once.

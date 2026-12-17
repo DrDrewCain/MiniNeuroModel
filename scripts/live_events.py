@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import time
 from dataclasses import asdict, replace
@@ -143,12 +144,18 @@ def jepa_full_step(folder: Path, old: Path, variant: str, group: int, groups: in
     if (place / "forecasts.npy").exists():
         return {"name": place.name, "done": True, "skipped": True}
     data = stream_set([event_stream(folder, old, s.city, EVENTS[1]) for s in starts], torch.float32, device_now(), (EVENTS[1],), FIRST_MOMENT)
-    learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], [decode] * len(starts))
-    watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 10)
+    partial = place.parent / "partial" / place.name
+    if (partial / "state.pt").exists():
+        learner = load_learner(partial, data)
+    else:
+        learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], [decode] * len(starts))
+    first = learner.next_second
+    watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 15)
     spent = time.monotonic() - began
-    report = {"name": f"{full_name(variant)}/{place.name}", "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
-              "per_step_ms": round(1000 * spent / max(learner.next_second, 1), 1)}
+    report = {"name": f"{full_name(variant)}/{place.name}", "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS,
+              "seconds": round(spent, 1), "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
     if learner.next_second < SECONDS:
+        save_learner(learner, partial)
         return report
     place.mkdir(parents=True, exist_ok=True)
     picked = [k for k, s in enumerate(starts) if s.city in READBACK_CITIES]
@@ -157,6 +164,8 @@ def jepa_full_step(folder: Path, old: Path, variant: str, group: int, groups: in
     (place / "setup.json").write_text(json.dumps({"config": asdict(config), "decodes": [decode] * len(starts), "starts": [asdict(s) for s in starts], "code": code_hash(),
                                                   "weights_for": [starts[k].name for k in picked]}, indent=1) + "\n")
     np.save(place / "forecasts.npy", learner.forecasts)
+    if partial.exists():
+        shutil.rmtree(partial)
     return report
 
 

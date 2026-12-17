@@ -7,11 +7,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from scripts.live_events import closed_path, event_stream, kept_cities
+from scripts.live_events import LONGEST, closed_path, event_stream, full_name, kept_cities
 from scripts.live_stage_one import Start
+from src.world.live_learner import layers, mlp
 from src.world.live_memory import update_gate
 from src.world.live_scores import readback_r2
-from src.world.live_streams import EVENTS, running_scale
+from src.world.live_streams import EVENTS, SECONDS, running_scale
 from src.world.live_tuning import TUNING_WINDOW, scored_of
 from src.world.motion import MOVING_STAGES
 
@@ -133,13 +134,63 @@ def readback_of(folder: Path, old: Path, run: str, rate: float) -> dict[str, flo
             "streams": len(kept)}
 
 
+def final_scale(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    now = frames[:SECONDS].astype(np.float64)
+    return running_scale(now.sum(axis=(0, 1)), (now ** 2).sum(axis=(0, 1)), now.shape[0] * now.shape[1])
+
+
+def windows_at(frames: np.ndarray, second: np.ndarray, machine: np.ndarray, scale: tuple[np.ndarray, np.ndarray], context: int) -> np.ndarray:
+    window = frames[second[:, None] + np.arange(-context + 1, 1), machine[:, None]].astype(np.float64)
+    out: np.ndarray = ((window - scale[0]) / scale[1]).reshape(len(second), -1)
+    return out
+
+
+def split_r2(x: np.ndarray, y: np.ndarray, second: np.ndarray) -> float:
+    fit, test = second < SPLIT, second >= SPLIT
+    return float(readback_r2(x[fit], y[fit][:, None], x[test], y[test][:, None], 1.0)[0])
+
+
+def start_readback(folder: Path, old: Path, start: Start, encoder: dict[str, torch.Tensor]) -> dict[str, float]:
+    stream = event_stream(folder, old, start.city, EVENTS[1])
+    asked = scored_of(stream)
+    asked[: TUNING_WINDOW[0]] = False
+    asked[TUNING_WINDOW[1]:] = False
+    second, machine = np.nonzero(asked)
+    flat = windows_at(stream.frames, second, machine, final_scale(stream.frames), LONGEST)
+    latent = mlp(layers(encoder, "encoder"), torch.tensor(flat)[None])[0].numpy()
+    closed = np.load(closed_path(folder, start.city))[second, machine].astype(np.float64)
+    pace = stream.pace[second, machine].astype(np.float64)
+    return {"seconds_closed_from_latent": split_r2(latent, closed, second), "seconds_closed_from_window": split_r2(flat, closed, second),
+            "pace_from_latent": split_r2(latent, pace, second), "moments": int(len(second))}
+
+
+def latent_readback(folder: Path, old: Path, variant: str) -> dict[str, dict[str, float]]:
+    out = {}
+    for group in sorted((folder / "runs" / full_name(variant)).glob("group-*")):
+        if not (group / "weights.pt").exists():
+            continue
+        setup = json.loads((group / "setup.json").read_text())
+        starts = {s["name"]: Start(**s) for s in setup["starts"]}
+        weights = torch.load(group / "weights.pt", weights_only=False)
+        for k, name in enumerate(setup["weights_for"]):
+            encoder = {key: value[k: k + 1].double() for key, value in weights.items() if key.startswith("encoder")}
+            out[name] = start_readback(folder, old, starts[name], encoder)
+    return out
+
+
 def main() -> None:
     cli = argparse.ArgumentParser(description="Is the untrained memory alive: change, horizon and scale at the readout")
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
     cli.add_argument("--old", type=Path, default=Path("data/live-01"))
     cli.add_argument("--run", default=f"{EVENTS[1]}-memory-untrained")
     cli.add_argument("--readback", nargs="*", default=[])
+    cli.add_argument("--latent", nargs="*", default=[])
     args = cli.parse_args()
+    if args.latent:
+        latent = {variant: latent_readback(args.folder, args.old, variant) for variant in args.latent}
+        (args.folder / "latent-readback.json").write_text(json.dumps(latent, indent=1) + "\n")
+        print(json.dumps(latent))
+        return
     if args.readback:
         found = {item: readback_of(args.folder, args.old, item.split("=")[0], float(item.split("=")[1])) for item in args.readback}
         (args.folder / "readback.json").write_text(json.dumps(found, indent=1) + "\n")
