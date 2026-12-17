@@ -42,6 +42,7 @@ const UNTAUGHT=Object.freeze({
   "given back":"it was given back",
   "lesson not kept":"the lesson was not kept",
   "waited for wind or charge":"it waited for the wind or for charge on the way",
+  "waited for the planner":"it waited while its way was planned",
 });
 
 /** @param {number} value @param {number} places */

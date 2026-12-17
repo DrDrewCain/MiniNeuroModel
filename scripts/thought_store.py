@@ -28,6 +28,7 @@ UNTAUGHT_REASONS = (
     "given back",
     "lesson not kept",
     "waited for wind or charge",
+    "waited for the planner",
 )
 RULES = ("typed weights", "soonest", "frugal", "ground first", "expected frugal")
 RULED_OUT = ("payload", "parcel", "route", "charge", "wind")

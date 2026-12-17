@@ -14,6 +14,7 @@ export const UNTAUGHT_REASONS=Object.freeze(/** @type {const} */([
   "given back",
   "lesson not kept",
   "waited for wind or charge",
+  "waited for the planner",
 ]));
 /** @type {readonly Rule[]} */
 export const RULES=Object.freeze(["typed weights","soonest","frugal","ground first","expected frugal"]);
