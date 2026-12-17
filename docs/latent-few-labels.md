@@ -519,3 +519,26 @@ These are on the same held-back rows and the same probe as the encoder settings.
 - **Reading the coordinator's hypothesis,** "the part that predicts throws the facts away":
   - The trained predictor removes only 30% of what copying gets wrong. 42% of the latent's variance is left unpredicted, with only the pace now to go on.
   - This fits the hypothesis, but it does not prove it.
+
+## Checking track A's code, and why it lost (fixed 2026-12-16, before either runs)
+
+**The code check.**
+- **Tests on made-up rows with a known answer** cover the stored states, the features, the scaling, the main heads, the delivery heads, the verdict step, the PCA ceiling and the ceilings.
+  - **One planted case:** a hidden state built as the 21 facts turned by a fixed rotation into 896 columns.
+    - Without noise, the same code never calls it worse, and every measure's difference is under 0.003.
+    - With noise of 0.01 per column, it calls the planted state worse on progress by 0.0012 m and better on blocked at 5 s and on close by about 0.002. Every difference is under 0.003, and Track A's gaps were 0.04 Brier and 0.4 m. The "worse" rule has no smallest size, so with made-up rows that vary this little between starts, it can flag differences far below anything that matters.
+  - **A state of pure noise** is called worse on blocked at 3 s.
+- **An independent recount of the main cell:** blocked at 3 s, 300 labels, all four cities, MiniMac short against raw short.
+  - It is done by `scripts/check_main_cell.py`, which shares no code with the first count apart from reading the files. Its ridge is scikit-learn's.
+  - If the two differ by more than 0.002 Brier in either input or in the difference, the work stops there and is reported.
+
+**Why it lost: reading the facts back out of the state (secondary).**
+- **Fitted on the 2,000 training rows:**
+  - For each of the 21 facts, a ridge reads the fact from MiniMac's short-text state, scaled as in Track A.
+  - The penalty for each fact comes from the same grid, by five folds of contiguous rows over the 2,000 training rows. The ridge is then fitted on all 2,000.
+  - R² is taken on each held city's evaluation rows and reported as the mean of the four cities. A fact that does not vary is reported as none.
+  - The random map is read the same way, beside it.
+- **Fitted on each start's first 300 labels in the held city** instead, with the main heads' folds, R² on the same evaluation rows, averaged over starts and cities.
+- **How to read it.**
+  - High R² from 2,000 rows but low from 300: the facts are in the state, and 300 labels are too few to get them out.
+  - Low from both: the numbers never get into the state in a form a linear head can read.
