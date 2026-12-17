@@ -307,13 +307,20 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   board.append(totals, filters, calm, ranks, feedTitle, feed, decided);
   root.replaceChildren(header, board, record, reader);
   back.onclick = () => { open = null; render(); };
-  const sheet = decisions && decisionSheet && lineOf ? decisionSheet(reader, () => { sheet?.hide(); reading = null; render(); }) : null;
+  let opener = null;
+  const sheet = decisions && decisionSheet && lineOf ? decisionSheet(reader, () => {
+    sheet?.hide(); reading = null; render();
+    if (opener?.isConnected) opener.focus({preventScroll: true});
+    opener = null;
+  }) : null;
   decisions?.subscribe(() => schedule());
 
   function readDecision(order, machine) {
     const entry = sheet ? decisions.find(order, machine) : null;
     if (!entry) return;
     reading = {order, machine, outcome: entry.outcome};
+    opener = document.activeElement;
+    reader.hidden = false;
     sheet.show(entry.decision, entry.outcome);
     render();
     root.scrollTop = 0;

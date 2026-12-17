@@ -358,6 +358,7 @@ export function createDecisionSheet(root,{back}){
   sheet.addEventListener("keydown",event=>{
     if(event.key!=="Escape")return;
     event.preventDefault();
+    event.stopPropagation();
     back();
   });
   root.append(sheet);

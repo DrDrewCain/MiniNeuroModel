@@ -53,7 +53,6 @@ async function verify(browser) {
   assert.equal(await page.locator("#observatory .obs-board h2:not([hidden])").last().textContent(), "Latest decisions");
   const line = await opener.innerText();
   assert.match(line, /^[A-Z]+\d+ · .+ · (route planner|MiniMac)/, line);
-  await shoot(page, "board.png");
   await opener.click();
   const sheet = page.locator("#observatory .dv-sheet:not([hidden])");
   await sheet.waitFor({timeout: 10000});
@@ -74,19 +73,42 @@ async function verify(browser) {
   assert.equal(state.failure, null, "nothing failed: " + state.failure);
   const model = await page.evaluate(() => ({state: window.lab.model()?.state ?? null, reason: window.lab.model()?.reason ?? "", answered: window.lab.live()?.answered ?? null}));
   assert.notEqual(model.state, "failed", "the model package loads: " + model.reason);
+  await sheet.locator("button", {hasText: "Back"}).first().click();
+  await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
+  const machine = line.split(" · ")[0];
+  await page.locator('#observatory button.obs-row[aria-label^="' + machine + ',"]').first().click();
+  const fromCard = page.locator("#observatory .obs-orders button.obs-open").first();
+  await fromCard.waitFor({timeout: 10000});
+  await fromCard.click();
+  await sheet.waitFor({timeout: 5000});
+  const cardId = await sheet.getAttribute("data-decision");
+  assert.equal((await decisions(page)).latest.find(entry => entry.id === cardId)?.machine, machine, "a card's order opens that machine's decision");
+  await page.keyboard.press("Escape");
+  await page.locator("#observatory .obs-orders").waitFor({timeout: 5000});
+  assert.equal(await page.locator("#observatory").isHidden(), false, "Escape leaves the decision, not the Observatory");
+  assert.equal(await page.locator("#halt").textContent(), "Stop", "Escape on a decision does not stop the fleet");
+  await page.locator("#observatory .obs-back").click();
+  await until(async () => { const now = await decisions(page); return now.written > 10 && now.latest.filter(entry => entry.ended).length >= 3 || null; }, 120000, "more than one piece of decisions, three of them ended");
+  await page.waitForTimeout(600);
+  await shoot(page, "board.png");
+  const board = await page.locator("#observatory ol.obs-feed button.obs-open").allInnerTexts();
+  const written = (await decisions(page)).written;
   await page.reload();
   await page.waitForFunction(() => window.lab?.decisions?.() != null, null, {timeout: 60000});
   await page.click('button[data-view="record"]');
   const stored = page.locator("#decisionRecord .dv-record li button").first();
   await stored.waitFor({timeout: 20000});
   const listed = await page.locator("#decisionRecord .dv-record li button").allInnerTexts();
+  assert.equal(listed.length, 10, "the Flight Record loads its first piece of ten");
   const mine = page.locator("#decisionRecord .dv-record li button", {hasText: line.split(" · ").slice(0, 2).join(" · ")});
   const older = page.locator("#decisionRecord .dv-older");
-  for (let piece = 0; piece < 6 && await mine.count() === 0 && await older.isVisible(); piece++) {
+  let pieces = 0;
+  for (; pieces < 6 && await mine.count() === 0 && await older.isVisible(); pieces++) {
     const shown = await page.locator("#decisionRecord .dv-record li").count();
     await older.click();
     await page.waitForFunction(count => document.querySelectorAll("#decisionRecord .dv-record li").length > count, shown, {timeout: 5000});
   }
+  assert.ok(pieces >= 1, "the first decision lies beyond the first piece, so Older was needed");
   assert.ok(await mine.count() >= 1, "the opened decision is in the Flight Record after the reload: " + listed.slice(0, 4).join(" | "));
   await shoot(page, "record.png");
   await mine.first().click();
@@ -96,9 +118,12 @@ async function verify(browser) {
   const reread = await again.innerText();
   assert.doesNotMatch(reread, /The trip has not ended yet\./, "the outcome came back with the decision");
   await shoot(page, "record-open.png");
+  await page.keyboard.press("Escape");
+  await page.locator("#decisionRecord .dv-record").waitFor({timeout: 5000});
+  assert.equal(await page.locator("#record").isHidden(), false, "Escape leaves the decision, not the Flight Record");
   assert.deepEqual(errors, []);
   await context.close();
-  return {id, line, model, written: state.written, missed: state.missed, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
+  return {id, line, cardId, model, written, missed: state.missed, board, pieces, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
 }
 
 (async () => {
