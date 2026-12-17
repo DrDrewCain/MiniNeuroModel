@@ -190,3 +190,22 @@ test("each scored delivery carries the quote with its usual miss for that kind, 
   for(const one of [live,again])one.offer({job:"N",kind:"drone",machine:"D1",t:9,quote:quoteOf(x),inputs:{raw:x}});
   assert.deepEqual(again.deliver("N",{outcome:late(x),teaches:true}).error[USUAL_QUOTE],live.deliver("N",{outcome:late(x),teaches:true}).error[USUAL_QUOTE]);
 });
+
+test("when MiniMac's hidden state comes, the raw head predicts again, so a lesson that lands in between is in both",()=>{
+  const live=learner(),random=seeded(31),latent=x=>[x[0]/100,x[1],x[2],1];
+  teach(live,{count:6,random,inputs:x=>({raw:x,latent:latent(x)})});
+  const x=facts(random);
+  const atOffer=live.offer({job:"K",kind:"drone",machine:"D1",t:50,quote:quoteOf(x),inputs:{raw:x}}).raw;
+  teach(live,{count:1,random,from:60,inputs:y=>({raw:y,latent:latent(y)}),outcome:y=>({seconds:rule(y).seconds+90,energy:rule(y).energy})});
+  live.hear("K","latent",latent(x));
+  const now=live.offer({job:"K2",kind:"drone",machine:"D1",t:51,quote:quoteOf(x),inputs:{raw:x}}).raw;
+  assert.notDeepEqual(now,atOffer,"the lesson in between changed the raw head");
+  const outcome=rule(x);
+  const scored=live.deliver("K",{outcome,teaches:true});
+  assert.equal(scored.error.raw.seconds,now.seconds-outcome.seconds);
+  live.drop("K2");
+  const y=facts(random);
+  const alone=live.offer({job:"L",kind:"drone",machine:"D1",t:70,quote:quoteOf(y),inputs:{raw:y}}).raw;
+  teach(live,{count:1,random,from:80});
+  assert.equal(live.deliver("L",{outcome:rule(y),teaches:true}).error.raw.seconds,alone.seconds-rule(y).seconds,"without MiniMac's answer the raw head's offer stands");
+});

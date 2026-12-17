@@ -303,7 +303,9 @@ export function createLiveLearner({heads}){
     const known=offers.get(job);
     if(!known||known.inputs.has(head))return null;
     const x=accepted(head,values);
-    return x?predictHead(known,head,x):null;
+    if(!x)return null;
+    for(const [other,input] of known.inputs)predictHead(known,other,input);
+    return predictHead(known,head,x);
   }
   /** @param {string} key @param {Scored} scored @param {number} seq */
   function keep(key,scored,seq){
