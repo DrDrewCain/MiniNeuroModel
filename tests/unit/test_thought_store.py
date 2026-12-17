@@ -21,8 +21,19 @@ from scripts.world_lab import THREE, Lab, Library, handler, serve
 VISIT = "0123456789abcdef0123456789abcdef"
 MODEL = "06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357"
 TODAY = date(2026, 12, 16)
-STEP: dict[str, object] = {"option": "D3", "answer": "expected", "expected": {"seconds": 141.2, "energy": 3.25},
-                           "lately": {"seconds": 18.4, "energy": 0.41, "count": 40}}
+STEP: dict[str, object] = {"option": "D3", "kind": "drone", "answer": "expected",
+                           "expected": {"seconds": 141.2, "energy": 3.25}, "lately": {"seconds": 18.4, "energy": 0.41, "count": 40},
+                           "quote": {"seconds": 150, "energy": 3.9}, "score": 203.4, "wh": 21.06, "late": False, "ruled": None}
+UNABLE: dict[str, object] = {"option": "R1", "kind": "rover", "answer": "none", "expected": None, "lately": None,
+                             "quote": None, "score": None, "wh": None, "late": None, "ruled": "payload"}
+
+
+def step(**changes: object) -> dict[str, object]:
+    return {**STEP, **changes}
+
+
+def unable(**changes: object) -> dict[str, object]:
+    return {**UNABLE, **changes}
 
 
 def decision(order: str = "T1", offer: int = 1, **changes: object) -> dict[str, object]:
@@ -31,7 +42,8 @@ def decision(order: str = "T1", offer: int = 1, **changes: object) -> dict[str, 
         "place": "chicago", "machine": "D3", "kind": "drone", "order": order, "offer": offer, "t": 812.5,
         "text": "drone order: pickup 512 m, drop 1200 m", "template": 1,
         "steps": [STEP],
-        "choice": "D3", "by": "planner", "why": "not earned yet", "quote": {"seconds": 150, "energy": 3.9},
+        "choice": "D3", "by": "planner", "why": "not earned yet", "rule": "frugal", "busy": 0, "unseen": 0, "unlisted": 0,
+        "allowed": 600,
         "made": {"model": MODEL, "lessons": 12, "learner": 1, "physics": 1, "planner": 1, "seed": None}}
     record.update(changes)
     return record
@@ -64,6 +76,15 @@ def test_both_kinds_of_record_pass_the_shape_check() -> None:
     assert thought_problem(outcome(seconds=None, energy=None, error=None, taught=False, why="not delivered")) is None
 
 
+def test_a_click_without_text_or_time_allowed_and_a_choice_by_minimac_pass() -> None:
+    click = decision(text=None, allowed=None, rule="soonest",
+                     steps=[step(answer="none", expected=None, lately=None), unable(), step(option="D4", answer="none",
+                                                                                         expected=None, lately=None)])
+    assert thought_problem(click) is None
+    assert thought_problem(decision(by="minimac", why=None, rule="expected frugal")) is None
+    assert thought_problem(decision(steps=[STEP, unable(ruled="charge", quote={"seconds": 9, "energy": 1}, late=True)])) is None
+
+
 REFUSED_DECISIONS = {
     "an unknown key": decision(extra=1),
     "a missing key": {k: v for k, v in decision().items() if k != "why"},
@@ -78,8 +99,32 @@ REFUSED_DECISIONS = {
     "a reason when MiniMac chose": decision(by="minimac", why="out of time"),
     "the planner without a reason": decision(why=None),
     "a number beyond the bound": decision(t=1e13),
-    "a quote with an extra key": decision(quote={"seconds": 1, "energy": 1, "x": 1}),
-    "seventeen steps": decision(steps=[STEP] * 17),
+    "a quote with an extra key": decision(steps=[step(quote={"seconds": 1, "energy": 1, "x": 1})]),
+    "a decision that still carries its own quote": decision(quote={"seconds": 150, "energy": 3.9}),
+    "seventeen steps": decision(steps=[step(option=f"D{k}") for k in range(17)], choice="D1"),
+    "a limit outside the list": decision(steps=[STEP, unable(ruled="tired")]),
+    "a priced machine without a quote": decision(steps=[step(quote=None, late=None)]),
+    "a priced machine without a score": decision(steps=[step(score=None)]),
+    "a priced machine without its lateness": decision(steps=[step(late=None)]),
+    "a ruled-out machine with a score": decision(steps=[STEP, unable(ruled="charge", quote={"seconds": 9, "energy": 1},
+                                                                   late=False, score=12)]),
+    "a ruled-out machine with watt-hours": decision(steps=[STEP, unable(ruled="charge", wh=3)]),
+    "a machine that cannot carry it with a quote": decision(steps=[STEP, unable(quote={"seconds": 9, "energy": 1},
+                                                                              late=False)]),
+    "lateness without a quote": decision(steps=[STEP, unable(ruled="route", late=True)]),
+    "a numeric lateness": decision(steps=[step(late=0)]),
+    "a kind that is not a name": decision(steps=[step(kind="drone one")]),
+    "two steps for one machine": decision(steps=[STEP, step(answer="none", expected=None)]),
+    "a choice that is not on the list": decision(choice="D9"),
+    "a choice that was ruled out": decision(steps=[unable(option="D3")]),
+    "a rule outside the list": decision(rule="nearest"),
+    "MiniMac choosing by the planner's rule": decision(by="minimac", why=None),
+    "the planner choosing by MiniMac's rule": decision(rule="expected frugal"),
+    "a negative busy count": decision(busy=-1),
+    "a boolean unseen count": decision(unseen=True),
+    "an unlisted count that is not whole": decision(unlisted=1.5),
+    "a time allowed as text": decision(allowed="600"),
+    "no text although MiniMac answered": decision(text=None),
     "no steps": decision(steps=[]),
     "an answer without its expectation": decision(steps=[{"option": "D3", "answer": "expected", "expected": None,
                                                           "lately": None}]),
@@ -473,19 +518,20 @@ COPY_SCRIPT = """
 const {createCopier,decisionRecord,outcomeRecord,stepOf,newVisit,thoughtId} = await import(process.argv[2]);
 const port = process.argv[1], visit = newVisit(), model = "%s";
 const made = {model, lessons: 41, learner: 1, physics: 1, planner: 1, seed: 7};
+const plan = (option, kind = "drone") => ({option, kind, quote: {seconds: 150.5, energy: 3.9}, score: 203.25, wh: 21.06, late: false, ruled: null});
 const decide = (order, offer, changes) => decisionRecord({visit, order, offer, place: "chicago", machine: "D3", kind: "drone",
-  t: 812.25, text: "drone order: pickup 512 m, drop 1200 m", template: 1, steps: [stepOf("D3", null)], choice: "D3",
-  by: "planner", why: "not earned yet", quote: {seconds: 150.5, energy: 3.9}, made, ...changes});
+  t: 812.25, text: "drone order: pickup 512 m, drop 1200 m", template: 1, steps: [stepOf(plan("D3"), null)], choice: "D3",
+  by: "planner", why: "not earned yet", rule: "frugal", busy: 1, unseen: 2, unlisted: 0, allowed: 600, made, ...changes});
 const end = (order, offer, changes) => outcomeRecord({id: thoughtId(visit, order, offer), seconds: 139.9, energy: 3.31,
   error: null, taught: true, why: null, ...changes});
 const records = [
-  decide("T1", 1, {steps: [stepOf("D3", {seconds: 141.23456789012345, energy: 0.1 + 0.2}, {seconds: 18.4, energy: 0.41, count: 40})]}),
-  decide("T2", 1, {machine: "R1", kind: "rover", choice: "R1", steps: [stepOf("R1", null)]}),
+  decide("T1", 1, {steps: [stepOf(plan("D3"), {seconds: 141.23456789012345, energy: 0.1 + 0.2}, {seconds: 18.4, energy: 0.41, count: 40})]}),
+  decide("T2", 1, {machine: "R1", kind: "rover", choice: "R1", steps: [stepOf(plan("R1", "rover"), null)]}),
   end("T1", 1, {error: {seconds: 1.3333333333333333, energy: -0.06}}),
-  decide("T3", 1, {steps: [stepOf("D3", undefined)], why: "model not ready", place: "S\\u00e3o Paulo \\u{1F681}",
+  decide("T3", 1, {steps: [stepOf(plan("D3"), undefined)], why: "model not ready", place: "S\\u00e3o Paulo \\u{1F681}",
     text: "line one\\nline two\\r\\u2028\\u0085\\u0000\\u001b \\u00e9 \\u4e00 \\u{1F600}"}),
   end("T2", 1, {seconds: 300, energy: 9.5, taught: false, why: "fleet stopped"}),
-  decide("T4", 1, {by: "minimac", why: null, steps: [stepOf("D1", {seconds: 90, energy: 2}), stepOf("D2", null), stepOf("D3", undefined)]}),
+  decide("T4", 1, {by: "minimac", why: null, rule: "expected frugal", steps: [stepOf(plan("D1"), {seconds: 90, energy: 2}), stepOf(plan("D2"), null), stepOf(plan("D3"), undefined)]}),
   end("T3", 1, {seconds: null, energy: null, taught: false, why: "not delivered"}),
   decide("T5", 2, {}),
   end("T5", 2, {taught: false, why: "not the first offer"}),
@@ -556,6 +602,11 @@ def test_the_browser_store_and_copier_keep_and_copy_thoughts(served: tuple[int, 
     assert seen["again"] == "duplicate"
     assert seen["copier"]["copied"] == 5 and seen["copier"]["stopped"] is None
     assert seen["left"] == 0 and seen["lastState"]["dropped"] == 2
+    upgrade = seen["afterUpgrade"]
+    assert (upgrade["state"]["kept"], upgrade["state"]["count"], upgrade["state"]["dropped"], upgrade["pending"]) == ("browser", 5, 2, 0)
+    assert (upgrade["again"], upgrade["fresh"], upgrade["pendingNow"]) == ("duplicate", "added", ["dT6"])
+    assert seen["older"]["state"]["kept"] == "visit" and seen["older"]["add"] == "added"
+    assert seen["shape"] == {"version": 2, "indexes": ["id", "key", "t"], "rows": 6}
     records: list[Record] = seen["records"]
     assert written(folder) == b"".join(line_of(record) for record in records)
     reading = read_thoughts(folder)
@@ -567,11 +618,13 @@ LARGEST_SCRIPT = """
 const T = await import(process.argv[1]);
 const wide = "\\u4e00".repeat(T.LIMITS.label), number = -1.2345678901234567e-300;
 const lately = {seconds: 999999999999.9999, energy: 999999999999.9999, count: 1e6};
-const steps = Array.from({length: T.LIMITS.steps}, () => ({option: wide, answer: "expected",
-  expected: {seconds: number, energy: number}, lately}));
+const steps = Array.from({length: T.LIMITS.steps}, (_, k) => ({option: wide.slice(0, -1) + String.fromCharCode(0x4e00 + k),
+  kind: "K".repeat(64), answer: "expected", expected: {seconds: number, energy: number}, lately,
+  quote: {seconds: number, energy: number}, score: number, wh: number, late: false, ruled: null}));
 const record = T.decisionRecord({visit: "f".repeat(32), order: "O".repeat(64), offer: 999999, place: wide,
   machine: "M".repeat(64), kind: "K".repeat(64), t: number, text: "\\u{1F600}".repeat(T.LIMITS.text / 2), template: 1e6, steps,
-  choice: wide, by: "planner", why: "model not ready", quote: {seconds: number, energy: number},
+  choice: steps[0].option, by: "planner", why: "model not ready", rule: "ground first", busy: 1e6, unseen: 1e6, unlisted: 1e6,
+  allowed: number,
   made: {model: "%s", lessons: 1e9, learner: 1e6, physics: 1e6, planner: 1e6, seed: Number.MAX_SAFE_INTEGER}});
 console.log(JSON.stringify({records: [record, record]}));
 """ % MODEL
@@ -584,5 +637,5 @@ def test_the_largest_record_the_page_can_build_is_accepted_and_two_fit_one_reque
                           capture_output=True, text=True, timeout=60, check=True)
     raw = done.stdout.strip().encode()
     record = parse_batch(raw)[0]
-    assert len(line_of(record)) < 0.8 * RECORD_LIMIT
+    assert len(line_of(record)) < 0.85 * RECORD_LIMIT
     assert len(raw) <= REQUEST_LIMIT

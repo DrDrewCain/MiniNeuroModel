@@ -6,7 +6,7 @@ const VISIT="0123456789abcdef0123456789abcdef";
 const ORIGIN="http://127.0.0.1:7464";
 const MODEL="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
 const decision=(n,text="drone order: pickup 512 m")=>decisionRecord({visit:VISIT,order:"T"+n,offer:1,place:"chicago",machine:"D1",kind:"drone",t:n,text,template:1,
-  steps:[stepOf("D1",null)],choice:"D1",by:"planner",why:"not earned yet",quote:{seconds:100,energy:2},made:{model:MODEL,lessons:0,learner:1,physics:1,planner:1,seed:null}});
+  steps:[stepOf({option:"D1",kind:"drone",quote:{seconds:100,energy:2},score:130,wh:12,late:false,ruled:null},null)],choice:"D1",by:"planner",why:"not earned yet",rule:"frugal",busy:0,unseen:0,unlisted:0,allowed:300,made:{model:MODEL,lessons:0,learner:1,physics:1,planner:1,seed:null}});
 
 function memorySource(records){
   const rows=records.map((record,i)=>({seq:i+1,record}));

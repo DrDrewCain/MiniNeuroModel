@@ -17,6 +17,9 @@ ANSWERS = ("expected", "no lessons yet", "none")
 DECIDERS = ("minimac", "planner")
 PLANNER_REASONS = ("not earned yet", "out of time", "model not ready")
 UNTAUGHT_REASONS = ("not delivered", "not the first offer", "placed by hand", "fleet stopped", "not measured")
+RULES = ("typed weights", "soonest", "frugal", "ground first", "expected frugal")
+RULED_OUT = ("payload", "parcel", "route", "charge", "wind")
+UNROUTED = ("payload", "parcel", "route")
 TEXT_UNITS = 2000
 LABEL_UNITS = 64
 MAX_STEPS = 16
@@ -32,9 +35,10 @@ THOUGHT_ID = re.compile(r"([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_.-]{0,63})#([1-9
 MODEL = re.compile(r"[0-9a-f]{64}")
 DAY_FILE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl")
 DECISION_KEYS = frozenset(("format", "version", "type", "id", "place", "machine", "kind", "order", "offer", "t", "text",
-                           "template", "steps", "choice", "by", "why", "quote", "made"))
+                           "template", "steps", "choice", "by", "why", "rule", "busy", "unseen", "unlisted", "allowed",
+                           "made"))
 OUTCOME_KEYS = frozenset(("format", "version", "type", "id", "seconds", "energy", "error", "taught", "why"))
-STEP_KEYS = frozenset(("option", "answer", "expected", "lately"))
+STEP_KEYS = frozenset(("option", "kind", "answer", "expected", "lately", "quote", "score", "wh", "late", "ruled"))
 MADE_KEYS = frozenset(("model", "lessons", "learner", "physics", "planner", "seed"))
 ESTIMATE_KEYS = frozenset(("seconds", "energy"))
 LATELY_KEYS = frozenset(("seconds", "energy", "count"))
@@ -90,19 +94,42 @@ def is_lately(value: object) -> bool:
     return measured and is_whole(found["count"], 1, 10**6)
 
 
+def planned_problem(step: Record) -> str | None:
+    quote, score, wh, late, ruled = step["quote"], step["score"], step["wh"], step["late"], step["ruled"]
+    if quote is not None and not is_estimate(quote):
+        return "quote"
+    if score is not None and number(score) is None:
+        return "score"
+    if wh is not None and number(wh) is None:
+        return "wh"
+    if quote is not None if late is None else not isinstance(late, bool) or quote is None:
+        return "late"
+    if ruled is None:
+        return "quote" if quote is None else "score" if score is None else None
+    if ruled not in RULED_OUT:
+        return "ruled"
+    if score is not None:
+        return "score"
+    if wh is not None:
+        return "wh"
+    return "quote" if ruled in UNROUTED and quote is not None else None
+
+
 def step_problem(value: object) -> str | None:
     step = record_of(value, STEP_KEYS)
     if step is None:
         return "keys"
     if not is_text(step["option"], LABEL_UNITS):
         return "option"
+    if not is_name(step["kind"]):
+        return "kind"
     if step["answer"] not in ANSWERS:
         return "answer"
     if not is_estimate(step["expected"]) if step["answer"] == "expected" else step["expected"] is not None:
         return "expected"
     if step["lately"] is not None and not is_lately(step["lately"]):
         return "lately"
-    return None
+    return planned_problem(step)
 
 
 def made_problem(value: object) -> str | None:
@@ -149,7 +176,7 @@ def decision_problem(value: object) -> str | None:
     if id_parts(record["id"]) != (record["order"], str(record["offer"])):
         return "id"
     for key, check in (("place", lambda v: is_text(v, LABEL_UNITS)), ("machine", is_name), ("kind", is_name),
-                       ("t", lambda v: number(v) is not None), ("text", lambda v: is_text(v, TEXT_UNITS)),
+                       ("t", lambda v: number(v) is not None), ("text", lambda v: v is None or is_text(v, TEXT_UNITS)),
                        ("template", lambda v: is_whole(v, 0, 10**6))):
         if not check(record[key]):
             return key
@@ -163,16 +190,35 @@ def decision_choice_problem(record: Record) -> str | None:
     problem = next((p for p in map(step_problem, steps) if p is not None), None)
     if problem:
         return "steps." + problem
+    problem = chooser_problem(record, [step for step in (record_of(v, STEP_KEYS) for v in steps) if step is not None])
+    if problem:
+        return problem
+    problem = made_problem(record["made"])
+    return None if problem is None else "made." + problem
+
+
+def chooser_problem(record: Record, steps: list[Record]) -> str | None:
+    options = [step["option"] for step in steps]
+    if len(set(map(str, options))) != len(options):
+        return "steps.option"
+    if record["text"] is None and any(step["answer"] != "none" for step in steps):
+        return "text"
     if not is_text(record["choice"], LABEL_UNITS):
+        return "choice"
+    if not any(step["option"] == record["choice"] and step["ruled"] is None for step in steps):
         return "choice"
     if record["by"] not in DECIDERS:
         return "by"
     if record["why"] is not None if record["by"] == "minimac" else record["why"] not in PLANNER_REASONS:
         return "why"
-    if not is_estimate(record["quote"]):
-        return "quote"
-    problem = made_problem(record["made"])
-    return None if problem is None else "made." + problem
+    if record["rule"] not in RULES or (record["by"] == "minimac") != (record["rule"] == "expected frugal"):
+        return "rule"
+    for key in ("busy", "unseen", "unlisted"):
+        if not is_whole(record[key], 0, 10**6):
+            return key
+    if record["allowed"] is not None and number(record["allowed"]) is None:
+        return "allowed"
+    return None
 
 
 def outcome_problem(value: object) -> str | None:

@@ -4,19 +4,31 @@ export const ANSWERS=Object.freeze(["expected","no lessons yet","none"]);
 export const DECIDERS=Object.freeze(["minimac","planner"]);
 export const PLANNER_REASONS=Object.freeze(["not earned yet","out of time","model not ready"]);
 export const UNTAUGHT_REASONS=Object.freeze(["not delivered","not the first offer","placed by hand","fleet stopped","not measured"]);
+/** @type {readonly Rule[]} */
+export const RULES=Object.freeze(["typed weights","soonest","frugal","ground first","expected frugal"]);
+/** @type {readonly Limit[]} */
+export const RULED_OUT=Object.freeze(["payload","parcel","route","charge","wind"]);
+/** @type {readonly Limit[]} */
+const UNROUTED=Object.freeze(["payload","parcel","route"]);
 export const LIMITS=Object.freeze({text:2000,label:64,steps:16,magnitude:1e12,record:32768,request:98304,batch:32});
 
 /** @typedef {{seconds:number,energy:number}} Estimate */
 /** @typedef {{seconds:number,energy:number,count:number}} Lately */
 /** @typedef {"expected"|"no lessons yet"|"none"} Answer */
-/** @typedef {{option:string,answer:Answer,expected:Estimate|null,lately:Lately|null}} Step */
+/** @typedef {"payload"|"parcel"|"route"|"charge"|"wind"} Limit */
+/** @typedef {"typed weights"|"soonest"|"frugal"|"ground first"|"expected frugal"} Rule */
+/** @typedef {{option:string,kind:string,quote:Estimate|null,score:number|null,wh:number|null,late:boolean|null,ruled:Limit|null}} Planned */
+/** @typedef {{option:string,kind:string,answer:Answer,expected:Estimate|null,lately:Lately|null,quote:Estimate|null,score:number|null,wh:number|null,late:boolean|null,ruled:Limit|null}} Step */
+/** @typedef {{vehicle:string,kind:string,value:number|null,cause:string|null,seconds:number|null,energy:number|null,wh:number|null,late:boolean|null}} BidRow */
+/** @typedef {{vehicle:string,bids:BidRow[],rule:Rule,busy:number,unseen:number,allowed:number|null}} DispatchRow */
+/** @typedef {(option:string)=>{expected:Estimate|null,lately:Lately|null}|undefined} Heard */
 /** @typedef {"not earned yet"|"out of time"|"model not ready"} PlannerReason */
 /** @typedef {"not delivered"|"not the first offer"|"placed by hand"|"fleet stopped"|"not measured"} UntaughtReason */
 /** @typedef {{model:string,lessons:number,learner:number,physics:number,planner:number,seed:number|null}} Made */
-/** @typedef {{format:string,version:number,type:"decision",id:string,place:string,machine:string,kind:string,order:string,offer:number,t:number,text:string,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,quote:Estimate,made:Made}} Decision */
+/** @typedef {{format:string,version:number,type:"decision",id:string,place:string,machine:string,kind:string,order:string,offer:number,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Decision */
 /** @typedef {{format:string,version:number,type:"outcome",id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Outcome */
 /** @typedef {Decision|Outcome} Thought */
-/** @typedef {{visit:string,order:string,offer:number,place:string,machine:string,kind:string,t:number,text:string,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,quote:Estimate,made:Made}} Offered */
+/** @typedef {{visit:string,order:string,offer:number,place:string,machine:string,kind:string,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Offered */
 /** @typedef {{id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Ended */
 
 const NAME=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -24,9 +36,9 @@ const VISIT=/^[0-9a-f]{32}$/;
 const ID=/^([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_.-]{0,63})#([1-9][0-9]{0,5})$/;
 const MODEL=/^[0-9a-f]{64}$/;
 const LONE=/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
-const DECISION_KEYS=Object.freeze(["format","version","type","id","place","machine","kind","order","offer","t","text","template","steps","choice","by","why","quote","made"]);
+const DECISION_KEYS=Object.freeze(["format","version","type","id","place","machine","kind","order","offer","t","text","template","steps","choice","by","why","rule","busy","unseen","unlisted","allowed","made"]);
 const OUTCOME_KEYS=Object.freeze(["format","version","type","id","seconds","energy","error","taught","why"]);
-const STEP_KEYS=Object.freeze(["option","answer","expected","lately"]);
+const STEP_KEYS=Object.freeze(["option","kind","answer","expected","lately","quote","score","wh","late","ruled"]);
 const MADE_KEYS=Object.freeze(["model","lessons","learner","physics","planner","seed"]);
 
 /** @param {unknown} v @returns {v is Record<string,unknown>} */
@@ -48,13 +60,44 @@ const isEstimate=v=>hasKeys(v,["seconds","energy"])&&isNumber(v.seconds)&&isNumb
 /** @param {unknown} v @returns {v is Lately} */
 const isLately=v=>hasKeys(v,["seconds","energy","count"])&&isNumber(v.seconds)&&v.seconds>=0&&isNumber(v.energy)&&v.energy>=0&&isWhole(v.count,1,1e6);
 
+/** @param {Record<string,unknown>} v */
+function plannedProblem(v){
+  if(v.quote!==null&&!isEstimate(v.quote))return "quote";
+  if(v.score!==null&&!isNumber(v.score))return "score";
+  if(v.wh!==null&&!isNumber(v.wh))return "wh";
+  if(v.late===null?v.quote!==null:typeof v.late!=="boolean"||v.quote===null)return "late";
+  if(v.ruled===null)return v.quote===null?"quote":v.score===null?"score":null;
+  if(!isOneOf(v.ruled,RULED_OUT))return "ruled";
+  if(v.score!==null)return "score";
+  if(v.wh!==null)return "wh";
+  return isOneOf(v.ruled,UNROUTED)&&v.quote!==null?"quote":null;
+}
+
 /** @param {unknown} v */
 function stepProblem(v){
   if(!hasKeys(v,STEP_KEYS))return "keys";
   if(!isText(v.option,LIMITS.label))return "option";
+  if(!isName(v.kind))return "kind";
   if(!isOneOf(v.answer,ANSWERS))return "answer";
   if(v.answer==="expected"?!isEstimate(v.expected):v.expected!==null)return "expected";
   if(v.lately!==null&&!isLately(v.lately))return "lately";
+  return plannedProblem(v);
+}
+
+/** @param {unknown} v @returns {v is Step} */
+const isStep=v=>stepProblem(v)===null;
+
+/** @param {Record<string,unknown>} v @param {Step[]} steps */
+function choiceProblem(v,steps){
+  if(new Set(steps.map(step=>step.option)).size!==steps.length)return "steps.option";
+  if(v.text===null&&steps.some(step=>step.answer!=="none"))return "text";
+  if(!isText(v.choice,LIMITS.label))return "choice";
+  if(!steps.some(step=>step.option===v.choice&&step.ruled===null))return "choice";
+  if(!isOneOf(v.by,DECIDERS))return "by";
+  if(v.by==="minimac"?v.why!==null:!isOneOf(v.why,PLANNER_REASONS))return "why";
+  if(!isOneOf(v.rule,RULES)||(v.by==="minimac")!==(v.rule==="expected frugal"))return "rule";
+  for(const key of ["busy","unseen","unlisted"])if(!isWhole(v[key],0,1e6))return key;
+  if(v.allowed!==null&&!isNumber(v.allowed))return "allowed";
   return null;
 }
 
@@ -90,15 +133,13 @@ export function decisionProblem(v){
   if(!isName(v.machine))return "machine";
   if(!isName(v.kind))return "kind";
   if(!isNumber(v.t))return "t";
-  if(!isText(v.text,LIMITS.text))return "text";
+  if(v.text!==null&&!isText(v.text,LIMITS.text))return "text";
   if(!isWhole(v.template,0,1e6))return "template";
   if(!Array.isArray(v.steps)||v.steps.length<1||v.steps.length>LIMITS.steps)return "steps";
   const step=v.steps.map(stepProblem).find(problem=>problem!==null);
   if(step)return "steps."+step;
-  if(!isText(v.choice,LIMITS.label))return "choice";
-  if(!isOneOf(v.by,DECIDERS))return "by";
-  if(v.by==="minimac"?v.why!==null:!isOneOf(v.why,PLANNER_REASONS))return "why";
-  if(!isEstimate(v.quote))return "quote";
+  const choice=choiceProblem(v,v.steps.filter(isStep));
+  if(choice)return choice;
   const made=madeProblem(v.made);
   return made?"made."+made:null;
 }
@@ -148,18 +189,108 @@ export function newVisit(source=globalThis.crypto){
 /** @param {string} visit @param {string} order @param {number} offer */
 export const thoughtId=(visit,order,offer)=>visit+":"+order+"#"+offer;
 
-/** @param {string} option @param {Estimate|null|undefined} expected @param {Lately|null} [lately] @returns {Step} */
-export function stepOf(option,expected,lately=null){
+/** @param {Planned} planned @param {Estimate|null|undefined} expected @param {Lately|null} [lately] @returns {Step} */
+export function stepOf({option,kind,quote,score,wh,late,ruled},expected,lately=null){
   const answer=expected===undefined?"none":expected===null?"no lessons yet":"expected";
-  return {option,answer,expected:expected?{seconds:expected.seconds,energy:expected.energy}:null,lately:lately?{seconds:lately.seconds,energy:lately.energy,count:lately.count}:null};
+  return {option,kind,answer,expected:expected?{seconds:expected.seconds,energy:expected.energy}:null,lately:lately?{seconds:lately.seconds,energy:lately.energy,count:lately.count}:null,
+    quote:quote?{seconds:quote.seconds,energy:quote.energy}:null,score,wh,late,ruled};
+}
+
+/** @param {BidRow} row @returns {Planned} */
+export function plannedOf(row){
+  const quote=row.seconds!==null&&row.energy!==null?{seconds:row.seconds,energy:row.energy}:null;
+  return {option:row.vehicle,kind:row.kind,quote,score:row.value,wh:row.wh,late:row.late,ruled:RULED_OUT.find(limit=>limit===row.cause)??null};
+}
+
+/** @template {{kind:string,score:number|null,ruled:Limit|null}} P @param {readonly P[]} plans @returns {P[]} */
+export function championsOf(plans){
+  /** @type {Map<string,{plan:P,score:number}>} */
+  const best=new Map();
+  for(const plan of plans){
+    if(plan.ruled!==null||plan.score===null)continue;
+    const held=best.get(plan.kind);
+    if(!held||plan.score<held.score)best.set(plan.kind,{plan,score:plan.score});
+  }
+  return Array.from(best.values(),held=>held.plan);
+}
+
+/** @template {Planned} P @param {readonly P[]} plans @param {(plan:P)=>number|null} measure @returns {P|null} */
+function lowest(plans,measure){
+  let best=null,most=Infinity;
+  for(const plan of plans){
+    if(plan.ruled!==null)continue;
+    const value=measure(plan);
+    if(value===null)return null;
+    if(value<most){best=plan;most=value;}
+  }
+  return best;
+}
+
+/** @param {Planned} next @param {Planned} best @returns {boolean|null} */
+function frugalBetter(next,best){
+  if(next.late===null||best.late===null)return null;
+  if(next.late!==best.late)return !next.late;
+  if(!next.late)return next.wh===null||best.wh===null?null:next.wh<best.wh;
+  return next.quote===null||best.quote===null?null:next.quote.seconds<best.quote.seconds;
+}
+
+/** @template {Planned} P @param {readonly P[]} champions @returns {P|null} */
+function frugalOf(champions){
+  let best=champions[0]??null;
+  for(const next of champions.slice(1)){
+    if(!best)return null;
+    const better=frugalBetter(next,best);
+    if(better===null)return null;
+    if(better)best=next;
+  }
+  return best;
+}
+
+/** @template {Planned} P @param {Rule} rule @param {readonly P[]} plans @returns {P|null} */
+export function chosenBy(rule,plans){
+  if(rule==="typed weights")return lowest(plans,plan=>plan.score);
+  if(rule==="soonest")return lowest(plans,plan=>plan.quote?.seconds??null);
+  if(rule==="expected frugal")return null;
+  const pick=frugalOf(championsOf(plans));
+  if(rule==="ground first"&&pick?.late!==false)return null;
+  return pick;
+}
+
+/** @param {readonly Planned[]} plans @param {string} chosen @param {Rule} rule @returns {Set<string>} */
+function keptOf(plans,chosen,rule){
+  if(plans.length<=LIMITS.steps)return new Set(plans.map(plan=>plan.option));
+  const mine=plans.filter(plan=>plan.option===chosen);
+  const champions=rule==="frugal"||rule==="ground first"?championsOf(plans):[];
+  /** @param {Planned} plan */
+  const measure=plan=>plan.ruled!==null?null:rule==="soonest"?plan.quote?.seconds??null:plan.score;
+  const target=mine.length?measure(mine[0]):null;
+  /** @param {Planned} plan */
+  const gap=plan=>{const value=measure(plan);return value===null||target===null?Infinity:Math.abs(value-target);};
+  /** @param {Planned} plan */
+  const tier=plan=>plan.ruled===null?0:plan.quote?1:2;
+  /** @param {number} a @param {number} b */
+  const order=(a,b)=>a===b?0:a<b?-1:1;
+  const rivals=plans.map((plan,index)=>({plan,index})).sort((a,b)=>order(tier(a.plan),tier(b.plan))||order(gap(a.plan),gap(b.plan))||a.index-b.index);
+  const options=[...mine,...champions,...rivals.map(({plan})=>plan)].map(plan=>plan.option);
+  return new Set(options.filter((option,index)=>options.indexOf(option)===index).slice(0,LIMITS.steps));
+}
+
+/** @param {DispatchRow} dispatch @param {Heard} heard */
+export function compared(dispatch,heard){
+  const plans=dispatch.bids.map(plannedOf),kept=keptOf(plans,dispatch.vehicle,dispatch.rule);
+  const steps=plans.filter(plan=>kept.has(plan.option)).map(plan=>{
+    const said=heard(plan.option);
+    return stepOf(plan,said?said.expected:undefined,said?said.lately:null);
+  });
+  return {steps,choice:dispatch.vehicle,rule:dispatch.rule,busy:dispatch.busy,unseen:dispatch.unseen,unlisted:plans.length-steps.length,allowed:dispatch.allowed};
 }
 
 /** @param {Offered} offered @returns {Readonly<Decision>} */
 export function decisionRecord(offered){
   if(typeof offered.visit!=="string"||!VISIT.test(offered.visit))throw TypeError("thought: visit");
-  const {order,offer,place,machine,kind,t,text,template,steps,choice,by,why,quote,made}=offered;
+  const {order,offer,place,machine,kind,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made}=offered;
   /** @type {Decision} */
-  const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"decision",id:thoughtId(offered.visit,order,offer),place,machine,kind,order,offer,t,text,template,steps,choice,by,why,quote,made});
+  const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"decision",id:thoughtId(offered.visit,order,offer),place,machine,kind,order,offer,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made});
   const problem=decisionProblem(record);
   if(problem)throw TypeError("thought: "+problem);
   return frozen(record);
@@ -384,20 +515,29 @@ function trimRows(rows,cap,done){
   }
 }
 
-/** @param {IDBFactory|undefined} factory @returns {Backend} */
-export function indexedBackend(factory,name="minimac-thoughts"){
+/** @typedef {(db:IDBDatabase,tx:IDBTransaction)=>void} Upgrade */
+/** @type {readonly Upgrade[]} */
+export const THOUGHT_UPGRADES=Object.freeze([db=>{
+  const rows=db.createObjectStore(ROWS,{autoIncrement:true});
+  rows.createIndex("key",["id","type"],{unique:true});
+  rows.createIndex("id","id");
+  db.createObjectStore(META);
+}]);
+
+/** @param {IDBFactory|undefined} factory @param {string} [name] @param {readonly Upgrade[]} [upgrades] @returns {Backend} */
+export function indexedBackend(factory,name="minimac-thoughts",upgrades=THOUGHT_UPGRADES){
   /** @type {Promise<IDBDatabase>|null} */
   let opened=null;
   const open=()=>opened??=new Promise((resolve,reject)=>{
     if(!factory){reject(Error(THOUGHTS_NOT_KEPT));return;}
-    const request=factory.open(name,1);
-    request.onupgradeneeded=()=>{
-      const db=request.result,rows=db.createObjectStore(ROWS,{autoIncrement:true});
-      rows.createIndex("key",["id","type"],{unique:true});
-      rows.createIndex("id","id");
-      db.createObjectStore(META);
+    const request=factory.open(name,upgrades.length);
+    request.onupgradeneeded=event=>{
+      const tx=request.transaction;
+      if(!tx)return;
+      for(const upgrade of upgrades.slice(event.oldVersion))upgrade(request.result,tx);
     };
-    request.onsuccess=()=>resolve(request.result);
+    request.onblocked=()=>reject(Error(THOUGHTS_NOT_KEPT));
+    request.onsuccess=()=>{const db=request.result;db.onversionchange=()=>db.close();resolve(db);};
     request.onerror=()=>reject(request.error??Error(THOUGHTS_NOT_KEPT));
   });
   return {

@@ -8,7 +8,7 @@ const scenario=async()=>{
   const visit=T.newVisit();
   const model="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
   const decide=(n,place="chicago")=>T.decisionRecord({visit,order:"T"+n,offer:1,place,machine:"D1",kind:"drone",t:n,text:"drone order\nnumber "+n+" é \u{1F681}",template:1,
-    steps:[T.stepOf("D1",n%2?{seconds:90+n,energy:2}:undefined)],choice:"D1",by:"planner",why:n%2?"not earned yet":"model not ready",quote:{seconds:100,energy:2},
+    steps:[T.stepOf({option:"D1",kind:"drone",quote:{seconds:100,energy:2},score:130,wh:12,late:false,ruled:null},n%2?{seconds:90+n,energy:2}:undefined)],choice:"D1",by:"planner",why:n%2?"not earned yet":"model not ready",rule:"frugal",busy:0,unseen:0,unlisted:0,allowed:300,
     made:{model,lessons:n,learner:1,physics:1,planner:1,seed:null}});
   const end=n=>T.outcomeRecord({id:T.thoughtId(visit,"T"+n,1),seconds:88,energy:1.9,error:null,taught:true,why:null});
   const orders=rows=>rows.map(({record})=>record.type==="decision"?"d"+record.order:"o"+record.id.split(":")[1]);
@@ -31,8 +31,23 @@ const scenario=async()=>{
   while((await reopened.pending(100)).length&&!copier.state().stopped&&Date.now()-began<20000)await new Promise(r=>setTimeout(r,20));
   const last=T.thoughtStore({backend:T.indexedBackend(indexedDB,name)});
   await last.ready;
+  const left=(await last.pending(100)).length,lastState=last.state();
+  const next=[...T.THOUGHT_UPGRADES,(db,tx)=>{tx.objectStore("thoughts").createIndex("t","t");}];
+  const upgraded=T.thoughtStore({backend:T.indexedBackend(indexedDB,name,next)});
+  await upgraded.ready;
+  const afterUpgrade={state:upgraded.state(),pending:(await upgraded.pending(100)).length,again:await upgraded.add(decide(2,"elsewhere")),fresh:await upgraded.add(decide(6))};
+  afterUpgrade.pendingNow=orders(await upgraded.pending(100));
+  const older=T.thoughtStore({backend:T.indexedBackend(indexedDB,name)});
+  await older.ready;
+  const olderAdd=await older.add(decide(7));
+  const shape=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open(name);
+    request.onsuccess=()=>{const db=request.result,tx=db.transaction("thoughts","readonly"),rows=tx.objectStore("thoughts");
+      const count=rows.count();count.onsuccess=()=>{resolve({version:db.version,indexes:Array.from(rows.indexNames).sort(),rows:count.result});db.close();};};
+    request.onerror=()=>reject(request.error);
+  });
   return {idb:{first:idb.first,second:idb.second,pending:idb.pending,state:idb.state},memory:{first:memory.first,second:memory.second,pending:memory.pending,state:memory.state},
-    reopened:reopened.state(),again,records,copier:copier.state(),left:(await last.pending(100)).length,lastState:last.state()};
+    reopened:reopened.state(),again,records,copier:copier.state(),left,lastState,afterUpgrade,older:{state:older.state(),add:olderAdd},shape};
 };
 
 const browser=spawn(chrome,["--headless=new","--remote-debugging-port=0","--user-data-dir="+profile,"--no-first-run","--no-default-browser-check",
