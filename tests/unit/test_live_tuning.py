@@ -5,7 +5,7 @@ import pytest
 
 from src.world.live_streams import Stream
 from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
-                                   rate_cells, scored_of, stream_groups)
+                                   rate_cells, restricted, scored_of, stream_groups, covers)
 
 
 def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
@@ -92,3 +92,19 @@ def test_stream_groups_split_the_kept_streams_in_order_into_near_equal_parts() -
     assert [len(g) for g in found] == [5, 5, 5, 4]
     assert [c for g in found for c in g] == kept
     assert stream_groups(kept[:2], 4) == [["c0"], ["c1"]]
+
+
+def test_restricted_keeps_only_the_rates_every_learner_ran() -> None:
+    cells = {1e-4: np.array([0.1]), 3e-4: np.array([0.2]), 3e-3: np.array([0.05])}
+    found = restricted(cells, (1e-4, 3e-4, 1e-3))
+    assert sorted(found) == [1e-4, 3e-4]
+    with pytest.raises(ValueError):
+        restricted({3e-3: np.array([0.05])}, (1e-4,))
+
+
+def test_covers_needs_every_kept_stream_at_every_rate_exactly_once() -> None:
+    kept, rates = ["a", "b"], (1e-4, 1e-3)
+    whole = [("a", 1e-4), ("b", 1e-4), ("a", 1e-3), ("b", 1e-3)]
+    assert covers(whole, kept, rates)
+    assert not covers(whole[:3], kept, rates)
+    assert not covers(whole + [("a", 1e-4)], kept, rates)

@@ -68,3 +68,14 @@ def stream_groups(kept: list[str], groups: int) -> list[list[str]]:
     size, extra = divmod(len(kept), parts)
     bounds = np.cumsum([0] + [size + int(k < extra) for k in range(parts)])
     return [kept[a:b] for a, b in zip(bounds[:-1], bounds[1:], strict=True)]
+
+
+def restricted(cells: dict[float, np.ndarray], rates: tuple[float, ...]) -> dict[float, np.ndarray]:
+    found = {rate: errors for rate, errors in cells.items() if rate in rates}
+    if not found:
+        raise ValueError(f"none of the rates {rates} in {sorted(cells)}")
+    return found
+
+
+def covers(starts: list[tuple[str, float]], kept: list[str], rates: tuple[float, ...]) -> bool:
+    return sorted(starts) == sorted((city, rate) for city in kept for rate in rates)

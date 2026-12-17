@@ -287,3 +287,16 @@ def test_final_weights_keep_only_the_chosen_starts_weights_without_the_optimiser
         source = learner.params.get(name, learner.fixed.get(name))
         assert source is not None and not value.requires_grad and value.device.type == "cpu"
         assert torch.equal(value, source.detach()[[0, 2]].cpu())
+
+
+def test_the_frozen_encoder_readout_is_the_same_with_or_without_training_its_predictor() -> None:
+    found = event_streams([1, 2], 60, 1)
+    forecasts = []
+    for watch in (True, False):
+        config = replace(small("frozen", found), context=6, measures=(EVENTS[1],), watch=watch)
+        data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+        learner = create_learner(config, data, [1, 2], [3e-3, 1e-3], [0.0, 0.0])
+        watch_until(learner, data, 55, budget=1e9)
+        forecasts.append(np.nan_to_num(learner.forecasts, nan=-9.0))
+    assert np.isfinite(forecasts[0]).all() and (forecasts[0] != -9.0).any()
+    assert np.allclose(forecasts[0], forecasts[1], atol=1e-12)
