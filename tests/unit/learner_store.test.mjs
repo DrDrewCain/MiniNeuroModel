@@ -77,3 +77,28 @@ test("the comparison and the joined number survive a reload, past the kind's cap
   assert.equal(a.seconds.by,"minimac");
   assert.deepEqual(b,a,"the reloaded learner states exactly the same number, from the same side");
 });
+
+test("the reply to a delivery carries the number stated before its lesson, never one made after the outcome was known",async()=>{
+  const random=seeded(11),posts=[];
+  const serve=serveLearner({post:message=>posts.push(message),store:mapStore()});
+  serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const offer=(job,n,x)=>serve({type:"offer",place:"camp",job,kind:"drone",machine:"D"+(1+n%3),t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+  const hear=(job,x)=>serve({type:"hear",place:"camp",job,head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+  for(let n=1;n<=80;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    offer("S"+n+"#1",n,x);hear("S"+n+"#1",x);
+    await serve({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const x=Array.from({length:14},()=>Math.round(random()*1000));
+  offer("Q#1",81,x);await hear("Q#1",x);
+  const heard=posts.findLast(message=>message.type==="heard"&&message.job==="Q#1");
+  assert.equal(heard.stated.seconds.by,"minimac");
+  assert.equal(heard.stated.seconds.read,true);
+  await serve({type:"deliver",place:"camp",job:"Q#1",kind:"drone",machine:"D1",outcome:{seconds:heard.joined.seconds+300,energy:heard.joined.energy+40},teaches:true});
+  const scored=posts.findLast(message=>message.type==="scored"&&message.job==="Q#1");
+  assert.deepEqual(scored.stated,heard.stated,"the stated number is the one fixed when MiniMac's reading landed");
+  assert.deepEqual(scored.joined,heard.joined,"MiniMac's own number is the one it had before the outcome");
+  offer("Q#2",82,x);await hear("Q#2",x);
+  const again=posts.findLast(message=>message.type==="heard"&&message.job==="Q#2");
+  assert.notDeepEqual(again.joined,heard.joined,"the lesson moved MiniMac, so a number made after the outcome would differ");
+});
