@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from .motion import MOVING_STAGES, frame_inputs
+from .readouts import AHEAD, CONTEXT, HORIZONS, baseline_columns, readout_targets, target_index
+from .trips import Matrix
+
+MEASURES = ("stop_3", "stop_5", "progress_3", "progress_5", "close_3", "close_5")
+SECONDS = 3600
+SWITCH = 1800
+FIRST = CONTEXT - 1
+
+
+@dataclass(frozen=True)
+class Stream:
+    frames: np.ndarray
+    truths: np.ndarray
+    baselines: np.ndarray
+    stage: np.ndarray
+    pace: np.ndarray
+    valid: np.ndarray
+
+
+def machine_columns(rows: Matrix, fields: Sequence[str], privileged: Sequence[str]) -> tuple[Matrix, Matrix, Matrix]:
+    frames = frame_inputs(rows, fields, privileged)
+    targets = readout_targets(rows, fields)
+    base = baseline_columns(rows, fields)
+    speed = rows[:, fields.index("speed")]
+    truths = targets[:, [target_index(name) for name in MEASURES]]
+    close = [1 + HORIZONS.index(k) for k in (3, 5)]
+    baselines = np.stack([base[:, 0], base[:, 0], 3 * speed, 5 * speed, base[:, close[0]], base[:, close[1]]], axis=1)
+    return frames, truths, baselines
+
+
+def episode_stream(rows: list[Matrix], fields: Sequence[str], privileged: Sequence[str], seconds: int = SECONDS) -> Stream:
+    cut = [table[:seconds] for table in rows]
+    if any(len(table) < seconds for table in cut):
+        raise ValueError(f"an episode is shorter than {seconds} seconds")
+    columns = [machine_columns(table, fields, privileged) for table in cut]
+    second = np.arange(seconds)
+    valid = np.repeat(((second >= FIRST) & (second + AHEAD <= seconds - 1))[:, None], len(cut), axis=1)
+    return Stream(frames=np.stack([c[0] for c in columns], axis=1).astype(np.float32), truths=np.stack([c[1] for c in columns], axis=1),
+                  baselines=np.stack([c[2] for c in columns], axis=1), stage=np.stack([t[:, fields.index("stage")] for t in cut], axis=1).astype(int),
+                  pace=np.stack([t[:, fields.index("pace")] for t in cut], axis=1), valid=valid)
+
+
+def switched_stream(first: Stream, second: Stream, at: int = SWITCH) -> Stream:
+    seconds = np.arange(len(first.valid))[:, None]
+    valid = np.where(seconds < at, first.valid & (seconds + AHEAD < at), second.valid & (seconds - FIRST >= at))
+
+    def joined(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return np.concatenate([a[:at], b[at:]])
+
+    return Stream(frames=joined(first.frames, second.frames), truths=joined(first.truths, second.truths), baselines=joined(first.baselines, second.baselines),
+                  stage=joined(first.stage, second.stage), pace=joined(first.pace, second.pace), valid=valid)
+
+
+def pool_counts(valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    seconds, machines = np.nonzero(valid)
+    order = np.stack([seconds, machines], axis=1)
+    counts = np.concatenate([[0], np.cumsum(valid.sum(axis=1))])
+    return order, counts
+
+
+def batch_moments(order: np.ndarray, counts: np.ndarray, valid: np.ndarray, second: int, uniforms: np.ndarray) -> np.ndarray | None:
+    newest = second - AHEAD
+    if newest < 0 or counts[newest + 1] == 0:
+        return None
+    size = counts[newest] if counts[newest] > 0 else counts[newest + 1]
+    picked: np.ndarray = order[np.minimum((uniforms * size).astype(np.int64), size - 1)].copy()
+    machines = valid.shape[1]
+    fresh = valid[newest]
+    picked[:machines][fresh] = np.stack([np.full(machines, newest), np.arange(machines)], axis=1)[fresh]
+    return picked
+
+
+def running_scale(total: np.ndarray, squares: np.ndarray, seen: int) -> tuple[np.ndarray, np.ndarray]:
+    mean = total / max(seen, 1)
+    spread = np.sqrt(np.maximum(squares / max(seen, 1) - mean ** 2, 0.0))
+    return mean, np.where(spread > 1e-6, spread, 1.0)
+
+
+def progress_stats(stream: Stream) -> tuple[np.ndarray, np.ndarray]:
+    pool = stream.valid & np.isin(stream.stage, MOVING_STAGES)
+    values = np.where(pool[:, :, None], stream.truths[:, :, 2:4], 0.0)
+    count = np.cumsum(pool.sum(axis=1))
+    total, squares = np.cumsum(values.sum(axis=1), axis=0), np.cumsum((values ** 2).sum(axis=1), axis=0)
+    seconds = len(pool)
+    mean, spread = np.zeros((seconds, 2)), np.ones((seconds, 2))
+    for t in range(AHEAD, seconds):
+        n = count[t - AHEAD]
+        if n == 0:
+            continue
+        mean[t] = total[t - AHEAD] / n
+        if n > 1:
+            found = np.sqrt(np.maximum(squares[t - AHEAD] / n - mean[t] ** 2, 0.0))
+            spread[t] = np.where(found > 1e-6, found, 1.0)
+    return mean, spread

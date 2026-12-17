@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.nn import functional
+
+from .jepa import SIGREG_POINTS, unit_directions
+from .live_streams import FIRST, MEASURES, Stream, batch_moments, pool_counts, progress_stats, running_scale
+from .motion import MOVING_STAGES
+from .readouts import AHEAD, CONTEXT, HORIZONS
+
+CHANCE = [0, 1, 4, 5]
+PROGRESS = [2, 3]
+OFFSETS = np.arange(-CONTEXT + 1, AHEAD + 1)
+DECAY = 1e-4
+BETAS = (0.9, 0.999)
+EPS = 1e-8
+HEALTH_POOL = 1024
+DIRECTION_SEED = 7_000_000
+PARTS = ("encoder", "predictor", "decoder", "readout")
+
+
+@dataclass(frozen=True)
+class Config:
+    kind: str
+    context: int
+    frame: int = 96
+    width: int = 256
+    latent: int = 128
+    readout: int = 64
+    weight: float = 0.5
+    directions: int = 256
+    batch: int = 32
+
+
+@dataclass(frozen=True)
+class StreamSet:
+    frames: torch.Tensor
+    host: np.ndarray
+    pace: torch.Tensor
+    truths: torch.Tensor
+    valid: np.ndarray
+    moving: np.ndarray
+    pools: list[tuple[np.ndarray, np.ndarray]]
+    moving_pools: list[tuple[np.ndarray, np.ndarray]]
+    progress_mean: np.ndarray
+    progress_spread: np.ndarray
+
+
+@dataclass
+class Learner:
+    config: Config
+    seeds: list[int]
+    rates: torch.Tensor
+    decodes: torch.Tensor
+    params: dict[str, torch.Tensor]
+    fixed: dict[str, torch.Tensor]
+    first: dict[str, torch.Tensor]
+    second: dict[str, torch.Tensor]
+    steps: dict[str, np.ndarray]
+    total: np.ndarray
+    squares: np.ndarray
+    seen: int
+    forecasts: np.ndarray
+    health: list[dict[str, object]]
+    next_second: int
+
+
+def stream_set(streams: list[Stream], dtype: torch.dtype, device: torch.device) -> StreamSet:
+    host = np.stack([s.frames for s in streams]).astype(np.float32)
+    valid = np.stack([s.valid for s in streams])
+    moving = valid & np.isin(np.stack([s.stage for s in streams]), MOVING_STAGES)
+    stats = [progress_stats(s) for s in streams]
+    return StreamSet(frames=torch.tensor(host, dtype=dtype, device=device), host=host,
+                     pace=torch.tensor(np.stack([s.pace for s in streams]), dtype=dtype, device=device),
+                     truths=torch.tensor(np.nan_to_num(np.stack([s.truths for s in streams])), dtype=dtype, device=device), valid=valid, moving=moving,
+                     pools=[pool_counts(v) for v in valid], moving_pools=[pool_counts(v) for v in moving], progress_mean=np.stack([m for m, _ in stats]),
+                     progress_spread=np.stack([s for _, s in stats]))
+
+
+def layer_sizes(config: Config, decoding: bool) -> dict[str, list[int]]:
+    inputs = config.context * config.frame
+    sizes = {"readout": [inputs if config.kind == "raw" else config.latent, config.readout, len(MEASURES)]}
+    if config.kind != "raw":
+        sizes["encoder"] = [inputs, config.width, config.width, config.latent]
+    if config.kind == "latent":
+        sizes["predictor"] = [config.latent + 1, config.width, config.width, config.latent]
+    if config.kind == "latent" and decoding:
+        sizes["decoder"] = [config.latent, config.width, config.frame]
+    return sizes
+
+
+def start_weights(sizes: list[int], seed: int) -> list[torch.Tensor]:
+    generator = torch.Generator().manual_seed(seed)
+    out = []
+    for a, b in zip(sizes[:-1], sizes[1:], strict=True):
+        bound = 1 / math.sqrt(a)
+        out += [(torch.rand(a, b, generator=generator, dtype=torch.float64) * 2 - 1) * bound,
+                (torch.rand(1, b, generator=generator, dtype=torch.float64) * 2 - 1) * bound]
+    return out
+
+
+def initial(sizes: dict[str, list[int]], seeds: list[int], dtype: torch.dtype, device: torch.device) -> dict[str, torch.Tensor]:
+    out = {}
+    for index, part in enumerate(PARTS):
+        if part not in sizes:
+            continue
+        each = [start_weights(sizes[part], seed * 16 + index) for seed in seeds]
+        for k in range(len(each[0])):
+            out[f"{part}.{k // 2}.{'wb'[k % 2]}"] = torch.stack([w[k] for w in each]).to(dtype=dtype, device=device)
+    return out
+
+
+def create_learner(config: Config, data: StreamSet, seeds: list[int], rates: list[float], decodes: list[float]) -> Learner:
+    dtype, device = data.frames.dtype, data.frames.device
+    weights = initial(layer_sizes(config, any(d > 0 for d in decodes)), seeds, dtype, device)
+    learned = {k: v for k, v in weights.items() if not (config.kind == "frozen" and k.startswith("encoder"))}
+    fixed = {k: v for k, v in weights.items() if k not in learned}
+    starts, features = data.host.shape[0], data.host.shape[3]
+    return Learner(config=config, seeds=list(seeds), rates=torch.tensor(rates, dtype=dtype, device=device), decodes=torch.tensor(decodes, dtype=dtype, device=device),
+                   params={k: v.requires_grad_(True) for k, v in learned.items()}, fixed=fixed, first={k: torch.zeros_like(v) for k, v in learned.items()},
+                   second={k: torch.zeros_like(v) for k, v in learned.items()}, steps={p: np.zeros(starts, dtype=np.int64) for p in PARTS},
+                   total=np.zeros((starts, features)), squares=np.zeros((starts, features)), seen=0,
+                   forecasts=np.full(data.valid.shape + (len(MEASURES),), np.nan, dtype=np.float32), health=[], next_second=0)
+
+
+def adam_update(param: torch.Tensor, grad: torch.Tensor, first: torch.Tensor, second: torch.Tensor, rate: torch.Tensor, steps: np.ndarray,
+                active: np.ndarray) -> torch.Tensor:
+    shape = (-1,) + (1,) * (param.dim() - 1)
+    on = torch.tensor(active, device=param.device).view(shape)
+    first.copy_(torch.where(on, BETAS[0] * first + (1 - BETAS[0]) * grad, first))
+    second.copy_(torch.where(on, BETAS[1] * second + (1 - BETAS[1]) * grad * grad, second))
+    counted = np.maximum(steps, 1)
+    early = torch.tensor(1 - BETAS[0] ** counted, dtype=param.dtype, device=param.device).view(shape)
+    late = torch.tensor(np.sqrt(1 - BETAS[1] ** counted), dtype=param.dtype, device=param.device).view(shape)
+    lr = rate.view(shape)
+    updated = param * (1 - lr * DECAY) - (lr / early) * first / (second.sqrt() / late + EPS)
+    return torch.where(on, updated, param)
+
+
+def layers(weights: dict[str, torch.Tensor], part: str) -> list[tuple[torch.Tensor, torch.Tensor]]:
+    count = sum(1 for k in weights if k.startswith(part + ".") and k.endswith(".w"))
+    return [(weights[f"{part}.{k}.w"], weights[f"{part}.{k}.b"]) for k in range(count)]
+
+
+def mlp(stack: list[tuple[torch.Tensor, torch.Tensor]], x: torch.Tensor) -> torch.Tensor:
+    for index, (w, b) in enumerate(stack):
+        x = torch.baddbmm(b, x, w)
+        if index < len(stack) - 1:
+            x = functional.gelu(x)
+    return x
+
+
+def sigreg_each(z: torch.Tensor, directions: torch.Tensor) -> torch.Tensor:
+    t = SIGREG_POINTS.to(z)
+    gaussian = torch.exp(-0.5 * t ** 2)
+    projected = (z @ directions).unsqueeze(-1) * t
+    real, imaginary = torch.cos(projected).mean(1), torch.sin(projected).mean(1)
+    error = ((real - gaussian) ** 2 + imaginary ** 2) * gaussian
+    out: torch.Tensor = (torch.trapezoid(error, t, dim=-1) * z.size(1)).mean(-1)
+    return out
+
+
+def scale_now(learner: Learner, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    mean, spread = running_scale(learner.total, learner.squares, learner.seen)
+    return torch.tensor(mean, dtype=dtype, device=device), torch.tensor(spread, dtype=dtype, device=device)
+
+
+def gather(data: StreamSet, picked: np.ndarray, mean: torch.Tensor, spread: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    device = data.frames.device
+    second = torch.as_tensor(picked[..., 0], device=device)
+    machine = torch.as_tensor(picked[..., 1], device=device)
+    starts = torch.arange(picked.shape[0], device=device)[:, None]
+    seconds = second[..., None] + torch.as_tensor(OFFSETS, device=device)
+    window = data.frames[starts[..., None], seconds, machine[..., None]]
+    scaled = (window - mean[:, None, None, :]) / spread[:, None, None, :]
+    return scaled, data.pace[starts, second, machine], data.truths[starts, second, machine]
+
+
+def inputs_at(window: torch.Tensor, context: int, offset: int) -> torch.Tensor:
+    piece = window[:, :, CONTEXT - context + offset: CONTEXT + offset]
+    return piece.reshape(piece.shape[0], piece.shape[1], -1)
+
+
+def features_of(learner: Learner, flat: torch.Tensor) -> torch.Tensor:
+    if learner.config.kind == "raw":
+        return flat
+    weights = learner.fixed if learner.config.kind == "frozen" else learner.params
+    return mlp(layers(weights, "encoder"), flat).detach()
+
+
+def watch_losses(learner: Learner, window: torch.Tensor, pace: torch.Tensor, second: int) -> torch.Tensor:
+    config, weights = learner.config, learner.params
+    encoder, predictor = layers(weights, "encoder"), layers(weights, "predictor")
+    z = mlp(encoder, inputs_at(window, config.context, 0))
+    rolled, kept = z, []
+    for step in range(1, max(HORIZONS) + 1):
+        rolled = rolled + mlp(predictor, torch.cat([rolled, pace.unsqueeze(-1)], dim=-1))
+        if step in HORIZONS:
+            kept.append(rolled)
+    goals = mlp(encoder, torch.cat([inputs_at(window, config.context, k) for k in HORIZONS], dim=1))
+    predicted = torch.cat(kept, dim=1)
+    directions = unit_directions(config.latent, config.directions, torch.Generator().manual_seed(DIRECTION_SEED + second)).to(z)
+    loss = (1 - config.weight) * ((predicted - goals) ** 2).mean(dim=(1, 2)) + config.weight * sigreg_each(z, directions)
+    if "decoder.0.w" in weights:
+        sensed = torch.cat([window[:, :, CONTEXT - 1 + k] for k in HORIZONS], dim=1)
+        loss = loss + learner.decodes * ((mlp(layers(weights, "decoder"), predicted) - sensed) ** 2).mean(dim=(1, 2))
+    return loss
+
+
+def progress_now(data: StreamSet, second: int, like: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    return torch.tensor(data.progress_mean[:, second], dtype=like.dtype, device=like.device), torch.tensor(data.progress_spread[:, second], dtype=like.dtype,
+                                                                                                         device=like.device)
+
+
+def readout_losses(learner: Learner, data: StreamSet, window: torch.Tensor, truths: torch.Tensor, second: int) -> torch.Tensor:
+    out = mlp(layers(learner.params, "readout"), features_of(learner, inputs_at(window, learner.config.context, 0)))
+    mean, spread = progress_now(data, second, out)
+    chance = (torch.sigmoid(out[..., CHANCE]) - truths[..., CHANCE]) ** 2
+    progress = (out[..., PROGRESS] - (truths[..., PROGRESS] - mean[:, None, :]) / spread[:, None, :]) ** 2
+    out_loss: torch.Tensor = torch.cat([chance, progress], dim=-1).mean(dim=(1, 2))
+    return out_loss
+
+
+def picks(learner: Learner, pools: list[tuple[np.ndarray, np.ndarray]], valid: np.ndarray, second: int, part: int) -> tuple[np.ndarray, np.ndarray]:
+    batch = learner.config.batch
+    chosen, active = [], []
+    for s, (order, counts) in enumerate(pools):
+        uniforms = np.random.default_rng([learner.seeds[s], second, part]).random(batch)
+        found = batch_moments(order, counts, valid[s], second, uniforms)
+        active.append(found is not None)
+        chosen.append(found if found is not None else np.tile([[FIRST, 0]], (batch, 1)))
+    return np.stack(chosen), np.array(active)
+
+
+def mask(active: np.ndarray, like: torch.Tensor) -> torch.Tensor:
+    return torch.tensor(active, dtype=like.dtype, device=like.device)
+
+
+def learn(learner: Learner, data: StreamSet, second: int) -> None:
+    watch_pick, watching = picks(learner, data.pools, data.valid, second, 0)
+    read_pick, reading = picks(learner, data.moving_pools, data.moving, second, 1)
+    if not watching.any():
+        return
+    mean, spread = scale_now(learner, data.frames.device, data.frames.dtype)
+    for value in learner.params.values():
+        value.grad = None
+    window, _, truths = gather(data, read_pick, mean, spread)
+    loss = (readout_losses(learner, data, window, truths, second) * mask(reading, window)).sum()
+    if learner.config.kind == "latent":
+        window, pace, _ = gather(data, watch_pick, mean, spread)
+        loss = loss + (watch_losses(learner, window, pace, second) * mask(watching, window)).sum()
+    loss.backward()
+    with torch.no_grad():
+        for part in PARTS:
+            learner.steps[part] += reading if part == "readout" else watching
+        for name, value in learner.params.items():
+            part = name.split(".")[0]
+            active = reading if part == "readout" else watching
+            grad = value.grad if value.grad is not None else torch.zeros_like(value)
+            value.copy_(adam_update(value.detach(), grad, learner.first[name], learner.second[name], learner.rates, learner.steps[part], active))
+
+
+def readout_loss_only(learner: Learner, data: StreamSet, second: int) -> torch.Tensor:
+    read_pick, reading = picks(learner, data.moving_pools, data.moving, second, 1)
+    mean, spread = scale_now(learner, data.frames.device, data.frames.dtype)
+    window, _, truths = gather(data, read_pick, mean, spread)
+    return (readout_losses(learner, data, window, truths, second) * mask(reading, window)).sum()
+
+
+def see(learner: Learner, data: StreamSet, second: int) -> None:
+    now = data.host[:, second].astype(np.float64)
+    learner.total += now.sum(axis=1)
+    learner.squares += (now ** 2).sum(axis=1)
+    learner.seen += now.shape[1]
+
+
+@torch.no_grad()
+def forecast(learner: Learner, data: StreamSet, second: int) -> None:
+    if not data.valid[:, second].any():
+        return
+    context = learner.config.context
+    mean, spread = scale_now(learner, data.frames.device, data.frames.dtype)
+    window = data.frames[:, second - context + 1: second + 1].permute(0, 2, 1, 3)
+    flat = ((window - mean[:, None, None, :]) / spread[:, None, None, :]).reshape(window.shape[0], window.shape[1], -1)
+    out = mlp(layers(learner.params, "readout"), features_of(learner, flat))
+    centre, scale = progress_now(data, second, out)
+    values = out.clone()
+    values[..., CHANCE] = torch.sigmoid(out[..., CHANCE])
+    values[..., PROGRESS] = out[..., PROGRESS] * scale[:, None, :] + centre[:, None, :]
+    found = values.cpu().numpy().astype(np.float32)
+    known = data.valid[:, second]
+    learner.forecasts[:, second][known] = found[known]
+
+
+def health_of(z: torch.Tensor) -> tuple[list[float], list[float]]:
+    centred = z.double() - z.double().mean(dim=1, keepdim=True)
+    values = torch.linalg.eigvalsh(centred.transpose(1, 2) @ centred).clamp(min=0).sqrt()
+    ranks = []
+    for row in values:
+        if float(row.sum()) <= 1e-12:
+            ranks.append(0.0)
+            continue
+        weights = row / row.sum()
+        weights = weights[weights > 0]
+        ranks.append(float(torch.exp(-(weights * weights.log()).sum())))
+    return ranks, [float(v) for v in z.double().std(dim=1).mean(dim=1)]
+
+
+@torch.no_grad()
+def watch_health(learner: Learner, data: StreamSet, second: int) -> None:
+    if learner.config.kind == "raw" or (second + 1) % 60 != 0 or second - AHEAD < 0:
+        return
+    weights = learner.fixed if learner.config.kind == "frozen" else learner.params
+    mean, spread = scale_now(learner, data.frames.device, data.frames.dtype)
+    ranks, spreads = [], []
+    for s, (order, counts) in enumerate(data.pools):
+        recent = order[: counts[second - AHEAD + 1]][-HEALTH_POOL:]
+        if len(recent) < 2:
+            ranks.append(math.nan)
+            spreads.append(math.nan)
+            continue
+        window, _, _ = gather(_single(data, s), recent[None], mean[s: s + 1], spread[s: s + 1])
+        z = mlp([(w[s: s + 1], b[s: s + 1]) for w, b in layers(weights, "encoder")], inputs_at(window, learner.config.context, 0))
+        rank, spread_now = health_of(z)
+        ranks.append(rank[0])
+        spreads.append(spread_now[0])
+    learner.health.append({"minute": (second + 1) // 60, "rank": ranks, "spread": spreads})
+
+
+def _single(data: StreamSet, s: int) -> StreamSet:
+    return StreamSet(frames=data.frames[s: s + 1], host=data.host[s: s + 1], pace=data.pace[s: s + 1], truths=data.truths[s: s + 1], valid=data.valid[s: s + 1],
+                     moving=data.moving[s: s + 1], pools=data.pools[s: s + 1], moving_pools=data.moving_pools[s: s + 1],
+                     progress_mean=data.progress_mean[s: s + 1], progress_spread=data.progress_spread[s: s + 1])
+
+
+def watch_second(learner: Learner, data: StreamSet, second: int) -> None:
+    see(learner, data, second)
+    forecast(learner, data, second)
+    learn(learner, data, second)
+    watch_health(learner, data, second)
+    learner.next_second = second + 1
+
+
+def watch_until(learner: Learner, data: StreamSet, end: int, budget: float) -> None:
+    began = time.monotonic()
+    while learner.next_second < end and time.monotonic() - began < budget:
+        watch_second(learner, data, learner.next_second)
+
+
+def save_learner(learner: Learner, path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    state = {"config": asdict(learner.config), "seeds": learner.seeds, "rates": learner.rates.cpu(), "decodes": learner.decodes.cpu(),
+             "params": {k: v.detach().cpu() for k, v in learner.params.items()}, "fixed": {k: v.cpu() for k, v in learner.fixed.items()},
+             "first": {k: v.cpu() for k, v in learner.first.items()}, "second": {k: v.cpu() for k, v in learner.second.items()},
+             "steps": {k: v.tolist() for k, v in learner.steps.items()}, "total": learner.total, "squares": learner.squares, "seen": learner.seen,
+             "health": json.dumps(learner.health), "next_second": learner.next_second}
+    torch.save(state, path / "state.tmp")
+    np.save(path / "forecasts.tmp.npy", learner.forecasts)
+    (path / "forecasts.tmp.npy").replace(path / "forecasts.npy")
+    (path / "state.tmp").replace(path / "state.pt")
+
+
+def load_learner(path: Path, data: StreamSet) -> Learner:
+    state = torch.load(path / "state.pt", weights_only=False)
+    dtype, device = data.frames.dtype, data.frames.device
+
+    def moved(found: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        return {k: v.to(dtype=dtype, device=device) for k, v in found.items()}
+
+    return Learner(config=Config(**state["config"]), seeds=list(state["seeds"]), rates=state["rates"].to(dtype=dtype, device=device),
+                   decodes=state["decodes"].to(dtype=dtype, device=device), params={k: v.requires_grad_(True) for k, v in moved(state["params"]).items()},
+                   fixed=moved(state["fixed"]), first=moved(state["first"]), second=moved(state["second"]),
+                   steps={k: np.array(v, dtype=np.int64) for k, v in state["steps"].items()}, total=np.asarray(state["total"]),
+                   squares=np.asarray(state["squares"]), seen=int(state["seen"]), forecasts=np.load(path / "forecasts.npy"),
+                   health=list(json.loads(state["health"])), next_second=int(state["next_second"]))
