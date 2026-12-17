@@ -103,6 +103,18 @@ test("the browser's store opens at the version its list of upgrades gives and ru
   }
 });
 
+test("an open store steps aside when a newer page asks for a higher version, and a blocked upgrade keeps the visit in memory",async()=>{
+  let closed=0;
+  const db={close:()=>{closed++;},transaction:()=>{throw new DOMException("closing","InvalidStateError");}};
+  const factory={open:()=>{const request={result:db};setTimeout(()=>request.onsuccess?.(),0);return request;}};
+  await assert.rejects(indexedBackend(factory,"thought-steps-aside").totals());
+  assert.equal(typeof db.onversionchange,"function");
+  db.onversionchange();
+  assert.equal(closed,1);
+  const blocked={open:()=>{const request={};setTimeout(()=>request.onblocked?.(),0);return request;}};
+  await assert.rejects(indexedBackend(blocked,"thought-blocked").totals(),{message:THOUGHTS_NOT_KEPT});
+});
+
 test("the first upgrade makes the rows with their indexes and the counters, and no upgrade can delete or clear what is kept",()=>{
   const made=[];
   const db={createObjectStore:(name,options)=>{const store={name,options,indexes:[],createIndex:(index,path,flags)=>{store.indexes.push([index,path,flags??null]);}};made.push(store);return store;},

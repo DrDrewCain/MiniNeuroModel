@@ -148,6 +148,12 @@ test("the steps keep the dispatcher's order and MiniMac's answer only where it r
   assert.equal(chosenBy(record.rule,record.steps)?.option,"R1");
 });
 
+test("between kinds on time with the same watt-hours the kind asked first keeps the order, as in the dispatcher",()=>{
+  const steps=bids=>bids.map(bid=>stepOf(plannedOf(bid),undefined));
+  assert.equal(chosenBy("frugal",steps([row("D1","drone",90,{wh:5}),row("R1","rover",140,{wh:5})]))?.option,"D1");
+  assert.equal(chosenBy("frugal",steps([row("R1","rover",140,{wh:5}),row("D1","drone",90,{wh:5})]))?.option,"R1");
+});
+
 test("past sixteen machines the chosen one, the best of every other kind and the nearest rivals stay, in order, and the rest are counted",()=>{
   const bids=[...Array.from({length:12},(_,k)=>row("D"+(k+1),"drone",100+k)),row("W1","walker",500,{wh:1}),...Array.from({length:6},(_,k)=>row("R"+(k+1),"rover",200+k*50)),unable("A1","android","route")];
   const dispatch={vehicle:"D1",rule:"frugal",busy:0,unseen:0,allowed:null,bids:bids.map(bid=>bid.vehicle==="D1"?{...bid,wh:.5}:bid)};
