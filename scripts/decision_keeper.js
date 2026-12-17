@@ -189,6 +189,12 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
       leave();
       leave=fleet.onTrip(trip=>{try{ended(trip);}catch{}});
     },
+    /** @param {string} order @param {string} machine @returns {Answer|null} */
+    answer(order,machine){
+      const known=open.get(order);
+      if(!known||known.machine!==machine)return null;
+      return minimac()?.answerOf(order,machine)??null;
+    },
     /** @param {string} id */
     waiting:id=>Array.from(open.values()).some(known=>known.entry.decision.id===id),
     /** @param {number} limit @returns {Entry[]} */

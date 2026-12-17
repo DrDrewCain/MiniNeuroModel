@@ -8,6 +8,9 @@ import {championsOf,chosenBy} from "./thoughts.js";
 /** @typedef {import("./thoughts.js").Limit} Limit */
 /** @typedef {import("./thoughts.js").PlannerReason} PlannerReason */
 /** @typedef {import("./thoughts.js").UntaughtReason} UntaughtReason */
+/** @typedef {import("./thoughts.js").Estimate} Estimate */
+/** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
+/** @typedef {{waiting?:boolean,answer?:Answer|null}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
 /** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,lately:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,read:string|null,readNote:string}} DecisionView */
 
@@ -215,10 +218,30 @@ function missLine(difference,who,verb){
   return who+" "+verb+" "+duration(Math.abs(difference))+(difference>0?" more":" less")+" than it took.";
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting */
-function resultLines(decision,outcome,waiting){
-  if(!outcome)return [waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
-  const lines=[],chosen=decision.steps.find(step=>step.option===decision.choice);
+/** @param {number} seconds @param {number} energy */
+const estimateText=(seconds,energy)=>duration(seconds)+" and "+percent(energy)+" of its charge";
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {Answer|null} answer @returns {string|null} */
+function minimacLine(decision,outcome,answer){
+  const chosen=decision.steps.find(step=>step.option===decision.choice);
+  const late=chosen?.answer==="none"?" The answer came after "+decision.machine+" was sent, so it did not count.":"";
+  if(outcome){
+    const error=outcome.error;
+    if(!error||outcome.seconds===null||outcome.energy===null)return null;
+    return "MiniMac expected "+estimateText(outcome.seconds+error.seconds,outcome.energy+error.energy)+"."+late;
+  }
+  if(!answer?.heard)return null;
+  if(answer.expected===null)return "MiniMac has read this order and has no "+decision.kind+" lessons yet.";
+  if(!answer.expected)return null;
+  return "MiniMac expects "+estimateText(answer.expected.seconds,answer.expected.energy)+"."+late;
+}
+
+/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {Answer|null} answer */
+function resultLines(decision,outcome,waiting,answer){
+  const said=minimacLine(decision,outcome,answer);
+  const lines=said?[said]:[];
+  if(!outcome)return [...lines,waiting?"The trip has not ended yet.":"The end of the trip was not recorded: the page was closed or the place changed first."];
+  const chosen=decision.steps.find(step=>step.option===decision.choice);
   if(outcome.seconds===null)lines.push("The trip ended without a measured time.");
   else{
     lines.push("Took "+duration(outcome.seconds)+(outcome.energy!==null?" and "+percent(outcome.energy)+" of its charge":"")+".");
@@ -229,8 +252,8 @@ function resultLines(decision,outcome,waiting){
   return lines;
 }
 
-/** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] @returns {DecisionView} */
-export function decisionView(decision,outcome,waiting=true){
+/** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] @returns {DecisionView} */
+export function decisionView(decision,outcome,{waiting=true,answer=null}={}){
   const reason=reasonFor(decision);
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
@@ -243,7 +266,7 @@ export function decisionView(decision,outcome,waiting=true){
     lately:latelyLine(decision),
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
-    result:resultLines(decision,outcome,waiting),
+    result:resultLines(decision,outcome,waiting,answer),
     legend:legendOf(decision),
     shown,
     more,
@@ -261,7 +284,7 @@ export function decisionLine(decision){
 
 /** @param {{decision:Decision,outcome:Outcome|null}} entry @param {boolean} [waiting] */
 export function recordLine({decision,outcome},waiting=true){
-  const ended=!outcome?(waiting?"no outcome yet":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds).replace(/ /g,"\u00a0"):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
+  const ended=!outcome?(waiting?"on the way":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds).replace(/ /g,"\u00a0"):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
   return decisionLine(decision)+" · "+ended;
 }
 
@@ -362,9 +385,9 @@ export function createDecisionSheet(root,{back}){
     back();
   });
   root.append(sheet);
-  /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} waiting @param {boolean} fresh */
-  function paint(decision,outcome,waiting,fresh){
-    const view=decisionView(decision,outcome,waiting);
+  /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} moment @param {boolean} fresh */
+  function paint(decision,outcome,moment,fresh){
+    const view=decisionView(decision,outcome,moment);
     sheet.dataset.decision=decision.id;
     title.textContent=view.title;
     places.textContent=view.places;
@@ -390,10 +413,10 @@ export function createDecisionSheet(root,{back}){
   }
   return {
     element:sheet,
-    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
-    show:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,true),
-    /** @param {Decision} decision @param {Outcome|null} outcome @param {boolean} [waiting] */
-    update:(decision,outcome,waiting=true)=>paint(decision,outcome,waiting,false),
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] */
+    show:(decision,outcome,moment={})=>paint(decision,outcome,moment,true),
+    /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] */
+    update:(decision,outcome,moment={})=>paint(decision,outcome,moment,false),
     hide(){sheet.hidden=true;}
   };
 }
@@ -402,9 +425,9 @@ export const RECORD_PIECE=20;
 
 /**
  * @param {HTMLElement} root
- * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:{decision:Decision,outcome:Outcome|null}[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,piece?:number,onReading?:(reading:boolean)=>void}} options
+ * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:{decision:Decision,outcome:Outcome|null}[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,answer?:(decision:Decision)=>Answer|null,piece?:number,onReading?:(reading:boolean)=>void}} options
  */
-export function createDecisionRecord(root,{history,failure,waiting=()=>false,piece=RECORD_PIECE,onReading=()=>{}}){
+export function createDecisionRecord(root,{history,failure,waiting=()=>false,answer=()=>null,piece=RECORD_PIECE,onReading=()=>{}}){
   installStyle();
   const box=make("div","dv-record"),note=make("p","dv-small"),list=make("ol",null),empty=make("p","dv-small","No decisions kept yet."),older=make("button","dv-older","Older");
   /** @type {HTMLButtonElement|null} */
@@ -418,7 +441,7 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,pie
   function item(entry){
     const li=make("li",null),button=make("button",null,recordLine(entry,waiting(entry.decision.id)));
     button.type="button";
-    button.onclick=()=>{opened=button;box.hidden=true;onReading(true);sheet.show(entry.decision,entry.outcome,waiting(entry.decision.id));root.scrollIntoView?.({block:"start"});};
+    button.onclick=()=>{opened=button;box.hidden=true;onReading(true);sheet.show(entry.decision,entry.outcome,{waiting:waiting(entry.decision.id),answer:entry.outcome?null:answer(entry.decision)});root.scrollIntoView?.({block:"start"});};
     li.append(button);
     return li;
   }

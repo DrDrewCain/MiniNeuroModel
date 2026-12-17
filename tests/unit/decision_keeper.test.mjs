@@ -162,6 +162,20 @@ test("a new site starts its own list, and the latest list keeps a bounded number
   assert.equal(keeper.find("S210","D1"),null);
 });
 
+test("what MiniMac made of an order can be asked while its trip is under way, and not after",async()=>{
+  const answers=new Map([["S1 D1",{heard:true,expected:{seconds:69,energy:20}}]]);
+  const {keeper,order,dispatch,assign,trip}=world({answers});
+  assert.equal(keeper.answer("S1","D1"),null);
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  assert.deepEqual(keeper.answer("S1","D1"),{heard:true,expected:{seconds:69,energy:20}});
+  assert.equal(keeper.answer("S1","D2"),null);
+  trip("S1","D1");
+  assert.equal(keeper.answer("S1","D1"),null,"after the trip the outcome speaks");
+  const off=world({answers,live:false});
+  off.order("S1");off.dispatch("S1","D1");off.assign("S1","D1");
+  assert.equal(off.keeper.answer("S1","D1"),null);
+});
+
 test("a decision waits for its outcome only while its trip can still end on this page",async()=>{
   const {keeper,order,dispatch,assign,trip}=world();
   order("S1");dispatch("S1","D1");assign("S1","D1");
