@@ -2,6 +2,8 @@
 
 **Status: done. The encoder settings ran, and none is healthy. Track A ran: MiniMac-13's hidden state loses to the raw facts and to a random map of them. Track B's ceilings ran. The second round for a frozen encoder is dropped, because the encoder now learns live, planned in `live-latent.md`.** Results are in the last two sections. Everything above "Result of the encoder settings" was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
+**Words used here.** The work was done by AI agents taking turns on one shared machine. The *coordinator* is the agent that directed the work, set the marks and ruled on changes. The *browser engineer* is the agent that built the web page. The *heavy lane* is the single queue on that machine for jobs that use Python, the GPU or model weights; its jobs ran one at a time, in pieces of at most four minutes.
+
 ## The question
 
 The machines learn live. An hour gives thousands of seconds to watch, but only about five deliveries per machine. So there are many observations and few answers.

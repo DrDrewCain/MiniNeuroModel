@@ -1,5 +1,7 @@
 # The two collapse tests
 
+**Words used here.** The *heavy lane* is the single queue on the one shared machine for jobs that use Python, the GPU or model weights; its jobs ran one at a time, in pieces of at most four minutes.
+
 **Both collapse tests gave the predictor and the constant-velocity opponent the future: measured motion in collapse-01, and in collapse-02 future paces that are only offered when the path is clear. Their horizon and rollout-beats-opponent results are not clean. The verdicts on rank and spread (collapse or not) do not depend on actions, and stand.**
 
 More precisely: rank, spread and the probe from the present are measured on the encoder alone, with no actions. But the encoder was trained beside a predictor that saw the future, so a clean rerun may still move them.

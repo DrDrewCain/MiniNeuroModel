@@ -5,10 +5,10 @@
 **The answer, on 19 cities with one stream each (episode 3, the streams with at least 10 waits): no.**
 - No learned memory or encoder matches the learner given 32 s directly.
 - The encoder trained by the labels gets 75% of that learner's gain over the plain rate. The rest stay near the plain rate.
-- A hand-made live table beats every learner by far.
+- A hand-made live table beats every network learner by far.
 - Among learners without a hand-made key, 32 s given directly is this study's working answer. It is not on the page: the page has no crossing learner, and what runs there is a regression on MiniMac's hidden state for delivery time and energy.
 
-The recount reproduced every label (0 of 16,066 asked moments differ), score and interval, and found no leak.
+The recount, by an independent AI agent with no part in the runs and before the gate and the ridge below, reproduced every label (0 of 16,066 asked moments differ), score and interval, and found no leak.
 
 | Learner (each at its best rate) | Brier, minutes 30 to 60 | Against 32 s given [95% interval] |
 |---|---|---|
@@ -34,7 +34,7 @@ The recount reproduced every label (0 of 16,066 asked moments differ), score and
   - Given the exact count, it gains 0.088 over the plain rate. The live table gains 0.170.
   - The readout learns a smooth ramp in the count, 0.52 at 17 s and 0.61 at 18 s, where the truth jumps from 0.08 to 1.00. So "the readout is fine" was wrong.
   - Every learner here was judged through that readout.
-- **The recurrent memories learned the count only where waits were many.** This was found after looking at the data.
+- **The recurrent memories gained over their untrained start only where waits were many.** This was found after looking at the data.
   - Started to remember on scales of 2 to 32 s, the cell keeps 0.8 to 0.9 per second.
   - Overall it is only level with its own untrained start: +0.002 [−0.026, +0.029].
   - On the 10 streams with 60 waits or more, it gains +0.043 [+0.020, +0.066]. On the other 9 it loses −0.043 [−0.075, −0.013].
@@ -49,6 +49,8 @@ The recount reproduced every label (0 of 16,066 asked moments differ), score and
 
 **What stays.** The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`, `table.json`). The plan for one next version is in `docs/live-next-plan.md`.
 
-**After the plan (2026-12-17).** The next version stopped at its gate. With the planned readout, and then with each of three readouts chosen on `data/live-02` (thermometer, range tents, Fourier), the oracle given the closed count stays 0.050 to 0.066 behind the hand-made table. The largest part of the gap is at counts where the truth is flat, not at the step. Details are in `docs/live-latent.md`.
+**After the plan (2026-12-17).** The next version stopped at its gate. With the planned readout, and then with each of three readouts chosen on `data/live-02` (thermometer, range tents, Fourier), the oracle given the closed count stays 0.050 to 0.072 behind the hand-made table (0.072 with the planned readout on the fresh streams). The largest part of the gap is at counts where the truth is flat, not at the step. Details are in `docs/live-latent.md`.
 
 **Reopened on 2026-12-17.** The gate of the next version tested the readout's optimiser, and it could stop the candidate, so the encoder was never measured in that version. Such a gate stays as a reported check, but it no longer keeps the candidate and its twin from running. The results and stop notes here stay as they were, as history; nothing old is scored again into a pass.
+
+**The page's running ridge as readout (2026-12-17).** On the same 19 streams, the page's own ridge learner given the count by signal scores 0.055, 0.011 behind the table, and given 32 s directly it scores 0.237, worse than the plain rate (0.214).

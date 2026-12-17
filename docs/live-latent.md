@@ -1,6 +1,8 @@
 # Learning the latent live
 
-The question was whether a JEPA encoder that learns live from each delivery stream, with no training run first, holds more of what a readout needs to forecast the simulator than learning from the raw numbers does. No latent beat raw learning from the same numbers: not in stage one, not in two tries on a question where the past matters (whether a closed crossing ahead opens within 5 s), and not when the encoder was trained on the labels themselves; a hand-made count table beat every learner, the oracle given the closed count included, by at least 0.05 in Brier. The last version, built to remove a handicap found afterwards (watched latents about 15 times larger than the untrained twin's, with nothing rescaling them for the readout), stopped at its gate: neither its planned readout nor any of three range encodings brought even the oracle within 0.01 of the table, so the encoder never ran on the fresh streams. Watching has therefore not been shown to help, since the watched encoder ended level with its untrained twin or behind it depending on the rate, and it has not been ruled out, since the comparison without that handicap was never reached. The one-page summary is `docs/live-latent-summary.md`; what follows is the full record in the order it happened, each number with its baseline.
+The question was whether a JEPA encoder that learns live from each delivery stream, with no training run first, holds more of what a readout needs to forecast the simulator than learning from the raw numbers does. No latent beat raw learning from the same numbers: not in stage one, not in two tries on a question where the past matters (whether a closed crossing ahead opens within 5 s), and not when the encoder was trained on the labels themselves; a hand-made count table beat every network learner, the oracle given the closed count included, by at least 0.05 in Brier (the page's running ridge, given the count after the reopening, came 0.011 behind it). The last version, built to remove a handicap found afterwards (watched latents about 15 times larger than the untrained twin's, with nothing rescaling them for the readout), stopped at its gate: neither its planned readout nor any of three range encodings brought even the oracle within 0.01 of the table, so the encoder never ran on the fresh streams. Watching has therefore not been shown to help, since the watched encoder ended level with its untrained twin or behind it depending on the rate, and it has not been ruled out, since the comparison without that handicap was never reached. The one-page summary is `docs/live-latent-summary.md`; what follows is the full record in the order it happened, each number with its baseline.
+
+**Words used here.** The work was done by AI agents taking turns on one shared machine. The *coordinator* is the agent that directed the work, set the marks and ruled on changes; "as ordered" means as it decided. The *browser engineer* is the agent that built the web page. The *heavy lane* is the single queue on that machine for jobs that use Python, the GPU or model weights; its jobs ran one at a time, in pieces of at most four minutes.
 
 **Reopened on 2026-12-17.** The gate of the next version tested the readout's optimiser, and it could stop the candidate, so the encoder was never measured in that version. Such a gate stays as a reported check, but it no longer keeps the candidate and its twin from running. The results and stop notes above and below stay as they were, as history; nothing old is scored again into a pass.
 
@@ -1132,7 +1134,7 @@ After these two tries the line is decided.
 - **Found after looking at the data (in the recount): the gain grows with the number of waits.**
   - Against its untrained start, the best pair gains +0.043 [+0.020, +0.066] on the 10 streams with 60 waits or more. It loses −0.043 [−0.075, −0.013] on the other 9.
   - Repair (a)'s memory against the plain-start untrained memory: +0.074 [+0.053, +0.096] on the busiest 10, and −0.043 [−0.072, −0.014] on the other 9.
-  - So "did not learn the count" hides a split: these memories learned where waits were many.
+  - So "did not learn the count" hides a split: these memories gained over their untrained start only where waits were many.
 
 **What the memory holds.** These figures come from the repo's read-back (`scripts/live_memory_checks.py --readback`):
 - the share kept per second, on the asked moments, with real inputs;
@@ -1150,7 +1152,7 @@ After these two tries the line is decided.
 | Chrono start, labels (readout 1e-3, memory 3e-3) | 0.67 | −0.94 | −2.61 |
 
 - **The start did what it was meant to.** On real frames the untrained chrono memory keeps 0.90 of itself per second, against 0.50 for the plain start.
-- **Training keeps most of that,** at 0.74 to 0.86.
+- **Training keeps most of that,** at 0.67 to 0.86.
 - **The longer memory does not hold the count in a form a straight readout can use.** The best label-trained pair reads the count back worse than the plain start does: −1.24 against 0.10 for counts of 10 s or more.
 - **So forgetting was not the whole cause.** A memory that keeps 0.8 per second still does not learn the count from the labels over this hour.
 - **One caveat on the read-back:** the trained memories keep changing while they learn, between the fitting half and the test half. That lowers every trained memory's R², most of all at the higher memory rates.
@@ -1238,7 +1240,7 @@ After these two tries the line is decided.
 
 ## After the recount: a live count table beats every learner (2026-12-17)
 
-**The recount.** An independent reviewer read only this worktree. It reproduced every label (0 of 16,066 asked moments differ), every score and every interval, and found no leak.
+**The recount.** An independent reviewer, an AI agent with no part in the runs, read only this worktree. This was before the gate of the next version and before the running ridge. It reproduced every label (0 of 16,066 asked moments differ), every score and every interval, and found no leak.
 
 **The opponent the plan named and no run included.** The plan ("the rate given how long the crossing has been closed") named it; it was never run.
 - **What it is:** a live table of the share that opened, keyed by whether the crossing is signalised and by the seconds closed (0 to 32).
@@ -1411,21 +1413,22 @@ The data folders are not in the repository; `data/` is ignored.
 - The runs here were made on one Apple machine. Whether other hardware gives the same last digits was not checked.
 
 **Recordings: `data/motion-02`, about 620 MB.**
-- **Which simulator.** The recordings come from the simulator whose digest, `335eea91…`, is kept in `data/motion-02/collection.json`. That is the simulator at commit `64d0779`, this branch just before main was merged into it.
+- **Which simulator.** The recordings come from the simulator whose digest, `335eea91…`, is kept in `data/motion-02/collection.json`. That is the simulator at commit `64d0779`, this branch just before main was merged into it. The digest covers only the simulator's `.js` files: `trip_record.js`, `city_file.js` and what they import.
+- **What the digest does not cover.** The collector also reads `assets/models/manifest.json` and `assets/models/delivery_rover.json`. They are built locally with Blender and are git-ignored; `assets/MODELS.md` gives the build command. They are not checked against the recordings.
 - **Why that commit.** Main's later changes to the simulator give the digest `44f15697…` and different recordings. Record at `64d0779`, for example in a separate worktree. The collector refuses to add to a folder whose `collection.json` names another simulator or other settings.
-- **The commands,** with `S="--machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200"`:
-  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:30 --cities amsterdam,bangkok,barcelona,beijing,berlin,boston,chicago-downtown,hong-kong,kyiv,las-vegas,los-angeles,mexico-city,miami,moscow,mumbai,munich,new-york,paris,rome,san-diego,san-francisco,san-jose,sao-paulo,seattle,seoul,shanghai,singapore,sydney,tokyo,toronto,vancouver,washington`
-  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:10 --cities cairo`
-  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 31:31 --cities amsterdam,bangkok,barcelona,berlin,chicago-downtown,hong-kong,las-vegas,los-angeles,miami,new-york,rome,san-diego,san-francisco,san-jose,seattle,shanghai,toronto,vancouver,washington`
-  - `node scripts/collect_trips.js --out data/motion-02 $S --seeds 1:1 --cities dubai,istanbul,london`
+- **The commands,** each with the same settings written out:
+  - `node scripts/collect_trips.js --out data/motion-02 --machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200 --seeds 1:30 --cities amsterdam,bangkok,barcelona,beijing,berlin,boston,chicago-downtown,hong-kong,kyiv,las-vegas,los-angeles,mexico-city,miami,moscow,mumbai,munich,new-york,paris,rome,san-diego,san-francisco,san-jose,sao-paulo,seattle,seoul,shanghai,singapore,sydney,tokyo,toronto,vancouver,washington`
+  - `node scripts/collect_trips.js --out data/motion-02 --machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200 --seeds 1:10 --cities cairo`
+  - `node scripts/collect_trips.js --out data/motion-02 --machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200 --seeds 31:31 --cities amsterdam,bangkok,barcelona,berlin,chicago-downtown,hong-kong,las-vegas,los-angeles,miami,new-york,rome,san-diego,san-francisco,san-jose,seattle,shanghai,toronto,vancouver,washington`
+  - `node scripts/collect_trips.js --out data/motion-02 --machine rover --seconds 3600 --machines 4 --explore 0.3 --sense 1 --drain 1800 --moves 0.3 --budget 200 --seeds 1:1 --cities dubai,istanbul,london`
 
 **Stage one: `data/live-01`, about 2.8 GB.**
-- Build the streams with `python scripts/live_stage_one.py --step streams`.
+- All steps are `python -m scripts.live_stage_one --step …`. Build the streams with `--step streams`.
 - Then run `--step run` once for each run named in the stage-one sections above: `tune1-c1`, `tune1-c4`, `tune2`, `tune3-raw`, `tune3-frozen`, `held-cold-i`, `held-cold-ii`, `held-frozen`, `held-frozen-r1e-3` and `held-raw`.
 - Score them with `--step tune-score` and `--step score`.
-- The cause runs come from `scripts/live_causes.py`.
+- The cause runs come from `python -m scripts.live_causes`.
 
-**The crossing question: `data/live-02`, about 2.85 GB.** It reads the streams of `data/live-01` where they exist and builds the rest. All steps are `python scripts/live_events.py --step …`:
+**The crossing question: `data/live-02`, about 2.85 GB.** It reads the streams of `data/live-01` where they exist and builds the rest. All steps are `python -m scripts.live_events --step …`:
 1. **Streams:** `streams`, then `closed`.
 2. **Step one:**
    - `run --event stop_8` and `run --event opens_5`, each with `--context 1`, `4` and `32`;
@@ -1435,22 +1438,23 @@ The data folders are not in the repository; `data/` is ignored.
 4. **The checks:**
    - `oracle`;
    - `labels --readout-rate 3e-4` and `1e-3`;
-   - `python scripts/live_memory_checks.py`;
+   - `python -m scripts.live_memory_checks`;
    - then `score-checks`, which writes `checks.json`.
 5. **The two tries:**
    - `chrono --readout-rate 3e-4` and `1e-3`, and `chrono-untrained`;
    - `jepa --jepa candidate`;
    - `jepa-full --jepa candidate`, `frozen` and `labels`, by `--group` and `--groups`;
    - then `score-tries`, which writes `tries.json`.
-6. **Read-backs:** `python scripts/live_memory_checks.py --readback run=rate …` and `--latent …`.
+6. **Read-backs:** `python -m scripts.live_memory_checks --readback run=rate …` and `--latent …`.
 7. **The table:** `table`, which writes `table.json`.
 
-**The next version: `data/live-03`, about 175 MB.** All steps are `python scripts/live_fresh.py --step …`:
+**The next version: `data/live-03`, about 175 MB.** All steps are `python -m scripts.live_fresh --step …`:
 1. `streams`, then `kept`.
 2. `run --variant oracle`, then `score`. This is the failed gate with tents at ±3 spreads.
 3. For the second readout:
    - `choice --learner oracle --design thermometer`, then `tents`, then `fourier`;
    - then `choice-score` and `choice-curve`.
+4. For the running ridge: `python -m scripts.live_ridge --step run --learner count` and `--learner raw32`, each by `--group` and `--groups`, then `--step score`, which writes `ridge-score.json`.
 
 ## After the reopening: the page's running ridge as readout, settings named before the run (2026-12-17)
 
@@ -1494,6 +1498,6 @@ These are the 19 kept streams of `data/live-02`, scored on minutes 30 to 60. The
   - A third of its scored forecasts (33.2% of 15,895) end at 0 or 1 after clipping: its outputs leave the range of a chance.
   - Each window has 300 lessons or fewer against 3,072 inputs. Why the outputs leave the range was not measured.
 - **For the size of the next plan.**
-  - The page's ridge, unchanged, reads a coded count almost as well as the hand-made table.
+  - The page's ridge, unchanged, reads a coded count 0.011 behind the hand-made table, just outside the 0.01 mark.
   - It does not read 3,072 raw numbers through a 300-lesson window.
   - An encoder's 128 latents lie between these two widths, and this check does not say where the ridge lands on them.
