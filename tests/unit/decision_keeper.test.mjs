@@ -19,10 +19,11 @@ const air={windSpeed:4,windToward:[1,0],temperature:12,rain:0};
 const kinds={D1:"drone",D2:"drone",R1:"rover",W1:"walker"};
 const bid=(vehicle,kind,value,changes={})=>({vehicle,kind,value,reason:null,cause:null,seconds:value/2,energy:value/100,wh:value/10,late:false,...changes});
 
-function world({answers=new Map(),live=true,lessons=new Map()}={}){
+function world({answers=new Map(),live=true,lessons=new Map(),replies=null}={}){
   const written=[],told=[];
   const store={add:record=>{written.push(record);return Promise.resolve("added");}};
-  const minimac={answerOf:(job,machine)=>answers.get(job+" "+machine)??null,lessonOf:(job,machine)=>lessons.get(job+" "+machine)??Promise.resolve(true)};
+  const minimac={answerOf:(job,machine)=>answers.get(job+" "+machine)??null,lessonOf:(job,machine)=>lessons.get(job+" "+machine)??Promise.resolve(true),
+    ...(replies?{replyOf:(job,machine)=>replies.get(job+" "+machine)??null}:{})};
   const keeper=createDecisionKeeper({store,visit:VISIT,made,minimac:()=>live?minimac:null});
   keeper.use("chicago:loop",{kindOf:id=>kinds[id]??null,air:()=>air,scale:1});
   keeper.subscribe(()=>told.push(written.length));
@@ -491,4 +492,29 @@ test("an order MiniMac never read keeps the plain numbers as its stated number, 
   assert.deepEqual(written[1].stated.seconds,kept(minimacSide(51,{read:false,share:0}),51));
   assert.deepEqual(written[1].stated.energy,kept(plannerSide(7.5),7.2));
   assert.equal(written[1].why,"not read");
+});
+
+test("a trip that teaches nothing waits for the learner's reply when one is on its way, and keeps what the learner said",async()=>{
+  let answer;
+  const reply=new Promise(resolve=>{answer=resolve;});
+  const pending={seconds:minimacSide(null),energy:plannerSide(7.5)};
+  const answers=new Map([["S1 D1",{heard:true,expected:undefined,stated:pending,minimac:{seconds:51,energy:7.2}}]]);
+  const {keeper,written,order,dispatch,assign,trip}=world({answers,replies:new Map([["S1 D1",reply]])});
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  trip("S1","D1",{offer:2});
+  await settle();
+  assert.equal(written.length,1,"no outcome before the reply");
+  assert.equal(keeper.waiting(written[0].id),true);
+  const read={seconds:minimacSide(49),energy:{...plannerSide(7.5),read:true}};
+  answers.set("S1 D1",{heard:true,expected:undefined,stated:read,minimac:{seconds:49,energy:7.1}});
+  answer();
+  await settle();
+  assert.equal(written[1].why,"not the first offer");
+  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(49),49));
+  assert.equal(written[1].stated.energy.read,true);
+  const {written:at,order:o,dispatch:d,assign:a,trip:t}=world({answers,replies:new Map()});
+  o("S1");d("S1","D1");a("S1","D1");
+  t("S1","D1",{offer:2});
+  await settle();
+  assert.equal(at.length,2,"with no reply on its way it closes at once");
 });

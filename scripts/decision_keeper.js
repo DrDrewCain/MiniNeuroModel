@@ -20,7 +20,7 @@ import {keptStated} from "./stated_number.js";
 /** @typedef {{x:number,z:number}} Spot */
 /** @typedef {{from:Spot|null,to:Spot|null,fromName:string|null,toName:string|null,due:number|null}} Placed */
 /** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
-/** @typedef {{answerOf:(job:string,machine:string)=>Answer|null,lessonOf:(job:string,machine:string)=>Promise<boolean>|null}} MiniMacView */
+/** @typedef {{answerOf:(job:string,machine:string)=>Answer|null,lessonOf:(job:string,machine:string)=>Promise<boolean>|null,replyOf?:(job:string,machine:string)=>Promise<void>|null}} MiniMacView */
 /** @typedef {{add:(record:unknown)=>Promise<unknown>}} Keeping */
 
 export const KEEP_LATEST=200,KEEP_OPEN=400;
@@ -167,8 +167,17 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
     const why=untaught(trip,answer,known.stopped),delivered=trip.outcome==="delivered";
     const seconds=delivered&&finite(trip.seconds)?trip.seconds:null,energy=delivered&&finite(trip.energy)?trip.energy:null;
     const error=missOf(answer,seconds,energy),id=known.entry.decision.id;
-    if(why!==null){close(known,{seconds,energy,error,why});return;}
+    const view=minimac();
+    if(why!==null&&!view?.replyOf){close(known,{seconds,energy,error,why});return;}
     settling.set(id,known);
+    if(why!==null){
+      Promise.resolve().then(()=>view?.replyOf?.(job,known.machine)??null).then(()=>{
+        if(settling.get(id)!==known)return;
+        settling.delete(id);
+        close(known,{seconds,energy,error,why});
+      });
+      return;
+    }
     Promise.resolve().then(()=>minimac()?.lessonOf(job,known.machine)).then(kept=>kept===true,()=>false).then(kept=>{
       if(settling.get(id)!==known)return;
       settling.delete(id);

@@ -135,7 +135,11 @@ export function serveLearner({post,store}){
       const estimate=learner.hear(job,data.head,data.vector);
       post({type:"heard",place,job,head:data.head,estimate,stated:learner.statedOf(job),joined:learner.joinedOf(job)});
     }
-    if(data.type==="drop")learner.drop(job);
+    if(data.type==="drop"){
+      const stated=learner.statedOf(job),joined=learner.joinedOf(job);
+      learner.drop(job);
+      post({type:"dropped",place,job,stated,joined});
+    }
     if(data.type==="deliver"&&isName(data.kind)&&isName(data.machine)){
       const stated=learner.statedOf(job),joined=learner.joinedOf(job);
       const scored=learner.deliver(job,{outcome:isEstimate(data.outcome)?data.outcome:{seconds:NaN,energy:NaN},teaches:data.teaches===true});

@@ -494,6 +494,62 @@ test("while the model loads, an order MiniMac will read has not been read yet",a
   assert.match(made.live.lines("D2")[0],/^MiniMac expects /);
 });
 
+test("a late reply from the place before never lands on this place's trip of the same number and machine",async()=>{
+  const workers=[];
+  let holding=true;
+  const hold=message=>holding&&message.place==="site:camp"&&(message.type==="scored"||message.type==="saved");
+  const made=world({worker:store=>{const worker=heldWorker(store,hold);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  made.live.use("site:other",otherPlace);
+  await settle();
+  made.offer("S1","D1",{seconds:70});made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1",{seconds:66});
+  await settle();
+  const before=made.live.answerOf("S1","D1"),card=made.live.lines("D1");
+  assert.equal(before?.stated?.seconds.planner,70);
+  assert.equal(card[0],"Last delivery took 1 min 6 s, the route planner had expected 1 min 10 s.");
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  assert.deepEqual(made.live.answerOf("S1","D1"),before);
+  assert.deepEqual(made.live.lines("D1"),card);
+});
+
+test("a trip that teaches nothing and ends before the learner's reply keeps MiniMac's reading too, and says when the reply is in",async()=>{
+  let holding=false;
+  const workers=[];
+  const made=world({worker:store=>{const worker=heldWorker(store,message=>holding&&message.type==="heard");workers.push(worker);return worker;}});
+  await openComparison(made);
+  const {live,learner,model,offer,trip}=made;
+  offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  const atOffer=learner.expected("S99#1",JOINED);
+  holding=true;
+  model.answer(0,6);
+  await settle();
+  live.halted();
+  trip("S99","D2",{seconds:62});
+  const reply=live.replyOf("S99","D2");
+  assert.ok(reply,"a reply is on its way");
+  assert.equal(live.replyOf("S99","D1"),null);
+  let replied=false;
+  reply.then(()=>{replied=true;});
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  assert.equal(replied,true);
+  const answer=live.answerOf("S99","D2");
+  assert.equal(answer?.stated?.seconds.read,true);
+  assert.ok(answer?.minimac&&atOffer&&answer.minimac.seconds!==atOffer.seconds);
+  assert.equal(answer?.stated?.seconds.value,answer?.minimac?.seconds);
+  assert.match(live.lines("D2")[0],/^Last delivery took 1 min 2 s, MiniMac had expected \d/);
+  offer("S100","D2");trip("S100","D2");
+  assert.equal(live.replyOf("S100","D2"),null,"nothing to wait for when the page had no number or reading");
+});
+
 const deadWorker=()=>{const worker={onmessage:null,onerror:null,terminate(){},postMessage(){}};setImmediate(()=>worker.onerror?.());return worker;};
 const deafWorker=store=>{const worker=learnerWorker(store),post=worker.postMessage;worker.postMessage=message=>{if(message.type!=="deliver")post(message);};return worker;};
 

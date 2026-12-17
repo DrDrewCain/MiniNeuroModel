@@ -67,6 +67,8 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   const live=new Set();
   /** @type {Map<string,{place:string|null,settle:(kept:boolean)=>void,scored:(stated:Stated,joined:Estimate|null)=>void}>} */
   const lessons=new Map();
+  /** @type {Map<string,{scored:(stated:Stated,joined:Estimate|null)=>void,done:()=>void}>} */
+  const drops=new Map();
   /** @type {string|null} */
   let saving=null;
   /** @type {Map<unknown,number>} */
@@ -84,7 +86,14 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
     if(saving===key)saving=null;
     lesson.settle(kept);
   }
-  const loseAll=()=>{for(const key of [...lessons.keys()])settle(key,false);};
+  /** @param {string} key */
+  function endDrop(key){
+    const entry=drops.get(key);
+    if(!entry)return;
+    drops.delete(key);
+    entry.done();
+  }
+  const loseAll=()=>{for(const key of [...lessons.keys()])settle(key,false);for(const key of [...drops.keys()])endDrop(key);};
   /** @param {Record<string,unknown>} data */
   function confirm(data){
     const before=taughtIn.get(data.place)??0;
@@ -115,6 +124,11 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   function heard(data){
     if(data.type==="failed"){state.failed=typeof data.reason==="string"?data.reason:"the learner failed";loseAll();tell();return;}
     confirm(data);
+    if(data.type==="dropped"&&typeof data.job==="string"){
+      const key=lessonKey(data.place,data.job),entry=drops.get(key);
+      if(entry&&isStated(data.stated))entry.scored(data.stated,isEstimate(data.joined)?data.joined:null);
+      endDrop(key);
+    }
     if(data.place!==state.place)return;
     if(data.type==="used"){
       state.ready=true;state.lessons=taughtBy(data.taught);state.saved=state.lessons;state.unkept=typeof data.unkept==="string"?data.unkept:null;
@@ -172,7 +186,18 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       return kept;
     },
     /** @param {string} job */
-    drop(job){expected.delete(job);live.delete(job);stated.delete(job);send({type:"drop",place:state.place,job});},
+    /** @param {string} job @param {(stated:Stated,joined:Estimate|null)=>void} [scored] @returns {Promise<void>|null} */
+    drop(job,scored){
+      expected.delete(job);live.delete(job);stated.delete(job);
+      const key=lessonKey(state.place,job);
+      /** @type {Promise<void>|null} */
+      const reply=scored&&service?new Promise(resolve=>{
+        const stop=wait(()=>endDrop(key),LESSON_WAIT_MS);
+        drops.set(key,{scored,done:()=>{stop();resolve();}});
+      }):null;
+      send({type:"drop",place:state.place,job});
+      return reply;
+    },
     /** @param {string} job @param {string} [head] */
     expected:(job,head=MINIMAC_HEAD)=>expected.get(job)?.get(head),
     /** @param {string} job @returns {Stated|null} */
@@ -236,12 +261,12 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const offers=new Map();
   /** @type {Map<string,string>} */
   const current=new Map();
-  /** @type {Map<string,{job:string,took:number,shown:Shown|null}>} */
+  /** @type {Map<string,{took:number,shown:Shown|null}>} */
   const last=new Map();
   /** @type {Map<string,string>} */
   const kinds=new Map();
   const heard=new Set();
-  /** @type {Map<string,{machine:string,heard:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null,kept:Promise<boolean>}>} */
+  /** @type {Map<string,{machine:string,heard:boolean,expected:Estimate|null|undefined,stated:Stated|null,minimac:Estimate|null,kept:Promise<boolean>,reply:Promise<void>|null}>} */
   const finished=new Map();
   const tell=()=>{try{onChange();}catch{}};
   /** @template K,V @param {Map<K,V>} map @param {number} limit */
@@ -372,20 +397,27 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const seconds=report.seconds,energy=report.energy,expected=learner.expected(known.key),wasHeard=heard.has(known.key);
     const stated=learner.stated(known.key),minimac=ownOf(known.key),shown=shownNumber({answer:{stated,minimac},ended:true});
     heard.delete(known.key);
-    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{job,took:seconds,shown});
+    const said=report.outcome==="delivered"&&finite(seconds)?{took:seconds,shown}:null;
+    if(said)last.set(known.machine,said);
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
     /** @param {Stated} scored @param {Estimate|null} joined */
     const asScored=(scored,joined)=>{
-      const done=finished.get(job),said=last.get(known.machine);
+      const done=finished.get(job);
       if(done?.kept===kept){done.stated=scored;done.minimac=joined;}
-      if(said?.job===job)said.shown=shownNumber({answer:{stated:scored,minimac:joined},ended:true});
+      if(said&&last.get(known.machine)===said)said.shown=shownNumber({answer:{stated:scored,minimac:joined},ended:true});
       tell();
     };
-    const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true},stated&&wasHeard?asScored:undefined):Promise.resolve(false);
-    if(!lesson)learner.drop(known.key);
-    finished.set(job,{machine:known.machine,heard:wasHeard,expected,stated,minimac,kept});
+    const after=stated&&wasHeard?asScored:undefined;
+    const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true},after):Promise.resolve(false);
+    const reply=lesson?null:learner.drop(known.key,after);
+    finished.set(job,{machine:known.machine,heard:wasHeard,expected,stated,minimac,kept,reply});
     trim(finished,OPEN_LIMIT);
     tell();
+  }
+  /** @param {string} job @param {string} machine @returns {Promise<void>|null} */
+  function replyOf(job,machine){
+    const done=finished.get(job);
+    return done&&done.machine===machine?done.reply:null;
   }
   /** @param {string} job @param {string} machine @returns {Promise<boolean>|null} */
   function lessonOf(job,machine){
@@ -442,5 +474,5 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     return {place,...counts,waiting:line.length,passing:passing!==null,passMs,lastAnswered,lessons:shown.lessons,saved:shown.saved,ready:shown.ready,unkept:shown.unkept,failed:shown.failed};
   }
-  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,lessonOf,setRate};
+  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,lessonOf,replyOf,setRate};
 }
