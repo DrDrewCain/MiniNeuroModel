@@ -963,10 +963,15 @@ On the step 2 untrained runs. The figures are medians over the 19 streams, taken
   | The numbers 20 s ago | −0.07 | −0.12 | −0.22 |
   | Seconds closed so far | −0.12 | −0.85 | −0.56 |
 
-  - The memory holds a blurred copy of the present and almost nothing from 5 s back.
+  - The memory holds a blurred copy of the present and almost nothing from 5 s back. How much it keeps at 1 to 3 s was not measured.
   - Its gates start near one half, so it forgets most of each second within a few seconds.
-  - **This read-back is coarse.** Over the two halves the streams shift, so fits that cross halves go below zero even from this second's numbers. Medians over the 96 targets also hide the few slow ones.
-- **What that means for step 2.** The untrained memory was not dead or tiny, but it held only the present. Step 2's comparison with an untrained memory therefore compared the candidate with "the numbers alone plus a blurred copy of them". It could not show what watching is worth.
+  - **This read-back is coarse.** It fails its own baseline.
+  - From this second's numbers, the numbers of 5 s ago come back at −0.05, and "both" is worse than either alone.
+  - Over the two halves the streams shift, so fits that cross halves go below zero. Medians over the 96 targets also hide the few slow ones.
+  - So read the horizon only as "under 5 s".
+- **What that means for step 2.** In effect, step 2's comparison with an untrained memory was empty.
+  - The untrained memory was alive, at a third of the numbers' scale, but it kept no past.
+  - So the comparison set the candidate against "the numbers alone plus a blurred copy of them". It could not show what watching is worth.
 
 ## Repair (a) result: the label-trained memory does not come near (2026-12-17, 02:25)
 
@@ -980,6 +985,9 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 | 1e-3 | 0.2235 / 0.2240 | **0.1971** / 0.1983 | 0.2191 / 0.2212 | 0.2609 / 0.2699 |
 
 - **The best pair is readout 1e-3 with memory 3e-4: 0.1971.**
+  - It is the best of eight pairs, against the opponent's best of four rates, and it still loses by 0.070.
+  - It has no interval against the plain rate (0.1971 against 0.2138).
+  - The two ordered repairs together moved the gradient-let-in memory only from 0.2056 to 0.1971, a gain of 0.008.
   - Against 32 s given directly (best rate 1e-4, 0.1272): −0.0698 [−0.0921, −0.0467].
   - Against the numbers alone (best rate 1e-4): +0.0188 [−0.0138, +0.0506].
 - **The rebuilt forecast is no better** (best 0.1983; against 32 s, −0.0711 [−0.0941, −0.0471]). So the gap between the carried and the rebuilt memory is not the cause.
@@ -995,7 +1003,26 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 - **The verdict: repair (a) does not hold.**
   - Trained by the labels themselves, with its own rate and a rebuilt replay, this memory reaches 0.197. That is far from 0.127 to 0.134.
   - As ordered, watching alone (b) is not run.
-- **What is left open.**
+- **The likely cause, which check 2 measured: the cell forgets too fast to learn the count.**
+  - It starts with its gates near one half, as the untrained memory does.
+  - On the asked moments, the share of its memory it keeps from one second to the next is:
+
+    | Memory | Kept per second |
+    |---|---|
+    | Untrained | 0.50 |
+    | Best label-trained pair | 0.56 |
+
+  - At 0.56 per second, almost nothing of 15 to 22 s ago is left, and the gradient from there is about as small. That is where the answer lies.
+  - **Read back for counts of 10 s or more:** R² 0.10 for the trained memory and −0.65 for the untrained one, over 17 streams.
+  - So repair (a) tested this cell at this start, not "a memory trained by the labels" in general.
+- **A proposal, not a run.** Start the cell's update gate biased toward keeping, on the scale of the 22 s phase.
+  - That is a design change, for the coordinator to rule on.
   - Raw learning gets the count for free: the 32 seconds of the open bit are in its input, and a readout can add them up.
-  - The cell has to learn to count through 32 steps of backpropagation, from a few thousand asked moments, in an hour.
-  - Whether a different memory (another cell, a longer hour, or a memory that is handed its own past inputs) can do it is the coordinator's call. Until a memory passes here, the page uses raw learning with 32 s given directly.
+- **Until a memory passes here, the page uses raw learning with 32 s given directly.**
+
+### Recount of step 1 by the tested path
+
+`src/world/live_tuning.py` holds the event list, the streams left out (seoul, with its reason), the kept-stream rule, the scored moments and the scoring by each start's rate from its setup. It has tests.
+- Rescored through it, step 1 gives the same numbers to every digit: 0.1340, 0.2385 and 0.2138, and +0.1045 [+0.0768, +0.1289].
+- The rewritten `data/live-02/step-one.json` no longer holds the waits per stream or the per-stream differences behind "18 of 19". The counts table above holds the waits.
+- **The oracle count** enters only through the oracle step of `scripts/live_events.py` (`with_oracle`). No learner reads it otherwise.
