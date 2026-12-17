@@ -613,6 +613,8 @@ def test_the_browser_store_and_copier_keep_and_copy_thoughts(served: tuple[int, 
     assert seen["again"] == "duplicate"
     assert seen["copier"]["copied"] == 5 and seen["copier"]["stopped"] is None
     assert seen["left"] == 0 and seen["lastState"]["dropped"] == 2
+    assert seen["pieces"] == [{"orders": ["T5", "T4"], "end": False}, {"orders": ["T3", "T2+"], "end": False},
+                              {"orders": [], "end": True}]
     upgrade = seen["afterUpgrade"]
     assert (upgrade["state"]["kept"], upgrade["state"]["count"], upgrade["state"]["dropped"], upgrade["pending"]) == ("browser", 5, 2, 0)
     assert (upgrade["again"], upgrade["fresh"], upgrade["pendingNow"]) == ("duplicate", "added", ["dT6"])

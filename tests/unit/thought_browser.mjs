@@ -32,6 +32,13 @@ const scenario=async()=>{
   const last=T.thoughtStore({backend:T.indexedBackend(indexedDB,name)});
   await last.ready;
   const left=(await last.pending(100)).length,lastState=last.state();
+  const pieces=[];
+  let before=null;
+  for(let k=0;k<3;k++){
+    const piece=await last.history({before,limit:2});
+    pieces.push({orders:piece.entries.map(entry=>entry.decision.order+(entry.outcome?"+":"")),end:piece.next===null});
+    before=piece.next;
+  }
   const next=[...T.THOUGHT_UPGRADES,(db,tx)=>{tx.objectStore("thoughts").createIndex("t","t");}];
   const upgraded=T.thoughtStore({backend:T.indexedBackend(indexedDB,name,next)});
   await upgraded.ready;
@@ -47,7 +54,7 @@ const scenario=async()=>{
     request.onerror=()=>reject(request.error);
   });
   return {idb:{first:idb.first,second:idb.second,pending:idb.pending,state:idb.state},memory:{first:memory.first,second:memory.second,pending:memory.pending,state:memory.state},
-    reopened:reopened.state(),again,records,copier:copier.state(),left,lastState,afterUpgrade,older:{state:older.state(),add:olderAdd},shape};
+    reopened:reopened.state(),again,records,copier:copier.state(),left,lastState,pieces,afterUpgrade,older:{state:older.state(),add:olderAdd},shape};
 };
 
 const browser=spawn(chrome,["--headless=new","--remote-debugging-port=0","--user-data-dir="+profile,"--no-first-run","--no-default-browser-check",

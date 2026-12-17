@@ -420,7 +420,9 @@ const ROWS="thoughts",META="meta";
 
 /** @typedef {"added"|"duplicate"} Written */
 /** @typedef {{results:Written[],count:number,dropped:number}} WriteResult */
-/** @typedef {{write:(records:Thought[],cap:number)=>Promise<WriteResult>,pending:(limit:number)=>Promise<Row[]>,confirm:(seq:number)=>Promise<void>,totals:()=>Promise<{count:number,dropped:number}>}} Backend */
+/** @typedef {{decision:Decision,outcome:Outcome|null}} Entry */
+/** @typedef {{entries:Entry[],next:number|null}} Piece */
+/** @typedef {{write:(records:Thought[],cap:number)=>Promise<WriteResult>,pending:(limit:number)=>Promise<Row[]>,confirm:(seq:number)=>Promise<void>,totals:()=>Promise<{count:number,dropped:number}>,history:(before:number|null,limit:number)=>Promise<Piece>}} Backend */
 /** @typedef {{kept:"browser"|"visit",unkept:string|null,ready:boolean,count:number,dropped:number,duplicates:number,refused:number}} KeepState */
 
 /** @param {Thought} record */
@@ -458,8 +460,24 @@ export function memoryBackend(){
     },
     async pending(limit){return rows.filter(row=>row.seq>mark).slice(0,limit);},
     async confirm(done){mark=Math.max(mark,done);},
-    async totals(){return {count:rows.length,dropped};}
+    async totals(){return {count:rows.length,dropped};},
+    async history(before,limit){
+      /** @type {{seq:number,entry:Entry}[]} */
+      const found=[];
+      for(let i=rows.length-1;i>=0&&found.length<limit;i--){
+        const {seq,record}=rows[i];
+        if(record.type!=="decision"||(before!==null&&seq>=before))continue;
+        const ended=rows.find(row=>row.record.type==="outcome"&&row.record.id===record.id)?.record;
+        found.push({seq,entry:{decision:record,outcome:ended?.type==="outcome"?ended:null}});
+      }
+      return pieceOf(found,limit);
+    }
   };
+}
+
+/** @param {{seq:number,entry:Entry}[]} found @param {number} limit @returns {Piece} */
+function pieceOf(found,limit){
+  return {entries:found.map(item=>item.entry),next:found.length>=limit?found[found.length-1].seq:null};
 }
 
 /**
@@ -585,8 +603,36 @@ export function indexedBackend(factory,name="minimac-thoughts",upgrades=THOUGHT_
       counted.onsuccess=()=>{count=counted.result;};
       before.onsuccess=()=>{dropped=countOf(before.result);};
       return ()=>({count,dropped});
+    }),
+    history:(before,limit)=>transact(open,"readonly",rows=>{
+      /** @type {{seq:number,entry:Entry}[]} */
+      const found=[];
+      const walk=rows.openCursor(before===null?null:IDBKeyRange.upperBound(before,true),"prev");
+      walk.onsuccess=()=>{
+        const cursor=walk.result;
+        if(!cursor||found.length>=limit)return;
+        /** @type {unknown} */
+        const value=cursor.value;
+        const seq=cursor.primaryKey;
+        if(typeof seq==="number"&&isThought(value)&&value.type==="decision")found.push(endingOf(rows,seq,value));
+        cursor.continue();
+      };
+      return ()=>pieceOf(found,limit);
     })
   };
+}
+
+/** @param {IDBObjectStore} rows @param {number} seq @param {Decision} decision */
+function endingOf(rows,seq,decision){
+  /** @type {{seq:number,entry:Entry}} */
+  const item={seq,entry:{decision,outcome:null}};
+  const ended=rows.index("key").get([decision.id,"outcome"]);
+  ended.onsuccess=()=>{
+    /** @type {unknown} */
+    const value=ended.result;
+    if(isThought(value)&&value.type==="outcome")item.entry.outcome=value;
+  };
+  return item;
 }
 
 /**
@@ -647,6 +693,8 @@ export function thoughtStore({backend,cap=STORE_CAP,batch=WRITE_BATCH,later=(run
     pending:limit=>ready.then(()=>{offered=active;return active.pending(limit);}),
     /** @param {number} seq */
     confirm:seq=>ready.then(()=>offered===active?active.confirm(seq):undefined),
+    /** @param {{before?:number|null,limit:number}} piece @returns {Promise<Piece>} */
+    history:({before=null,limit})=>ready.then(()=>active.history(before,limit)),
     /** @returns {KeepState} */
     state:()=>({...state}),
     ready

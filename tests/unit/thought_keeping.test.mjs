@@ -16,6 +16,20 @@ function counting(inner=memoryBackend()){
   return {writes,backend:{...inner,write:(records,cap)=>{writes.push(records.length);return inner.write(records,cap);}}};
 }
 
+test("the history gives decisions newest first in pieces, each with its outcome once the trip has ended",async()=>{
+  const store=thoughtStore({backend:memoryBackend(),later});
+  for(const record of [decision(1),decision(2),outcome(1),decision(3),decision(4),outcome(3),decision(5)])await store.add(record);
+  const seen=piece=>piece.entries.map(entry=>entry.decision.order+(entry.outcome?"+":""));
+  const first=await store.history({limit:2});
+  assert.deepEqual(seen(first),["T5","T4"]);
+  const second=await store.history({before:first.next,limit:2});
+  assert.deepEqual(seen(second),["T3+","T2"]);
+  const third=await store.history({before:second.next,limit:2});
+  assert.deepEqual(seen(third),["T1+"]);
+  assert.equal(third.next,null);
+  assert.equal((await store.history({limit:10})).entries[2].outcome?.id,thoughtId(VISIT,"T3",1));
+});
+
 test("a second record with the same id and type is refused and the first one stays",async()=>{
   const store=thoughtStore({backend:memoryBackend(),later});
   assert.equal(await store.add(decision(1)),"added");
