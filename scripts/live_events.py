@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from scripts.live_stage_one import TUNING_EPISODE, Start, device_now, read_stream, seed_of
-from src.world.live_learner import Config, create_learner, final_weights, load_learner, save_learner, stream_set, watch_until
+from src.world.live_learner import Config, Learner, create_learner, final_weights, load_learner, save_learner, stream_set, watch_until
 from src.world.live_memory import MemoryConfig, create_memory_learner, load_memory_learner, save_memory_learner
 from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared
@@ -120,6 +120,15 @@ def jepa_step(folder: Path, old: Path, variant: str, budget: float) -> dict[str,
 
 
 READBACK_CITIES = ("vancouver", "san-diego")
+DISK_LIMIT = 3 * 1024 ** 3
+
+
+def folder_bytes(folder: Path) -> int:
+    return sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+
+
+def state_bytes(learner: Learner) -> int:
+    return sum(3 * v.numel() * v.element_size() for v in learner.params.values()) + sum(v.numel() * v.element_size() for v in learner.fixed.values())
 CODE_FILES = ("src/world/live_learner.py", "src/world/live_streams.py", "src/world/live_tuning.py", "scripts/live_events.py")
 
 
@@ -155,6 +164,8 @@ def jepa_full_step(folder: Path, old: Path, variant: str, group: int, groups: in
     report = {"name": f"{full_name(variant)}/{place.name}", "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS,
               "seconds": round(spent, 1), "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
     if learner.next_second < SECONDS:
+        if folder_bytes(folder) + state_bytes(learner) > DISK_LIMIT:
+            return {**report, "kept": "nothing, its state would pass 3 GB"}
         save_learner(learner, partial)
         return report
     place.mkdir(parents=True, exist_ok=True)
