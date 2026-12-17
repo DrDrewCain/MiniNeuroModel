@@ -997,7 +997,7 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
   |---|---|
   | Readout 1e-3, memory 3e-4 | 0.52 (0.50 by the repo's read-back, see below) |
   | Readout 3e-4, memory 3e-4 | 0.57 |
-  | Step 2's shared-rate run with the gradient let in | 0.37 |
+  | Step 2's shared-rate run with the gradient let in | 0.37 (0.35 by the repo's read-back) |
 
   The oracle gives the readout the exact count, and reaches 0.126. A blurred count leaves the timing near the opening (15 to 22 s) unresolved.
 - **The verdict: repair (a) does not hold.**
@@ -1144,14 +1144,17 @@ After these two tries the line is decided.
 - **One caveat on the read-back:** the trained memories keep changing while they learn, between the fitting half and the test half. That lowers every trained memory's R², most of all at the higher memory rates.
 - **Repair (a)'s figures checked by the repo script.**
   - It gives the same kept shares (0.558 and 0.498) and the same R² for counts of 10 s or more (0.10 and −0.65).
-  - Its R² over all moments is 0.50, not 0.52. The 0.52 came from a scratch script that capped the count at 31 and needed 50 moments on each side. The 0.57 for the other pair is unchanged.
+  - Its R² over all moments is 0.50, not 0.52, and 0.35 for step 2's run with the gradient let in, not 0.37. Those scratch figures capped the count at 31 and needed 50 moments on each side. The 0.57 for the other pair is unchanged.
+  - Every row of the table above is in `data/live-02/readback.json`, written by a single call.
 
 **Changes to try 2's runs (fixed 03:47, before the runs they touch; no result of try 2 has been read).**
 - **Two groups of the candidate ran out of time.** Groups 3 and 4 (3 streams each) reached second 3,558, then stopped at the four-minute limit, and nothing of them was kept.
   - **Correction at 03:58.** Splitting would not help. The two-stream group 5 took as long as the three-stream groups (57.6 ms a second), because the time per second is almost all fixed cost.
   - So a job that runs out of time now saves its state in a temporary folder and goes on in the next job. As ordered, that state is deleted once its forecasts are written.
   - Groups 3 and 4 are run again whole.
-  - The grouping does not change any start's forecasts: each start has its own seeds, draws and weights. Resuming is exact (`tests/unit/test_live_learner.py`).
+  - The grouping does not change any start's forecasts: each start has its own seeds, draws and weights.
+  - Resuming is exact for the latent learner with a decoder, at 1 s of context and without decoding the present (`test_a_run_cut_into_pieces_and_resumed_equals_one_uncut_run`). It was used only for group 4, at second 3,007.
+  - The learner's code did not change across the groups: `git diff 4b0e9e6 HEAD -- src/world/live_learner.py src/world/live_streams.py` is empty.
 - **The untrained frozen encoder runs without training its predictor.** That predictor cannot reach the frozen readout. A test (`test_the_frozen_encoder_readout_is_the_same_with_or_without_training_its_predictor`) shows the readout's forecasts are the same either way.
 - **Bigger groups where the work is lighter.** The frozen encoder and the encoder trained by the labels need much less work per second, so each runs in 2 groups instead of 7.
 - **The scorer** takes a learner only when its groups cover every kept stream at every rate exactly once.
@@ -1185,18 +1188,33 @@ After these two tries the line is decided.
 | Labels-trained encoder against the untrained encoder | +0.0384 [+0.0115, +0.0634] |
 
 - **At matched rates, the candidate is level with the untrained encoder only at 1e-4:** −0.0024 [−0.0173, +0.0134]. At 3e-4 it is −0.0316, and at 1e-3 it is −0.0420.
-- **Watching moved the encoder away from what the crossing needs.** A random projection of the 32 s window serves the readout better.
-- **Even trained straight on the labels, the encoder ends 0.02 behind the raw readout of the same 32 s.** The 128-number bottleneck loses part of the count.
+- **What this does and does not show.**
+  - In the candidate one rate drives both the encoder and the readout. So its best rate is also the one where the encoder moved least.
+  - The frozen opponent's readout took its own best rate (3e-4).
+  - So "watching taught the encoder the wrong thing" is not separated from "the readout chased an encoder that kept moving". That shared rate is the limit of try 2; try 1 had separate rates.
+- **Even trained straight on the labels, the encoder ends 0.021 behind the raw readout of the same 32 s.** Why was not measured.
+- **The best rates are at the edge of the grid.** The candidate, the labels-trained encoder, raw learning with 32 s and the numbers alone are all best at 1e-4, the lowest rate run.
 - **The small version** (width 32, latent 32) reached 0.2069 at 1e-4, against 32 s given directly −0.0797 [−0.1074, −0.0497]. It decides nothing.
 
 **The read-back of the latents does not work.**
 - **What was read back:** seconds closed and pace, from the final weights of vancouver and san-diego (`scripts/live_memory_checks.py --latent`).
-- **It fails its own baseline.** Read back from the 32 s window itself, seconds closed gives R² −1.35 and −9.27 when fitted before minute 45 and tested after. With about 1,600 moments per stream, a ridge of 1 over thousands of numbers overfits.
+- **It fails its own baseline.**
+  - Read back from the 32 s window itself, seconds closed gives R² −1.35 and −9.27 when fitted before minute 45 and tested after.
+  - The 128-number latents fail as badly, down to −70 for the pace.
+  - The cause is not established.
 - **So it is not evidence either way.** For the record, the frozen and labels-trained latents read the count better than the candidate's (san-diego 0.38 and 0.74, against −0.51), and every latent reads the pace badly.
 
 **Disk.**
 - `data/live-02` is 2,852 MB by `du` (MiB), under 3 GB in the units used throughout.
 - A full-width learner keeps 24 to 28 MB. Its temporary state was deleted once its forecasts were written.
 - Nothing older was deleted.
+
+**Time per watched second at full width:**
+
+| Learner | ms per second |
+|---|---|
+| Candidate (6 or 9 starts) | 54 to 70 |
+| Frozen encoder (27 or 30 starts) | 15 to 18 |
+| Labels-trained encoder | 38 to 44 |
 
 **Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays the working answer.

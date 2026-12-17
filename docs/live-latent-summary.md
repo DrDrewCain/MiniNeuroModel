@@ -25,14 +25,16 @@
   - For "blocked within 8 s" the past did not help, so that event was dropped.
 - **Recurrent memories did not learn the count.**
   - The first cell kept only half of itself per second, so it forgot within seconds. The same cell left untrained was therefore no real opponent.
-  - Started to remember on scales of 2 to 32 s, the cell keeps 0.8 to 0.9 per second. Even so, the count does not read back from it.
-  - One hour of a stream, a few hundred waits, does not teach a memory to count from the labels.
-- **Watching aimed the encoder away from the crossing.**
-  - Predicting future latents, with SIGReg, left the encoder worse for this event than the same encoder untrained: −0.014 [−0.025, −0.000].
-  - The crossing's count is a small part of what there is to predict.
-- **The encoder's bottleneck costs part of the count.** Even trained straight on the labels, it ends 0.02 behind a readout of the same 32 s window.
+  - Started to remember on scales of 2 to 32 s, the cell keeps 0.8 to 0.9 per second. Even so, trained by the labels, it is only level with its own untrained start: +0.002 [−0.026, +0.029].
+  - Over one hour of a stream (a few hundred waits), the labels did not teach either memory what 32 s given directly provides.
+- **Watching did not help the encoder.**
+  - With future latents and SIGReg, the trained encoder ends behind the same encoder untrained: −0.014 [−0.025, −0.000].
+  - At matched rates the two are level only at the lowest rate, 1e-4.
+  - One rate drove both the encoder and its readout. So this does not separate "learned the wrong thing" from "a readout chasing a moving encoder".
+- **Even trained straight on the labels, the encoder ends 0.021 behind a readout of the same 32 s window.** Why was not measured.
+- **Several best rates sit at the edge of the grid:** 1e-4, the lowest rate run.
 - **For the next attempt.**
-  - On this machine each watched second costs mostly fixed overhead: 47 ms, plus about 1.2 ms per extra start.
+  - On this machine each watched second costs mostly fixed overhead: at full width, 54 to 70 ms for the JEPA learner, whether it ran 6 or 9 starts.
   - Disk goes on saved optimiser state, not on results. A full-width learner keeps only forecasts, seeds, rates, the code hash and two streams' final weights, about 25 MB.
 
 **What stays.** The page keeps raw learning with 32 s given directly. The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`).
