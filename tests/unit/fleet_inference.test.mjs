@@ -97,3 +97,18 @@ test("a package that does not match or does not fit fails for good, says so plai
     assert.match(modelCard(h.model.status()).lines[0],/^Could not load · (the file layer-3\.bin does not match the package's list of files|the package's list of files is not the one this page was built for|no room in memory for 1,013 MB of weights) · the simulator goes on without it$/);
   }
 });
+
+test("a load the server did not answer starts again with the pauses, and a package that does not match after that still fails for good",()=>{
+  const h=harness();
+  h.made[0].say({type:"error",passing:true,message:"the page could not reach the model's file manifest.json"});
+  assert.deepEqual([h.model.status().state,h.model.status().retryMs,h.alive()],["restarting",0,0]);
+  assert.equal(modelCard(h.model.status()).lines[0],"Starting again now · the page could not reach the model's file manifest.json");
+  h.fire(0);
+  h.made[1].say({type:"error",passing:true,message:"the server answered 503 for layer-3.bin"});
+  assert.deepEqual([h.model.status().state,h.model.status().retryMs],["restarting",10000]);
+  h.fire(10000);
+  h.ready(h.made[2]);
+  assert.deepEqual([h.model.status().state,h.alive()],["ready",1]);
+  h.made[2].say({type:"error",passing:false,message:"MiniMac-13 manifest mismatch"});
+  assert.deepEqual([h.model.status().state,h.alive(),h.made.length],["failed",0,3]);
+});

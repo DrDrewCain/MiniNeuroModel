@@ -86,7 +86,10 @@ export function startModel({worker=()=>new Worker("/minimac_worker.js",{type:"mo
           status.state="ready";status.readyMs=clock()-started;world=data.world??null;
           timer(()=>{if(service===made)made.postMessage({type:"warm"});},warmAfter);
         }
-        if(data?.type==="error")fail(typeof data.message==="string"?data.message:"the package was refused");
+        if(data?.type==="error"){
+          const message=typeof data.message==="string"?data.message:"the package was refused";
+          if(data.passing===true)restart(message);else fail(message);
+        }
         if(data?.type==="predicted")pending.get(data.key)?.(Array.isArray(data.outcomes)?{latents:data.latents,outcomes:data.outcomes,routes:data.routes,ms:data.ms}:null);
         if(data?.type==="hidden")answered(data);
         changed();
