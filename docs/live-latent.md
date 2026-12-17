@@ -3,9 +3,17 @@
 **Status: plan only, fixed on 2026-12-16 before any run of it.** The only thing measured is the cost of one learning step in Node, on random weights and random numbers. That is plan evidence, like the timing shard in `latent-few-labels.md`. Results will go at the end of this file, with any change after a run listed and its reason given.
 
 **After Track A and the ceilings ran, before this plan was reported** (see `latent-few-labels.md`):
-- **The latent stays at 128.** The ceilings do not argue for a wider one. PCA to 128 columns falls short of the mark (0.695 against 0.719), but the raw anchor frame's 96 numbers pass (0.802); PCA keeps variance, not facts.
-  - **A latent of 256 is the coordinator's option, not part of this plan.** It would cost 391 ms a step instead of 293 ms (context 4, both objectives, batch 32; table below). It would also need two pretraining runs for warm, not one, because no trained encoder of that size exists.
-- **The eye page is weakened by Track A.** MiniMac-13's mean hidden state of the short text lost to the 21 raw facts and to a random map of them, on blocked and progress at both horizons. That page stays a description, not a proposal; see its section.
+- **The latent stays at 128.** The ceilings do not argue for a wider one. PCA to 128 columns falls short of the mark (0.695 against 0.719), but the raw anchor frame's 96 numbers pass (0.802). PCA keeps variance, not facts. The coordinator decided against 256.
+- **The eye page is not built.** Track A counts against it.
+
+**Changed on 2026-12-16, before any run of this plan: the cold learner is the case that counts.**
+- **The candidate.** The cold learner is the named candidate everywhere.
+- **Question 4** becomes cold against raw learning live; warm against raw is secondary.
+- **Choices.** Every choice is made for the cold learner. Warm takes them over and chooses only its own rate.
+- **The main figure** is cold's learning curve.
+- **Two stages.**
+  - **Stage one needs no pretraining.** It runs cold and its opponents on both the unswitched and the switched streams.
+  - **Stage two** only asks whether a head start helps, and it comes after the stage-one report. If cold fails question 1, stage two does not start. Instead, the report says why, from the health, the scaling in the first minutes, the rate and the thin early replay, because the learner then needs repair, not a head start.
 
 ## Why this replaces the frozen encoder
 
@@ -107,7 +115,7 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 - blocked at 3 s, scored by the Brier score of each forecast as it was made;
 - the four new cities, with 20 starts each, paired by start;
 - a 95% stratified bootstrap over starts within each city, with 10,000 draws, pooled as the mean of the four city means;
-- every learner on objective (ii).
+- every learner on objective (ii), with the context, rate and μ chosen for the cold learner.
 
 **Windows.**
 - "At 60 minutes" means the Brier over moments anchored in watched seconds 3,000 to 3,591.
@@ -115,15 +123,24 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 
 **"Worse"** means the whole 95% interval lies on the worse side.
 
+**Stage one answers questions 1 and 4:**
 1. **Does it learn from nothing?** Cold at 60 minutes, against constant velocity and against the untrained frozen encoder. It must beat both.
+4. **Is the latent worth having, for a learner that starts from nothing?** Cold against raw learning live, at 60 minutes, at 95%.
+
+**Stage two answers questions 2 and 3,** and only asks whether a head start helps:
 2. **Does earlier training help it learn?** Warm against cold over the first 30 minutes, which warm must win. And warm must not be worse at 60 minutes.
 3. **Does going on learning matter?** Warm against warm frozen, at 60 minutes.
-4. **Is the latent worth having?** Warm, named now, against raw learning live, at 60 minutes. It is named because it has watched 29 cities: if the latent is ever worth having, it should be worth it there.
 
 **Secondary, where a win needs 99.4%:**
-- (ii) against (i), for cold and for warm, at 60 minutes;
+- warm against raw learning live, at 60 minutes (stage two);
+- (ii) against (i), for cold (stage one) and for warm (stage two), at 60 minutes;
 - the other five measures;
 - each ten-minute window.
+
+**The main figure: cold's learning curve,** which is descriptive and not a fifth question.
+- The Brier of blocked at 3 s in each five-minute window, from minute 0 to 60.
+- Cold is drawn beside raw learning live, the untrained frozen encoder, constant velocity and the plain rate. Each line is pooled over the four cities and 20 starts.
+- The figure names the first five-minute window from which cold is better than constant velocity and stays better in every later window. "Better" here means the pooled mean only, with no interval.
 
 **Health, watched during the stream.**
 - Every watched minute, the effective rank and the spread (the mean standard deviation per dimension) are taken over the latents of the last 1,024 pool moments, under the current weights.
@@ -132,6 +149,8 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 ## The world changes half way
 
 - **The stream.** A second stream for each start: minutes 0 to 30 come from city A's episode with that start's number, and minutes 30 to 60 from city B's. The learner is not told.
+  - **Stage one** runs it for cold, raw learning live and the untrained frozen encoder, with constant velocity and the plain rate beside them. What a learner that started from nothing does in a new city is part of the same question.
+  - **Stage two** adds warm and warm frozen.
   - The pairs are Boston → Kyiv, Kyiv → Mexico City, Mexico City → Sydney and Sydney → Boston.
   - The pool keeps A's moments, because they are its own past.
 - **Recovery** is the number of minutes after the switch until the learner's Brier over the last 5 minutes is at or below its reference.
@@ -144,17 +163,27 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 
 - **Tuning streams:** episode 3, which is held back from the encoder's training because 3 mod 7 = 3, from each of the first 12 training cities in alphabetical order. These are Amsterdam, Bangkok, Barcelona, Beijing, Berlin, Cairo, Chicago downtown, Hong Kong, Las Vegas, Los Angeles, Miami and Moscow.
 - **The criterion** is the Brier of blocked at 3 s over minutes 30 to 60.
-- **Choices,** made in this order, each fixed before the next:
+- **Choices,** all made for the cold learner, in this order, each fixed before the next:
   1. learning rate and context for the cold learner on objective (i): rate from 3e-4, 1e-3 and 3e-3, and context from 1 and 4;
   2. μ for (ii), from 0.1 and 0.5, at that rate and context;
-  3. the learning rate for warm, for the raw readout and for the untrained frozen readout, each from the same three rates.
+  3. the learning rate for the raw readout and for the untrained frozen readout, each from the same three rates (stage one);
+  4. warm takes over the context and μ and chooses only its own rate, from the same three (stage two).
 - **No stopping anywhere.** Every run goes the full 60 minutes.
 
 ## Size of the runs
 
-- **Learners on each stream:** cold, warm and warm frozen, each on both objectives, is six. The raw and untrained frozen readouts make eight. Constant velocity and the plain rate cost nothing.
+- **Stage one:**
+  - the test that one batched step equals 20 separate ones;
+  - the first timed piece;
+  - choices 1 to 3;
+  - then cold on both objectives, raw learning live and the untrained frozen encoder, on the unswitched and the switched streams of the four new cities.
+  - Constant velocity and the plain rate cost nothing.
+- **Stage two:**
+  - the pretraining run for warm (ii), with stage one's context, rate and μ, under a 4,000-step cap;
+  - then warm's rate;
+  - then warm and warm frozen on both objectives, on both kinds of stream.
 - **Batching.** The 20 starts of a city run as one batched model, with each start keeping its own weights. A test must show that one batched step equals 20 separate steps before anything runs.
-- **Count:** for each of the four cities, 8 learners × 3,600 batched steps; the switched streams the same again; the tuning about 14 runs of 3,600 batched steps; and the pretraining run for warm (ii).
+- **Count:** for each city and each kind of stream, 4 learners × 3,600 batched steps in stage one and 4 more in stage two. The tuning is about 14 runs of 3,600 batched steps, plus the pretraining run.
 - **Time.** This is likely two to three hours of the heavy lane, in pieces of four minutes. The first piece measures a batched step, and the plan is resized if the estimate is wrong. The browser engineer's page work keeps first place in the lanes.
 
 ## Cost on the page
