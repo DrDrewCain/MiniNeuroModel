@@ -1,6 +1,6 @@
 # Learning the latent live
 
-**Status: plan only, fixed on 2026-12-16 before any run of it.** The only thing measured is the cost of one learning step in Node, on random weights and random numbers. That is plan evidence, like the timing shard in `latent-few-labels.md`. Results will go at the end of this file, with any change after a run listed and its reason given.
+**Status: stage one ran on 2026-12-16. Cold failed question 1, so stage two has not started. The plan below was fixed before any run; results are at the end, with any change after a run listed and its reason given.**
 
 **After Track A and the ceilings ran, before this plan was reported** (see `latent-few-labels.md`):
 - **The latent stays at 128.** The ceilings do not argue for a wider one. PCA to 128 columns falls short of the mark (0.695 against 0.719), but the raw anchor frame's 96 numbers pass (0.802). PCA keeps variance, not facts. The coordinator decided against 256.
