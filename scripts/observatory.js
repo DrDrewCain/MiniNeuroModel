@@ -291,7 +291,7 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
     totals.hidden = nothing;
     calm.hidden = !nothing;
     setText(totals, totalsLine(sums));
-    setText(calm, !rows.length ? "No machines on this site yet." : sums.open ? "No deliveries yet · " + sums.open + " on the way" : "No deliveries yet");
+    setText(calm, !rows.length ? "No machines on this site yet." : current?.quiet ?? (sums.open ? "No deliveries yet · " + sums.open + " on the way" : "No deliveries yet"));
     const seen = new Set();
     rows.forEach((row, k) => {
       const view = views.get(row.id) ?? views.set(row.id, rowView(pick)).get(row.id);
