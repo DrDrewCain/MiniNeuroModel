@@ -137,9 +137,10 @@ export function serveLearner({post,store}){
     }
     if(data.type==="drop")learner.drop(job);
     if(data.type==="deliver"&&isName(data.kind)&&isName(data.machine)){
+      const stated=learner.statedOf(job),joined=learner.joinedOf(job);
       const scored=learner.deliver(job,{outcome:isEstimate(data.outcome)?data.outcome:{seconds:NaN,energy:NaN},teaches:data.teaches===true});
       if(!scored)return;
-      post({type:"scored",place,job,kind:data.kind,machine:data.machine,error:scored.error,taught:taughtOf(learner),kindStatus:learner.kind(data.kind),machineStatus:learner.machine(data.machine)});
+      post({type:"scored",place,job,kind:data.kind,machine:data.machine,error:scored.error,stated,joined,taught:taughtOf(learner),kindStatus:learner.kind(data.kind),machineStatus:learner.machine(data.machine)});
       await keep(scored.lesson);
     }
   }

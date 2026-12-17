@@ -407,6 +407,36 @@ test("once MiniMac is closer by enough, the card states its number after its rea
   assert.equal(live.lines("D2")[0],"Last delivery took 1 min 2 s, MiniMac had expected "+said.replace(/^MiniMac expects /,"").replace(/ and .*$/,"").replace(/\.$/,"")+".");
 });
 
+test("a trip that ends between the end of a pass and the learner's reply keeps MiniMac's reading, as the learner scored it",async()=>{
+  let holding=false;
+  const workers=[];
+  const made=world({worker:store=>{const worker=heldWorker(store,message=>holding&&message.type==="heard");workers.push(worker);return worker;}});
+  const {live,learner,model,offer,trip}=made;
+  model.state="ready";
+  await settle();
+  const xs=Array.from({length:40},(_,n)=>100+(n*37)%900);
+  for(const [n,x] of xs.entries()){
+    offer("S"+n,"D1",{pickup:{x,z:0}});model.answer(0,x/100);await settle();trip("S"+n,"D1",{seconds:30+x/20,energy:4+x/200});await settle();
+  }
+  assert.equal(learner.kind("drone").gates.seconds.open,true);
+  offer("S99","D2",{pickup:{x:600,z:0}});
+  await settle();
+  const atOffer=learner.expected("S99#1",JOINED);
+  holding=true;
+  model.answer(0,6);
+  await settle();
+  assert.equal(workers[0].held.length,1,"the learner's reply is still on its way");
+  trip("S99","D2",{seconds:62});
+  holding=false;
+  for(const send of workers[0].held.splice(0))send();
+  await settle();
+  const answer=live.answerOf("S99","D2");
+  assert.equal(answer?.stated?.seconds.read,true,"MiniMac had read the order");
+  assert.ok(answer?.minimac&&atOffer&&answer.minimac.seconds!==atOffer.seconds,"MiniMac's number is the one with its reading");
+  assert.equal(answer?.stated?.seconds.value,answer?.minimac?.seconds);
+  assert.match(live.lines("D2")[0],/^Last delivery took 1 min 2 s, MiniMac had expected \d/);
+});
+
 const deadWorker=()=>{const worker={onmessage:null,onerror:null,terminate(){},postMessage(){}};setImmediate(()=>worker.onerror?.());return worker;};
 const deafWorker=store=>{const worker=learnerWorker(store),post=worker.postMessage;worker.postMessage=message=>{if(message.type!=="deliver")post(message);};return worker;};
 

@@ -64,7 +64,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   /** @type {Map<string,Stated>} */
   const stated=new Map();
   const live=new Set();
-  /** @type {Map<string,{place:string|null,settle:(kept:boolean)=>void}>} */
+  /** @type {Map<string,{place:string|null,settle:(kept:boolean)=>void,scored:(stated:Stated,joined:Estimate|null)=>void}>} */
   const lessons=new Map();
   /** @type {string|null} */
   let saving=null;
@@ -94,6 +94,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
     if(data.type==="saved")settle(key,true);
     if(data.type==="unkept")settle(key,false);
     if(data.type!=="scored")return;
+    if(isStated(data.stated))lesson.scored(data.stated,isEstimate(data.joined)?data.joined:null);
     const learned=taughtBy(data.taught)>before,unkept=data.place===state.place&&state.unkept!==null;
     if(learned&&!unkept)saving=key;
     else settle(key,false);
@@ -155,8 +156,8 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
     offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
     hear(job,vector){send({type:"hear",place:state.place,job,head:MINIMAC_HEAD,vector});},
-    /** @param {string} job @param {{kind:string,machine:string,outcome:Estimate,teaches:boolean}} done @returns {Promise<boolean>} */
-    deliver(job,done){
+    /** @param {string} job @param {{kind:string,machine:string,outcome:Estimate,teaches:boolean}} done @param {(stated:Stated,joined:Estimate|null)=>void} [scored] @returns {Promise<boolean>} */
+    deliver(job,done,scored=()=>{}){
       const offered=live.has(job);
       expected.delete(job);live.delete(job);stated.delete(job);
       if(!service||!done.teaches||!offered){send({type:"deliver",place:state.place,job,...done});return Promise.resolve(false);}
@@ -164,7 +165,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       /** @type {Promise<boolean>} */
       const kept=new Promise(resolve=>{
         const stop=wait(()=>settle(key,false),LESSON_WAIT_MS);
-        lessons.set(key,{place:state.place,settle:value=>{stop();resolve(value);}});
+        lessons.set(key,{place:state.place,settle:value=>{stop();resolve(value);},scored});
       });
       send({type:"deliver",place:state.place,job,...done});
       return kept;
@@ -234,7 +235,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const offers=new Map();
   /** @type {Map<string,string>} */
   const current=new Map();
-  /** @type {Map<string,{took:number,shown:Shown|null}>} */
+  /** @type {Map<string,{job:string,took:number,shown:Shown|null}>} */
   const last=new Map();
   /** @type {Map<string,string>} */
   const kinds=new Map();
@@ -362,9 +363,16 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const seconds=report.seconds,energy=report.energy,expected=learner.expected(known.key),wasHeard=heard.has(known.key);
     const stated=learner.stated(known.key),minimac=ownOf(known.key),shown=shownNumber({answer:{stated,minimac},ended:true});
     heard.delete(known.key);
-    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,shown});
+    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{job,took:seconds,shown});
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
-    const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true}):Promise.resolve(false);
+    /** @param {Stated} scored @param {Estimate|null} joined */
+    const asScored=(scored,joined)=>{
+      const done=finished.get(job),said=last.get(known.machine);
+      if(done?.kept===kept){done.stated=scored;done.minimac=joined;}
+      if(said?.job===job)said.shown=shownNumber({answer:{stated:scored,minimac:joined},ended:true});
+      tell();
+    };
+    const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true},stated&&wasHeard?asScored:undefined):Promise.resolve(false);
     if(!lesson)learner.drop(known.key);
     finished.set(job,{machine:known.machine,heard:wasHeard,expected,stated,minimac,kept});
     trim(finished,OPEN_LIMIT);
