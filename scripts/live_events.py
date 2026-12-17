@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -10,13 +12,13 @@ import numpy as np
 import torch
 
 from scripts.live_stage_one import TUNING_EPISODE, Start, device_now, read_stream, seed_of
-from src.world.live_learner import Config, create_learner, load_learner, save_learner, stream_set, watch_until
+from src.world.live_learner import Config, create_learner, final_weights, load_learner, save_learner, stream_set, watch_until
 from src.world.live_memory import MemoryConfig, create_memory_learner, load_memory_learner, save_memory_learner
 from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
 from src.world.live_scores import waits_in
-from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells, rate_cells, scored_of
+from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells, rate_cells, scored_of, stream_groups
 from src.world.motion import load_motion
 
 LONGEST = 32
@@ -114,6 +116,57 @@ def jepa_step(folder: Path, old: Path, variant: str, budget: float) -> dict[str,
     config = Config(kind=kind, context=LONGEST, width=JEPA_WIDTH, latent=JEPA_WIDTH, watch=watch, through=through, measures=(EVENTS[1],), decode_now=decode > 0)
     starts = kept_starts(folder, GRID)
     return learner_run(folder, old, f"{EVENTS[1]}-jepa-{variant}", starts, config, [decode] * len(starts), budget)
+
+
+READBACK_CITIES = ("vancouver", "san-diego")
+CODE_FILES = ("src/world/live_learner.py", "src/world/live_streams.py", "src/world/live_tuning.py", "scripts/live_events.py")
+
+
+def code_hash() -> dict[str, str]:
+    root = Path(__file__).resolve().parents[1]
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    return {"commit": commit, "sha256": hashlib.sha256(b"".join((root / f).read_bytes() for f in CODE_FILES)).hexdigest()}
+
+
+def full_name(variant: str) -> str:
+    return f"{EVENTS[1]}-jepa256-{variant}"
+
+
+def jepa_full_step(folder: Path, old: Path, variant: str, group: int, groups: int, rates: tuple[float, ...], budget: float) -> dict[str, object]:
+    began = time.monotonic()
+    kind, watch, through, decode = JEPA_VARIANTS[variant]
+    config = Config(kind=kind, context=LONGEST, watch=watch, through=through, measures=(EVENTS[1],), decode_now=decode > 0)
+    cities = stream_groups(kept_cities(folder), groups)[group]
+    starts = [s for s in starts_for(rates) if s.city in cities]
+    place = folder / "runs" / full_name(variant) / f"group-{group}-of-{groups}"
+    if (place / "forecasts.npy").exists():
+        return {"name": place.name, "done": True, "skipped": True}
+    data = stream_set([event_stream(folder, old, s.city, EVENTS[1]) for s in starts], torch.float32, device_now(), (EVENTS[1],), FIRST_MOMENT)
+    learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], [decode] * len(starts))
+    watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 10)
+    spent = time.monotonic() - began
+    report = {"name": f"{full_name(variant)}/{place.name}", "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
+              "per_step_ms": round(1000 * spent / max(learner.next_second, 1), 1)}
+    if learner.next_second < SECONDS:
+        return report
+    place.mkdir(parents=True, exist_ok=True)
+    picked = [k for k, s in enumerate(starts) if s.city in READBACK_CITIES]
+    if picked:
+        torch.save(final_weights(learner, picked), place / "weights.pt")
+    (place / "setup.json").write_text(json.dumps({"config": asdict(config), "decodes": [decode] * len(starts), "starts": [asdict(s) for s in starts], "code": code_hash(),
+                                                  "weights_for": [starts[k].name for k in picked]}, indent=1) + "\n")
+    np.save(place / "forecasts.npy", learner.forecasts)
+    return report
+
+
+def full_cells(folder: Path, variant: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[float, np.ndarray]:
+    groups = sorted((folder / "runs" / full_name(variant)).glob("group-*"))
+    expected = {int(g.name.split("-of-")[1]) for g in groups}
+    if len(expected) != 1 or len(groups) != expected.pop() or not all((g / "forecasts.npy").exists() for g in groups):
+        return {}
+    starts = [Start(**s) for g in groups for s in json.loads((g / "setup.json").read_text())["starts"]]
+    forecasts = np.concatenate([np.load(g / "forecasts.npy").astype(np.float64) for g in groups])
+    return rate_cells(forecasts, [(s.city, s.rate) for s in starts], kept, truths, scored)
 
 
 def learner_run(folder: Path, old: Path, name: str, starts: list[Start], config: Config, decodes: list[float], budget: float, oracle: bool = False) -> dict[str, object]:
@@ -266,11 +319,16 @@ def best_pair(pairs: dict[str, np.ndarray]) -> str:
     return min(pairs, key=lambda k: float(np.nanmean(pairs[k])))
 
 
+def finished(folder: Path, run: str) -> bool:
+    state = folder / "runs" / run / "state.pt"
+    return state.exists() and int(torch.load(state, weights_only=False, map_location="cpu")["next_second"]) >= SECONDS
+
+
 def pairs_of(folder: Path, pattern: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
              forecasts_file: str = "forecasts.npy") -> dict[str, np.ndarray]:
     found = {}
     for run in sorted((folder / "runs").glob(pattern)):
-        if not (run / forecasts_file).exists():
+        if not (run / forecasts_file).exists() or not finished(folder, run.name):
             continue
         readout = float(json.loads((run / "setup.json").read_text())["readout_rate"])
         for memory_rate, errors in run_cells(folder, run.name, kept, truths, scored, forecasts_file).items():
@@ -293,19 +351,22 @@ def tries_report(folder: Path, old: Path) -> dict[str, object]:
     opponents = {"plain_rate": best_cells(plain), "numbers_alone": best_cells(raw[1]), "numbers_32s": best_cells(raw[32])}
     out: dict[str, object] = {"streams": kept}
     pairs = pairs_of(folder, f"{EVENTS[1]}-memory-chrono-r*", kept, truths, scored)
-    if pairs and (folder / "runs" / f"{EVENTS[1]}-memory-chrono-untrained" / "forecasts.npy").exists():
+    if pairs and finished(folder, f"{EVENTS[1]}-memory-chrono-untrained"):
         chosen = best_pair(pairs)
         untrained = run_cells(folder, f"{EVENTS[1]}-memory-chrono-untrained", kept, truths, scored)
         fresh = pairs_of(folder, f"{EVENTS[1]}-memory-chrono-r*", kept, truths, scored, "fresh.npy")
         out["try_1"] = {"brier": {k: float(np.nanmean(v)) for k, v in pairs.items()}, "fresh_brier": {k: float(np.nanmean(v)) for k, v in fresh.items()},
                         "untrained": mean_of(untrained), "best": chosen,
                         "against": {**{o: interval(pairs[chosen], v) for o, v in opponents.items()}, "untrained": interval(pairs[chosen], best_cells(untrained))}}
-    jepa = {v: run_cells(folder, f"{EVENTS[1]}-jepa-{v}", kept, truths, scored) for v in JEPA_VARIANTS if (folder / "runs" / f"{EVENTS[1]}-jepa-{v}" / "forecasts.npy").exists()}
+    jepa = {v: run_cells(folder, f"{EVENTS[1]}-jepa-{v}", kept, truths, scored) for v in JEPA_VARIANTS if finished(folder, f"{EVENTS[1]}-jepa-{v}")}
+    full = {v: cells for v in JEPA_VARIANTS if (cells := full_cells(folder, v, kept, truths, scored))}
+    if "candidate" in full:
+        grids = {"plain_rate": plain, "numbers_alone": raw[1], "numbers_32s": raw[32], **({"untrained_frozen": full["frozen"]} if "frozen" in full else {})}
+        out["try_2"] = {"brier": {v: mean_of(c) for v, c in full.items()}, "candidate": {o: against(full["candidate"], g, DRAWS, 0) for o, g in grids.items()},
+                        **({"labels": {o: against(full["labels"], g, DRAWS, 0) for o, g in grids.items()}} if "labels" in full else {})}
     if "candidate" in jepa:
-        grids = {"plain_rate": plain, "numbers_alone": raw[1], "numbers_32s": raw[32], **({"untrained_frozen": jepa["frozen"]} if "frozen" in jepa else {})}
-        out["try_2"] = {"brier": {v: mean_of(c) for v, c in jepa.items()},
-                        "candidate": {o: against(jepa["candidate"], g, DRAWS, 0) for o, g in grids.items()},
-                        **({"labels": {o: against(jepa["labels"], g, DRAWS, 0) for o, g in grids.items()}} if "labels" in jepa else {})}
+        out["try_2_small"] = {"brier": {v: mean_of(c) for v, c in jepa.items()},
+                              "candidate": {o: against(jepa["candidate"], g, DRAWS, 0) for o, g in {"plain_rate": plain, "numbers_alone": raw[1], "numbers_32s": raw[32]}.items()}}
     return out
 
 
@@ -333,7 +394,10 @@ def checks_report(folder: Path, old: Path) -> dict[str, object]:
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
     cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks", "chrono",
-                                        "chrono-untrained", "jepa", "score-tries"), required=True)
+                                        "chrono-untrained", "jepa", "jepa-full", "score-tries"), required=True)
+    cli.add_argument("--group", type=int, default=0)
+    cli.add_argument("--groups", type=int, default=4)
+    cli.add_argument("--rates", type=float, nargs="+", default=list(GRID))
     cli.add_argument("--jepa", choices=tuple(JEPA_VARIANTS), default="candidate")
     cli.add_argument("--readout-rate", type=float, default=3e-4)
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
@@ -366,6 +430,8 @@ def main() -> None:
         result = chrono_untrained_step(args.folder, args.old, args.budget)
     elif args.step == "jepa":
         result = jepa_step(args.folder, args.old, args.jepa, args.budget)
+    elif args.step == "jepa-full":
+        result = jepa_full_step(args.folder, args.old, args.jepa, args.group, args.groups, tuple(args.rates), args.budget)
     elif args.step == "score-tries":
         result = tries_report(args.folder, args.old)
         (args.folder / "tries.json").write_text(json.dumps(result, indent=1) + "\n")
