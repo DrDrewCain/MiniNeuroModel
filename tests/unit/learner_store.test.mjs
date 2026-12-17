@@ -102,3 +102,29 @@ test("the reply to a delivery carries the number stated before its lesson, never
   const again=posts.findLast(message=>message.type==="heard"&&message.job==="Q#2");
   assert.notDeepEqual(again.joined,heard.joined,"the lesson moved MiniMac, so a number made after the outcome would differ");
 });
+
+test("one service moves between places with nothing of one place in the other, and each comes back as it was",async()=>{
+  const random=seeded(12),posts=[],store=mapStore();
+  const serve=serveLearner({post:message=>posts.push(message),store});
+  await serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  for(let n=1;n<=60;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    serve({type:"offer",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D1",t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+    serve({type:"hear",place:"camp",job:"S"+n+"#1",head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+    await serve({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D1",outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const camp=posts.findLast(message=>message.type==="scored").kindStatus;
+  assert.equal(camp.gates.seconds.open,true);
+  await serve({type:"use",place:"chicago",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const fresh=posts.findLast(message=>message.type==="used");
+  assert.equal(fresh.place,"chicago");
+  assert.deepEqual(fresh.kinds,{});
+  assert.equal(fresh.taught[RAW_HEAD]??0,0);
+  await serve({type:"offer",place:"chicago",job:"C1#1",kind:"drone",machine:"D1",t:1,quote:{seconds:90,energy:5},inputs:{[RAW_HEAD]:Array.from({length:14},()=>500)}});
+  const offered=posts.findLast(message=>message.type==="expected");
+  assert.deepEqual([offered.stated.seconds.by,offered.stated.seconds.planner],["planner",90],"no usual miss and no comparison from the camp");
+  await serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const back=posts.findLast(message=>message.type==="used");
+  assert.equal(back.taught[RAW_HEAD],60);
+  assert.deepEqual(back.kinds.drone.gates,camp.gates);
+});

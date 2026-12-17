@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {shownNumber,keptStated,createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
+import {shownNumber,keptStated,createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,opensWith,GATE} from "../../scripts/stated_number.js";
 
 const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
 const sd=xs=>{const m=mean(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
@@ -121,4 +121,10 @@ test("one function says which number is stated and whose: under way, once the tr
   assert.deepEqual(shownNumber({answer:{stated,minimac},outcome:{}}),keptStated(stated,minimac),"an outcome of version 1 falls back to what the page holds");
   assert.equal(shownNumber({answer:{heard:true,expected:null}}),null);
   assert.equal(shownNumber({answer:null,outcome:null}),null);
+});
+
+test("close to the threshold the spread divides by n-1, not n",()=>{
+  const rows=mean=>Array.from({length:10},(_,i)=>({seq:i,minimac:2,planner:2+mean+(i<5?1:-1)}));
+  assert.equal(opensWith(rows(.415),false),false,"the lower bound is -0.012 with n-1 and would be +0.010 with n");
+  assert.equal(opensWith(rows(.43),false),true,"the lower bound is +0.003 with n-1");
 });

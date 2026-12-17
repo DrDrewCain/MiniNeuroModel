@@ -422,3 +422,21 @@ test("a missing or absurd usual miss is treated as none",()=>{
   back.offer({job:"q",kind:"drone",machine:"D1",t:300,quote,inputs:{raw:x}});
   assert.notEqual(back.statedOf("q").seconds.planner,quote.seconds,"a sound usual miss is kept");
 });
+
+test("the number scored is the one stated at the offer, not one made at the delivery",()=>{
+  const live=blended(),random=seeded(42);
+  blendRun(live,{count:5,random});
+  const x=facts(random);
+  live.offer({job:"early",kind:"drone",machine:"D2",t:5,quote:quoteOf(x),inputs:{raw:x}});
+  live.hear("early","hidden",seen(x));
+  const stated=live.statedOf("early");
+  assert.equal(stated.seconds.by,"planner");
+  assert.notEqual(stated.seconds.value,quoteOf(x).seconds,"the planner's number at the offer has its usual miss of five deliveries");
+  blendRun(live,{count:80,random,from:5});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  live.offer({job:"probe",kind:"drone",machine:"D2",t:90,quote:quoteOf(x),inputs:{raw:x}});
+  assert.equal(live.statedOf("probe").seconds.by,"minimac","the same order offered now would be MiniMac's");
+  const done=live.deliver("early",{outcome:rule(x),teaches:true});
+  assert.ok(Math.abs(done.error[STATED].seconds-(stated.seconds.value-rule(x).seconds))<1e-9);
+  assert.ok(Math.abs(done.error[STATED].energy-(stated.energy.value-rule(x).energy))<1e-9);
+});
