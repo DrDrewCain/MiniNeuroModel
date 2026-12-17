@@ -162,3 +162,13 @@ def waits_in(scored: np.ndarray, window: tuple[int, int]) -> np.ndarray:
 def best_rate(cells: dict[float, np.ndarray], keep: np.ndarray) -> float:
     means = {rate: float(np.nanmean(errors[keep])) for rate, errors in cells.items()}
     return min(means, key=lambda rate: means[rate])
+
+
+def readback_r2(fit_x: np.ndarray, fit_y: np.ndarray, test_x: np.ndarray, test_y: np.ndarray, ridge: float = 1.0) -> np.ndarray:
+    design = np.c_[fit_x, np.ones(len(fit_x))]
+    weights = np.linalg.solve(design.T @ design + ridge * np.eye(design.shape[1]), design.T @ fit_y)
+    predicted = np.c_[test_x, np.ones(len(test_x))] @ weights
+    total = ((test_y - test_y.mean(axis=0)) ** 2).sum(axis=0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out: np.ndarray = np.where(total > 1e-12, 1 - ((predicted - test_y) ** 2).sum(axis=0) / np.where(total > 1e-12, total, 1.0), np.nan)
+    return out

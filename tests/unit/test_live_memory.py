@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from src.world.live_learner import StreamSet, gather, scale_of, stream_set
-from src.world.live_memory import (MemoryConfig, MemoryLearner, cell, create_memory_learner, load_memory_learner, read_loss, save_memory_learner, starting_states,
+from src.world.live_memory import (MemoryConfig, MemoryLearner, cell, create_memory_learner, load_memory_learner, read_loss, replayed, save_memory_learner, starting_states,
                                    unrolled, watch_until)
 from src.world.live_streams import EVENTS, Stream, running_scale
 from tests.unit.test_live_learner import event_streams
@@ -123,3 +123,79 @@ def test_a_float32_memory_learner_on_the_apple_gpu_watches_and_forecasts() -> No
     found = event_streams([1, 2], 60, 1)
     learner, _ = memory_run(small(found), found, [1, 2], 50, "mps", torch.float32)
     assert np.isfinite(learner.forecasts[:, 5:50][~np.isnan(learner.forecasts[:, 5:50])]).all() and learner.next_second == 50
+
+
+LABELS = replace(SMALL, watch=False, through=True, warmup=5)
+
+
+def labels_run(found: list[Stream], seeds: list[int], end: int, rates: list[float], memory_rates: list[float],
+               config: MemoryConfig | None = None) -> tuple[MemoryLearner, StreamSet]:
+    chosen = config or replace(LABELS, frame=found[0].frames.shape[2])
+    data = stream_set(found, torch.float64, torch.device("cpu"), chosen.measures, chosen.unroll + chosen.warmup - 1)
+    learner = create_memory_learner(chosen, data, seeds, rates, memory_rates)
+    watch_until(learner, data, end, budget=1e9)
+    return learner, data
+
+
+def test_the_memory_has_its_own_rate_and_a_zero_memory_rate_leaves_it_where_it_started() -> None:
+    found = event_streams([1], 60, 1)
+    start, _ = labels_run(found, [4], 0, [3e-3], [0.0])
+    moved, _ = labels_run(found, [4], 50, [3e-3], [0.0])
+    assert all(torch.equal(moved.params[k], start.params[k]) for k in moved.params if k.startswith("memory"))
+    assert any(not torch.equal(moved.params[k], start.params[k]) for k in moved.params if k.startswith("readout"))
+    other, _ = labels_run(found, [4], 50, [3e-3], [1e-2])
+    assert any(not torch.equal(other.params[k], start.params[k]) for k in other.params if k.startswith("memory"))
+
+
+def test_labels_learners_with_their_own_memory_rate_and_rebuilt_replay_batched_equal_each_start_alone() -> None:
+    found = event_streams([1, 2, 3], 60, 1)
+    seeds, rates, memory_rates = [11, 12, 13], [3e-3, 1e-3, 3e-3], [1e-2, 3e-3, 1e-3]
+    together, _ = labels_run(found, seeds, 45, rates, memory_rates)
+    for s in range(3):
+        alone, _ = labels_run([found[s]], [seeds[s]], 45, [rates[s]], [memory_rates[s]])
+        assert np.allclose(np.nan_to_num(together.forecasts[s], nan=-9.0), np.nan_to_num(alone.forecasts[0], nan=-9.0), atol=1e-10)
+        assert np.allclose(np.nan_to_num(together.fresh[s], nan=-9.0), np.nan_to_num(alone.fresh[0], nan=-9.0), atol=1e-10)
+        for name, value in alone.params.items():
+            assert torch.allclose(together.params[name][s: s + 1], value, atol=1e-10), name
+
+
+def test_the_rebuilt_replay_starts_from_zero_with_the_current_weights_and_the_fresh_forecast_reads_it() -> None:
+    found = event_streams([2], 60, 1)
+    learner, data = labels_run(found, [5], 45, [0.0], [0.0])
+    picked = np.array([[[30, 0], [40, 3]]])
+    mean, spread = scale_of(learner.total, learner.squares, learner.seen, data.frames.device, data.frames.dtype)
+    window, _, _ = gather(data, picked, mean, spread, LABELS.unroll + LABELS.warmup)
+    memory = torch.zeros(1, 2, LABELS.memory, dtype=torch.float64)
+    weights = {**learner.fixed, **learner.params}
+    for k in range(LABELS.unroll + LABELS.warmup):
+        memory = cell(weights, memory, window[:, :, k])
+    assert torch.allclose(replayed(learner, window, picked), memory, atol=1e-12)
+    assert np.isfinite(learner.fresh[:, 10:45][data.valid[:, 10:45]]).all() and np.isnan(learner.fresh[:, :10]).all()
+    assert not np.allclose(learner.fresh[:, 10:45][data.valid[:, 10:45]], learner.forecasts[:, 10:45][data.valid[:, 10:45]])
+
+
+def test_with_a_rebuilt_replay_nothing_after_second_t_changes_anything_up_to_t_and_resuming_equals_one_run(tmp_path: Path) -> None:
+    base = event_streams([5], 60, 1)
+    other = event_streams([5], 60, 1, changed_from=31)
+    first, _ = labels_run(base, [3], 31, [3e-3], [1e-3])
+    second, _ = labels_run(other, [3], 31, [3e-3], [1e-3])
+    assert np.array_equal(np.nan_to_num(first.fresh[:, :31], nan=-9.0), np.nan_to_num(second.fresh[:, :31], nan=-9.0))
+    assert np.array_equal(np.nan_to_num(first.forecasts[:, :31], nan=-9.0), np.nan_to_num(second.forecasts[:, :31], nan=-9.0))
+    for name in first.params:
+        assert torch.equal(first.params[name], second.params[name])
+    whole, data = labels_run(base, [3], 45, [3e-3], [1e-3])
+    part, _ = labels_run(base, [3], 25, [3e-3], [1e-3])
+    save_memory_learner(part, tmp_path)
+    resumed = load_memory_learner(tmp_path, data)
+    watch_until(resumed, data, 45, budget=1e9)
+    assert np.array_equal(np.nan_to_num(whole.fresh, nan=-9.0), np.nan_to_num(resumed.fresh, nan=-9.0))
+    for name in whole.params:
+        assert torch.equal(whole.params[name], resumed.params[name])
+
+
+def test_a_rebuilt_replay_needs_its_warm_up_and_unroll_behind_the_first_moment() -> None:
+    found = event_streams([1], 40, 1)
+    config = replace(LABELS, frame=found[0].frames.shape[2])
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, config.unroll + config.warmup - 2)
+    with pytest.raises(ValueError):
+        create_memory_learner(config, data, [1], [3e-3], [3e-3])

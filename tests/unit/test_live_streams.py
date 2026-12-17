@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from src.world.live_streams import (EVENTS, FIRST, MEASURES, Stream, batch_moments, crossing_opens, episode_events, episode_stream, pool_counts, progress_stats,
-                                    running_scale, switched_stream)
+from src.world.live_streams import (EVENTS, FIRST, MEASURES, Stream, batch_moments, crossing_opens, episode_closed, episode_events, episode_stream, pool_counts,
+                                    progress_stats, running_scale, seconds_closed, switched_stream)
 from src.world.motion import frame_inputs
 from src.world.readouts import AHEAD, baseline_columns, readout_targets, target_index
 
@@ -159,3 +159,19 @@ def test_progress_stats_follow_the_columns_asked_for_and_none_when_none_are_aske
     assert mean.shape == (20, 1) and np.isclose(mean[12, 0], truths[: 12 - AHEAD + 1, 0, 1].mean())
     empty_mean, empty_spread = progress_stats(stream, ())
     assert empty_mean.shape == (20, 0) and empty_spread.shape == (20, 0)
+
+
+def test_the_seconds_seen_closed_count_one_crossing_s_closed_run_and_restart_when_it_opens_or_changes() -> None:
+    rows = crossing_rows([99, 50, 40, 30, 20, 10, 0, 0, 0, 25, 20, 99, 15], [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0])
+    assert seconds_closed(rows, FIELDS).tolist() == [0, 1, 2, 0, 1, 2, 3, 4, 5, 1, 0, 0, 1]
+    long = crossing_rows([5.0] * 40, [0] * 40)
+    assert seconds_closed(long, FIELDS).tolist() == list(range(1, 33)) + [32] * 8
+    assert seconds_closed(long, FIELDS, 10).max() == 10
+
+
+def test_the_closed_counts_of_an_episode_are_each_machine_s_cut_to_the_episode() -> None:
+    rows = episode(6, 50)
+    found = episode_closed(rows, FIELDS, 50)
+    assert found.shape == (50, 4)
+    for m, table in enumerate(rows):
+        assert np.array_equal(found[:, m], seconds_closed(table[:50], FIELDS))

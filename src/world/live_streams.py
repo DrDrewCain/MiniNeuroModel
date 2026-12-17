@@ -17,6 +17,8 @@ FIRST = CONTEXT - 1
 OPENS_WITHIN = 5
 CROSSING_REACH_M = 30.0
 LEFT_M = 2.0
+NO_CROSSING_M = 99.0
+CLOSED_CAP = 32
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,23 @@ def crossing_opens(rows: Matrix, fields: Sequence[str], within: int = OPENS_WITH
     for t in np.nonzero(asked)[0]:
         out[t] = crossing_answer(distance[t: t + within + 1], opened[t: t + within + 1])
     return out
+
+
+def seconds_closed(rows: Matrix, fields: Sequence[str], cap: int = CLOSED_CAP) -> np.ndarray:
+    distance, opened = rows[:, fields.index("crossing_m")], rows[:, fields.index("crossing_open")] > 0.5
+    closed = (distance < NO_CROSSING_M) & ~opened
+    out = np.zeros(len(rows))
+    for t in np.nonzero(closed)[0]:
+        same = t > 0 and closed[t - 1] and distance[t] <= distance[t - 1] + LEFT_M
+        out[t] = min(out[t - 1] + 1, cap) if same else 1
+    return out
+
+
+def episode_closed(rows: list[Matrix], fields: Sequence[str], seconds: int = SECONDS) -> np.ndarray:
+    cut = [table[:seconds] for table in rows]
+    if any(len(table) < seconds for table in cut):
+        raise ValueError(f"an episode is shorter than {seconds} seconds")
+    return np.stack([seconds_closed(table, fields) for table in cut], axis=1)
 
 
 def episode_events(rows: list[Matrix], fields: Sequence[str], seconds: int = SECONDS) -> np.ndarray:

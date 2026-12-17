@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from src.world.live_scores import best_rate, first_lasting_window, first_low_rank, plain_rate, recovery_minutes, waits_in, window_errors
+from src.world.live_scores import best_rate, first_lasting_window, first_low_rank, plain_rate, readback_r2, recovery_minutes, waits_in, window_errors
 
 
 def test_window_errors_average_each_start_s_scored_moments_with_brier_for_chances_and_absolute_error_for_progress() -> None:
@@ -117,3 +117,11 @@ def test_the_best_rate_has_the_lowest_mean_over_the_streams_kept_and_ignores_str
     assert best_rate(cells, keep) == 1e-3
     assert best_rate(cells, np.array([True, True, True])) == 1e-3
     assert best_rate({1e-3: np.array([0.2, np.nan]), 3e-3: np.array([0.1, 0.5])}, np.array([True, False])) == 3e-3
+
+
+def test_the_read_back_is_a_ridge_fit_scored_by_r2_on_held_moments_for_each_target() -> None:
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(400, 5))
+    y = np.stack([x @ np.array([1.0, -2.0, 0.5, 0.0, 3.0]) + 4.0, rng.normal(size=400), np.full(400, 2.0)], axis=1)
+    found = readback_r2(x[:300], y[:300], x[300:], y[300:], 1e-6)
+    assert found[0] > 0.999 and found[1] < 0.05 and np.isnan(found[2])
