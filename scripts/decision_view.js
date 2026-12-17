@@ -30,12 +30,12 @@ const UNTAUGHT=Object.freeze({
   "not the first offer":"it was offered to another machine first",
   "placed by hand":"the order was placed by hand",
   "fleet stopped":"the fleet was stopped",
-  "waited for wind or charge":"it waited for the wind or for charge on the way",
   "not measured":"it was not measured",
   "not read":"it had not read the order",
   "called off":"it was called off",
   "given back":"it was given back",
   "lesson not kept":"the lesson was not kept",
+  "waited for wind or charge":"it waited for the wind or for charge on the way",
 });
 
 /** @param {number} value @param {number} places */

@@ -8,12 +8,12 @@ export const UNTAUGHT_REASONS=Object.freeze(/** @type {const} */([
   "not the first offer",
   "placed by hand",
   "fleet stopped",
-  "waited for wind or charge",
   "not measured",
   "not read",
   "called off",
   "given back",
   "lesson not kept",
+  "waited for wind or charge",
 ]));
 /** @type {readonly Rule[]} */
 export const RULES=Object.freeze(["typed weights","soonest","frugal","ground first","expected frugal"]);

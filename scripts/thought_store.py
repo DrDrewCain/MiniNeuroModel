@@ -21,12 +21,12 @@ UNTAUGHT_REASONS = (
     "not the first offer",
     "placed by hand",
     "fleet stopped",
-    "waited for wind or charge",
     "not measured",
     "not read",
     "called off",
     "given back",
     "lesson not kept",
+    "waited for wind or charge",
 )
 RULES = ("typed weights", "soonest", "frugal", "ground first", "expected frugal")
 RULED_OUT = ("payload", "parcel", "route", "charge", "wind")
