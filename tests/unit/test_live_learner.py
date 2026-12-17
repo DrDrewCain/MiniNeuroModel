@@ -139,3 +139,12 @@ def test_on_a_stream_where_blocked_follows_from_the_frame_the_cold_learner_beats
     forecast = learner.forecasts[0, late, :, 0]
     plain = found[0].truths[3:392, :, 0].mean()
     assert np.mean((forecast - truth) ** 2) < 0.8 * np.mean((plain - truth) ** 2)
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs the Apple GPU")
+def test_a_float32_learner_on_the_apple_gpu_watches_through_a_health_minute() -> None:
+    found = streams([1], 70)
+    data = stream_set(found, torch.float32, torch.device("mps"))
+    learner = create_learner(small("latent", found), data, [1], [3e-3], [0.5])
+    watch_until(learner, data, 61, budget=1e9)
+    assert learner.health and learner.health[0]["minute"] == 1

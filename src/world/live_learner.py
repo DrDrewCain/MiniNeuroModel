@@ -299,8 +299,9 @@ def forecast(learner: Learner, data: StreamSet, second: int) -> None:
     learner.forecasts[:, second][known] = found[known]
 
 
-def health_of(z: torch.Tensor) -> tuple[list[float], list[float]]:
-    centred = z.double() - z.double().mean(dim=1, keepdim=True)
+def health_of(found: torch.Tensor) -> tuple[list[float], list[float]]:
+    z = found.detach().cpu().double()
+    centred = z - z.mean(dim=1, keepdim=True)
     values = torch.linalg.eigvalsh(centred.transpose(1, 2) @ centred).clamp(min=0).sqrt()
     ranks = []
     for row in values:
@@ -310,7 +311,7 @@ def health_of(z: torch.Tensor) -> tuple[list[float], list[float]]:
         weights = row / row.sum()
         weights = weights[weights > 0]
         ranks.append(float(torch.exp(-(weights * weights.log()).sum())))
-    return ranks, [float(v) for v in z.double().std(dim=1).mean(dim=1)]
+    return ranks, [float(v) for v in z.std(dim=1).mean(dim=1)]
 
 
 @torch.no_grad()
