@@ -1,6 +1,6 @@
 import {createLearner,learn,multiplies,randomBatch} from "./live_latent.js";
 
-const base={frame:96,width:256,latent:128,readout:64,directions:256,horizons:[1,2,3,5,8],weight:0.5,outputs:6,chance:[true,true,false,false,true,true]};
+const base={frame:96,width:256,latent:Number(process.argv[2]??128),readout:64,directions:256,horizons:[1,2,3,5,8],weight:0.5,outputs:6,chance:[true,true,false,false,true,true]};
 const rows=[8,16,32];
 const results=[];
 
@@ -23,4 +23,4 @@ for(const context of [1,4]){
     }
   }
 }
-console.log(JSON.stringify({node:process.version,results},null,1));
+console.log(JSON.stringify({node:process.version,latent:base.latent,results},null,1));
