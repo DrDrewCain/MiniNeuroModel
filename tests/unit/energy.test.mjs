@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {expedition,regions,airspace,packagesFor,formation,createFleet,vehicleCommand,destination} from "../../scripts/flight.js";
-import {placeChargers,createEnergy,dry} from "../../scripts/energy.js";
+import {placeChargers,createEnergy,dry,CHARGING,policy} from "../../scripts/energy.js";
 import {bid,placeName} from "../../scripts/dispatch.js";
 import {citySite,cityLookup} from "../../scripts/city_layer.js";
 import {parcelKinds} from "../../scripts/delivery.js";
@@ -90,13 +90,16 @@ test("a mapped city gets chargers on open ground from its own lookups, with ever
 test("a full cycle: a drone leaves to charge, charges, comes back and takes work again",()=>{
   const flight=pilot("camp",11,[100,93,86,78,71,36]);
   flight.fleet.send("survey");
-  flight.run(120);
+  const charged=()=>flight.events.find(e=>e.event==="charged");
+  for(let k=0;k<50&&!charged();k++)flight.run(60);
   const left=flight.events.find(e=>e.event==="charge");
   assert.ok(left,"no drone left to charge");
   const back=flight.events.find(e=>e.event==="charged"&&e.drone===left.drone);
   assert.ok(back,"D"+left.drone+" never finished charging");
-  assert.ok(back.at-left.at>15&&back.at-left.at<90,"charge took "+(back.at-left.at).toFixed(1)+" s");
-  assert.ok(back.charge>=95);
+  const charging=(policy.fullAt-left.charge)/CHARGING.mains.fast;
+  assert.ok(back.at-left.at>charging&&back.at-left.at<charging+120,"charge took "+(back.at-left.at).toFixed(1)+" s against "+charging.toFixed(0)+" s at the published rate");
+  assert.ok(back.charge>=policy.fullAt);
+  flight.run(60);
   const after=flight.events.find(e=>e.event==="assignment"&&e.at>back.at);
   assert.ok(after,"no survey pass after the drone came back");
   const bay=flight.bays.find(b=>Math.hypot(b.x-after.targets[left.drone-1][0],b.z-after.targets[left.drone-1][2])<.01);
@@ -109,7 +112,7 @@ test("charge never runs out away from a charger across seeded surveys, orders an
   let scenarios=0,charges=0;
   for(let seed=1;seed<=18;seed++){
     const kind=kinds[seed%kinds.length],random=LW.rng(seed*7919);
-    const levels=Array.from({length:6},()=>18+Math.round(random()*80));
+    const levels=Array.from({length:6},()=>13+Math.round(random()*50));
     const flight=pilot(kind,seed,levels);
     const [x0,x1,z0,z1]=flight.site.extent;
     const somewhere=()=>[x0+8+random()*(x1-x0-16),z0+8+random()*(z1-z0-16)];
@@ -152,7 +155,7 @@ test("an order the closest drone cannot afford goes to the next closest that can
 });
 
 test("an order nobody can afford waits, says why, and is taken once a drone has charged",()=>{
-  const flight=pilot("city",3,[20,19,18,17,16,15]);
+  const levels=[13.6,13.5,13.4,13.3,13.2,13.1],flight=pilot("city",3,levels);
   flight.fleet.send("survey");
   flight.run(3);
   flight.fleet.errand(110,90,"far corner");
@@ -160,10 +163,11 @@ test("an order nobody can afford waits, says why, and is taken once a drone has 
   assert.ok(wait,"the order did not wait");
   assert.match(wait.message,/short of flying there and back to a charger/);
   assert.match(flight.status,/^Waiting · far corner/);
-  flight.run(80);
-  const sent=flight.events.find(e=>e.event==="dispatch");
+  const sentOut=()=>flight.events.find(e=>e.event==="dispatch");
+  for(let k=0;k<50&&!sentOut();k++)flight.run(60);
+  const sent=sentOut();
   assert.ok(sent,"no drone took the waiting order");
-  assert.ok(sent.charge>20,"the order was taken by a drone that had not charged ("+sent.charge+"%)");
+  assert.ok(sent.charge>levels[0]+1,"the order was taken by a drone that had not charged ("+sent.charge+"%)");
   assert.deepEqual(flight.problems,[]);
 });
 
@@ -193,7 +197,7 @@ function safeNear(space,{x,z},offsets){
   return null;
 }
 
-test("a drone on its way to charge is passed over for a click with its charge named, and a delivery next door still recalls it",()=>{
+test("a drone on its way to charge below the rotate level is passed over for a click and a delivery next door, and a delivery recalls it once it has charged past that level",()=>{
   const flight=pilot("city",3,[90,90,90,90,90,27]);
   flight.fleet.send("survey");
   flight.run(1);
@@ -207,8 +211,12 @@ test("a drone on its way to charge is passed over for a click with its charge na
   const pickup={name:"next door",x:spot.x,z:spot.z,set:{x:spot.x,y:flight.space.height(spot.x,spot.z),z:spot.z}};
   const drop={name:"a little way off",x:away.x,z:away.z,set:{x:away.x,y:flight.space.height(away.x,away.z),z:away.z}};
   flight.fleet.deliver({id:"N1",kind:"deliver",from:pickup,to:drop,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:300});
-  const sent=flight.events.find(e=>e.event==="dispatch"&&e.id==="N1");
-  assert.equal(sent.drone,6,"the nearest drone was passed over for the delivery");
+  assert.notEqual(flight.events.find(e=>e.event==="dispatch"&&e.id==="N1")?.drone,6,"a delivery recalled D6 below "+policy.rotateAt+"%");
+  for(let k=0;k<60&&flight.energy.charge(5)<=policy.rotateAt+1;k++)flight.run(10);
+  assert.ok(flight.energy.charge(5)>policy.rotateAt+1,"D6 charged past "+policy.rotateAt+"%");
+  flight.fleet.deliver({id:"N2",kind:"deliver",from:pickup,to:drop,parcel:parcelKinds[0],payload:parcelKinds[0].kg,due:300});
+  const sent=flight.events.find(e=>e.event==="dispatch"&&e.id==="N2");
+  assert.equal(sent?.drone,6,"the nearest drone was passed over once charged");
   assert.equal(sent.recalled,true);
   flight.run(30);
   assert.deepEqual(flight.problems,[]);

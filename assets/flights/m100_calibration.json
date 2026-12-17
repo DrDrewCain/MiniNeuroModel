@@ -1,0 +1,254 @@
+{
+ "credit": "Rodrigues, T. A. et al. Data Collected with Package Delivery Quadcopter Drone. Carnegie Mellon University KiltHub (2020). doi:10.1184/R1/12683453. CC BY 4.0.",
+ "form": "electrical power = (thrust x total inflow + profileShare x thrust^1.5 / sqrt(2 rho A) x (1 + K (edgewise airspeed / tip speed)^2)) / motorEfficiency; tip speed = sqrt(thrust / (rho A C_T)); a descent is costed as level flight at the same horizontal airspeed",
+ "rotor": {
+  "thrustCoefficient": 0.0111,
+  "advanceFactor": 4.65,
+  "source": "Thrust coefficient: mean of the four quadcopters in Russell et al., Wind Tunnel and Hover Performance Test Results for Multicopter UAS Vehicles, NASA Ames (2016), Tables 1 and 2 (0.0098 to 0.0129). Profile power growth 1 + 4.65 mu squared: Hong Kong Polytechnic University rotorcraft forward-flight module, a secondary source for Leishman (2006) and Bramwell."
+ },
+ "m100": {
+  "dragArea": 0.1242,
+  "profileShare": 0.66,
+  "motorEfficiency": 0.8532,
+  "fittedOn": "training half, hash of flight number"
+ },
+ "m350": {
+  "dragArea": 0.1131,
+  "rule": "tan(30 degrees) x weight / (0.5 rho 23^2), sea level 15 C",
+  "enduranceAt8": 55.78,
+  "pitchAt23": 30
+ },
+ "quoted": {
+  "fiveFold": {
+   "totals": {
+    "count": 200,
+    "median": 1.001,
+    "p10": 0.9692,
+    "p90": 1.029,
+    "meanAbsolute": 0.01908
+   },
+   "phases": {
+    "slow": {
+     "count": 196,
+     "median": 0.9933,
+     "p10": 0.9503,
+     "p90": 1.048,
+     "meanAbsolute": 0.02912
+    },
+    "fast": {
+     "count": 196,
+     "median": 0.9928,
+     "p10": 0.9586,
+     "p90": 1.038,
+     "meanAbsolute": 0.02766
+    },
+    "climbing": {
+     "count": 196,
+     "median": 0.9933,
+     "p10": 0.9466,
+     "p90": 1.037,
+     "meanAbsolute": 0.02944
+    },
+    "descending": {
+     "count": 197,
+     "median": 1.021,
+     "p10": 0.9882,
+     "p90": 1.057,
+     "meanAbsolute": 0.02825
+    }
+   },
+   "fits": [
+    {
+     "dragArea": 0.1314,
+     "profileShare": 0.5975,
+     "motorEfficiency": 0.8245,
+     "tested": 41
+    },
+    {
+     "dragArea": 0.1317,
+     "profileShare": 0.6115,
+     "motorEfficiency": 0.8306,
+     "tested": 40
+    },
+    {
+     "dragArea": 0.1284,
+     "profileShare": 0.637,
+     "motorEfficiency": 0.8446,
+     "tested": 41
+    },
+    {
+     "dragArea": 0.1275,
+     "profileShare": 0.6185,
+     "motorEfficiency": 0.8337,
+     "tested": 36
+    },
+    {
+     "dragArea": 0.1288,
+     "profileShare": 0.6455,
+     "motorEfficiency": 0.8478,
+     "tested": 42
+    }
+   ]
+  }
+ },
+ "heldOutHalf": {
+  "fit": {
+   "dragArea": 0.1242,
+   "profileShare": 0.66,
+   "motorEfficiency": 0.8532,
+   "error": 8780
+  },
+  "totals": {
+   "count": 98,
+   "median": 1.004,
+   "p10": 0.9712,
+   "p90": 1.033,
+   "meanAbsolute": 0.01993
+  },
+  "phases": {
+   "slow": {
+    "count": 97,
+    "median": 0.999,
+    "p10": 0.9562,
+    "p90": 1.048,
+    "meanAbsolute": 0.02644
+   },
+   "fast": {
+    "count": 96,
+    "median": 0.9962,
+    "p10": 0.9579,
+    "p90": 1.032,
+    "meanAbsolute": 0.02481
+   },
+   "climbing": {
+    "count": 96,
+    "median": 0.9945,
+    "p10": 0.9471,
+    "p90": 1.033,
+    "meanAbsolute": 0.02796
+   },
+   "descending": {
+    "count": 97,
+    "median": 1.028,
+    "p10": 0.9942,
+    "p90": 1.064,
+    "meanAbsolute": 0.03409
+   }
+  },
+  "groups": {
+   "payload 0 g": {
+    "count": 36,
+    "median": 1.005,
+    "p10": 0.9707,
+    "p90": 1.031,
+    "meanAbsolute": 0.02246
+   },
+   "speed 4 m/s": {
+    "count": 20,
+    "median": 1.005,
+    "p10": 0.9664,
+    "p90": 1.045,
+    "meanAbsolute": 0.0224
+   },
+   "wind under 2 m/s": {
+    "count": 62,
+    "median": 1.007,
+    "p10": 0.9814,
+    "p90": 1.043,
+    "meanAbsolute": 0.01903
+   },
+   "speed 6 m/s": {
+    "count": 18,
+    "median": 1.004,
+    "p10": 0.9833,
+    "p90": 1.018,
+    "meanAbsolute": 0.0135
+   },
+   "wind 2 to 4 m/s": {
+    "count": 29,
+    "median": 0.9975,
+    "p10": 0.9633,
+    "p90": 1.028,
+    "meanAbsolute": 0.02178
+   },
+   "payload 250 g": {
+    "count": 28,
+    "median": 1.004,
+    "p10": 0.973,
+    "p90": 1.03,
+    "meanAbsolute": 0.02017
+   },
+   "speed 12 m/s": {
+    "count": 22,
+    "median": 0.9963,
+    "p10": 0.9723,
+    "p90": 1.026,
+    "meanAbsolute": 0.02122
+   },
+   "speed 8 m/s": {
+    "count": 18,
+    "median": 1.005,
+    "p10": 0.9686,
+    "p90": 1.029,
+    "meanAbsolute": 0.02106
+   },
+   "speed 10 m/s": {
+    "count": 18,
+    "median": 1.009,
+    "p10": 0.9869,
+    "p90": 1.04,
+    "meanAbsolute": 0.02106
+   },
+   "payload 500 g": {
+    "count": 33,
+    "median": 1.004,
+    "p10": 0.9882,
+    "p90": 1.035,
+    "meanAbsolute": 0.01616
+   },
+   "wind 4 m/s and over": {
+    "count": 7,
+    "median": 0.9913,
+    "p10": 0.9707,
+    "p90": 1.022,
+    "meanAbsolute": 0.0203
+   }
+  }
+ },
+ "sensitivity": [
+  {
+   "thrustCoefficient": 0.0098,
+   "dragArea": 0.1254,
+   "profileShare": 0.666,
+   "motorEfficiency": 0.8562
+  },
+  {
+   "thrustCoefficient": 0.0129,
+   "dragArea": 0.1226,
+   "profileShare": 0.652,
+   "motorEfficiency": 0.8493
+  },
+  {
+   "advanceFactor": 4.5,
+   "dragArea": 0.1245,
+   "profileShare": 0.662,
+   "motorEfficiency": 0.8542
+  },
+  {
+   "advanceFactor": 4.7,
+   "dragArea": 0.1241,
+   "profileShare": 0.6595,
+   "motorEfficiency": 0.853
+  }
+ ],
+ "record": [
+  "The first form, with momentum theory in descent, failed its own pre-registered rule: motor efficiency fitted at 1.005, outside 0.65 to 0.90, although totals and phases passed.",
+  "Refitting on subsets showed the cause: level and climb alone give 0.863, level and descent 1.66. The data's descents run at 1 to 2 m/s, a fifth to a third of the hover inflow, where momentum theory is known to fail (vortex ring and turbulent wake states).",
+  "The descent rule was changed after seeing why: a descent earns no credit and costs what level flight at the same horizontal airspeed costs. This is also the pessimistic side for the reserve.",
+  "The held-out half had been looked at several times before this form was settled, so the number to quote is the five-fold result over all flights, split by flight.",
+  "The M100 drag area did not carry over: scaled by wheelbase squared it gives 0.236 m2 and 50 degrees of pitch at the M350's 23 m/s, against a published 30. The CMU airframe carried an anemometer pole, a payload carrier and a 1.1 kg computer and sensor stack. The M350 drag area is set from its published 30 degrees at 23 m/s instead.",
+  "K = 4.65 is from a secondary source; refitting with 4.5 or 4.7 moves no fitted value by more than 0.003.",
+  "Climb power for fixed-pitch rotors that speed up in a climb is not modelled. A blade-element estimate puts it at 18 to 30 percent of climb power at 5 m/s, but the same estimate over-predicts the measured 2.6 m/s climbs by 7 to 11 points, and DJI publishes no blade pitch, solidity or lift slope, so it is left out and the model may be optimistic in fast climbs.",
+  "DJI publishes no Matrice 350 endurance with a payload; the 55 min is at about 8 m/s, without payload, in still air, to 0 percent."
+ ]
+}
