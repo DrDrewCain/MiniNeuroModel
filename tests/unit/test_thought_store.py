@@ -217,7 +217,8 @@ def test_a_record_over_the_record_limit_is_refused(monkeypatch: pytest.MonkeyPat
 def test_each_record_is_one_ascii_line_whatever_its_text_holds(tmp_path: Path) -> None:
     text = "one\ntwo\r  \u0085\x00\x1bé\U0001F600"
     kept = store(tmp_path)
-    assert kept.append([decision(text=text, place="new\nyork"), outcome()]) == (2, 0)
+    counted = kept.append([decision(text=text, place="new\nyork"), outcome()])
+    assert counted == (2, 0)
     raw = (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes()
     assert raw.count(b"\n") == 2 and raw.endswith(b"\n")
     assert all(byte < 0x7f for byte in raw)
@@ -255,13 +256,17 @@ def test_the_file_only_grows_and_no_earlier_byte_changes(tmp_path: Path) -> None
 
 def test_a_record_sent_twice_changes_nothing_a_reader_sees(tmp_path: Path) -> None:
     kept = store(tmp_path)
-    assert kept.append([decision(), outcome()]) == (2, 0)
+    first = kept.append([decision(), outcome()])
+    assert first == (2, 0)
     once = read_thoughts(tmp_path / "thoughts")
     raw = (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes()
-    assert kept.append([decision(), outcome()]) == (0, 2)
-    assert kept.append([decision(order="T9"), decision(order="T9")]) == (1, 1)
+    resent = kept.append([decision(), outcome()])
+    assert resent == (0, 2)
+    doubled = kept.append([decision(order="T9"), decision(order="T9")])
+    assert doubled == (1, 1)
     again = ThoughtStore(tmp_path / "thoughts", today=lambda: TODAY)
-    assert again.append([decision(), outcome()]) == (0, 2)
+    after_restart = again.append([decision(), outcome()])
+    assert after_restart == (0, 2)
     assert (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes().startswith(raw)
     twice = read_thoughts(tmp_path / "thoughts")
     assert twice.pairs[0] == once.pairs[0] and twice.counts["repeated"] == 0 and twice.counts["conflicting"] == 0
@@ -269,7 +274,8 @@ def test_a_record_sent_twice_changes_nothing_a_reader_sees(tmp_path: Path) -> No
 
 def test_a_resend_just_after_midnight_is_still_known(tmp_path: Path) -> None:
     store(tmp_path, date(2026, 12, 15)).append([decision()])
-    assert store(tmp_path, date(2026, 12, 16)).append([decision(), outcome()]) == (1, 1)
+    next_day = store(tmp_path, date(2026, 12, 16)).append([decision(), outcome()])
+    assert next_day == (1, 1)
     assert not (tmp_path / "thoughts" / "2026-12-16.jsonl").read_bytes().count(b'"type":"decision"')
 
 
@@ -288,7 +294,8 @@ def test_the_day_limit_refuses_the_whole_batch_and_writes_nothing(tmp_path: Path
     with pytest.raises(StoreFull):
         kept.append([decision(order="T2"), decision(order="T3")])
     assert path.read_bytes() == before
-    assert kept.append([decision(order="T2")]) == (1, 0)
+    after_refusal = kept.append([decision(order="T2")])
+    assert after_refusal == (1, 0)
 
 
 def test_the_directory_limit_counts_every_day_and_survives_a_restart(tmp_path: Path) -> None:
@@ -409,8 +416,10 @@ def written(folder: Path) -> bytes:
 
 def test_the_route_keeps_a_batch_and_answers_how_many_were_new(served: tuple[int, Path]) -> None:
     port, folder = served
-    assert post(port, body(decision(), outcome())) == (200, b'{"kept":2,"known":0}')
-    assert post(port, body(decision(), outcome())) == (200, b'{"kept":0,"known":2}')
+    first = post(port, body(decision(), outcome()))
+    assert first == (200, b'{"kept":2,"known":0}')
+    resent = post(port, body(decision(), outcome()))
+    assert resent == (200, b'{"kept":0,"known":2}')
     assert written(folder) == line_of(decision()) + line_of(outcome())
 
 
@@ -420,7 +429,8 @@ def test_the_route_has_no_way_to_read_the_files_back(served: tuple[int, Path]) -
     connection = HTTPConnection("127.0.0.1", port, timeout=20)
     try:
         connection.request("GET", "/thoughts", headers={"Host": f"127.0.0.1:{port}"})
-        assert connection.getresponse().status == 404
+        answer = connection.getresponse()
+        assert answer.status == 404
     finally:
         connection.close()
 
@@ -454,17 +464,20 @@ def test_a_request_outside_the_guards_is_refused_and_writes_nothing(served: tupl
 
 def test_a_refused_record_refuses_the_whole_request(served: tuple[int, Path]) -> None:
     port, folder = served
-    assert post(port, body(decision(), decision(order="T2", extra=1)))[0] == 400
+    status, _ = post(port, body(decision(), decision(order="T2", extra=1)))
+    assert status == 400
     assert written(folder) == b""
 
 
 def test_the_request_limit_is_exact(served: tuple[int, Path]) -> None:
     port, folder = served
     data = body(decision())
-    assert post(port, data + b" " * (REQUEST_LIMIT - len(data)))[0] == 200
+    exact_status, _ = post(port, data + b" " * (REQUEST_LIMIT - len(data)))
+    assert exact_status == 200
     head = (f"POST /thoughts HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-MiniMac: 1\r\nContent-Type: application/json\r\n"
             f"Content-Length: {REQUEST_LIMIT + 1}\r\nConnection: close\r\n\r\n").encode()
-    assert raw_request(port, head) == 400
+    over_status = raw_request(port, head)
+    assert over_status == 400
     assert written(folder) == line_of(decision())
 
 
@@ -475,7 +488,8 @@ def test_a_full_store_answers_507_and_writes_nothing(tmp_path: Path) -> None:
     server = serve(lab, 0)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
     try:
-        assert post(server.server_port, body(decision()))[0] == 507
+        status, _ = post(server.server_port, body(decision()))
+        assert status == 507
     finally:
         server.shutdown()
         server.server_close()
@@ -487,7 +501,8 @@ def test_a_failed_write_is_a_server_error_and_never_follows_a_link(served: tuple
     target = tmp_path / "elsewhere.txt"
     target.write_bytes(b"keep\n")
     (folder / "2026-12-16.jsonl").symlink_to(target)
-    assert post(port, body(decision()))[0] == 500
+    status, _ = post(port, body(decision()))
+    assert status == 500
     assert target.read_bytes() == b"keep\n"
 
 
@@ -496,7 +511,8 @@ def test_the_route_is_off_without_the_option(tmp_path: Path) -> None:
     server = serve(lab, 0)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
     try:
-        assert post(server.server_port, body(decision()))[0] == 404
+        status, _ = post(server.server_port, body(decision()))
+        assert status == 404
     finally:
         server.shutdown()
         server.server_close()
