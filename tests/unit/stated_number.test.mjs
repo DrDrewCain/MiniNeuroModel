@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,GATE} from "../../scripts/stated_number.js";
+import {createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
 
 const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
 const sd=xs=>{const m=mean(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
@@ -74,4 +74,21 @@ test("each side is chosen by its own comparison",()=>{
   assert.equal(sideOf({seconds:open,energy:closed}).seconds,"minimac");
   assert.equal(sideOf({seconds:open,energy:closed}).energy,"planner");
   assert.deepEqual(sideOf(null),{seconds:"planner",energy:"planner"});
+});
+
+test("the stated number: the planner's at once, MiniMac's when its reading lands, and the plain numbers for an order it never read",()=>{
+  const open=createGate();
+  for(let n=1;n<=10;n++)gateStep(open,{seq:n,planner:5,minimac:4});
+  const gates={seconds:open,energy:createGate()},planner={seconds:105,energy:3.5};
+  const start=statedAt(gates,planner);
+  assert.deepEqual(start.seconds,{by:"minimac",value:null,planner:105,read:false,share:0,lately:{count:10,minimac:4,planner:5}});
+  assert.deepEqual(start.energy,{by:"planner",value:3.5,planner:3.5,read:false,share:0,lately:null});
+  const read=readIn(start,{seconds:98,energy:3},{seconds:.6,energy:.4});
+  assert.deepEqual(read.seconds,{...start.seconds,value:98,read:true,share:.6});
+  assert.deepEqual(read.energy,start.energy,"a side already fixed stays as it was");
+  assert.deepEqual(readIn(read,{seconds:1,energy:1},{seconds:1,energy:1}),read,"a number once fixed never changes");
+  const unread=settledWith(start,{seconds:101,energy:3.2});
+  assert.deepEqual(unread.seconds,{...start.seconds,value:101});
+  assert.deepEqual(settledWith(start,null).seconds,{...start.seconds,by:"planner",value:105},"without even a plain estimate, the planner's");
+  assert.equal(statedAt(null,planner).seconds.by,"planner");
 });

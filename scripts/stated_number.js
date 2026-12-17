@@ -76,3 +76,38 @@ export function plannerNumber(quote,usual){
 export function sideOf(gates){
   return {seconds:gates?.seconds.open?"minimac":"planner",energy:gates?.energy.open?"minimac":"planner"};
 }
+
+/** @typedef {{by:Whose,value:number|null,planner:number,read:boolean,share:number,lately:Lately|null}} Side */
+/** @typedef {{seconds:Side,energy:Side}} Stated */
+
+/** @param {Gates|null|undefined} gates @param {Estimate} planner @returns {Stated} */
+export function statedAt(gates,planner){
+  const side=sideOf(gates);
+  /** @param {Target} target @returns {Side} */
+  const one=target=>({by:side[target],value:side[target]==="planner"?planner[target]:null,planner:planner[target],read:false,share:0,lately:gates?latelyOf(gates[target]):null});
+  return {seconds:one("seconds"),energy:one("energy")};
+}
+
+/** @param {Side} side */
+const pending=side=>side.by==="minimac"&&side.value===null;
+
+/** @param {Stated} stated @param {Estimate|null} joined @param {Estimate} share @returns {Stated} */
+export function readIn(stated,joined,share){
+  /** @param {Target} target @returns {Side} */
+  const one=target=>{
+    const side=stated[target];
+    return pending(side)&&joined?{...side,value:joined[target],read:true,share:share[target]}:side;
+  };
+  return {seconds:one("seconds"),energy:one("energy")};
+}
+
+/** @param {Stated} stated @param {Estimate|null} plain @returns {Stated} */
+export function settledWith(stated,plain){
+  /** @param {Target} target @returns {Side} */
+  const one=target=>{
+    const side=stated[target];
+    if(!pending(side))return side;
+    return plain?{...side,value:plain[target]}:{...side,by:"planner",value:side.planner};
+  };
+  return {seconds:one("seconds"),energy:one("energy")};
+}
