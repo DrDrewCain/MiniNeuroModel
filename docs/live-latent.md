@@ -1268,4 +1268,4 @@ After these two tries the line is decided.
 - **Where the step lies differs by city.** Seven cities have 23 s closed runs that rarely open at their longest.
 - **The readout is the shared part.** It is a small network over inputs scaled by their running spread, trained live with Adam at 1e-4 to 3e-3.
   - With the count as one scaled number among 97, a step at one value needs large weights, and small live steps reach those slowly.
-  - Raw learning with 32 s shows the same speed limit. In the recount, its saved live forecasts on older moments score 0.059, while its final weights score 0.012 on the same moments.
+  - Raw learning with 32 s points the same way. On the 1,528 older moments the recount checked, its saved live forecasts score 0.059, and its final weights score 0.012. Those moments were in its training pool, so part of that gap is fit, not speed.
