@@ -1027,7 +1027,7 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 - The rewritten `data/live-02/step-one.json` no longer holds the waits per stream or the per-stream differences behind "18 of 19". The counts table above holds the waits.
 - **The oracle count** enters only through the oracle step of `scripts/live_events.py` (`with_oracle`). No learner reads it otherwise.
 
-## Two last tries (fixed 2026-12-17, 02:40, before these runs)
+## Two last tries (fixed 2026-12-17, 02:30, before these runs)
 
 After these two tries the line is decided.
 - If a try passes on the tuning streams, it earns the one run on the four cities.
