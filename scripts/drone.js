@@ -180,7 +180,7 @@ export function createDrone({T,block,cyl,scene,site,pose,random,report,record,as
   const energy=createEnergy(space,count);
   let handle=null;
   const fleet=createFleet(space,poses,record,report,{energy,air,ledger:{record:event=>handle?.ledger?.record(event),enrol:vehicle=>handle?.ledger?.enrol(vehicle)}});
-  const {express:stream,standard}=orderStreams(site);
+  const {express:stream,standard}=orderStreams(site,{drones:count});
   const carriage=createParcels(T,root,chargerAsset,count);
   const lamps=chargerLamps(T,root,site,chargerAsset);
   const markers=homes.map((_,i)=>errandMarker(T,root,i));

@@ -38,3 +38,7 @@ The express stream draws its next order after `every · (0.6 + 0.8·U)` seconds 
 The stream for rovers and walkers pauses 20 to 60 s between orders. In places slower than Chicago the pause grows by 120 / orders per hour; in faster places it stays as it is.
 
 That stream drops any order that no rover or walker can deliver on time, and offers nothing while none is free. In the recordings of 2026-12-17 it offered about 8 orders an hour in Chicago and Tokyo whatever its pause. That is a separate matter and is not changed here.
+
+## Open express orders
+
+Where a place has a population, as many express orders may be open, waiting or in the air, as the fleet has drones, and no more. Places without one keep the old limit of 3. Before, the limit was 3: the recordings of 2026-12-17 show it held for 90 to 98% of every run while the six drones were busy only 25 to 49% of the time, so it, not the drones, set what was delivered. Drones on a charger still count. A run with this limit is still to be made: Chicago and Tokyo, seeds 2 and 3, 5,000 s, before and after, giving deliveries per hour, late orders per 100, waits over 60 s, share of time busy and lowest charge.
