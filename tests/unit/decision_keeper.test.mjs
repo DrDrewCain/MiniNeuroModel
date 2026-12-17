@@ -8,6 +8,7 @@ import {QUOTE_VERSION} from "../../scripts/dispatch.js";
 import {THOUGHTS_NOT_KEPT,COPY_STOPPED} from "../../scripts/thoughts.js";
 import {thoughtId,isThought} from "../../scripts/thoughts.js";
 import {offerFacts,TEMPLATE_VERSION} from "../../scripts/offer_facts.js";
+import {teaches} from "../../scripts/policy.js";
 
 const VISIT="0123456789abcdef0123456789abcdef";
 const MODEL="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
@@ -30,8 +31,8 @@ function world({answers=new Map(),live=true}={}){
   const dispatch=(id,vehicle,{bids=[bid(vehicle,kinds[vehicle],120),bid("D2","drone",150)],rule="frugal",allowed=600}={})=>
     keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
   const assign=(id,vehicle,at=10)=>keeper.booked({type:"assigned",id,vehicle,at});
-  const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto"}={})=>{
-    for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,job:{id:job,offer,placed}});
+  const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto",...more}={})=>{
+    for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,held:0,...more,job:{id:job,offer,placed}});
   };
   return {keeper,written,told,order,dispatch,assign,trip};
 }
@@ -132,6 +133,17 @@ test("a trip that does not teach says why, in the record's own words",async()=>{
   trip("S1","D1");
   await settle();
   assert.equal(written[1].why,"not read","without MiniMac on the page nothing was read");
+});
+
+test("the record never says taught where the learner's rule does not teach: seconds held by a Stop the keeper was not told of say fleet stopped, held seconds that are not a measured number say not measured",async()=>{
+  for(const [held,why] of [[0,null],[120,"fleet stopped"],[1/60,"fleet stopped"],[undefined,"not measured"],[null,"not measured"],["0","not measured"],[-0.5,"not measured"]]){
+    const {written,order,dispatch,assign,trip}=world({answers:new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7}}]])});
+    order("S1");dispatch("S1","D1");assign("S1","D1");
+    trip("S1","D1",{held});
+    await settle();
+    assert.equal(written[1].why,why,"held "+String(held));
+    assert.equal(written[1].taught,teaches({outcome:"delivered",held,job:{offer:1,placed:"auto"}}),"held "+String(held));
+  }
 });
 
 test("a trip after the fleet was stopped does not teach, and a trip for an unknown order or another machine writes nothing",async()=>{

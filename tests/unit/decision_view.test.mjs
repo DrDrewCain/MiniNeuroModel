@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
 import {reasonFor,decisionView,decisionLine,recordLine,UNEXPLAINED} from "../../scripts/decision_view.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
-import {chooseVehicle,bidRow} from "../../scripts/dispatch.js";
+import {chooseVehicle,bidRow,bidWeights} from "../../scripts/dispatch.js";
 
 const VISIT="0123456789abcdef0123456789abcdef";
 const MODEL="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
@@ -49,7 +49,7 @@ test("a tie on the planner's score goes to the machine it priced first, and the 
   assert.equal(record.steps[0].score,record.steps[1].score);
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"D1");
-  assert.match(reason.sentence,/^D1 and D2 were equal under the planner's fixed weights for time, energy, climb, load and wind, at [0-9.]+; the planner keeps the one it priced first, D1\.$/);
+  assert.match(reason.sentence,/^D1 and D2 were equal under the planner's fixed weights for time, energy, load and wind, at [0-9.]+; the planner keeps the one it priced first, D1\.$/);
 });
 
 test("when nobody can be on time the planner takes the soonest and the sentence says nobody could be on time",()=>{
@@ -69,11 +69,22 @@ test("of two machines on time the one needing fewer watt-hours wins, and the sen
   assert.equal(reason.sentence,"Each kind put forward its best under the planner's fixed weights. R1 and D2 could both be on time, and R1 needs less energy: 2\u00a0Wh against 4.8\u00a0Wh.");
 });
 
+test("the weights the sentence names are the planner's own, time and then every weight in bidWeights, so a weight added there is named and climb, which counts once in the seconds, is not",()=>{
+  const close=fromRows([row("D4","drone",57),row("D3","drone",57.2)],{vehicle:"D4"});
+  assert.equal(reasonFor(close)?.sentence,"D4 and D3 were almost equal. The planner's fixed weights for time, energy, load and wind put D4 first, 57 against 57.2.");
+  bidWeights.climb=.3;
+  try{
+    assert.equal(reasonFor(close)?.sentence,"D4 and D3 were almost equal. The planner's fixed weights for time, energy, load, wind and climb put D4 first, 57 against 57.2.");
+  }finally{
+    delete bidWeights.climb;
+  }
+});
+
 test("the planner's fixed weights are said in plain words, and two close scores are called almost equal",()=>{
   const close=fromRows([row("D4","drone",57),row("D3","drone",57.2),row("D1","drone",57.6)]);
-  assert.equal(reasonFor(close)?.sentence,"D4 and D3 were almost equal. The planner's fixed weights for time, energy, climb, load and wind put D4 first, 57 against 57.2.");
+  assert.equal(reasonFor(close)?.sentence,"D4 and D3 were almost equal. The planner's fixed weights for time, energy, load and wind put D4 first, 57 against 57.2.");
   const apart=fromRows([row("R2","rover",1025.045),row("R1","rover",1494.1)]);
-  assert.equal(reasonFor(apart)?.sentence,"The planner's fixed weights for time, energy, climb, load and wind put R2 first, 1025 against 1494 for R1.");
+  assert.equal(reasonFor(apart)?.sentence,"The planner's fixed weights for time, energy, load and wind put R2 first, 1025 against 1494 for R1.");
   for(const record of [close,apart])assert.ok(!/score/.test(shown(decisionView(record,null))),shown(decisionView(record,null)));
 });
 

@@ -6,6 +6,7 @@ import {manifestHash} from "./minimac_web.js";
 import {LEARNER_VERSION} from "./live_learner.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {QUOTE_VERSION} from "./dispatch.js";
+import {teaches} from "./policy.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
 /** @typedef {import("./thoughts.js").Outcome} Outcome */
@@ -69,8 +70,8 @@ function untaught(trip,answer,stopped){
   if(trip.outcome!=="delivered")return "not delivered";
   if(job.offer!==1)return "not the first offer";
   if(job.placed!=="auto")return "placed by hand";
-  if(stopped)return "fleet stopped";
-  if(!finite(trip.seconds)||!finite(trip.energy))return "not measured";
+  if(stopped||finite(trip.held)&&trip.held>0)return "fleet stopped";
+  if(!teaches(trip)||!finite(trip.seconds)||!finite(trip.energy))return "not measured";
   return answer?.heard?null:"not read";
 }
 

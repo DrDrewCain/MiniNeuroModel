@@ -1,6 +1,7 @@
 // @ts-check
 import {duration,placeName} from "./observatory.js";
 import {championsOf,chosenBy} from "./thoughts.js";
+import {bidWeights} from "./dispatch.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
 /** @typedef {import("./thoughts.js").Outcome} Outcome */
@@ -13,11 +14,10 @@ import {championsOf,chosenBy} from "./thoughts.js";
 
 export const UNEXPLAINED="The record does not explain this choice.";
 export const READ_NOTE="Exactly as MiniMac reads it. Head and across are the two parts of the wind.";
-const WEIGHTS="the planner's fixed weights for time, energy, climb, load and wind";
 const UNBEATEN="; no other free machine was near enough to beat it";
 /** @type {Readonly<Record<Limit,readonly [string,string]>>} */
 const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carry the weight"],parcel:["does not carry this parcel","do not carry this parcel"],
-  route:["has no way there","have no way there"],charge:["has too little charge","have too little charge"],wind:["is held back by the wind","are held back by the wind"]});
+  route:["has no way there","have no way there"],charge:["has too little charge","have too little charge"],wind:["cannot fly there: too windy","cannot fly there: too windy"]});
 /** @type {Readonly<Record<PlannerReason,string>>} */
 const PLANNER_WHY=Object.freeze({"not earned yet":"MiniMac has not earned this choice yet.","out of time":"MiniMac ran out of time.","model not ready":"MiniMac was not ready."});
 /** @type {Readonly<Record<UntaughtReason,string>>} */
@@ -36,6 +36,7 @@ const capital=text=>text.charAt(0).toUpperCase()+text.slice(1);
 const secondsOf=step=>step.quote?step.quote.seconds:null;
 /** @param {readonly string[]} names */
 const listed=names=>names.length<2?names.join(""):names.slice(0,-1).join(", ")+" and "+names[names.length-1];
+const weights=()=>"the planner's fixed weights for "+listed(["time",...Object.keys(bidWeights)]);
 
 /** @param {number} a @param {number} b @param {number} places @returns {[string,string]} */
 function twoFigures(a,b,places){
@@ -70,9 +71,9 @@ function byWeights(winner,pool){
   const rival=lowest(pool.filter(step=>step!==winner),step=>step.score);
   if(!rival||winner.score===null||rival.score===null)return null;
   const [mine,theirs]=twoFigures(winner.score,rival.score,0);
-  if(winner.score===rival.score)return {text:winner.option+" and "+rival.option+" were equal under "+WEIGHTS+", at "+mine+"; the planner keeps the one it priced first, "+winner.option,rival:rival.option};
-  if(almostEqual(winner.score,rival.score))return {text:winner.option+" and "+rival.option+" were almost equal. "+capital(WEIGHTS)+" put "+winner.option+" first, "+mine+" against "+theirs,rival:rival.option};
-  return {text:capital(WEIGHTS)+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
+  if(winner.score===rival.score)return {text:winner.option+" and "+rival.option+" were equal under "+weights()+", at "+mine+"; the planner keeps the one it priced first, "+winner.option,rival:rival.option};
+  if(almostEqual(winner.score,rival.score))return {text:winner.option+" and "+rival.option+" were almost equal. "+capital(weights())+" put "+winner.option+" first, "+mine+" against "+theirs,rival:rival.option};
+  return {text:capital(weights())+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
 }
 
 /** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @returns {Said|null} */
