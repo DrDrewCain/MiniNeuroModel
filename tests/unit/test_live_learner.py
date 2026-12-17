@@ -8,8 +8,10 @@ import pytest
 import torch
 
 from src.world.jepa import effective_rank
-from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, health_of, load_learner, readout_loss_only, save_learner, stream_set, watch_until)
-from src.world.live_streams import Stream, episode_stream
+from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, health_of, load_learner, picks, readout_loss_only, save_learner, stream_set,
+                                    watch_until)
+from src.world.live_streams import EVENTS, Stream, episode_events, episode_stream
+from src.world.motion import MOVING_STAGES
 from tests.unit.test_live_streams import FIELDS, episode
 
 SMALL = Config(kind="latent", context=2, frame=0, width=16, latent=6, readout=8, directions=8, batch=8)
@@ -181,3 +183,74 @@ def test_a_larger_sigreg_sample_changes_the_learning_and_the_labels_gradient_cha
     through, _ = run(replace(small("latent", found), through=True), found, [3], 35)
     assert not torch.equal(base.params["encoder.0.w"], wider.params["encoder.0.w"])
     assert not torch.equal(base.params["encoder.0.w"], through.params["encoder.0.w"])
+
+
+def event_streams(seeds: list[int], seconds: int, column: int, changed_from: int = 0) -> list[Stream]:
+    found = []
+    for seed in seeds:
+        rows = episode(seed, seconds)
+        if changed_from:
+            for table in rows:
+                table[changed_from:, 3:] = np.random.default_rng(9).normal(size=table[changed_from:, 3:].shape) * 5
+        found.append(replace(episode_stream(rows, FIELDS, ("crossing_change",), seconds), truths=episode_events(rows, FIELDS, seconds)[..., [column]]))
+    return found
+
+
+def event_run(kind: str, context: int, column: int, found: list[Stream], seeds: list[int], end: int) -> tuple[Learner, StreamSet]:
+    measures = (EVENTS[column],)
+    data = stream_set(found, torch.float64, torch.device("cpu"), measures, context - 1)
+    learner = create_learner(replace(small(kind, found), context=context, measures=measures), data, seeds, [3e-3] * len(seeds), [0.0] * len(seeds))
+    watch_until(learner, data, end, budget=1e9)
+    return learner, data
+
+
+def test_a_learner_on_one_event_reads_only_that_event_s_asked_moving_moments_from_its_first_second() -> None:
+    found = event_streams([1, 2], 60, 1)
+    learner, data = event_run("raw", 8, 1, found, [1, 2], 50)
+    truths = np.stack([s.truths for s in found])
+    stage = np.stack([s.stage for s in found])
+    assert not data.valid[:, :7].any() and data.valid[:, 7:52].all()
+    assert np.array_equal(data.moving, data.valid & np.isin(stage, MOVING_STAGES) & np.isfinite(truths[..., 0]))
+    assert learner.forecasts.shape == (2, 60, 4, 1)
+    assert np.isnan(learner.forecasts[:, :7]).all() and np.isfinite(learner.forecasts[:, 7:50][data.valid[:, 7:50]]).all()
+    for second in range(20, 50):
+        chosen, active = picks(learner, data.moving_pools, data.moving, second, 1)
+        for s in range(2):
+            if active[s]:
+                assert data.moving[s, chosen[s, :, 0], chosen[s, :, 1]].all()
+
+
+def test_a_learner_refuses_streams_without_its_context_behind_the_first_moment_or_asking_other_measures() -> None:
+    found = event_streams([1], 40, 0)
+    data = stream_set(found, torch.float64, torch.device("cpu"), (EVENTS[0],), 6)
+    with pytest.raises(ValueError):
+        create_learner(replace(small("raw", found), context=8, measures=(EVENTS[0],)), data, [1], [3e-3], [0.0])
+    with pytest.raises(ValueError):
+        create_learner(replace(small("raw", found), context=4, measures=(EVENTS[1],)), data, [1], [3e-3], [0.0])
+    with pytest.raises(ValueError):
+        stream_set(found, torch.float64, torch.device("cpu"), EVENTS, 6)
+
+
+@pytest.mark.parametrize(("kind", "context", "column"), [("raw", 8, 1), ("latent", 6, 0), ("raw", 1, 0)])
+def test_learners_with_a_long_or_one_second_context_batched_equal_each_start_alone(kind: str, context: int, column: int) -> None:
+    found = event_streams([1, 2, 3], 60, column)
+    seeds = [11, 12, 13]
+    together, _ = event_run(kind, context, column, found, seeds, 45)
+    for s in range(3):
+        alone, _ = event_run(kind, context, column, [found[s]], [seeds[s]], 45)
+        assert np.allclose(np.nan_to_num(together.forecasts[s], nan=-9.0), np.nan_to_num(alone.forecasts[0], nan=-9.0), atol=1e-10)
+        for name, value in alone.params.items():
+            assert torch.allclose(together.params[name][s: s + 1], value, atol=1e-10), name
+
+
+@pytest.mark.parametrize(("kind", "context"), [("raw", 8), ("latent", 6)])
+def test_with_a_long_context_nothing_after_second_t_changes_a_forecast_or_a_weight_up_to_t(kind: str, context: int) -> None:
+    base = event_streams([5], 60, 0)
+    other = event_streams([5], 60, 0, changed_from=31)
+    assert not np.array_equal(base[0].frames[31:], other[0].frames[31:])
+    first, _ = event_run(kind, context, 0, base, [3], 31)
+    second, _ = event_run(kind, context, 0, other, [3], 31)
+    assert np.array_equal(np.nan_to_num(first.forecasts[:, :31], nan=-9.0), np.nan_to_num(second.forecasts[:, :31], nan=-9.0))
+    assert np.isfinite(first.forecasts[:, context:31]).any()
+    for name in first.params:
+        assert torch.equal(first.params[name], second.params[name])
