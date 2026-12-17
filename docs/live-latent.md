@@ -1026,3 +1026,57 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 - Rescored through it, step 1 gives the same numbers to every digit: 0.1340, 0.2385 and 0.2138, and +0.1045 [+0.0768, +0.1289].
 - The rewritten `data/live-02/step-one.json` no longer holds the waits per stream or the per-stream differences behind "18 of 19". The counts table above holds the waits.
 - **The oracle count** enters only through the oracle step of `scripts/live_events.py` (`with_oracle`). No learner reads it otherwise.
+
+## Two last tries (fixed 2026-12-17, 02:40, before these runs)
+
+After these two tries the line is decided.
+- If a try passes on the tuning streams, it earns the one run on the four cities.
+- If neither passes, there are no more variants. A one-page summary goes to the owner, with 32 s given directly as the working answer.
+
+**The marks, unchanged:**
+- **"It learned by watching":** the 95% interval is above zero against the plain rate, the numbers alone, and the same learner untrained.
+- **"It is worth using":** also, against raw learning with 32 s given directly, the interval's lower end is above −0.01.
+
+### Try 1: the cell, started to remember
+
+- **The changed start (chrono, after Tallec and Ollivier).**
+  - Each of the 64 memory numbers gets an update-gate bias of −log u, with u drawn uniformly from 1 to 31, per start and seeded.
+  - With no input, each number then keeps u/(1+u) of itself per second: time scales from 2 s to 32 s, the same span the opponent is given.
+  - The reset gate and all weights start as before.
+- **Everything else is as in repair (a):**
+  - trained by the labels, with the readout's gradient in the memory;
+  - its own memory rate;
+  - replay rebuilt from zero 64 s back;
+  - the same eight rate pairs: readout 3e-4 or 1e-3, times memory 1e-4, 3e-4, 1e-3 or 3e-3.
+- **A real opponent:** the same memory with the same start, untrained (fixed), with readout rates 1e-4 to 3e-3.
+- **Its mark here:** within 0.01 of raw learning with 32 s given directly, with its interval (lower end above −0.01).
+- **Only if it passes,** watching alone is tried on this memory in the JEPA form: it predicts future memory states, with SIGReg. That is not built yet, and is built only if needed.
+
+### Try 2: the stage one JEPA learner, with 32 s of context
+
+- **The form approved:** an encoder, predicted future latents, SIGReg (weight 0.5, 256 directions), and the readout's gradient stopped at the latent.
+  - The pace stays the predictor's action.
+  - The decoder (weight 0.5, as in stage one) reads the predicted latents and reproduces the 96 numbers 1, 2, 3, 5 and 8 s ahead.
+- **The pace among the numbers it has to predict.**
+  - In stage one, the decoder's targets already held the pace. Even so, the latent lost it, because the action hands the predictor the pace.
+  - So the decoder here also reads the current latent and reproduces this second's 96 numbers. The latent must then hold the pace itself.
+- **Context: 32 s of the 96 numbers,** the same past the raw opponent sees.
+- **What I cut, and why.**
+  - The encoder and predictor width goes from 256 to 32, and the latent from 128 to 32.
+  - **The reason is disk.** Of the 3 GB, `data/live-02` already holds 2.36 GB. At width 256 the encoder's first layer alone, 3,072 × 256 per start over 76 starts, with Adam's two moments, is about 0.8 GB per learner.
+  - At width 32, the three learners take about 0.23 GB.
+  - Context is kept, and width is cut, as ordered.
+- **On the 19 streams, rates 1e-4, 3e-4, 1e-3 and 3e-3 for all:**
+  - the candidate;
+  - the same encoder untrained and frozen, 32 s of context;
+  - raw learning with 32 s given directly (from step 1);
+  - the numbers alone (from step 1);
+  - the plain rate;
+  - beside it, not as the candidate: the encoder trained by the labels (the readout's gradient in, no predictor).
+
+### Disk
+
+- **Memory runs.** A memory run with a rebuilt replay never reads its stored history. So it saves only:
+  - the current memory, in full precision, which is enough to resume exactly;
+  - minutes 30 to 60 of the history, at half precision, for the read-backs.
+- **Expected:** about 0.25 GB for try 1 and 0.23 GB for try 2, against the 0.7 GB left. Nothing is deleted.
