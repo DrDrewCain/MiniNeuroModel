@@ -131,9 +131,9 @@ test("what MiniMac heard of an order can be asked before and after its trip, whi
   assert.equal(live.answerOf("S9","D1"),null);
   model.answer();
   await settle();
-  const quoted={by:"planner",value:60,planner:60,read:false,share:0,lately:null};
+  const quoted={by:"planner",value:60,planner:60,read:true,share:0,lately:null};
   const stated={seconds:quoted,energy:{...quoted,value:20,planner:20}};
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,reading:true,expected:null,stated,minimac:null},"with no delivery yet the planner's bare quote is the number");
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,reading:true,expected:null,stated,minimac:null},"with no delivery yet the planner's bare quote is the number, and MiniMac has read the order");
   trip("S1","D1");
   await settle();
   assert.equal(learner.expected("S1#1"),undefined,"the learner forgets the job at its delivery");
