@@ -370,15 +370,22 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 
 **Changes after a run.**
 - **A bug fix in the health summary.** It first counted 80 starts against records of 160 and stopped with an index error. That was a code fix only; nothing in the scoring changed.
-- **Two diagnostics run after the result, not fixed beforehand:** the linear probe of the final latent, and the count of latents that fell in rank. Both are marked below.
+- **Added after the result, not fixed beforehand:**
+  - three diagnostics: the scaling and pool sizes in the first minutes, the linear probe of the final latent, and the count of latents that fell in rank;
+  - one extra held-city run: the untrained frozen readout at cold's rate, 1e-3;
+  - one extra interval: raw learning live against constant velocity.
+  All are marked below. The diagnostic scripts live in the scratch folder, not in the repository.
 
 **The questions.** Blocked at 3 s, Brier over minutes 50 to 60 (seconds 3,000 to 3,591), on the 80 unswitched starts. Each difference is opponent minus cold, so positive means cold is better. The intervals are 95% stratified bootstraps over starts within cities, with 10,000 draws, pooled as the mean of the four city means.
 
 | Question | Opponent | Difference | 95% interval | Verdict |
 |---|---|---|---|---|
 | 1 | constant velocity | −0.0116 | [−0.0146, −0.0088] | cold worse |
-| 1 | untrained frozen encoder | −0.0102 | [−0.0129, −0.0078] | cold worse |
+| 1 | untrained frozen encoder (its readout at 3e-3, cold's at 1e-3) | −0.0102 | [−0.0129, −0.0078] | cold worse |
 | 4 | raw learning live | −0.0203 | [−0.0229, −0.0179] | cold worse |
+
+- **The two readouts in question 1 learn at different rates,** each chosen on the tuning streams: 3e-3 for the untrained encoder, 1e-3 for cold. **Added after the run:** the untrained frozen readout at 1e-3 on the same held streams scores 0.0512, and cold is still worse: −0.0058 [−0.0087, −0.0031].
+- **Added after the run:** raw learning live against constant velocity at 60 minutes: +0.0087 [+0.0072, +0.0103]. So raw is better, and the harness can register a win.
 
 **Pooled Brier at 60 minutes:**
 
@@ -440,16 +447,16 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 - **Diagnostic after the run:** 9 of the 80 starts fell below 16 again after first reaching it. For the untrained frozen encoder, 2 did.
 - **The untrained encoder's latents are wider:** rank 64 at minute 60. An hour of watching leaves the latent narrower than random weights, and SIGReg does not spread it to full rank in that time.
 
-**2. What the latent holds (diagnostic after the run).**
+**2. What the latent holds, by a linear probe (diagnostic after the run).**
 - **The probe.** For each start, a linear head reads blocked at 3 s from:
   - cold's final latent;
   - the untrained encoder's latent;
   - the raw scaled frame.
   It is fitted on that start's own moving moments in minutes 0 to 50 and scored on minutes 50 to 60.
 - **The result:** cold 0.0594, untrained 0.0596, raw 0.0425.
-- **What it means.** After an hour of watching, the latent holds no more about blocked than random weights do, and much less than the raw numbers. Most of the loss is in the latent itself, not only in how the readout learns on it.
+- **What it means.** By a linear probe, after an hour of watching, the latent holds no more about blocked than random weights do, and much less than the raw numbers. Most of the loss is in the latent itself, not only in how the readout learns on it. A nonlinear head might read more from either latent; that was not tested.
 
-**3. Scaling in the first minutes.**
+**3. Scaling in the first minutes (diagnostic after the run).**
 - **The running spreads move a lot early on.** Compared with their values at minute 60, they differ by a median 87% at minute 1, 49% at minute 5, 34% at minute 10 and 10% at minute 30.
 - **Every shift moves every input,** so cold's prediction targets and its readout's inputs keep moving through the first half hour.
 - **Scaling alone does not explain the gap.** Raw learning live uses the same scaling and still wins. But scaling slows a learner that must also learn its encoder.
@@ -457,15 +464,16 @@ Each cell is milliseconds per watched second, on the Apple GPU, measured over 12
 **4. The rate.**
 - **The plan gives cold one rate,** shared by its encoder and its readout.
 - **On the tuning streams, at the same readout rate (1e-3),** cold (0.0446) and the untrained frozen readout (0.0452) were level. The frozen readout then gained at 3e-3 (0.0401).
-- **A readout rate of its own** might close the gap to the untrained encoder. The probe says it would not close the gap to raw.
+- **On the held streams (added after the run),** the frozen readout at 1e-3 scores 0.0512, against 0.0468 at 3e-3. So the rate explains part of the gap to the untrained encoder, but cold is still worse at the same rate.
+- **A readout rate of its own** for cold might narrow the gap to the untrained encoder. The probe says it would not close the gap to raw.
 
-**5. Thin early replay.**
+**5. Thin early replay (diagnostic after the run).**
 - **The pool of moving moments starts very small.** Its median size is 1.5 at minute 1, 70 at minute 2 and 403 at minute 5. Some starts have no moving moment at all until after minute 10.
 - **This is what makes the first window so bad:** 0.187 against 0.073 for constant velocity.
 - **It does not explain the gap at 60 minutes.** By minutes 50 to 60 the pool holds a median of 12,500 moving moments.
 
 **What this means.**
-- **A head start cannot be the fix.** The cold learner's latent, after an hour, holds no more about blocked than an untrained encoder, and much less than the 96 numbers it reads. Warm training would start from the same objective.
+- **Nothing here suggests that a head start would help, but it is untested.** After an hour, by a linear probe, the cold learner's latent holds no more about blocked than an untrained encoder, and much less than the 96 numbers it reads. Warm training would use the same objective. Whether stage two runs anyway is the coordinator's decision.
 - **What would need repair,** for the coordinator to choose:
   1. An objective that keeps the sensed facts in the latent. Objective (ii) at μ 0.5 helped little (+0.003, level).
   2. A readout rate of its own for cold.

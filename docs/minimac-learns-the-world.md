@@ -4,6 +4,11 @@
 
 **The question.** MiniMac-13 reads a machine's moment as text, and Track A found that its hidden state is a worse input than the 21 numbers the text was written from. What is the smallest change that lets MiniMac's own state learn from what happens, live?
 
+**Note added after stage one (2026-12-16, 23:40).** This note was written before stage one finished.
+- Every option below uses the cold learner's loss. In stage one, an hour of that loss left a latent that, by a linear probe, holds no more about blocked than random weights do (`live-latent.md`).
+- So the loss itself is in doubt, not only where it is applied. An option should not be run with this loss until the loss has been repaired on the small learner, where a run is cheap.
+- Stage one also shows that learning can lose to not learning. So each option's test below now has a fourth opponent: MiniMac's state left unadapted, with the same live readout.
+
 **How the options are judged.** Each option is judged by what it can learn from its first live step on. Anything that must be trained before the first step counts as a cost and is named.
 
 ## What Track A and the read-back say about the problem
@@ -11,13 +16,13 @@
 - **MiniMac does read the numbers.** A linear read-out fitted on 2,000 varied training rows recovers every one of the 21 facts from its state, at R² 0.87 or above (`latent-few-labels.md`).
 - **Some facts are held faintly.** From 300 varied rows, free space ahead reads back at 0.41, the nearest body's side offset at 0.53, people near at 0.68 and its distance ahead at 0.86. The random map of the same 21 numbers keeps them all at 0.97 or above. These are the facts that blocked depends on.
 - **The state is wide where the facts are not.** Heads fitted on six minutes of labels swing wildly elsewhere. MiniMac's state varies in many directions those minutes do not pin down. This explanation is probable, not tested.
-- So "reads digits badly" is only partly right. The facts get in, but four of them get in faintly, mixed with much else. A change can help in two places:
+- So the idea that MiniMac reads the digits badly is only partly right. The facts get in, but four of them get in faintly, mixed with much else. A change can help in two places:
   - where the numbers enter, so the faint facts get in strongly;
   - where the state leaves, so what is already inside becomes easy to read.
 
 ## What is fixed for every option
 
-- **The body stays as it is.** Its 16 layers, the 100 routed experts (6 or 7 a layer, one chosen for each token) and the router stay unchanged. Whatever is added is new weights, so the MoE stays.
+- **The body stays as it is.** Its 16 layers, the 101 routed experts (7 in each of the first five layers and 6 in the others, one chosen for each token) and the router stay unchanged. Whatever is added is new weights, so the MoE stays.
 - **Every option starts as today's MiniMac.** Whatever is added starts at zero output. At the first live step the state is exactly Track A's state, and it learns from there.
 - **The loss** is the one the cold learner uses, applied to MiniMac's state h:
   - predict its own h for the next seconds from the h now and the pace;
@@ -48,8 +53,12 @@
 
 **The one test.**
 - Run live on the four held cities' streams by the stage-one rule, and score blocked at 3 s at 60 minutes, at 95%.
-- Each learner's readout learns live on its own input: MiniMac with embeddings, raw learning live on the 21 numbers, and the random map of the 21 numbers.
-- **Worth it if** MiniMac with embeddings beats the random map and is not worse than the 21 numbers. A diagnostic beside it: free space, people near and the side offset should read back from 300 varied rows of the learned h at close to the random map's 0.97.
+- Each learner's readout learns live on its own input:
+  - MiniMac with embeddings;
+  - raw learning live on the 21 numbers;
+  - the random map of the 21 numbers;
+  - MiniMac's state left unadapted, as the control.
+- **Worth it if** MiniMac with embeddings beats the random map and the unadapted state, and is not worse than the 21 numbers. A diagnostic beside it: free space, people near and the side offset should read back from 300 varied rows of the learned h at close to the random map's 0.97.
 
 ## Option 2: a small adapter or one extra expert per layer, on the frozen body
 
@@ -67,7 +76,7 @@
 
 **Before the first live step.** Nothing, with the zero start. The shared expert is new weights, not a change to the routed ones, so the MoE stays.
 
-**The one test.** The same as option 1, with the same opponents and the same threshold.
+**The one test.** The same as option 1, with the same four opponents, the unadapted state among them, and the same threshold.
 
 ## Option 3: only the last block learns
 
@@ -84,7 +93,7 @@
 
 **Before the first live step.** Nothing. The adapter starts at zero, and the pool fills as the passes run.
 
-**The one test.** The same as option 1, with the same opponents and the same threshold.
+**The one test.** The same as option 1, with the same four opponents, the unadapted state among them, and the same threshold.
 
 ## Side by side
 
@@ -111,6 +120,7 @@
 - **It needs nothing before the first step.** It needs the transposed product for one block only, or that block in float.
 - **Its test is the cheapest to run,** because the first 15 layers can be run once and kept.
 - **Its failure would teach us something.** If the last block cannot make MiniMac's state beat the random map, what the state lacks was lost before the last layer, in the reading of the numbers. That is what option 1 is aimed at.
+- **But first, the loss.** By the note above, the loss should be repaired on the small learner before any option is run.
 - **Then option 1, in its added form.** It is the most targeted fix for the faint facts, with the fewest new weights. But it pays a full pass for every moment it learns from, and it needs a new kernel export.
 - **Option 2 last.** It costs what option 1 costs, with more weights and less aim.
 
