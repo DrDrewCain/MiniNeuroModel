@@ -556,38 +556,46 @@ These are on the same held-back rows and the same probe as the encoder settings.
 | Mexico City | 0.0983 | 0.0374 | −0.0608 |
 | Sydney | 0.0724 | 0.0425 | −0.0299 |
 
-**Why it lost: the facts are in the state, but 300 labels cannot get them out.**
+**Why it lost: the facts are in the state, but six minutes of labels cannot get them out, and four of the facts blocked depends on stay faint even with varied rows.**
 
-R² of each fact read back on the held cities' evaluation rows. Facts that never vary on the moving moments (six of the nine stages) are left out.
+R² of each fact read back on the held cities' evaluation rows.
+- Six of the nine stages never vary on the moving moments and are left out.
+- For the 300 labels (20 starts × 4 cities) and the 300 varied training rows (20 draws, scored on each of the 4 cities), each cell gives mean / median / share of fits below zero.
 
-| Fact | MiniMac, from 2,000 training rows | Random map, 2,000 | MiniMac, from 300 labels | Random map, 300 |
-|---|---|---|---|---|
-| stage 1 | 1.000 | 0.999 | −0.38 | 0.32 |
-| stage 3 | 1.000 | 0.999 | 0.48 | 0.03 |
-| stage 7 | 1.000 | 0.999 | −0.56 | −0.56 |
-| speed | 0.999 | 0.999 | 0.83 | 0.95 |
-| pace | 0.996 | 0.997 | −1.54 | 0.87 |
-| crossing distance | 0.999 | 0.996 | 0.58 | 0.71 |
-| crossing open | 0.999 | 0.997 | 0.70 | 0.94 |
-| free space ahead | 0.895 | 0.996 | −3.96 | 0.75 |
-| people near | 0.870 | 0.998 | −4.08 | 0.55 |
-| cars near | 0.991 | 0.999 | −7.22 | 0.95 |
-| nearest is a person | 1.000 | 0.997 | 0.69 | 0.71 |
-| nearest is a car | 1.000 | 0.999 | 0.88 | 0.96 |
-| nearest is a machine | 0.999 | 0.999 | 0.65 | 0.95 |
-| nearest, ahead | 0.977 | 0.999 | −8.10 | 0.96 |
-| nearest, to the side | 0.925 | 0.998 | −3.83 | 0.78 |
+| Fact | 2,000 training rows: MiniMac | 2,000: random map | 300 labels: MiniMac | 300 labels: random map | 300 varied rows: MiniMac | 300 varied: random map |
+|---|---|---|---|---|---|---|
+| stage 1 | 1.00 | 1.00 | −0.38 / −0.24 / 68% | 0.32 / 0.76 / 20% | 1.00 / 1.00 / 0% | 0.99 / 1.00 / 0% |
+| stage 3 | 1.00 | 1.00 | 0.48 / 0.66 / 17% | 0.03 / 0.09 / 26% | 1.00 / 1.00 / 0% | 0.99 / 1.00 / 0% |
+| stage 7 | 1.00 | 1.00 | −0.56 / −0.62 / 97% | −0.56 / −0.62 / 97% | 1.00 / 1.00 / 0% | 1.00 / 1.00 / 0% |
+| speed | 1.00 | 1.00 | 0.83 / 0.90 / 1% | 0.95 / 0.96 / 0% | 1.00 / 1.00 / 0% | 0.99 / 1.00 / 0% |
+| pace | 1.00 | 1.00 | −1.54 / −0.49 / 66% | 0.87 / 0.97 / 1% | 0.98 / 0.98 / 0% | 0.99 / 0.99 / 0% |
+| crossing distance | 1.00 | 1.00 | 0.58 / 0.84 / 14% | 0.71 / 0.83 / 3% | 0.99 / 1.00 / 0% | 0.99 / 0.99 / 0% |
+| crossing open | 1.00 | 1.00 | 0.70 / 0.87 / 5% | 0.94 / 0.96 / 0% | 0.99 / 1.00 / 0% | 0.99 / 1.00 / 0% |
+| free space ahead | 0.90 | 1.00 | −3.96 / −0.57 / 64% | 0.75 / 0.89 / 1% | 0.41 / 0.41 / 14% | 0.98 / 0.99 / 0% |
+| people near | 0.87 | 1.00 | −4.08 / −1.83 / 91% | 0.55 / 0.72 / 24% | 0.68 / 0.76 / 3% | 0.98 / 0.99 / 0% |
+| cars near | 0.99 | 1.00 | −7.22 / −2.49 / 70% | 0.95 / 0.97 / 0% | 0.93 / 0.94 / 0% | 0.99 / 1.00 / 0% |
+| nearest is a person | 1.00 | 1.00 | 0.69 / 0.93 / 24% | 0.71 / 0.95 / 24% | 1.00 / 1.00 / 0% | 0.99 / 0.99 / 0% |
+| nearest is a car | 1.00 | 1.00 | 0.88 / 0.91 / 0% | 0.96 / 0.97 / 0% | 1.00 / 1.00 / 0% | 0.99 / 1.00 / 0% |
+| nearest is a machine | 1.00 | 1.00 | 0.65 / 0.81 / 10% | 0.95 / 0.96 / 0% | 0.99 / 0.99 / 0% | 0.99 / 1.00 / 0% |
+| nearest, ahead | 0.98 | 1.00 | −8.10 / −5.30 / 86% | 0.96 / 0.96 / 0% | 0.86 / 0.87 / 0% | 0.99 / 1.00 / 0% |
+| nearest, to the side | 0.93 | 1.00 | −3.83 / −1.38 / 80% | 0.78 / 0.88 / 3% | 0.53 / 0.76 / 16% | 0.97 / 0.99 / 0% |
 
-- **From 2,000 varied training rows,** a linear read-out recovers almost every fact from MiniMac's state. The weakest are people near (0.87), free space ahead (0.90) and the nearest body's side offset (0.93), which are among the facts blocked depends on. MiniMac reads the numbers in its text.
-- **From 300 labels,** the same read-out collapses for MiniMac, often below zero, while the random map keeps most facts.
-  - The 300 labels are about six minutes of one episode, and the evaluation rows are five other episodes.
-  - MiniMac's state varies in many directions that six minutes do not pin down, so a head fitted on them swings wildly elsewhere.
-  - The random map's 896 columns are a smooth function of the 21 facts and have no such directions.
-- **What this means for Track A.** The loss is about getting the facts out with few labels, not about MiniMac never reading them. A read-out fitted once on varied rows, without any labels, can recover the facts. But that only gives back numbers we already have, so it is no reason to use the state in their place.
+**What the read-back shows.**
+- **From 2,000 varied training rows,** a linear read-out recovers almost every fact from MiniMac's state, so MiniMac does read the numbers in its text. The weakest are people near (0.87), free space ahead (0.90) and the nearest body's side offset (0.93).
+- **From 300 varied rows,** MiniMac still gives back the stage, speed, pace, crossings and the nearest body's kind. But four numbers that blocked depends on fall:
+  - free space ahead, 0.41;
+  - side offset, 0.53 (median 0.76);
+  - people near, 0.68;
+  - distance ahead, 0.86.
+  The random map keeps every fact at 0.97 or above. So with 300 rows, however varied, MiniMac holds these four too faintly to read.
+- **From the 300 labels** (about six minutes of one episode), MiniMac's read-out collapses well below zero on those four numbers and on pace. Most of its fits fall below zero, and the medians show this is not set by a few starts. The random map's fits mostly stay above zero.
+  - **The gap between 300 varied rows and 300 labels is narrowness.** Six minutes of one episode leave many directions of MiniMac's state unpinned, and a head fitted on them swings on other episodes. This explanation is probable, not tested.
+  - **The stage 7 row is an artefact,** for both inputs. Stage 7 never varies within one start's labels, so the read-out predicts the label mean, and both inputs get the same −0.56. Stage 1 is partly the same.
+- **What this means for Track A.** Two things cost MiniMac the main cell:
+  1. Its state holds the free space, the people count and the side offset faintly, so even 300 varied labels read them poorly.
+  2. Six minutes of labels are narrow, and its wide state turns that narrowness into wild heads.
+  A read-out fitted once on varied rows recovers most facts, but it only gives back numbers we already have. It would be a cost paid before the first live step.
 
-**Fixed before it runs (2026-12-16): count against narrowness.**
-- The 2,000 training rows are many and varied; the 300 labels are few and narrow, about six minutes of one episode. The read-back above does not separate the two.
-- **Secondary check:** 300 rows drawn at random from the 2,000 training rows, 20 draws (seeds 0 to 19). Each is read back with five folds of contiguous rows and scored on the same evaluation rows.
-  - High R² here: 300 varied rows are enough, and the trouble is that six minutes are narrow.
-  - Low R²: 300 rows are too few for MiniMac's state, however varied.
-- **Per-start and per-draw values are kept.** The median and the share below zero are reported beside each mean, because a mean of R² can be set by a few starts.
+**The refactor is checked against the published numbers.** The main heads for Kyiv were rerun with the refactored code; the new file is identical to the stored one. The proof tests cover the refactored functions, and the published numbers came from the code before the refactor.
+
+**What the independent recount covers.** It checks the heads, the folds, the scaling and the scoring. It does not check the selection of rows or the embedding. The read-back supports that the states line up with their rows: from 2,000 rows, every fact reads back at 0.87 or above, which would not happen if states and rows were shuffled.
