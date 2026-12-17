@@ -257,7 +257,7 @@ test("an outcome of version 2 keeps the number that was stated and whose it was,
   assert.equal(outcomeRecord({id,seconds:96,energy:3.1,error:null,taught:false,why:"not read",stated:null}).stated,null);
   const unread={...statedNow,seconds:sideOf("minimac",{value:101,minimac:101,read:false,share:0})};
   assert.ok(isThought({...kept,stated:unread}),"an order MiniMac never read keeps the plain numbers as MiniMac's side");
-  assert.ok(isThought({...kept,stated:{...statedNow,energy:{...statedNow.energy,read:true}}}),"the planner's side says whether MiniMac had read the order");
+  assert.ok(isThought({...kept,stated:{...statedNow,energy:{...statedNow.energy,read:true,share:.04}}}),"the planner's side says whether MiniMac had read the order, and its share in MiniMac's own number");
   const old={format:THOUGHT_FORMAT,version:1,type:"outcome",id,seconds:96,energy:3.1,error:{seconds:2,energy:.1},taught:true,why:null};
   assert.ok(isThought(old),"a version 1 outcome stays readable");
   assert.ok(!isThought({...old,stated:statedNow}),"version 1 has no stated number");
@@ -267,7 +267,7 @@ test("an outcome of version 2 keeps the number that was stated and whose it was,
     ["the planner's side is the planner's number",{...statedNow,energy:sideOf("planner",{value:3.4,planner:3.5})}],
     ["a share is a fraction",{...statedNow,seconds:sideOf("minimac",{share:1.2})}],
     ["no share without MiniMac's reading",{...statedNow,seconds:sideOf("minimac",{read:false,share:.3})}],
-    ["the planner's side has no share",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,share:.2})}],
+    ["the planner's side has no share without MiniMac's reading",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,share:.2})}],
     ["only MiniMac or the planner",{...statedNow,seconds:sideOf("someone")}],
     ["lately counts at least one delivery",{...statedNow,seconds:sideOf("minimac",{lately:{count:0,minimac:1,planner:1}})}],
     ["errors are not negative",{...statedNow,seconds:sideOf("minimac",{lately:{count:3,minimac:-1,planner:1}})}],

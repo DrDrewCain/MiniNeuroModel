@@ -736,7 +736,7 @@ def test_an_outcome_of_version_2_keeps_the_stated_number_and_version_1_stays_rea
     assert thought_problem(outcome_now(stated=None)) is None
     unread = side("minimac", value=101, minimac=101, read=False, share=0)
     assert thought_problem(outcome_now(stated={**STATED, "seconds": unread})) is None
-    assert thought_problem(outcome_now(stated={**STATED, "energy": {**STATED["energy"], "read": True}})) is None
+    assert thought_problem(outcome_now(stated={**STATED, "energy": {**STATED["energy"], "read": True, "share": 0.04}})) is None
     assert thought_problem(outcome()) is None
     assert thought_problem(outcome(stated=STATED)) is not None
     assert thought_problem(outcome(version=2)) is not None
@@ -746,7 +746,7 @@ REFUSED_STATED = {
     "the planner's side is not the planner's number": {**STATED, "energy": side("planner", value=3.4, planner=3.5)},
     "a share above one": {**STATED, "seconds": side("minimac", share=1.2)},
     "a share without MiniMac's reading": {**STATED, "seconds": side("minimac", read=False, share=0.3)},
-    "a share on the planner's side": {**STATED, "energy": side("planner", value=3.5, planner=3.5, share=0.2)},
+    "a share on the planner's side without a reading": {**STATED, "energy": side("planner", value=3.5, planner=3.5, share=0.2)},
     "someone else's number": {**STATED, "seconds": side("someone")},
     "lately over no delivery": {**STATED, "seconds": side("minimac", lately={"count": 0, "minimac": 1, "planner": 1})},
     "a negative error": {**STATED, "seconds": side("minimac", lately={"count": 3, "minimac": -1, "planner": 1})},

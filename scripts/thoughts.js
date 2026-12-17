@@ -150,7 +150,7 @@ function sideProblem(v){
   if(v.by==="minimac"&&v.value!==v.minimac)return "minimac";
   if(typeof v.read!=="boolean")return "read";
   if(!isNumber(v.share)||v.share<0||v.share>1)return "share";
-  if(v.by==="planner"&&(v.value!==v.planner||v.share!==0))return "planner";
+  if(v.by==="planner"&&v.value!==v.planner)return "planner";
   if(!v.read&&v.share!==0)return "share";
   return v.lately===null||isCompared(v.lately)?null:"lately";
 }
