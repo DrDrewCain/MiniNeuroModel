@@ -1314,3 +1314,30 @@ The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These detail
   - At second 1,800, counts of 17 and 18 sit at a median of 3.40 and 3.62 spreads, past the last tent at +3. On 9 of 17 streams, 17 is already past it, so 17 and 18 look the same to the tents. On the rest they fall within one tent width of each other.
   - So this readout cannot make the step at 17 to 18 s on most streams. That was a design error in the plan's "tents on −3 to +3".
 - **As ordered, nothing further runs:** no encoder, no second readout. `data/live-03` holds 158 MB plus the oracle's results.
+
+## A second readout: three designs named before any run (2026-12-17)
+
+**The terms.**
+- The choice is made on `data/live-02` only, with the oracle and the table only. No encoder, twin or latent is looked at while choosing.
+- **The gate is the same:** the oracle within 0.01 of the table on minutes 30 to 60, with rates picked on minutes 1 to 30.
+- **Each design is the same for every input and every learner.** It is causal, and it is added beside the present small network in place of the old tents.
+- Each input is first placed on its own running range, u = (x − running smallest) / (running largest − running smallest), clamped to 0 to 1. The running smallest and largest cover every value seen so far, in the units the readout receives, so the encoding spans the range each input really takes.
+- **32 units cover the range.** For the count (0 to 32) that is one unit per second, fine enough for a step between neighbouring seconds.
+
+**The three designs, simplest first:**
+1. **Thermometer.** 32 units, each 1 where u is past its threshold (k − 0.5)/32, and 0 otherwise.
+   - From thermometer, or unary, encoding of numbers (Buckman, Roy, Raffel and Goodfellow, ICLR 2018).
+   - A linear weight on one unit is a step at that threshold.
+2. **Range tents.** 33 piecewise-linear tents with centres k/32, each falling to 0 at its neighbours.
+   - From the piecewise-linear encoding of numerical features (Gorishniy, Rubachev and Babenko, NeurIPS 2022), and linear-spline bases in additive models (Hastie and Tibshirani).
+   - At whole seconds each tent is one second's own weight.
+3. **Fourier features.** sin(πku) and cos(πku) for k = 1 to 16.
+   - From Fourier features for learning high-frequency functions (Tancik et al., NeurIPS 2020) and the periodic embeddings in Gorishniy et al. 2022.
+
+**What decides.**
+- **If several pass,** the first passing design in this order is taken.
+- **If none passes,** the line ends, with two paragraphs on why.
+- **Before any encoder runs, a check that the readout does not drown in many inputs.**
+  - On `data/live-02`, raw learning with 32 s given directly and the chosen readout must not be worse than with the old readout by more than 0.01, with its interval.
+  - Both take their rates on minutes 1 to 30. The old readout's runs are the existing ones at the four rates.
+- **Where the runs go:** `data/live-03/choice/`. `data/live-02` is only read.
