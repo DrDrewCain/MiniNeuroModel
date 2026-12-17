@@ -170,6 +170,15 @@ def test_an_order_minimac_never_read_is_an_outcome_that_did_not_teach() -> None:
     assert thought_problem(outcome(taught=False, why="not read", error=None)) is None
 
 
+@pytest.mark.parametrize("why", ["called off", "given back"])
+def test_a_visit_called_off_or_an_order_given_back_is_an_outcome_without_a_time(why: str) -> None:
+    assert thought_problem(outcome(seconds=None, energy=None, taught=False, why=why, error=None)) is None
+
+
+def test_a_lesson_the_learner_did_not_keep_is_an_outcome_that_did_not_teach_and_keeps_its_miss() -> None:
+    assert thought_problem(outcome(taught=False, why="lesson not kept")) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",
