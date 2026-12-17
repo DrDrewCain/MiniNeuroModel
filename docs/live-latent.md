@@ -734,11 +734,11 @@ Mean Brier in minutes 30 to 60.
   - 32 s over 4 s: +0.1281 [+0.0960, +0.1560].
   - 4 s over 1 s: −0.0236 [−0.0342, −0.0131].
   - 1 s against the plain rate: −0.0247 [−0.0428, −0.0080]. One second learned live is worse than the plain rate.
-- **By stream,** 32 s is better in 17 of the 19. The two exceptions:
-  - barcelona is worse by 0.046 (97% of its moments open within 5 s);
-  - rome is level.
+- **By stream,** 32 s is better in 18 of the 19.
+  - barcelona is worse by 0.046 (97% of its moments open within 5 s).
+  - rome and las-vegas gain only about 0.01.
 - **Against what I expected:** I expected +0.02 to +0.06. The gain is +0.10, close to the lookup ceiling of +0.138.
-  - At the matched rate of 1e-3, raw learning live with 32 seconds reaches 0.148, against a ceiling lookup of 0.042.
+  - At its best rate, raw learning live with 32 seconds reaches a Brier of 0.134. The lookup ceiling reaches 0.042, so there is room left for a better learner.
 
 ### Blocked within 8 s (24 streams)
 

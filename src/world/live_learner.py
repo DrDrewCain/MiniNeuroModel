@@ -185,9 +185,13 @@ def sigreg_each(z: torch.Tensor, directions: torch.Tensor) -> torch.Tensor:
     return out
 
 
-def scale_now(learner: Learner, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
-    mean, spread = running_scale(learner.total, learner.squares, learner.seen)
+def scale_of(total: np.ndarray, squares: np.ndarray, seen: int, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    mean, spread = running_scale(total, squares, seen)
     return torch.tensor(mean, dtype=dtype, device=device), torch.tensor(spread, dtype=dtype, device=device)
+
+
+def scale_now(learner: Learner, device: torch.device, dtype: torch.dtype) -> tuple[torch.Tensor, torch.Tensor]:
+    return scale_of(learner.total, learner.squares, learner.seen, device, dtype)
 
 
 def gather(data: StreamSet, picked: np.ndarray, mean: torch.Tensor, spread: torch.Tensor, context: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -252,10 +256,13 @@ def readout_losses(learner: Learner, data: StreamSet, window: torch.Tensor, trut
 
 def picks(learner: Learner, pools: list[tuple[np.ndarray, np.ndarray]], valid: np.ndarray, second: int, part: int,
           size: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    batch = size or learner.config.batch
+    return draws(learner.seeds, size or learner.config.batch, pools, valid, second, part)
+
+
+def draws(seeds: list[int], batch: int, pools: list[tuple[np.ndarray, np.ndarray]], valid: np.ndarray, second: int, part: int) -> tuple[np.ndarray, np.ndarray]:
     chosen, active = [], []
     for s, (order, counts) in enumerate(pools):
-        uniforms = np.random.default_rng([learner.seeds[s], second, part]).random(batch)
+        uniforms = np.random.default_rng([seeds[s], second, part]).random(batch)
         found = batch_moments(order, counts, valid[s], second, uniforms)
         active.append(found is not None)
         chosen.append(found if found is not None else np.tile([[FIRST, 0]], (batch, 1)))

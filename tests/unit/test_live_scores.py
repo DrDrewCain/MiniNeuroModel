@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from src.world.live_scores import first_lasting_window, first_low_rank, plain_rate, recovery_minutes, window_errors
+from src.world.live_scores import best_rate, first_lasting_window, first_low_rank, plain_rate, recovery_minutes, waits_in, window_errors
 
 
 def test_window_errors_average_each_start_s_scored_moments_with_brier_for_chances_and_absolute_error_for_progress() -> None:
@@ -98,3 +98,22 @@ def test_the_stage_one_report_names_each_question_s_winner_and_draws_the_curve()
     recovery = switched["recovery"]
     assert recovery["cold"]["median"] == 1 and recovery["cold"]["not_back"] == 0.0
     assert recovery["raw"]["not_back"] == 0.0 and recovery["raw"]["median"] == 1
+
+
+def test_waits_are_runs_of_consecutive_scored_seconds_of_one_machine_inside_the_window() -> None:
+    scored = np.zeros((2, 20, 2), dtype=bool)
+    scored[0, 3:6, 0] = True
+    scored[0, 8:9, 0] = True
+    scored[0, 4:12, 1] = True
+    scored[1, 14:18, 1] = True
+    assert waits_in(scored, (5, 15)).tolist() == [3, 1]
+    assert waits_in(scored, (0, 20)).tolist() == [3, 1]
+    assert waits_in(scored, (9, 12)).tolist() == [1, 0]
+
+
+def test_the_best_rate_has_the_lowest_mean_over_the_streams_kept_and_ignores_streams_left_out() -> None:
+    cells = {3e-4: np.array([0.30, 0.10, 9.0]), 1e-3: np.array([0.20, 0.15, 0.0]), 3e-3: np.array([0.25, 0.25, np.nan])}
+    keep = np.array([True, True, False])
+    assert best_rate(cells, keep) == 1e-3
+    assert best_rate(cells, np.array([True, True, True])) == 1e-3
+    assert best_rate({1e-3: np.array([0.2, np.nan]), 3e-3: np.array([0.1, 0.5])}, np.array([True, False])) == 3e-3

@@ -150,3 +150,15 @@ def stage_one_report(forecasts: dict[str, np.ndarray], truths: np.ndarray, score
                 "curve": {name: [pooled(errors_in(f, truths_tail, scored_tail, w, 0), pairs) for w in FIVE] for name, f in tail.items()}}
     return {"questions": questions, "secondary": secondary, "curve": curve, "absolute_at_60": absolute,
             "lasting_window_vs_constant_velocity": first_lasting_window(np.array(curve["cold"]), np.array(curve["constant_velocity"])), "switched": switched}
+
+
+def waits_in(scored: np.ndarray, window: tuple[int, int]) -> np.ndarray:
+    inside = scored[:, window[0]: window[1]]
+    starts = inside[:, 1:] & ~inside[:, :-1]
+    out: np.ndarray = starts.sum(axis=(1, 2)) + inside[:, 0].sum(axis=1)
+    return out
+
+
+def best_rate(cells: dict[float, np.ndarray], keep: np.ndarray) -> float:
+    means = {rate: float(np.nanmean(errors[keep])) for rate, errors in cells.items()}
+    return min(means, key=lambda rate: means[rate])
