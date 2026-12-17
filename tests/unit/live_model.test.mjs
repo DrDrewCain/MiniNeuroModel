@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveModel,startLearner,fairComparison,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {createLiveModel,startLearner,fairComparison,offerFor,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {USUAL_QUOTE} from "../../scripts/live_learner.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
@@ -72,6 +72,39 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   const second=learner.expected("S2#1");
   assert.ok(second&&Math.abs(second.seconds-55)<1e-6,"after one lesson the head says that lesson");
   assert.equal(live.summary().answered,2);
+});
+
+test("the facts of an offer come from one function, so the record and the pass read the same text",async()=>{
+  const {live,model,offer}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80}};
+  const around={kindOf:id=>id==="D1"?"drone":null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
+  const made=offerFor(row,{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around);
+  assert.equal(made?.facts.textA,model.calls[0].texts[0]);
+  assert.deepEqual([made?.machine,made?.kind,made?.quote],["D1","drone",{seconds:60,energy:20}]);
+  assert.equal(offerFor({...row,bid:{seconds:60}},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
+  assert.equal(offerFor({...row,vehicle:"X9"},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
+  assert.ok(live.summary().waiting>=0);
+});
+
+test("what MiniMac heard of an order can be asked before and after its trip, whichever listener runs first",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,expected:undefined});
+  assert.equal(live.answerOf("S1","D2"),null);
+  assert.equal(live.answerOf("S9","D1"),null);
+  model.answer();
+  await settle();
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  trip("S1","D1");
+  await settle();
+  assert.equal(learner.expected("S1#1"),undefined,"the learner forgets the job at its delivery");
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  assert.equal(live.answerOf("S1","D2"),null);
 });
 
 test("an order delivered before its pass is done counts as not answered and is never filled in afterwards",async()=>{
