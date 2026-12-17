@@ -1,4 +1,4 @@
-import {chooseVehicle,onTime,wattHours} from "./dispatch.js";
+import {bidRow,chooseVehicle,onTime,wattHours} from "./dispatch.js";
 import {hoverOver} from "./delivery.js";
 export const parcels = [
   ["red",0xe13a39,45], ["blue",0x2471ef,114], ["green",0x27bc78,153],
@@ -2084,7 +2084,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     const among=bidders=>chooseVehicle(bidders.filter(vehicle=>!turnedDown.has(vehicle.id)&&!offeredNot(vehicle,job)),{id:job.id,kind:job.kind,...legs,payload:job.payload??0,parcel:job.parcel,due:job.due,at:clock});
     if(job.tier!=="standard")return among(biddersFor(job));
     const ground=among(guests);
-    return ground.vehicle&&onTime(ground.bid)?ground:among(biddersFor(job));
+    return ground.vehicle&&onTime(ground.bid)?{...ground,rule:"ground first"}:among(biddersFor(job));
   }
   function assignErrand(job,without=null){
     const legs=job.kind==="deliver"&&job.stage==="pickup"?{from:job.point,to:hoverOver(space,job.to.set)}:{to:job.point};
@@ -2107,9 +2107,10 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,s
     job.passed=pick.passed.map(p=>p.reason);
     job.assignedAt=clock;job.patience=60+3*pick.bid.features.seconds;
     const vehicle=pick.vehicle,drone=vehicle.kind==="drone"?vehicle.index:-1;
-    const bids=pick.bids.map(offer=>({vehicle:offer.vehicle,value:Number.isFinite(offer.value)?thousandths(offer.value):null,reason:offer.reason??null}));
+    const bids=pick.bids.map(bidRow);
     log("dispatch",{id:job.id??null,vehicle:vehicle.id,drone:drone>=0?drone+1:null,command:job.label,from:xyz(vehicle.pose()),to:xyz(job.point),...requestedOf(job),route:thousandths(pick.bid.features.length),
-      bid:{value:thousandths(pick.bid.value),...featuresOf(pick.bid)},wh:thousandths(pick.bid.wh),bids,passed:job.passed,nearer:passedOver(pick,vehicle,job),recalled:result?.recalled??false,charge:drone>=0&&energy?Math.round(energy.charge(drone)):null});
+      bid:{value:thousandths(pick.bid.value),...featuresOf(pick.bid)},wh:thousandths(pick.bid.wh),bids,passed:job.passed,nearer:passedOver(pick,vehicle,job),recalled:result?.recalled??false,charge:drone>=0&&energy?Math.round(energy.charge(drone)):null,
+      rule:pick.rule,busy:pick.busy,unseen:pick.unseen,allowed:Number.isFinite(job.due)?thousandths(job.due-clock):null});
     if(job.id)book({type:"assigned",id:job.id,vehicle:vehicle.id,bid:{value:thousandths(pick.bid.value),features:featuresOf(pick.bid)},wh:thousandths(pick.bid.wh)});
     job.holder=vehicle.id;
     if(drone>=0&&job.kind==="deliver")job.trip={quoted:quotedOf(pick.bid),legs:[],open:tripLeg(drone,job)};
