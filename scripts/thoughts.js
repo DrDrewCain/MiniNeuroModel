@@ -10,7 +10,7 @@ export const RULES=Object.freeze(["typed weights","soonest","frugal","ground fir
 export const RULED_OUT=Object.freeze(["payload","parcel","route","charge","wind"]);
 /** @type {readonly Limit[]} */
 const UNROUTED=Object.freeze(["payload","parcel","route"]);
-export const LIMITS=Object.freeze({text:2000,label:64,steps:16,magnitude:1e12,record:32768,request:98304,batch:32});
+export const LIMITS=Object.freeze({text:2000,label:64,name:80,steps:16,magnitude:1e12,record:32768,request:98304,batch:32});
 
 /** @typedef {{seconds:number,energy:number}} Estimate */
 /** @typedef {{seconds:number,energy:number,count:number}} Lately */
@@ -25,10 +25,10 @@ export const LIMITS=Object.freeze({text:2000,label:64,steps:16,magnitude:1e12,re
 /** @typedef {"not earned yet"|"out of time"|"model not ready"} PlannerReason */
 /** @typedef {"not delivered"|"not the first offer"|"placed by hand"|"fleet stopped"|"not measured"|"not read"} UntaughtReason */
 /** @typedef {{model:string,lessons:number,learner:number,physics:number,planner:number,seed:number|null}} Made */
-/** @typedef {{format:string,version:number,type:"decision",id:string,place:string,machine:string,kind:string,order:string,offer:number,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Decision */
+/** @typedef {{format:string,version:number,type:"decision",id:string,place:string,from:string|null,to:string|null,machine:string,kind:string,order:string,offer:number,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Decision */
 /** @typedef {{format:string,version:number,type:"outcome",id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Outcome */
 /** @typedef {Decision|Outcome} Thought */
-/** @typedef {{visit:string,order:string,offer:number,place:string,machine:string,kind:string,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Offered */
+/** @typedef {{visit:string,order:string,offer:number,place:string,from?:string|null,to?:string|null,machine:string,kind:string,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Offered */
 /** @typedef {{id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Ended */
 
 const NAME=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -36,7 +36,7 @@ const VISIT=/^[0-9a-f]{32}$/;
 const ID=/^([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_.-]{0,63})#([1-9][0-9]{0,5})$/;
 const MODEL=/^[0-9a-f]{64}$/;
 const LONE=/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
-const DECISION_KEYS=Object.freeze(["format","version","type","id","place","machine","kind","order","offer","t","text","template","steps","choice","by","why","rule","busy","unseen","unlisted","allowed","made"]);
+const DECISION_KEYS=Object.freeze(["format","version","type","id","place","from","to","machine","kind","order","offer","t","text","template","steps","choice","by","why","rule","busy","unseen","unlisted","allowed","made"]);
 const OUTCOME_KEYS=Object.freeze(["format","version","type","id","seconds","energy","error","taught","why"]);
 const STEP_KEYS=Object.freeze(["option","kind","answer","expected","lately","quote","score","wh","late","ruled"]);
 const MADE_KEYS=Object.freeze(["model","lessons","learner","physics","planner","seed"]);
@@ -130,6 +130,7 @@ export function decisionProblem(v){
   const parts=idParts(v.id);
   if(!parts||parts[0]!==v.order||parts[1]!==String(v.offer))return "id";
   if(!isText(v.place,LIMITS.label))return "place";
+  for(const key of ["from","to"])if(v[key]!==null&&!isText(v[key],LIMITS.name))return key;
   if(!isName(v.machine))return "machine";
   if(!isName(v.kind))return "kind";
   if(!isNumber(v.t))return "t";
@@ -288,9 +289,9 @@ export function compared(dispatch,heard){
 /** @param {Offered} offered @returns {Readonly<Decision>} */
 export function decisionRecord(offered){
   if(typeof offered.visit!=="string"||!VISIT.test(offered.visit))throw TypeError("thought: visit");
-  const {order,offer,place,machine,kind,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made}=offered;
+  const {order,offer,place,from=null,to=null,machine,kind,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made}=offered;
   /** @type {Decision} */
-  const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"decision",id:thoughtId(offered.visit,order,offer),place,machine,kind,order,offer,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made});
+  const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"decision",id:thoughtId(offered.visit,order,offer),place,from,to,machine,kind,order,offer,t,text,template,steps,choice,by,why,rule,busy,unseen,unlisted,allowed,made});
   const problem=decisionProblem(record);
   if(problem)throw TypeError("thought: "+problem);
   return frozen(record);

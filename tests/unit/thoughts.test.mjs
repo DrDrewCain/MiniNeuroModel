@@ -14,8 +14,10 @@ const offered=(changes={})=>({visit:VISIT,order:"T17",offer:1,place:"chicago",ma
 
 test("a decision holds exactly the documented fields and its id is the visit, the order and the offer",()=>{
   const record=decisionRecord(offered());
-  assert.deepEqual(Object.keys(record).sort(),["allowed","busy","by","choice","format","id","kind","machine","made","offer","order","place","rule","steps","t","template","text","type",
+  assert.deepEqual(Object.keys(record).sort(),["allowed","busy","by","choice","format","from","id","kind","machine","made","offer","order","place","rule","steps","t","template","text","to","type",
     "unlisted","unseen","version","why"]);
+  assert.equal(record.from,null);
+  assert.equal(record.to,null);
   assert.equal(record.format,THOUGHT_FORMAT);
   assert.equal(record.version,THOUGHT_VERSION);
   assert.equal(record.type,"decision");
@@ -24,6 +26,14 @@ test("a decision holds exactly the documented fields and its id is the visit, th
   assert.deepEqual(record.steps,[{option:"D3",kind:"drone",answer:"expected",expected:{seconds:141.2,energy:3.25},lately:{seconds:18.4,energy:.41,count:40},
     quote:{seconds:150,energy:3.9},score:203.4,wh:21.06,late:false,ruled:null}]);
   assert.deepEqual(record.made,made);
+  assert.ok(isThought(record));
+});
+
+test("a decision keeps the names of the places the order goes from and to, as text",()=>{
+  const record=decisionRecord(offered({from:"Jimmy John's",to:"Gateway Center IV"}));
+  assert.equal(record.from,"Jimmy John's");
+  assert.equal(record.to,"Gateway Center IV");
+  assert.equal(decisionRecord(offered({from:null,to:"<b>Millennium Park</b>"})).to,"<b>Millennium Park</b>");
   assert.ok(isThought(record));
 });
 
@@ -103,7 +113,11 @@ const refusals=[
   ["a model hash in capitals",{made:{...made,model:MODEL.toUpperCase()}}],
   ["a seed that is not whole",{made:{...made,seed:1.5}}],
   ["lessons as text",{made:{...made,lessons:"12"}}],
-  ["a boolean template",{template:true}]
+  ["a boolean template",{template:true}],
+  ["a place name that is too long",{to:"a".repeat(LIMITS.name+1)}],
+  ["an empty place name",{from:""}],
+  ["a place name that is not text",{to:5}],
+  ["a place name with half a surrogate pair",{from:"Caf\ud83d"}]
 ];
 for(const [name,changes] of refusals)test("a decision is refused for "+name,()=>{
   assert.throws(()=>decisionRecord(offered(changes)),TypeError);
@@ -202,7 +216,8 @@ test("the largest decision the checks accept is still well inside the record lim
   const lately={seconds:999999999999.9999,energy:999999999999.9999,count:1e6};
   const steps=Array.from({length:LIMITS.steps},(_,k)=>({option:wide.slice(0,-1)+String.fromCharCode(0x4e00+k),kind:"K".repeat(64),answer:"expected",expected:{seconds:number,energy:number},lately,
     quote:{seconds:number,energy:number},score:number,wh:number,late:false,ruled:null}));
-  const record=decisionRecord(offered({visit:"f".repeat(32),order:"O".repeat(64),offer:999999,place:wide,machine:"M".repeat(64),kind:"K".repeat(64),
+  const named="一".repeat(LIMITS.name);
+  const record=decisionRecord(offered({visit:"f".repeat(32),order:"O".repeat(64),offer:999999,place:wide,from:named,to:named,machine:"M".repeat(64),kind:"K".repeat(64),
     t:number,text:long,template:1e6,steps,choice:steps[0].option,rule:"ground first",busy:1e6,unseen:1e6,unlisted:1e6,allowed:number,
     made:{...made,lessons:1e9,learner:1e6,physics:1e6,planner:1e6,seed:Number.MAX_SAFE_INTEGER}}));
   assert.ok(lineBytes(record)<LIMITS.record*.85,"largest record is "+lineBytes(record)+" bytes");

@@ -39,7 +39,8 @@ def unable(**changes: object) -> dict[str, object]:
 def decision(order: str = "T1", offer: int = 1, **changes: object) -> dict[str, object]:
     record: dict[str, object] = {
         "format": "minimac-thought", "version": 1, "type": "decision", "id": f"{VISIT}:{order}#{offer}",
-        "place": "chicago", "machine": "D3", "kind": "drone", "order": order, "offer": offer, "t": 812.5,
+        "place": "chicago", "from": "Jimmy John's", "to": "Gateway Center IV", "machine": "D3", "kind": "drone",
+        "order": order, "offer": offer, "t": 812.5,
         "text": "drone order: pickup 512 m, drop 1200 m", "template": 1,
         "steps": [STEP],
         "choice": "D3", "by": "planner", "why": "not earned yet", "rule": "frugal", "busy": 0, "unseen": 0, "unlisted": 0,
@@ -81,12 +82,18 @@ def test_a_click_without_text_or_time_allowed_and_a_choice_by_minimac_pass() -> 
                      steps=[step(answer="none", expected=None, lately=None), unable(), step(option="D4", answer="none",
                                                                                          expected=None, lately=None)])
     assert thought_problem(click) is None
+    assert thought_problem(decision(**{"from": None, "to": None})) is None
+    assert thought_problem(decision(to="\u4e00" * 80)) is None
     assert thought_problem(decision(by="minimac", why=None, rule="expected frugal")) is None
     assert thought_problem(decision(steps=[STEP, unable(ruled="charge", quote={"seconds": 9, "energy": 1}, late=True)])) is None
 
 
 REFUSED_DECISIONS = {
     "an unknown key": decision(extra=1),
+    "a place name that is too long": decision(to="a" * 81),
+    "an empty place name": decision(**{"from": ""}),
+    "a place name that is not text": decision(to=5),
+    "a place name with half a surrogate pair": decision(**{"from": "Caf\ud83d"}),
     "a missing key": {k: v for k, v in decision().items() if k != "why"},
     "a boolean offer": decision(offer=True),
     "a float offer": {**decision(), "offer": 1.0},
@@ -625,7 +632,8 @@ const lately = {seconds: 999999999999.9999, energy: 999999999999.9999, count: 1e
 const steps = Array.from({length: T.LIMITS.steps}, (_, k) => ({option: wide.slice(0, -1) + String.fromCharCode(0x4e00 + k),
   kind: "K".repeat(64), answer: "expected", expected: {seconds: number, energy: number}, lately,
   quote: {seconds: number, energy: number}, score: number, wh: number, late: false, ruled: null}));
-const record = T.decisionRecord({visit: "f".repeat(32), order: "O".repeat(64), offer: 999999, place: wide,
+const named = "\\u4e00".repeat(T.LIMITS.name);
+const record = T.decisionRecord({visit: "f".repeat(32), order: "O".repeat(64), offer: 999999, place: wide, from: named, to: named,
   machine: "M".repeat(64), kind: "K".repeat(64), t: number, text: "\\u{1F600}".repeat(T.LIMITS.text / 2), template: 1e6, steps,
   choice: steps[0].option, by: "planner", why: "model not ready", rule: "ground first", busy: 1e6, unseen: 1e6, unlisted: 1e6,
   allowed: number,

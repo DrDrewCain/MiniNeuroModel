@@ -22,6 +22,7 @@ RULED_OUT = ("payload", "parcel", "route", "charge", "wind")
 UNROUTED = ("payload", "parcel", "route")
 TEXT_UNITS = 2000
 LABEL_UNITS = 64
+PLACE_NAME_UNITS = 80
 MAX_STEPS = 16
 MAGNITUDE = 1e12
 RECORD_LIMIT = 32768
@@ -34,9 +35,9 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 THOUGHT_ID = re.compile(r"([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_.-]{0,63})#([1-9][0-9]{0,5})")
 MODEL = re.compile(r"[0-9a-f]{64}")
 DAY_FILE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl")
-DECISION_KEYS = frozenset(("format", "version", "type", "id", "place", "machine", "kind", "order", "offer", "t", "text",
-                           "template", "steps", "choice", "by", "why", "rule", "busy", "unseen", "unlisted", "allowed",
-                           "made"))
+DECISION_KEYS = frozenset(("format", "version", "type", "id", "place", "from", "to", "machine", "kind", "order", "offer",
+                           "t", "text", "template", "steps", "choice", "by", "why", "rule", "busy", "unseen", "unlisted",
+                           "allowed", "made"))
 OUTCOME_KEYS = frozenset(("format", "version", "type", "id", "seconds", "energy", "error", "taught", "why"))
 STEP_KEYS = frozenset(("option", "kind", "answer", "expected", "lately", "quote", "score", "wh", "late", "ruled"))
 MADE_KEYS = frozenset(("model", "lessons", "learner", "physics", "planner", "seed"))
@@ -175,7 +176,9 @@ def decision_problem(value: object) -> str | None:
         return "offer"
     if id_parts(record["id"]) != (record["order"], str(record["offer"])):
         return "id"
-    for key, check in (("place", lambda v: is_text(v, LABEL_UNITS)), ("machine", is_name), ("kind", is_name),
+    named: Callable[[object], bool] = lambda v: v is None or is_text(v, PLACE_NAME_UNITS)
+    for key, check in (("place", lambda v: is_text(v, LABEL_UNITS)), ("from", named), ("to", named),
+                       ("machine", is_name), ("kind", is_name),
                        ("t", lambda v: number(v) is not None), ("text", lambda v: v is None or is_text(v, TEXT_UNITS)),
                        ("template", lambda v: is_whole(v, 0, 10**6))):
         if not check(record[key]):
