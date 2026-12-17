@@ -37,6 +37,9 @@ class Config:
     weight: float = 0.5
     directions: int = 256
     batch: int = 32
+    through: bool = False
+    watch: bool = True
+    sigreg_batch: int = 0
 
 
 @dataclass(frozen=True)
@@ -89,9 +92,9 @@ def layer_sizes(config: Config, decoding: bool) -> dict[str, list[int]]:
     sizes = {"readout": [inputs if config.kind == "raw" else config.latent, config.readout, len(MEASURES)]}
     if config.kind != "raw":
         sizes["encoder"] = [inputs, config.width, config.width, config.latent]
-    if config.kind == "latent":
+    if config.kind == "latent" and config.watch:
         sizes["predictor"] = [config.latent + 1, config.width, config.width, config.latent]
-    if config.kind == "latent" and decoding:
+    if config.kind == "latent" and config.watch and decoding:
         sizes["decoder"] = [config.latent, config.width, config.frame]
     return sizes
 
@@ -192,10 +195,11 @@ def features_of(learner: Learner, flat: torch.Tensor) -> torch.Tensor:
     if learner.config.kind == "raw":
         return flat
     weights = learner.fixed if learner.config.kind == "frozen" else learner.params
-    return mlp(layers(weights, "encoder"), flat).detach()
+    z = mlp(layers(weights, "encoder"), flat)
+    return z if learner.config.kind == "latent" and learner.config.through else z.detach()
 
 
-def watch_losses(learner: Learner, window: torch.Tensor, pace: torch.Tensor, second: int) -> torch.Tensor:
+def watch_losses(learner: Learner, window: torch.Tensor, pace: torch.Tensor, second: int, sample: torch.Tensor | None) -> torch.Tensor:
     config, weights = learner.config, learner.params
     encoder, predictor = layers(weights, "encoder"), layers(weights, "predictor")
     z = mlp(encoder, inputs_at(window, config.context, 0))
@@ -207,7 +211,8 @@ def watch_losses(learner: Learner, window: torch.Tensor, pace: torch.Tensor, sec
     goals = mlp(encoder, torch.cat([inputs_at(window, config.context, k) for k in HORIZONS], dim=1))
     predicted = torch.cat(kept, dim=1)
     directions = unit_directions(config.latent, config.directions, torch.Generator().manual_seed(DIRECTION_SEED + second)).to(z)
-    loss = (1 - config.weight) * ((predicted - goals) ** 2).mean(dim=(1, 2)) + config.weight * sigreg_each(z, directions)
+    spread_from = z if sample is None else mlp(encoder, inputs_at(sample, config.context, 0))
+    loss = (1 - config.weight) * ((predicted - goals) ** 2).mean(dim=(1, 2)) + config.weight * sigreg_each(spread_from, directions)
     if "decoder.0.w" in weights:
         sensed = torch.cat([window[:, :, CONTEXT - 1 + k] for k in HORIZONS], dim=1)
         loss = loss + learner.decodes * ((mlp(layers(weights, "decoder"), predicted) - sensed) ** 2).mean(dim=(1, 2))
@@ -228,8 +233,9 @@ def readout_losses(learner: Learner, data: StreamSet, window: torch.Tensor, trut
     return out_loss
 
 
-def picks(learner: Learner, pools: list[tuple[np.ndarray, np.ndarray]], valid: np.ndarray, second: int, part: int) -> tuple[np.ndarray, np.ndarray]:
-    batch = learner.config.batch
+def picks(learner: Learner, pools: list[tuple[np.ndarray, np.ndarray]], valid: np.ndarray, second: int, part: int,
+          size: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    batch = size or learner.config.batch
     chosen, active = [], []
     for s, (order, counts) in enumerate(pools):
         uniforms = np.random.default_rng([learner.seeds[s], second, part]).random(batch)
@@ -253,18 +259,27 @@ def learn(learner: Learner, data: StreamSet, second: int) -> None:
         value.grad = None
     window, _, truths = gather(data, read_pick, mean, spread)
     loss = (readout_losses(learner, data, window, truths, second) * mask(reading, window)).sum()
-    if learner.config.kind == "latent":
+    if learner.config.kind == "latent" and learner.config.watch:
         window, pace, _ = gather(data, watch_pick, mean, spread)
-        loss = loss + (watch_losses(learner, window, pace, second) * mask(watching, window)).sum()
+        sample = None
+        if learner.config.sigreg_batch:
+            sample = gather(data, picks(learner, data.pools, data.valid, second, 2, learner.config.sigreg_batch)[0], mean, spread)[0]
+        loss = loss + (watch_losses(learner, window, pace, second, sample) * mask(watching, window)).sum()
     loss.backward()
     with torch.no_grad():
         for part in PARTS:
-            learner.steps[part] += reading if part == "readout" else watching
+            learner.steps[part] += part_active(learner.config, part, watching, reading)
         for name, value in learner.params.items():
             part = name.split(".")[0]
-            active = reading if part == "readout" else watching
+            active = part_active(learner.config, part, watching, reading)
             grad = value.grad if value.grad is not None else torch.zeros_like(value)
             value.copy_(adam_update(value.detach(), grad, learner.first[name], learner.second[name], learner.rates, learner.steps[part], active))
+
+
+def part_active(config: Config, part: str, watching: np.ndarray, reading: np.ndarray) -> np.ndarray:
+    if part == "readout" or (part == "encoder" and not config.watch):
+        return reading
+    return watching
 
 
 def readout_loss_only(learner: Learner, data: StreamSet, second: int) -> torch.Tensor:

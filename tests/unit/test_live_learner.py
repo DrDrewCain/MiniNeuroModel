@@ -148,3 +148,36 @@ def test_a_float32_learner_on_the_apple_gpu_watches_through_a_health_minute() ->
     learner = create_learner(small("latent", found), data, [1], [3e-3], [0.5])
     watch_until(learner, data, 61, budget=1e9)
     assert learner.health and learner.health[0]["minute"] == 1
+
+
+def test_with_the_labels_gradient_let_through_the_readout_moves_the_encoder_and_no_predictor_is_made() -> None:
+    found = streams([1], 60)
+    config = replace(small("latent", found), through=True, watch=False)
+    learner, data = run(config, found, [1], 20)
+    assert not any(name.startswith(("predictor", "decoder")) for name in learner.params)
+    for value in learner.params.values():
+        value.grad = None
+    readout_loss_only(learner, data, 25).backward()
+    moved = {name: 0.0 if value.grad is None else float(value.grad.abs().sum()) for name, value in learner.params.items()}
+    assert any(moved[name] > 0.0 for name in moved if name.startswith("encoder"))
+
+
+@pytest.mark.parametrize(("through", "watch", "sample"), [(True, False, 0), (True, True, 0), (False, True, 24)])
+def test_the_new_learners_batched_equal_each_start_learning_alone(through: bool, watch: bool, sample: int) -> None:
+    found = streams([1, 2], 50)
+    config = replace(small("latent", found), through=through, watch=watch, sigreg_batch=sample)
+    together, _ = run(config, found, [21, 22], 35)
+    for s in range(2):
+        alone, _ = run(config, [found[s]], [21 + s], 35)
+        assert np.allclose(np.nan_to_num(together.forecasts[s], nan=-9.0), np.nan_to_num(alone.forecasts[0], nan=-9.0), atol=1e-10)
+        for name, value in alone.params.items():
+            assert torch.allclose(together.params[name][s: s + 1], value, atol=1e-10), name
+
+
+def test_a_larger_sigreg_sample_changes_the_learning_and_the_labels_gradient_changes_the_encoder() -> None:
+    found = streams([1], 50)
+    base, _ = run(small("latent", found), found, [3], 35)
+    wider, _ = run(replace(small("latent", found), sigreg_batch=24), found, [3], 35)
+    through, _ = run(replace(small("latent", found), through=True), found, [3], 35)
+    assert not torch.equal(base.params["encoder.0.w"], wider.params["encoder.0.w"])
+    assert not torch.equal(base.params["encoder.0.w"], through.params["encoder.0.w"])
