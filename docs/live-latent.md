@@ -995,7 +995,7 @@ Mean Brier in minutes 30 to 60, on the 19 streams. Each cell gives the carried f
 
   | Learner | Median R² |
   |---|---|
-  | Readout 1e-3, memory 3e-4 | 0.52 |
+  | Readout 1e-3, memory 3e-4 | 0.52 (0.50 by the repo's read-back, see below) |
   | Readout 3e-4, memory 3e-4 | 0.57 |
   | Step 2's shared-rate run with the gradient let in | 0.37 |
 
@@ -1098,3 +1098,50 @@ After these two tries the line is decided.
   - 3e-3 is the one dropped. In step 2 it was never the best rate for raw learning with 32 s or for the numbers alone.
 - **Order:** the candidate, then the untrained frozen encoder, then the encoder trained by the labels.
 - **The small version** (width 32, latent 32) is reported beside these, as the small version. It decides nothing.
+
+## Try 1 results: the chrono start does not pass (02:55 to 03:20)
+
+**The marks.** Try 1 had to come within 0.01 of raw learning with 32 s given directly. It does not. It does not beat the plain rate, the numbers alone or its own untrained start either.
+
+**Brier on the 19 streams, minutes 30 to 60, carried memory (rebuilt over the last 64 s beside it):**
+
+| Readout rate | Memory 1e-4 | Memory 3e-4 | Memory 1e-3 | Memory 3e-3 |
+|---|---|---|---|---|
+| 3e-4 | 0.2163 (0.2141) | 0.2231 (0.2156) | 0.2150 (0.2120) | 0.2575 (0.2618) |
+| 1e-3 | 0.2191 (0.2193) | 0.2127 (0.2117) | **0.2086** (0.2111) | 0.2622 (0.2656) |
+
+- **The untrained memory with the same start:** 0.2106 at a readout rate of 1e-4. The other rates give 0.2208 (3e-4), 0.2551 (1e-3) and 0.2784 (3e-3).
+- **The best pair (readout 1e-3, memory 1e-3) against each opponent,** each at its best rate. The interval is the 95% bootstrap over streams, and positive means the try is better:
+
+  | Opponent | Difference [95% interval] |
+  |---|---|
+  | Raw learning with 32 s given directly | −0.0814 [−0.1014, −0.0591] |
+  | The numbers alone | +0.0073 [−0.0223, +0.0359] |
+  | The plain rate | +0.0052 [−0.0281, +0.0381] |
+  | The same memory, untrained | +0.0020 [−0.0264, +0.0293] |
+
+- **It is worse than repair (a)'s 0.1971.** As ordered, watching alone is not tried on it.
+
+**What the memory holds.** These figures come from the repo's read-back (`scripts/live_memory_checks.py --readback`):
+- the share kept per second, on the asked moments, with real inputs;
+- the median R² of seconds closed, read back from the carried memory: fitted before minute 45, tested after.
+
+| Memory | Kept per second | R², all | R², 10 s or more |
+|---|---|---|---|
+| Plain start, untrained | 0.50 | −0.12 | −0.65 |
+| Plain start, labels (readout 1e-3, memory 3e-4) | 0.56 | 0.50 | 0.10 |
+| Plain start, labels (readout 3e-4, memory 3e-4) | 0.54 | 0.57 | 0.01 |
+| Chrono start, untrained | 0.90 | 0.05 | −0.40 |
+| Chrono start, labels (readout 1e-3, memory 3e-4) | 0.86 | 0.39 | −0.50 |
+| Chrono start, labels, best pair (readout 1e-3, memory 1e-3) | 0.81 | −0.19 | −1.24 |
+| Chrono start, labels (readout 3e-4, memory 1e-3) | 0.74 | −0.06 | −0.98 |
+| Chrono start, labels (readout 1e-3, memory 3e-3) | 0.67 | −0.94 | −2.61 |
+
+- **The start did what it was meant to.** On real frames the untrained chrono memory keeps 0.90 of itself per second, against 0.50 for the plain start.
+- **Training keeps most of that,** at 0.74 to 0.86.
+- **The longer memory does not hold the count in a form a straight readout can use.** The best label-trained pair reads the count back worse than the plain start does: −1.24 against 0.10 for counts of 10 s or more.
+- **So forgetting was not the whole cause.** A memory that keeps 0.8 per second still does not learn the count from the labels over this hour.
+- **One caveat on the read-back:** the trained memories keep changing while they learn, between the fitting half and the test half. That lowers every trained memory's R², most of all at the higher memory rates.
+- **Repair (a)'s figures checked by the repo script.**
+  - It gives the same kept shares (0.558 and 0.498) and the same R² for counts of 10 s or more (0.10 and −0.65).
+  - Its R² over all moments is 0.50, not 0.52. The 0.52 came from a scratch script that capped the count at 31 and needed 50 moments on each side. The 0.57 for the other pair is unchanged.
