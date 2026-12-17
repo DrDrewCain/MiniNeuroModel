@@ -401,3 +401,81 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 **Before B.**
 - Tests are added for the step functions and `probe_for`, the parts a result rests on.
 - `data/latent-01/train-frames.npy` stays after B: the warm learner of `live-latent.md` with the second objective needs a pretraining run on it. It is removed when that run is done or is not ordered; it rebuilds in seconds.
+
+## Track A: results (2026-12-16)
+
+**What went wrong in the runs, before any number.**
+- **Mexico City's delivery heads timed out** at the four-minute limit (exit 124 at 235 s, under a load of about 16) and wrote nothing. The other three cities took 134 to 193 s. The job was split into one run per delivery count, D = 5, 10, 20 and 50. The code and the rows did not change, only how many counts one run does. The four runs then finished.
+- **The main heads were first fitted before the long texts were embedded,** so they held the short inputs only. Once every long text was in, all four cities were refitted with the long inputs. The short scores of the refit are identical to the first fit in every city (320 of 320 rows), as they must be: the head is closed-form, and the folds are fixed.
+- **Long texts over 256 tokens.** Bodies were dropped from 1,934 of the 27,723 held-city long texts (7.0%), 3,365 bodies in all: Boston 544 rows, Kyiv 743, Mexico City 442 and Sydney 205. In the 2,000 training rows used for scaling, 91 rows lost 171 bodies.
+
+**Main question: MiniMac-13 on the short text against raw with exactly the same facts, blocked at 3 s, 300 labels.**
+- **The difference** (raw minus MiniMac, so a positive value is a MiniMac win) is −0.041 Brier, 95% interval [−0.055, −0.030]. **MiniMac is worse.**
+- **Pooled Brier at 300 labels:**
+
+| Input | Brier |
+|---|---|
+| MiniMac short | 0.092 |
+| Raw, the same 21 facts | 0.051 |
+| Random map of those facts | 0.054 |
+| Full raw row | 0.067 |
+
+- **Not worse on the six: failed.** It is worse at 95% on four:
+
+| Measure | Raw minus MiniMac | 95% interval |
+|---|---|---|
+| Blocked at 3 s | −0.041 | [−0.055, −0.030] |
+| Blocked at 5 s | −0.036 | [−0.048, −0.026] |
+| Progress at 3 s | −0.41 m | [−0.50, −0.33] |
+| Progress at 5 s | −0.41 m | [−0.51, −0.32] |
+| Close at 3 s | −0.001 | [−0.004, 0.001], level |
+| Close at 5 s | −0.001 | [−0.002, 0.001], level |
+
+- **Control, the random map: failed as well.** The map's difference minus MiniMac is −0.038, interval [−0.051, −0.026]. The same 21 facts through an untrained map to 896 numbers beat MiniMac's hidden state. It is also worse than the map on blocked and progress at both horizons.
+- **Effective rank on the evaluation rows:**
+
+| Input | Rank |
+|---|---|
+| MiniMac short | 60 to 89 |
+| Random map (at most 256 by construction) | 48 to 76 |
+| Raw short | 12 to 13 |
+| Full raw row | 176 to 213 |
+
+- **Verdict:** MiniMac-13's hidden state of the short text does not earn its place as an input for few labels in a new city. It holds less of what blocked and progress need than the 21 numbers its text was written from.
+
+**Secondary, where a win needs 99.4% and "worse" means the whole 95% interval is on the worse side.**
+- **MiniMac short against raw short, at every other count:** worse on blocked at 3 s at 20, 50 and 100 labels (−0.025, −0.026, −0.029), and worse on blocked and progress at both horizons at each count.
+- **The long text against its raw facts** (anchor frame plus the earlier speeds and paces, with the same bodies absent):
+  - level at 20 labels on blocked at 3 s (+0.001);
+  - not a win at 50 or 100;
+  - worse at 300, at −0.015 [−0.030, −0.005];
+  - worse on progress at every count.
+  - Pooled Brier at 300: MiniMac long 0.072, raw long 0.057.
+- **The long text against the full raw row:**
+  - at 20 labels, blocked at 3 s is a win, +0.011 [0.004, 0.018] at 99.4%. But it is worse on progress at 5 s and on close at both horizons, so it does not earn;
+  - level at 50, 100 and 300 on blocked at 3 s, and worse at 300 on blocked at 5 s and on progress.
+- **The long text against the short text,** both MiniMac, on the long text's evaluation rows:
+  - at 20 labels, a win with nothing worse: +0.022 [0.011, 0.036];
+  - at 50, 100 and 300 the long text is ahead (+0.008, +0.012, +0.020) but not at 99.4%.
+  - The whole frame is better read than the eleven facts, but it is still not as good as the frame's numbers.
+- **The full raw row against the short facts:** the full row is worse on blocked at 3 s at every count (−0.014 at 20, −0.017 at 300). This is the same pattern as R1: with few labels, the 392 numbers cost more than they give.
+
+**The delivery stream on the short text,** as the error of the seconds to arrival, with the two-way interval over starts and evaluation deliveries at 99.4%:
+
+| D | Plain mean | Raw short | MiniMac short | Random map | Full raw row |
+|---|---|---|---|---|---|
+| 5 | 183 s | 151 | 148 | 145 | 40 |
+| 10 | 183 s | 148 | 142 | 140 | 32 |
+| 20 | 183 s | 145 | 137 | 135 | 29 |
+| 50 | 183 s | 144 | 132 | 131 | 26 |
+
+- **MiniMac short against raw short:** ahead by 2.9 s at D = 5, [−0.3, 6.3], which is not a win. It wins at D = 10, 20 and 50: 5.6 s [2.0, 10.2], 8.4 s [4.0, 13.6] and 12.2 s [7.0, 19.0].
+- **But the random map wins by as much** at every D: 6.2, 7.8, 10.1 and 12.9 s. Added after the run, not fixed before it: MiniMac against the map is −3.3, −2.2, −1.7 and −0.7 s, each interval across zero. By the rule fixed for the main cell, MiniMac's delivery win means only that more features help.
+- **Raw short against the plain mean:** wins at every D, by 32 to 39 s.
+- **The full raw row against the plain mean:** wins at every D, by 143 to 157 s. The full row is 111 to 118 s better than the short facts, because the short text carries no distance to the goal; the full row and the long text do. The delivery stream was fixed on the short text, so the long text was not tried on it.
+- **Mexico City at D = 50:** 16 starts, because starts 17 to 20 reach fewer than 50 deliveries, as said before the run.
+
+**What this leaves.**
+- MiniMac-13 reads the moment's text, but its mean hidden state keeps less of the moment than the numbers the text was written from, and less than a random map of those numbers.
+- Reading the whole frame helps, but it does not close the gap at 300 labels.
+- Nothing here supports feeding MiniMac's hidden state to a head in place of the numbers. The eye page in `live-latent.md` starts from that state, so this result counts against building it as planned. It remains possible that the page's last-token state, or a predictor trained on the state, behaves differently; nothing here measured either.
