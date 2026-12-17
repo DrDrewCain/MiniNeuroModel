@@ -352,6 +352,7 @@ Two estimates are also marked as such: the cold battery curve above, and the 21 
 - In the 90-minute Tokyo runs, four jobs used more than the cautious price, at 0.65 to 0.83 of their use. Each had one leg with 63 to 177 s of named waits and a median of 117 s of further slow flight, against 13 s on ordinary trips. They landed with 31 to 84%.
 - No drone in those runs went below 13.0%, and no delivery failed.
 - In the same runs with the summed time quote, no trip used more than the cautious price.
+- A drone held in the air long enough can still run its battery down to 0%. Its charge then stays at 0% and it goes on flying, which no real drone could; a landing for that case is being built.
 
 **The expected price at the camp is 7 to 9% low.** The camp's legs are short. Two suspects are unverified:
 - the vertical time has no ramps for starting and stopping the climb;
