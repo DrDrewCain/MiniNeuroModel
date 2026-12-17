@@ -926,7 +926,7 @@ The coordinator ruled that the step 2 table decides nothing. At the chosen rate,
 - **The candidate** predicts future latents with SIGReg, the JEPA form that the owner approved.
 - **Beside it,** as a named comparison, the run that predicts the raw numbers.
 
-## Check 1 result: the readout is fine; the memory is at fault (2026-12-17, 02:05)
+## Check 1 result: the readout is fine; the memory is at fault (2026-12-17, 02:05; the first half is corrected below)
 
 Mean Brier in minutes 30 to 60, on the 19 streams:
 
@@ -941,6 +941,10 @@ Mean Brier in minutes 30 to 60, on the 19 streams:
 - **Against the numbers alone:** +0.0896 [+0.0734, +0.1049].
 - **So one number is enough.** With the seconds closed, the same readout at the same rates reaches 0.126, as good as 32 s of numbers. The readout and its rates are not what fails; the memory has not been giving it that number.
 - **The oracle's best rates are 3e-4 and 1e-3.** As fixed above, repair (a) uses these two as its readout rates.
+- **Correction after the recount: the readout is not fine.**
+  - A live table of the share opened, by signal and seconds closed, scores 0.0435. That is +0.0827 [+0.0647, +0.1014] better than this oracle. See "After the recount" below.
+  - Given the exact count, this readout wins 0.088 over the plain rate, about half of the 0.170 the table wins.
+  - "One number is enough" holds for the information. It does not hold for this readout's use of it.
 
 ## Check 2 result: the untrained memory is alive, small, and short (2026-12-17, 02:05)
 
@@ -1121,6 +1125,10 @@ After these two tries the line is decided.
   | The same memory, untrained | +0.0020 [−0.0264, +0.0293] |
 
 - **It is worse than repair (a)'s 0.1971.** As ordered, watching alone is not tried on it.
+- **Found after looking at the data (in the recount): the gain grows with the number of waits.**
+  - Against its untrained start, the best pair gains +0.043 [+0.020, +0.066] on the 10 streams with 60 waits or more. It loses −0.043 [−0.075, −0.013] on the other 9.
+  - Repair (a)'s memory against the plain-start untrained memory: +0.074 [+0.053, +0.096] on the busiest 10, and −0.043 [−0.072, −0.014] on the other 9.
+  - So "did not learn the count" hides a split: these memories learned where waits were many.
 
 **What the memory holds.** These figures come from the repo's read-back (`scripts/live_memory_checks.py --readback`):
 - the share kept per second, on the asked moments, with real inputs;
@@ -1188,6 +1196,11 @@ After these two tries the line is decided.
 | Labels-trained encoder against the untrained encoder | +0.0384 [+0.0115, +0.0634] |
 
 - **At matched rates, the candidate is level with the untrained encoder only at 1e-4:** −0.0024 [−0.0173, +0.0134]. At 3e-4 it is −0.0316, and at 1e-3 it is −0.0420.
+- **Correction after the recount: level or behind, depending on the rate.**
+  - With each learner's rate picked on minutes 1 to 30, both take 1e-4, and the difference is −0.002 [−0.017, +0.013].
+  - At the best rates on minutes 30 to 60, it is −0.0136 [−0.0253, −0.0004]. Dropping any one of 12 streams makes that interval touch zero.
+  - The mark fails either way, since it needs an interval above zero.
+- **The watched latents are about 15 times larger than the untrained ones.** On the two streams with kept weights, the spread is 0.96 to 1.05 against 0.055 to 0.069. Nothing rescales the latent for the readout, so the test may have handicapped the candidate.
 - **What this does and does not show.**
   - In the candidate one rate drives both the encoder and the readout. So its best rate is also the one where the encoder moved least.
   - The frozen opponent's readout took its own best rate (3e-4).
@@ -1217,4 +1230,42 @@ After these two tries the line is decided.
 | Frozen encoder (27 or 30 starts) | 15 to 18 |
 | Labels-trained encoder | 38 to 44 |
 
-**Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays this study's working answer. It is not on the page, which has no crossing learner.
+**Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays this study's working answer among learners without a hand-made key. It is not on the page, which has no crossing learner. The hand-made table below beats it.
+
+## After the recount: a live count table beats every learner (2026-12-17)
+
+**The recount.** An independent reviewer read only this worktree. It reproduced every label (0 of 16,066 asked moments differ), every score and every interval, and found no leak.
+
+**The opponent the plan named and no run included.** The plan ("the rate given how long the crossing has been closed") named it; it was never run.
+- **What it is:** a live table of the share that opened, keyed by whether the crossing is signalised and by the seconds closed (0 to 32).
+- **How it learns:** under the learners' rule, a moment enters at t + 8.
+- **How it forecasts:** the count of openings for the key plus one draw at the running overall rate, divided by the moments for the key plus one.
+- **It is hand-made.** Its key was chosen knowing the answer: that the past matters through the seconds closed.
+- **My own run** (`scripts/live_events.py --step table`, `count_table` in `src/world/live_tuning.py`, tested) reproduces the recount to the fourth digit.
+
+| | Brier or difference [95% interval] |
+|---|---|
+| Live table (weight 1) | **0.0435**; per stream 0.013 to 0.119 |
+| Table against raw learning with 32 s given directly | +0.0837 [+0.0650, +0.1037], better on 19 of 19 streams |
+| Table against the oracle readout (now plus the exact count) | +0.0827 [+0.0647, +0.1014] |
+
+- The recount also tried weights 0.5 and 4, which give 0.0430 and 0.0492.
+- **32 s against 1 s at the step 2 rates:** +0.089 [+0.061, +0.114] (0.127 against 0.216), on 16 of 19 streams. The +0.10 on 18 of 19 in step 1 compares 0.134 with 0.239.
+
+**Why the readout wins only half.** Signalised moments in minutes 30 to 60, over the 19 streams:
+
+| Seconds closed | Moments | Share opened | Oracle readout's forecast | Table's forecast |
+|---|---|---|---|---|
+| 10 | 669 | 0.02 | 0.10 | 0.04 |
+| 13 | 690 | 0.03 | 0.20 | 0.05 |
+| 15 | 709 | 0.08 | 0.34 | 0.09 |
+| 17 | 717 | 0.08 | 0.52 | 0.09 |
+| 18 | 744 | 1.00 | 0.61 | 0.98 |
+| 20 | 713 | 1.00 | 0.78 | 0.99 |
+| 22 | 701 | 1.00 | 0.88 | 0.99 |
+
+- **The truth is a step between 17 and 18 s. The readout has learned a ramp.**
+- **Where the step lies differs by city.** Seven cities have 23 s closed runs that rarely open at their longest.
+- **The readout is the shared part.** It is a small network over inputs scaled by their running spread, trained live with Adam at 1e-4 to 3e-3.
+  - With the count as one scaled number among 97, a step at one value needs large weights, and small live steps reach those slowly.
+  - Raw learning with 32 s shows the same speed limit. In the recount, its saved live forecasts on older moments score 0.059, while its final weights score 0.012 on the same moments.
