@@ -14,13 +14,16 @@ import {sheetLines} from "./number_words.js";
 /** @typedef {import("./thoughts.js").Estimate} Estimate */
 /** @typedef {{heard:boolean,reading?:import("./number_words.js").Reading,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
 /** @typedef {{decision:Decision,outcome:Outcome|null}} Kept */
-/** @typedef {{waiting?:boolean,answer?:Answer|null,earlier?:Kept|null}} Moment */
+/** @typedef {{waiting?:boolean,answer?:Answer|null,earlier?:Kept|null,running?:boolean}} Moment */
 /** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
 /** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,orders:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,readTitle:string,read:string|null,readNote:string}} DecisionView */
 
 export const UNEXPLAINED="The record does not explain this choice.";
-export const READ_NOTE="Exactly as MiniMac reads it. Head and across are the two parts of the wind.";
-export const READ_NOTE_B="Exactly as MiniMac reads it. Head and across are the two parts of the wind; route, climb and crossings are from the route planner's route.";
+const WIND="Head and across are the two parts of the wind.";
+const WIND_B="Head and across are the two parts of the wind; route, climb and crossings are from the route planner's route.";
+export const READ_NOTE="Exactly as MiniMac reads it. "+WIND;
+export const READ_NOTE_B="Exactly as MiniMac reads it. "+WIND_B;
+const NOT_RUNNING="MiniMac is not running.";
 const UNBEATEN="; no other free machine was near enough to beat it";
 /** @type {Readonly<Record<Limit,readonly [string,string]>>} */
 const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carry the weight"],parcel:["does not carry this parcel","do not carry this parcel"],
@@ -315,8 +318,16 @@ function numberedLines(decision,outcome,waiting,shown,reading){
   return [tookLine(decision,outcome),...lines,...(other?[other]:[]),learnedLine(decision,outcome)];
 }
 
+/** @param {Decision} decision @param {boolean} running */
+function readNoteOf(decision,running){
+  const what=isVisit(decision)?"place":"order";
+  if(decision.text===null)return running?"MiniMac read nothing for this "+what+".":"There is no text for this "+what+".";
+  if(running)return decision.template>=2?READ_NOTE_B:READ_NOTE;
+  return "The "+what+" as text. "+(decision.template>=2?WIND_B:WIND);
+}
+
 /** @param {Decision} decision @param {Outcome|null} outcome @param {Moment} [moment] @returns {DecisionView} */
-export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=null}={}){
+export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=null,running=true}={}){
   const reason=reasonFor(decision,earlier);
   const {shown,more}=machineRows(decision,reason?.rival??null);
   const hidden=more.reduce((sum,row)=>sum+row.count,0);
@@ -325,7 +336,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     places:placesOf(decision),
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
-    why:decision.why?PLANNER_WHY[decision.why]:null,
+    why:decision.why?running?PLANNER_WHY[decision.why]:NOT_RUNNING:null,
     orders:decision.by==="planner"&&!isVisit(decision)?"The route planner still gives out the orders.":null,
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
@@ -337,7 +348,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     counts:countsLine(decision),
     readTitle:isVisit(decision)?"Place text":"Order text",
     read:decision.text,
-    readNote:decision.text===null?"MiniMac read nothing for this "+(isVisit(decision)?"place.":"order."):decision.template>=2?READ_NOTE_B:READ_NOTE
+    readNote:readNoteOf(decision,running)
   };
 }
 
@@ -494,9 +505,9 @@ export const RECORD_PIECE=20;
 
 /**
  * @param {HTMLElement} root
- * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:Kept[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,answer?:(decision:Decision)=>Answer|null,live?:(id:string)=>Kept|null,piece?:number,onReading?:(reading:boolean)=>void}} options
+ * @param {{history:(piece:{before:number|null,limit:number})=>Promise<{entries:Kept[],next:number|null}>,failure:()=>string|null,waiting?:(id:string)=>boolean,answer?:(decision:Decision)=>Answer|null,live?:(id:string)=>Kept|null,piece?:number,onReading?:(reading:boolean)=>void,running?:()=>boolean}} options
  */
-export function createDecisionRecord(root,{history,failure,waiting=()=>false,answer=()=>null,live=()=>null,piece=RECORD_PIECE,onReading=()=>{}}){
+export function createDecisionRecord(root,{history,failure,waiting=()=>false,answer=()=>null,live=()=>null,piece=RECORD_PIECE,onReading=()=>{},running=()=>true}){
   installStyle();
   const box=make("div","dv-record"),note=make("p","dv-small"),list=make("ol",null),empty=make("p","dv-small","No decisions kept yet."),older=make("button","dv-older","Older");
   /** @type {{entry:Kept,said:string}|null} */
@@ -514,7 +525,7 @@ export function createDecisionRecord(root,{history,failure,waiting=()=>false,ans
   /** @param {Kept} entry */
   function momentOf(entry){
     const id=entry.decision.id;
-    return {waiting:waiting(id),answer:entry.outcome?null:answer(entry.decision)};
+    return {waiting:waiting(id),answer:entry.outcome?null:answer(entry.decision),running:running()};
   }
   /** @param {Kept} entry */
   function open(entry){

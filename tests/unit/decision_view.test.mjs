@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {reasonFor,decisionView,decisionLine,recordLine,earlierId,UNEXPLAINED,READ_NOTE_B} from "../../scripts/decision_view.js";
+import {reasonFor,decisionView,decisionLine,recordLine,earlierId,UNEXPLAINED,READ_NOTE,READ_NOTE_B} from "../../scripts/decision_view.js";
 import {duration} from "../../scripts/observatory.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
 import {chooseVehicle,bidRow,bidWeights} from "../../scripts/dispatch.js";
@@ -482,4 +482,30 @@ test("the text MiniMac read is named for an order or for a place, and the note s
   const textB={...decided([machine("D3","drone")],deliver).record,template:2};
   assert.equal(decisionView(textB,null).readNote,READ_NOTE_B);
   assert.equal(READ_NOTE_B,"Exactly as MiniMac reads it. Head and across are the two parts of the wind; route, climb and crossings are from the route planner's route.");
+});
+
+test("while the model is not running the sheet says so, and only a running model is said to read the text",()=>{
+  const {record}=decided([machine("D1","drone")],deliver);
+  const off=decisionView(record,null,{running:false});
+  assert.equal(off.why,"MiniMac is not running.");
+  assert.equal(off.readNote,"The order as text. Head and across are the two parts of the wind.");
+  assert.equal(decisionView({...record,why:"out of time"},null,{running:false}).why,"MiniMac is not running.");
+  assert.equal(decisionView(record,null).why,"MiniMac has not earned this choice yet.");
+  assert.equal(decisionView(record,null).readNote,READ_NOTE);
+  assert.equal(decisionView({...record,template:2},null,{running:false}).readNote,"The order as text. Head and across are the two parts of the wind; route, climb and crossings are from the route planner's route.");
+  const visit=decided([machine("D1","drone")],{id:"O1",kind:"click",to:{x:40,y:1,z:0},at:0},{from:null,to:"Millennium Park"}).record;
+  assert.equal(decisionView(visit,null,{running:false}).readNote,"The place as text. Head and across are the two parts of the wind.");
+  assert.equal(decisionView(visit,null).readNote,READ_NOTE);
+  const blank=decided([machine("D2","drone")],deliver,{text:null}).record;
+  assert.equal(decisionView(blank,null,{running:false}).readNote,"There is no text for this order.");
+  const said=[off.who,off.why,off.orders,off.reason,...off.result,off.readNote].filter(Boolean).join("\n");
+  assert.deepEqual(said.split("\n").filter(line=>/MiniMac/.test(line)),["MiniMac is not running."],said);
+});
+
+test("a trip that ended unread says once that MiniMac had not read it, running or not",()=>{
+  const {record}=decided([machine("D1","drone")],deliver);
+  const side=value=>({by:"planner",value,planner:value,minimac:null,read:false,share:0,lately:null});
+  const ended=outcomeRecord({id:record.id,seconds:26,energy:.9,error:null,taught:false,why:"not read",stated:{seconds:side(24),energy:side(.8)}});
+  for(const running of [true,false])
+    assert.deepEqual(decisionView(record,ended,{running}).result.filter(line=>/MiniMac/.test(line)),["MiniMac did not learn from it: it had not read the order."]);
 });
