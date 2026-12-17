@@ -226,6 +226,7 @@ import * as T from "/three.js";
 import * as LW from "/living_world.js";
 import {geometry as modelBuffers,dressed,textureSource} from "/model_loader.js";
 import {showView,setupViews,showEvent,badges,inventorySummary,viewNear} from "/lab_controls.js";
+import {drawVisit,visitOf,hasPickupPoint} from "/visit_draw.js";
 import {groundDetail,inventoryFor,fieldMotion,floorMotion} from "/field_detail.js";
 import {placeIndex} from "/places.js";
 import {packagesFor} from "/flight.js";
@@ -977,7 +978,7 @@ async function loadSite(kind, seed, size, request={}) {
   if(droneModule&&Object.hasOwn(droneModule.regions,kind)){
     if(!Number.isInteger(seed)||seed<0||seed>=2**31){put("status","Use an integer seed from 0 to 2147483647");return false;}
     const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
-    const layout=droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile)));
+    const layout=request.layout??droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(kind,seed,size,LW.rng(seed),manifest,request.profile)));
     if(request.label)layout.place=request.label;
     skyPlace=await skyFor(kind,seed,request);
     await loadSiteData(layout);
@@ -1272,7 +1273,7 @@ function initVehicle(){
   drone=droneModule.createDrone({T,block,cyl,scene,site,pose:robotState,asset:library.geometry.get("delivery_quad"),chargerAsset,count:agentCount,
     random:LW.rng(LW.hash(site.seed,"parcels")),record,report:flightStatus});
   const books=createLedger({place:site.kind+":"+(site.place??site.seed),vehicles:drone.poses.map((_,i)=>({id:"D"+(i+1),kind:"drone",air:true,speed:null,payload:null,range:null})),store:browserStore(globalThis.localStorage),now:Date.now});
-  drone.ledger={...books,record:event=>{const result=books.record(event);try{live?.booked(event);}catch{}return result;}};
+  drone.ledger={...books,record:event=>{const result=books.record(event);try{live?.booked(event);}catch{}return result;},quiet:hasPickupPoint(site)?null:"Nothing is picked up here, so no orders come"};
   machines.follow(drone);
   $("instruction").value="";
 
@@ -1370,7 +1371,8 @@ async function switchWorld(request){
   $("send").disabled=$("instruction").disabled=true;
   try{
     world.set({base:LW.hash(seed,"weather"),tick:0});
-    if(!await loadSite(request.kind,seed,request.size,request))throw Error("Scene unavailable");
+    const drawn=request.seed==null&&!request.city&&Object.hasOwn(droneModule.regions,request.kind)?await drawnSite(seed,{kind:request.kind,size:request.size}):null;
+    if(!await loadSite(request.kind,drawn?.visit.seed??seed,drawn?.visit.size??request.size,drawn?{...request,layout:drawn.layout}:request))throw Error("Scene unavailable");
     setCam("fleet");
     showView("flight");
     $("notice").hidden=true;
@@ -1975,12 +1977,21 @@ async function initialWorld(){
   }
   return generatedWorld();
 }
+async function drawnSite(seed,asked){
+  const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
+  const layouts=new Map(),keyOf=visit=>visit.kind+" "+visit.size+" "+visit.seed;
+  const layoutOf=visit=>layouts.get(keyOf(visit))??layouts.set(keyOf(visit),droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(visit.kind,visit.seed,visit.size,LW.rng(visit.seed),manifest)))).get(keyOf(visit));
+  const visit=drawVisit(seed,candidate=>hasPickupPoint(layoutOf(candidate)),asked);
+  return {visit,layout:layouts.get(keyOf(visit))};
+}
 async function generatedWorld(){
-  const first=!startGround&&droneModule?["coast","canyon","camp"][initialSeed%3]:"racking";
-  const kind=params.get("kind")??first;
+  const asked={kind:params.get("kind"),size:params.get("size")};
+  const kind=!startGround&&droneModule?visitOf(initialSeed,asked).kind:asked.kind??"racking";
   if(!startGround&&droneModule&&Object.hasOwn(droneModule.regions,kind)){
-    const size=params.get("size")??(initialSeed%4?"small":"medium");
-    return loadSite(kind,initialSeed,["small","medium","large"].includes(size)?size:"small");
+    const size=visitOf(initialSeed,asked).size,fit=["small","medium","large"].includes(size)?size:"small";
+    if(params.has("siteSeed"))return loadSite(kind,initialSeed,fit);
+    const {visit,layout}=await drawnSite(initialSeed,{kind:asked.kind,size:asked.size===null?null:fit});
+    return loadSite(visit.kind,visit.seed,visit.size,{layout});
   }
   const cat=await (await fetch("/sites.json")).json();
   const entry=cat.kinds.find(k=>k.kind===kind)??cat.kinds.find(k=>k.kind==="racking");
