@@ -258,7 +258,7 @@ The page needs one learning step a second, in a browser worker. `scripts/live_la
 
 **What it would take.**
 - **The pooled state.**
-  - The page's `forward` in `minimac_web.js` returns the last token's state after the final norm, and refuses more than 64 tokens in one call.
+  - The page's `forward` in `minimac_web.js` returns the last token's state after the final norm, and refuses more than 128 tokens in one call.
   - Track A measures the mean over all tokens of the same final-normed layer, in fp16, from the full checkpoint.
   - So the page must return the mean (it already computes every position), or Track A must be repeated on the last token's state.
   - The page's 8-bit states must also be compared with fp16's on the same texts before A's result is trusted on the page.
