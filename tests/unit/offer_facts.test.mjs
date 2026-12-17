@@ -20,7 +20,7 @@ test("numbers nobody needs are rounded, the same way for the raw head and for Mi
   const said=t=>t.match(/-?\d+(?:\.\d+)?/g).map(Number);
   assert.deepEqual(said(textA),a.flatMap((v,i)=>FACTS_A[i]==="charge"?[v]:[v]),"the text carries exactly the raw head's numbers");
   assert.deepEqual(said(textB),b);
-  assert.equal(TEMPLATE_VERSION,1);
+  assert.equal(TEMPLATE_VERSION,2);
 });
 
 test("a wind blowing against the way to the drop is a headwind, one from the side is crosswind",()=>{

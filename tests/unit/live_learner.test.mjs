@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveLearner,createBank,predictBank,learnBank,withUsualMiss,KIND_CAP,USUAL_QUOTE} from "../../scripts/live_learner.js";
+import {createLiveLearner,createBank,predictBank,learnBank,withUsualMiss,KIND_CAP,USUAL_QUOTE,JOINED,STATED} from "../../scripts/live_learner.js";
+import {createGate,gateStep,latelyOf,blendOf} from "../../scripts/stated_number.js";
 
 function seeded(seed){
   let a=seed>>>0;
@@ -245,4 +246,197 @@ test("what starts afresh after a change stays afresh at the next reload: no old 
   const x=facts(random);
   for(const one of [first,second])one.offer({job:"N",kind:"drone",machine:"D1",t:20,quote:quoteOf(x),inputs:{raw:x}});
   assert.deepEqual(second.deliver("N",{outcome:rule(x),teaches:true}).error,first.deliver("N",{outcome:rule(x),teaches:true}).error);
+});
+
+const blended=(heads={raw:identity,hidden:identity},quote=quoted)=>createLiveLearner({heads,quote,blend:{hidden:"hidden",raw:"raw"}});
+const seen=x=>[x[0]/100,x[1]*x[1],x[2],1];
+function blendRun(live,{count,random,from=0,kind="drone",machine="D1",hear=true,outcome=rule,into=[],scored=[]}){
+  for(let n=from;n<from+count;n++){
+    const x=facts(random),job=kind+":"+n;
+    live.offer({job,kind,machine,t:n,quote:quoteOf(x),inputs:{raw:x}});
+    if(hear)live.hear(job,"hidden",seen(x));
+    const done=live.deliver(job,{outcome:outcome(x),teaches:true});
+    if(done){into.push(done.lesson);scored.push(done);}
+  }
+  return {into,scored};
+}
+function reference(scored){
+  const windows={hidden:{seconds:[],energy:[]},raw:{seconds:[],energy:[]}},gates={seconds:createGate(),energy:createGate()},joined=[];
+  for(const s of scored){
+    joined.push({windows:structuredClone(windows)});
+    if(s.lesson.heads.hidden)for(const target of ["seconds","energy"]){
+      const base=s.error[USUAL_QUOTE]?.[target]??s.error.quote[target],learned=s.error[JOINED]?.[target];
+      gateStep(gates[target],{seq:s.lesson.seq,planner:Math.abs(base),minimac:Number.isFinite(learned)?Math.abs(learned):null});
+    }
+    for(const head of ["hidden","raw"])if(s.error[head])for(const target of ["seconds","energy"]){windows[head][target].push(Math.abs(s.error[head][target]));if(windows[head][target].length>40)windows[head][target].shift();}
+  }
+  return {windows,gates,joined};
+}
+
+test("the joined number is scored beside both heads, each weighed by its own last 40 errors of the kind",()=>{
+  const live=blended(),random=seeded(31);
+  const {scored}=blendRun(live,{count:50,random});
+  const {joined}=reference(scored);
+  scored.forEach((s,i)=>{
+    const y={seconds:s.lesson.y[0],energy:s.lesson.y[1]},back=e=>e?{seconds:e.seconds+y.seconds,energy:e.energy+y.energy}:null;
+    const expected=blendOf(back(s.error.raw),back(s.error.hidden),joined[i].windows);
+    if(!expected){assert.equal(s.error[JOINED],null);return;}
+    for(const target of ["seconds","energy"])assert.ok(Math.abs(s.error[JOINED][target]-(expected.estimate[target]-y[target]))<1e-9,"delivery "+i+" "+target);
+  });
+  assert.ok(scored.at(-1).error[JOINED],"the joined number is scored");
+});
+
+test("the comparison follows the fixed rule for each kind and each of time and energy, against the quote with its usual miss",()=>{
+  const live=blended(),random=seeded(32);
+  const drones=blendRun(live,{count:45,random});
+  const rovers=blendRun(live,{count:12,random,kind:"rover",machine:"R1",outcome:x=>({seconds:rule(x).seconds*3,energy:rule(x).energy})});
+  for(const [kind,{scored}] of [["drone",drones],["rover",rovers]]){
+    const {gates}=reference(scored),said=live.kind(kind).gates;
+    for(const target of ["seconds","energy"])assert.deepEqual(said[target],{open:gates[target].open,first:gates[target].first,seen:gates[target].seen,lately:latelyOf(gates[target])},kind+" "+target);
+  }
+  assert.equal(live.kind("drone").gates.seconds.open,true,"MiniMac's learner beats a quote that is 30% long");
+});
+
+test("the side is fixed at the offer; MiniMac's number is fixed when its reading lands, and an order it never read keeps the plain numbers",()=>{
+  const live=blended(),random=seeded(33);
+  const x=facts(random);
+  live.offer({job:"early",kind:"drone",machine:"D2",t:-1,quote:quoteOf(x),inputs:{raw:x}});
+  assert.equal(live.statedOf("early").seconds.by,"planner");
+  assert.equal(live.statedOf("early").seconds.value,quoteOf(x).seconds,"before any miss, the bare quote");
+  blendRun(live,{count:80,random});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  const early=live.deliver("early",{outcome:rule(x),teaches:true});
+  assert.equal(early.error[STATED].seconds,quoteOf(x).seconds-rule(x).seconds,"the trip keeps the side it started with");
+  const y=facts(random);
+  live.offer({job:"read",kind:"drone",machine:"D1",t:100,quote:quoteOf(y),inputs:{raw:y}});
+  const pending=live.statedOf("read");
+  assert.equal(pending.seconds.by,"minimac");
+  assert.equal(pending.seconds.value,null,"no number before MiniMac has read the order");
+  assert.ok(pending.seconds.lately.count>=10);
+  live.hear("read","hidden",seen(y));
+  const fixed=live.statedOf("read");
+  assert.equal(fixed.seconds.read,true);
+  assert.ok(fixed.seconds.share>0&&fixed.seconds.share<1);
+  const z=facts(random),zx=facts(random);
+  live.offer({job:"between",kind:"drone",machine:"D1",t:101,quote:quoteOf(zx),inputs:{raw:zx}});
+  live.hear("between","hidden",seen(zx));
+  live.deliver("between",{outcome:rule(zx),teaches:true});
+  assert.deepEqual(live.statedOf("read"),fixed,"a lesson that lands later does not change it");
+  const read=live.deliver("read",{outcome:rule(y),teaches:true});
+  assert.ok(Math.abs(read.error[STATED].seconds-(fixed.seconds.value-rule(y).seconds))<1e-9);
+  live.offer({job:"unread",kind:"drone",machine:"D1",t:102,quote:quoteOf(z),inputs:{raw:z}});
+  const plain=live.statedOf("unread");
+  assert.equal(plain.seconds.value,null);
+  const unread=live.deliver("unread",{outcome:rule(z),teaches:true});
+  assert.equal(unread.error[STATED].seconds,unread.error.raw.seconds,"an order never read: the plain numbers were the number");
+  assert.equal(unread.error[STATED].seconds,unread.error[JOINED].seconds);
+});
+
+test("a learner saved halfway and restored goes on exactly as one that never stopped",()=>{
+  const straight=blended(),random=seeded(34);
+  const all=blendRun(straight,{count:90,random});
+  const again=seeded(34),first=blended(),part=blendRun(first,{count:50,random:again});
+  const restored=blended();
+  assert.deepEqual(restored.restore(structuredClone(first.save()),structuredClone(part.into)).refused,[]);
+  const rest=blendRun(restored,{count:40,random:again,from:50});
+  assert.deepEqual(rest.scored.map(s=>s.error),all.scored.slice(50).map(s=>s.error));
+  assert.deepEqual(restored.kind("drone").gates,straight.kind("drone").gates);
+});
+
+test("a new head, model or planner's quote starts the comparison and the joined number afresh",()=>{
+  const live=blended(),random=seeded(35);
+  const {into}=blendRun(live,{count:80,random});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  for(const [heads,quote] of [[{raw:identity,hidden:{...identity,model:"m2"}},quoted],[{raw:{...identity,template:"t2"},hidden:identity},quoted],[{raw:identity,hidden:identity},{...quoted,quote:2}]]){
+    const changed=blended(heads,quote);
+    changed.restore(structuredClone(live.save()),structuredClone(into));
+    assert.deepEqual(changed.kind("drone").gates.seconds,{open:false,first:null,seen:0,lately:null});
+    assert.ok(changed.kind("drone").recent.every(s=>s.error[JOINED]===null&&s.error[STATED]===null));
+  }
+  const same=blended();
+  same.restore(structuredClone(live.save()),structuredClone(into));
+  assert.deepEqual(same.kind("drone").gates,live.kind("drone").gates);
+});
+
+test("only deliveries MiniMac had read before they ended feed the comparison",()=>{
+  const live=blended(),random=seeded(36);
+  blendRun(live,{count:80,random,hear:false});
+  assert.deepEqual(live.kind("drone").gates.seconds,{open:false,first:null,seen:0,lately:null},"the plain numbers alone never open it");
+  const {scored}=blendRun(live,{count:12,random,from:80});
+  assert.equal(live.kind("drone").gates.seconds.seen,12);
+  assert.equal(live.kind("drone").gates.seconds.lately.count,12);
+  const {gates}=reference(scored);
+  assert.deepEqual(live.kind("drone").gates.seconds.lately,latelyOf(gates.seconds));
+});
+
+test("an order offered while MiniMac cannot read is the planner's, even with the comparison open",()=>{
+  const live=blended(),random=seeded(37);
+  blendRun(live,{count:80,random});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  const x=facts(random);
+  live.offer({job:"off",kind:"drone",machine:"D1",t:200,quote:quoteOf(x),inputs:{raw:x},reads:false});
+  assert.equal(live.statedOf("off").seconds.by,"planner");
+  assert.equal(live.statedOf("off").energy.by,"planner");
+  assert.equal(live.statedOf("off").seconds.lately,null);
+  live.offer({job:"on",kind:"drone",machine:"D1",t:201,quote:quoteOf(x),inputs:{raw:x}});
+  assert.equal(live.statedOf("on").seconds.by,"minimac");
+});
+
+test("a saved open comes back only if its rows support it: at least 10 and a mean gain above zero",()=>{
+  const opened=record=>{const saved=structuredClone(record);saved.blend.gates.drone.seconds={open:true,first:12,seen:80};return saved;};
+  const unread=blended(),random=seeded(38);
+  const plain=blendRun(unread,{count:80,random,hear:false});
+  const back=blended();
+  back.restore(opened(unread.save()),structuredClone(plain.into));
+  assert.equal(back.kind("drone").gates.seconds.open,false,"rows of orders MiniMac never read support nothing");
+  const few=blended(),again=seeded(39);
+  const read=blendRun(few,{count:8,random:again});
+  const short=blended();
+  short.restore(opened(few.save()),structuredClone(read.into));
+  assert.ok(short.kind("drone").gates.seconds.lately.count<10);
+  assert.equal(short.kind("drone").gates.seconds.open,false,"fewer than 10 rows");
+  const worse=blended(),third=seeded(40);
+  const exact=blendRun(worse,{count:30,random:third,outcome:x=>({seconds:quoteOf(x).seconds,energy:quoteOf(x).energy})});
+  const losing=blended();
+  losing.restore(opened(worse.save()),structuredClone(exact.into));
+  const rows=losing.kind("drone").gates.seconds.lately;
+  assert.ok(rows.count>=10&&rows.minimac>=rows.planner,"the planner was no worse");
+  assert.equal(losing.kind("drone").gates.seconds.open,false,"no mean gain");
+});
+
+test("a missing or absurd usual miss is treated as none",()=>{
+  const live=blended(),random=seeded(41);
+  const {into}=blendRun(live,{count:20,random});
+  const x=facts(random),quote=quoteOf(x);
+  for(const usual of [{seconds:1e9,energy:1,count:2},{seconds:5,energy:1,count:0},{seconds:5,energy:1e6,count:2},{seconds:-7200*3,energy:1,count:3}]){
+    const saved=structuredClone(live.save());
+    saved.usual.drone=usual;
+    const back=blended();
+    back.restore(saved,structuredClone(into));
+    back.offer({job:"q",kind:"drone",machine:"D1",t:300,quote,inputs:{raw:x}});
+    assert.equal(back.statedOf("q").seconds.planner,quote.seconds,JSON.stringify(usual));
+  }
+  const saved=structuredClone(live.save());
+  const back=blended();
+  back.restore(saved,structuredClone(into));
+  back.offer({job:"q",kind:"drone",machine:"D1",t:300,quote,inputs:{raw:x}});
+  assert.notEqual(back.statedOf("q").seconds.planner,quote.seconds,"a sound usual miss is kept");
+});
+
+test("the number scored is the one stated at the offer, not one made at the delivery",()=>{
+  const live=blended(),random=seeded(42);
+  blendRun(live,{count:5,random});
+  const x=facts(random);
+  live.offer({job:"early",kind:"drone",machine:"D2",t:5,quote:quoteOf(x),inputs:{raw:x}});
+  live.hear("early","hidden",seen(x));
+  const stated=live.statedOf("early");
+  assert.equal(stated.seconds.by,"planner");
+  assert.notEqual(stated.seconds.value,quoteOf(x).seconds,"the planner's number at the offer has its usual miss of five deliveries");
+  blendRun(live,{count:80,random,from:5});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  live.offer({job:"probe",kind:"drone",machine:"D2",t:90,quote:quoteOf(x),inputs:{raw:x}});
+  assert.equal(live.statedOf("probe").seconds.by,"minimac","the same order offered now would be MiniMac's");
+  const done=live.deliver("early",{outcome:rule(x),teaches:true});
+  assert.ok(Math.abs(done.error[STATED].seconds-(stated.seconds.value-rule(x).seconds))<1e-9);
+  assert.ok(Math.abs(done.error[STATED].energy-(stated.energy.value-rule(x).energy))<1e-9);
 });

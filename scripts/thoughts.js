@@ -1,5 +1,5 @@
 // @ts-check
-export const THOUGHT_FORMAT="minimac-thought",THOUGHT_VERSION=1;
+export const THOUGHT_FORMAT="minimac-thought",THOUGHT_VERSION=1,OUTCOME_VERSION=2;
 export const ANSWERS=Object.freeze(["expected","no lessons yet","none"]);
 export const DECIDERS=Object.freeze(["minimac","planner"]);
 export const PLANNER_REASONS=Object.freeze(["not earned yet","out of time","model not ready"]);
@@ -37,10 +37,13 @@ export const LIMITS=Object.freeze({text:2000,label:64,name:80,steps:16,magnitude
 /** @typedef {typeof UNTAUGHT_REASONS[number]} UntaughtReason */
 /** @typedef {{model:string,lessons:number,learner:number,physics:number,planner:number,seed:number|null}} Made */
 /** @typedef {{format:string,version:number,type:"decision",id:string,place:string,from:string|null,to:string|null,machine:string,kind:string,order:string,offer:number,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Decision */
-/** @typedef {{format:string,version:number,type:"outcome",id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Outcome */
+/** @typedef {{count:number,minimac:number,planner:number}} Compared */
+/** @typedef {{by:"minimac"|"planner",value:number,planner:number,minimac:number|null,read:boolean,share:number,lately:Compared|null}} StatedSide */
+/** @typedef {{seconds:StatedSide,energy:StatedSide}} Stated */
+/** @typedef {{format:string,version:number,type:"outcome",id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null,stated?:Stated|null}} Outcome */
 /** @typedef {Decision|Outcome} Thought */
 /** @typedef {{visit:string,order:string,offer:number,place:string,from?:string|null,to?:string|null,machine:string,kind:string,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Offered */
-/** @typedef {{id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Ended */
+/** @typedef {{id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null,stated?:Stated|null}} Ended */
 
 const NAME=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const VISIT=/^[0-9a-f]{32}$/;
@@ -49,6 +52,10 @@ const MODEL=/^[0-9a-f]{64}$/;
 const LONE=/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 const DECISION_KEYS=Object.freeze(["format","version","type","id","place","from","to","machine","kind","order","offer","t","text","template","steps","choice","by","why","rule","busy","unseen","unlisted","allowed","made"]);
 const OUTCOME_KEYS=Object.freeze(["format","version","type","id","seconds","energy","error","taught","why"]);
+const OUTCOME_KEYS_2=Object.freeze([...OUTCOME_KEYS,"stated"]);
+const STATED_KEYS=Object.freeze(["seconds","energy"]);
+const SIDE_KEYS=Object.freeze(["by","value","planner","minimac","read","share","lately"]);
+const COMPARED_KEYS=Object.freeze(["count","minimac","planner"]);
 const STEP_KEYS=Object.freeze(["option","kind","answer","expected","lately","quote","score","wh","late","ruled"]);
 const MADE_KEYS=Object.freeze(["model","lessons","learner","physics","planner","seed"]);
 
@@ -129,7 +136,32 @@ function idParts(id){
 }
 
 /** @param {Record<string,unknown>} v @param {string} type */
-const headProblem=(v,type)=>v.format!==THOUGHT_FORMAT?"format":v.version!==THOUGHT_VERSION?"version":v.type!==type?"type":null;
+const headProblem=(v,type)=>v.format!==THOUGHT_FORMAT?"format":!(type==="outcome"?v.version===1||v.version===OUTCOME_VERSION:v.version===THOUGHT_VERSION)?"version":v.type!==type?"type":null;
+
+/** @param {unknown} v */
+const isCompared=v=>hasKeys(v,COMPARED_KEYS)&&isWhole(v.count,1,1e6)&&isNumber(v.minimac)&&v.minimac>=0&&isNumber(v.planner)&&v.planner>=0;
+
+/** @param {unknown} v */
+function sideProblem(v){
+  if(!hasKeys(v,SIDE_KEYS))return "keys";
+  if(!isOneOf(v.by,DECIDERS))return "by";
+  if(!isNumber(v.value)||!isNumber(v.planner))return "value";
+  if(v.minimac!==null&&!isNumber(v.minimac))return "minimac";
+  if(typeof v.read!=="boolean")return "read";
+  if(v.read?v.by==="minimac"&&v.value!==v.minimac:v.minimac!==null)return "minimac";
+  if(!isNumber(v.share)||v.share<0||v.share>1)return "share";
+  if(v.by==="planner"&&(v.value!==v.planner||v.share!==0))return "planner";
+  if(!v.read&&v.share!==0)return "share";
+  return v.lately===null||isCompared(v.lately)?null:"lately";
+}
+
+/** @param {unknown} v */
+function statedProblem(v){
+  if(v===null)return null;
+  if(!hasKeys(v,STATED_KEYS))return "keys";
+  const problem=sideProblem(v.seconds)??sideProblem(v.energy);
+  return problem?"stated."+problem:null;
+}
 
 /** @param {unknown} v @returns {string|null} */
 export function decisionProblem(v){
@@ -158,9 +190,11 @@ export function decisionProblem(v){
 
 /** @param {unknown} v @returns {string|null} */
 export function outcomeProblem(v){
-  if(!hasKeys(v,OUTCOME_KEYS))return "keys";
+  if(!isRecord(v)||!hasKeys(v,v.version===OUTCOME_VERSION?OUTCOME_KEYS_2:OUTCOME_KEYS))return "keys";
   const head=headProblem(v,"outcome");
   if(head)return head;
+  const stated=v.version===OUTCOME_VERSION?statedProblem(v.stated):null;
+  if(stated)return stated;
   if(!idParts(v.id))return "id";
   if(v.seconds!==null&&!isNumber(v.seconds))return "seconds";
   if(v.energy!==null&&!isNumber(v.energy))return "energy";
@@ -309,9 +343,9 @@ export function decisionRecord(offered){
 }
 
 /** @param {Ended} ended @returns {Readonly<Outcome>} */
-export function outcomeRecord({id,seconds,energy,error,taught,why}){
+export function outcomeRecord({id,seconds,energy,error,taught,why,stated=null}){
   /** @type {Outcome} */
-  const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"outcome",id,seconds,energy,error,taught,why});
+  const record=structuredClone({format:THOUGHT_FORMAT,version:OUTCOME_VERSION,type:"outcome",id,seconds,energy,error,taught,why,stated});
   const problem=outcomeProblem(record);
   if(problem)throw TypeError("thought: "+problem);
   return frozen(record);

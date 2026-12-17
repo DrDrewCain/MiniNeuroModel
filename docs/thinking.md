@@ -77,7 +77,7 @@ Requirement, set by the owner on 2026-12-16: anyone watching can look up why a d
 
 **One decision, opened, answers five questions:**
 
-1. **Who chose?** MiniMac or the route planner. If it was the planner, why: MiniMac has not earned this choice yet, ran out of time, or was not ready.
+1. **Who chose?** MiniMac or the route planner. If it was the planner, why: MiniMac has not earned this choice yet, ran out of time, was not ready, or is not running.
 2. **Between whom?** Every machine that was compared, with the time and energy MiniMac expected, the planner's quote beside them, and how far off MiniMac has been lately. Machines that were ruled out are listed with the limit that ruled them out. Machines that were busy or were never looked at are counted.
 3. **What settled it?** One sentence, made from the rule that really chose and the numbers it used. Where the planner's fixed weights chose, the sentence says so.
 4. **What did MiniMac read?** The text exactly as it was given.
