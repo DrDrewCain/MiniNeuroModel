@@ -60,7 +60,7 @@ const offersFirst=rows=>rows.map((row,index)=>({row,index})).sort((a,b)=>(a.row.
 async function replay(file,vectors,prep,order){
   const recorded=lines(file),rows=order==="offers-first"?offersFirst(recorded):recorded,header=rows.find(row=>row.type==="header");
   if(!header)throw Error(file+" has no header");
-  const scored=[],atOffer=new Map();
+  const scored=[],atOffer=new Map(),read=new Set();
   const facts={compared:0,textDiffers:0,numbersDiffer:0,unread:0};
   const worker=inProcessWorker(message=>{
     if(message.type!=="scored"||typeof message.job!=="string"||typeof message.machine!=="string"||!isRecord(message.error))return;
@@ -93,7 +93,8 @@ async function replay(file,vectors,prep,order){
       await settle();
     }
     if(row.type==="done"){
-      const planner=live.answerOf(row.job?.id,row.vehicle)?.stated;
+      const answer=live.answerOf(row.job?.id,row.vehicle),planner=answer?.stated;
+      if(answer?.heard)read.add(header.place+"-"+header.seed+"-"+row.job.id+"-"+row.vehicle);
       if(planner&&Number.isFinite(row.seconds)&&Number.isFinite(row.energy))atOffer.set(header.place+"-"+header.seed+"-"+row.job.id+"-"+row.vehicle,{seconds:planner.seconds.planner-row.seconds,energy:planner.energy.planner-row.energy});
       live.delivered({id:row.vehicle,kind:row.kind,outcome:row.outcome,seconds:row.seconds,energy:row.energy,held:row.held,legs:row.legs,quoted:row.quoted,job:row.job});
       await settle();
@@ -101,7 +102,7 @@ async function replay(file,vectors,prep,order){
   }
   const gates={};
   for(const kind of ["drone","rover","walker"])gates[kind]=learner.kind(kind)?.gates??null;
-  return {place:header.place,seed:header.seed,scored:scored.map(s=>({...s,atOffer:atOffer.get(s.key)??null})),facts,gates};
+  return {place:header.place,seed:header.seed,scored:scored.map(s=>({...s,atOffer:atOffer.get(s.key)??null,read:read.has(s.key)})),facts,gates};
 }
 
 function figures(list,target){
@@ -114,7 +115,7 @@ function figures(list,target){
     const said=s.error[STATED];
     if(said)stated.push(Math.abs(said[target]));
     if(s.atOffer)offered.push(Math.abs(s.atOffer[target]));
-    gateStep(gate,{seq:base.length,planner,minimac});
+    if(s.read)gateStep(gate,{seq:base.length,planner,minimac});
   }
   const after=xs=>xs.length>10?hundredths(meanOf(xs.slice(10))):null;
   return {n:base.length,first:gate.first,base:after(base),plannerAtOffer:after(offered),learner:after(learned),gated:after(gated),stated:after(stated),lastOpen:gate.open};
