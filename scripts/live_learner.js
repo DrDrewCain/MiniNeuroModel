@@ -1,9 +1,10 @@
 // @ts-check
-import {blendOf,createGates,gateStep,remember as keepCompared,latelyOf,plannerNumber,statedAt,readIn,settledWith,TARGETS as TARGET_NAMES} from "./stated_number.js";
+import {blendOf,createGates,gateStep,remember as keepCompared,latelyOf,opensWith,plannerNumber,statedAt,readIn,settledWith,GATE,TARGETS as TARGET_NAMES} from "./stated_number.js";
 export const LEARNER_FORMAT="minimac-live-learner",LEARNER_VERSION=3;
 export const KIND_CAP=300,SCORED_WINDOW=40;
 export const USUAL_QUOTE="quote with its usual miss",JOINED="joined",STATED="stated";
 export const WINDOWS=Object.freeze([300,100,30]);
+export const USUAL_LIMIT=Object.freeze({seconds:3600,energy:100});
 export const HEAD_RATIOS=Object.freeze([.01,1,100]);
 export const MACHINE_RATIOS=Object.freeze([1,10,100]);
 
@@ -47,7 +48,8 @@ const isLessonHead=v=>isRecord(v)&&(v.x===undefined||isVector(v.x))&&Array.isArr
 /** @param {unknown} v @returns {v is Lesson} */
 const isLesson=v=>isRecord(v)&&Number.isInteger(v.seq)&&typeof v.kind==="string"&&typeof v.machine==="string"&&finite(v.t)&&isPair(v.y)&&isScored(v.scored)&&isRecord(v.heads)&&Object.values(v.heads).every(isLessonHead);
 /** @param {unknown} v @returns {v is Usual} */
-const isUsual=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy)&&Number.isInteger(v.count)&&typeof v.count==="number"&&v.count>=0;
+const isUsual=v=>isRecord(v)&&finite(v.seconds)&&finite(v.energy)&&typeof v.count==="number"&&Number.isInteger(v.count)&&v.count>=1
+  &&Math.abs(v.seconds/v.count)<=USUAL_LIMIT.seconds&&Math.abs(v.energy/v.count)<=USUAL_LIMIT.energy;
 
 /**
  * @param {Estimate} miss
@@ -335,10 +337,10 @@ export function createLiveLearner({heads,quote,blend=null}){
     offered.share=joined.share;
   }
   /**
-   * @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,ArrayLike<number>>}} offered
+   * @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,ArrayLike<number>>,reads?:boolean}} offered
    * @returns {Record<string,Estimate|null>|null}
    */
-  function offer({job,kind,machine,t,quote,inputs}){
+  function offer({job,kind,machine,t,quote,inputs,reads=true}){
     if(typeof job!=="string"||offers.has(job)||!isEstimate(quote))return null;
     /** @type {Offer} */
     const made={kind,machine,t,quote:{seconds:quote.seconds,energy:quote.energy},inputs:new Map(),bases:new Map(),predictions:new Map(),stated:null,share:{seconds:0,energy:0}};
@@ -348,7 +350,7 @@ export function createLiveLearner({heads,quote,blend=null}){
       if(x)predictHead(made,head,x);
     }
     join(made);
-    if(blend)made.stated=statedAt(gates.get(kind),plannerNumber(made.quote,usuals.get(kind)));
+    if(blend)made.stated=statedAt(reads?gates.get(kind):null,plannerNumber(made.quote,usuals.get(kind)));
     return predictionsOf(made);
   }
   /** @param {string} job @param {string} head @param {ArrayLike<number>} values @returns {Estimate|null} */
@@ -392,7 +394,7 @@ export function createLiveLearner({heads,quote,blend=null}){
     if(blend&&known.stated){
       const stated=settledWith(known.stated,known.predictions.get(JOINED)??null);
       error[STATED]=miss({seconds:stated.seconds.value??stated.seconds.planner,energy:stated.energy.value??stated.energy.planner});
-      learnBlend(known.kind,seq,error);
+      learnBlend(known.kind,seq,error,known.inputs.has(blend.hidden));
     }
     const scored={t:known.t,error};
     const y=Float64Array.of(outcome.seconds,outcome.energy);
@@ -411,11 +413,11 @@ export function createLiveLearner({heads,quote,blend=null}){
     keep("machine:"+known.machine,scored,seq);
     return {...scored,lesson:{seq,kind:known.kind,machine:known.machine,t:known.t,y:Array.from(y),scored,heads:parts}};
   }
-  /** @param {string} kind @param {number} seq @param {Record<string,Estimate|null>} error */
-  function learnBlend(kind,seq,error){
+  /** @param {string} kind @param {number} seq @param {Record<string,Estimate|null>} error @param {boolean} read */
+  function learnBlend(kind,seq,error,read){
     if(!blend)return;
     const own=gatesOf(kind),quoted=error.quote,base=error[USUAL_QUOTE]??quoted,learned=error[JOINED]??null;
-    if(base)for(const target of TARGET_NAMES)gateStep(own[target],{seq,planner:Math.abs(base[target]),minimac:learned?Math.abs(learned[target]):null});
+    if(base&&read)for(const target of TARGET_NAMES)gateStep(own[target],{seq,planner:Math.abs(base[target]),minimac:learned?Math.abs(learned[target]):null});
     rememberErrors(kind,seq,error);
   }
   /** @param {string} kind @param {number} seq @param {Record<string,Estimate|null>} error */
@@ -482,10 +484,10 @@ export function createLiveLearner({heads,quote,blend=null}){
     if(part.shift)addShift(shiftOf(head,lesson.machine),Float64Array.from(part.shift.residual),part.shift.each.map(p=>Float64Array.from(p)),lesson.seq);
     if(part.x)addBank(bankOf(head,lesson.kind),Float64Array.from(part.x),y,part.bank.map(p=>p?Float64Array.from(p):null),lesson.seq);
   }
-  /** @param {string} kind @param {number} seq @param {Record<string,Estimate|null>} error */
-  function replayBlend(kind,seq,error){
+  /** @param {string} kind @param {number} seq @param {Record<string,Estimate|null>} error @param {boolean} read */
+  function replayBlend(kind,seq,error,read){
     const own=gatesOf(kind),base=error[USUAL_QUOTE]??error.quote,learned=error[JOINED]??null;
-    if(base&&learned)for(const target of TARGET_NAMES)keepCompared(own[target],{seq,planner:Math.abs(base[target]),minimac:Math.abs(learned[target])});
+    if(base&&learned&&read)for(const target of TARGET_NAMES)keepCompared(own[target],{seq,planner:Math.abs(base[target]),minimac:Math.abs(learned[target])});
     rememberErrors(kind,seq,error);
   }
   /** @param {unknown} saved @param {unknown} [lessons] @returns {{loaded:string[],refused:string[]}} */
@@ -518,7 +520,7 @@ export function createLiveLearner({heads,quote,blend=null}){
       /** @param {string} source */
       const stale=source=>source==="quote"||source===USUAL_QUOTE?lesson.seq<quoteSince:source===JOINED||source===STATED?lesson.seq<blendSince:state.has(source)&&lesson.seq<stateOf(source).since;
       const scored={t:lesson.scored.t,error:Object.fromEntries(Object.entries(lesson.scored.error).map(([source,e])=>[source,stale(source)?null:e]))};
-      if(blend&&lesson.seq>=blendSince)replayBlend(lesson.kind,lesson.seq,scored.error);
+      if(blend&&lesson.seq>=blendSince)replayBlend(lesson.kind,lesson.seq,scored.error,Object.hasOwn(lesson.heads,blend.hidden));
       keep("kind:"+lesson.kind,scored,lesson.seq);
       keep("machine:"+lesson.machine,scored,lesson.seq);
       lastSeq=Math.max(lastSeq,lesson.seq);
@@ -533,7 +535,10 @@ export function createLiveLearner({heads,quote,blend=null}){
     if(blendKept!==null&&isRecord(saved.blend)&&isRecord(saved.blend.gates))for(const [kind,flags] of Object.entries(saved.blend.gates)){
       if(!isRecord(flags))continue;
       const own=gatesOf(kind);
-      for(const target of TARGET_NAMES){const kept=flags[target];if(isGateFlags(kept)){own[target].open=kept.open;own[target].first=kept.first;own[target].seen=kept.seen;}}
+      for(const target of TARGET_NAMES){
+        const kept=flags[target],rows=own[target].rows;
+        if(isGateFlags(kept)){own[target].open=kept.open&&rows.length>=GATE.least&&opensWith(rows,true);own[target].first=kept.first;own[target].seen=kept.seen;}
+      }
     }
     for(const name of loaded)for(const bank of stateOf(name).kinds.values())refit(bank);
     return {loaded,refused};

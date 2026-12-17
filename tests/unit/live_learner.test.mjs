@@ -264,7 +264,7 @@ function reference(scored){
   const windows={hidden:{seconds:[],energy:[]},raw:{seconds:[],energy:[]}},gates={seconds:createGate(),energy:createGate()},joined=[];
   for(const s of scored){
     joined.push({windows:structuredClone(windows)});
-    for(const target of ["seconds","energy"]){
+    if(s.lesson.heads.hidden)for(const target of ["seconds","energy"]){
       const base=s.error[USUAL_QUOTE]?.[target]??s.error.quote[target],learned=s.error[JOINED]?.[target];
       gateStep(gates[target],{seq:s.lesson.seq,planner:Math.abs(base),minimac:Number.isFinite(learned)?Math.abs(learned):null});
     }
@@ -356,4 +356,69 @@ test("a new head, model or planner's quote starts the comparison and the joined 
   const same=blended();
   same.restore(structuredClone(live.save()),structuredClone(into));
   assert.deepEqual(same.kind("drone").gates,live.kind("drone").gates);
+});
+
+test("only deliveries MiniMac had read before they ended feed the comparison",()=>{
+  const live=blended(),random=seeded(36);
+  blendRun(live,{count:80,random,hear:false});
+  assert.deepEqual(live.kind("drone").gates.seconds,{open:false,first:null,seen:0,lately:null},"the plain numbers alone never open it");
+  const {scored}=blendRun(live,{count:12,random,from:80});
+  assert.equal(live.kind("drone").gates.seconds.seen,12);
+  assert.equal(live.kind("drone").gates.seconds.lately.count,12);
+  const {gates}=reference(scored);
+  assert.deepEqual(live.kind("drone").gates.seconds.lately,latelyOf(gates.seconds));
+});
+
+test("an order offered while MiniMac cannot read is the planner's, even with the comparison open",()=>{
+  const live=blended(),random=seeded(37);
+  blendRun(live,{count:80,random});
+  assert.equal(live.kind("drone").gates.seconds.open,true);
+  const x=facts(random);
+  live.offer({job:"off",kind:"drone",machine:"D1",t:200,quote:quoteOf(x),inputs:{raw:x},reads:false});
+  assert.equal(live.statedOf("off").seconds.by,"planner");
+  assert.equal(live.statedOf("off").energy.by,"planner");
+  assert.equal(live.statedOf("off").seconds.lately,null);
+  live.offer({job:"on",kind:"drone",machine:"D1",t:201,quote:quoteOf(x),inputs:{raw:x}});
+  assert.equal(live.statedOf("on").seconds.by,"minimac");
+});
+
+test("a saved open comes back only if its rows support it: at least 10 and a mean gain above zero",()=>{
+  const opened=record=>{const saved=structuredClone(record);saved.blend.gates.drone.seconds={open:true,first:12,seen:80};return saved;};
+  const unread=blended(),random=seeded(38);
+  const plain=blendRun(unread,{count:80,random,hear:false});
+  const back=blended();
+  back.restore(opened(unread.save()),structuredClone(plain.into));
+  assert.equal(back.kind("drone").gates.seconds.open,false,"rows of orders MiniMac never read support nothing");
+  const few=blended(),again=seeded(39);
+  const read=blendRun(few,{count:8,random:again});
+  const short=blended();
+  short.restore(opened(few.save()),structuredClone(read.into));
+  assert.ok(short.kind("drone").gates.seconds.lately.count<10);
+  assert.equal(short.kind("drone").gates.seconds.open,false,"fewer than 10 rows");
+  const worse=blended(),third=seeded(40);
+  const exact=blendRun(worse,{count:30,random:third,outcome:x=>({seconds:quoteOf(x).seconds,energy:quoteOf(x).energy})});
+  const losing=blended();
+  losing.restore(opened(worse.save()),structuredClone(exact.into));
+  const rows=losing.kind("drone").gates.seconds.lately;
+  assert.ok(rows.count>=10&&rows.minimac>=rows.planner,"the planner was no worse");
+  assert.equal(losing.kind("drone").gates.seconds.open,false,"no mean gain");
+});
+
+test("a missing or absurd usual miss is treated as none",()=>{
+  const live=blended(),random=seeded(41);
+  const {into}=blendRun(live,{count:20,random});
+  const x=facts(random),quote=quoteOf(x);
+  for(const usual of [{seconds:1e9,energy:1,count:2},{seconds:5,energy:1,count:0},{seconds:5,energy:1e6,count:2},{seconds:-7200*3,energy:1,count:3}]){
+    const saved=structuredClone(live.save());
+    saved.usual.drone=usual;
+    const back=blended();
+    back.restore(saved,structuredClone(into));
+    back.offer({job:"q",kind:"drone",machine:"D1",t:300,quote,inputs:{raw:x}});
+    assert.equal(back.statedOf("q").seconds.planner,quote.seconds,JSON.stringify(usual));
+  }
+  const saved=structuredClone(live.save());
+  const back=blended();
+  back.restore(saved,structuredClone(into));
+  back.offer({job:"q",kind:"drone",machine:"D1",t:300,quote,inputs:{raw:x}});
+  assert.notEqual(back.statedOf("q").seconds.planner,quote.seconds,"a sound usual miss is kept");
 });
