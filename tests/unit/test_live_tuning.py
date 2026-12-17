@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from src.world.live_streams import Stream
-from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, plain_cells, rate_cells,
-                                   scored_of)
+from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, per_stream, plain_cells,
+                                   rate_cells, scored_of)
 
 
 def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
@@ -77,3 +77,10 @@ def test_against_compares_each_learner_at_its_best_rate_and_at_every_shared_rate
     assert isinstance(best, dict) and isinstance(matched, dict)
     assert best["mean"] == pytest.approx(0.05) and best["low"] > 0
     assert set(matched) == {"0.0001", "0.0003"}
+
+
+def test_per_stream_differences_take_each_learner_at_its_own_best_rate() -> None:
+    candidate = {1e-4: np.array([0.1, 0.4]), 3e-4: np.array([0.3, 0.3])}
+    opponent = {3e-4: np.array([0.2, 0.2]), 1e-3: np.array([0.5, 0.6])}
+    found = per_stream(candidate, opponent, ["x", "y"])
+    assert found == pytest.approx({"x": -0.1, "y": 0.2})

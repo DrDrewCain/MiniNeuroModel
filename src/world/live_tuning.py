@@ -55,3 +55,9 @@ def against(candidate: dict[float, np.ndarray], opponent: dict[float, np.ndarray
     groups = ["streams"] * len(keep)
     return {"best": compared(candidate[mine], opponent[theirs], groups, 0.95, draws, seed), "rates": [mine, theirs],
             "matched": {f"{rate:g}": compared(candidate[rate], opponent[rate], groups, 0.95, draws, seed) for rate in sorted(candidate) if rate in opponent}}
+
+
+def per_stream(candidate: dict[float, np.ndarray], opponent: dict[float, np.ndarray], kept: list[str]) -> dict[str, float]:
+    keep = np.ones(len(kept), dtype=bool)
+    mine, theirs = candidate[best_rate(candidate, keep)], opponent[best_rate(opponent, keep)]
+    return {city: float(a - b) for city, a, b in zip(kept, mine, theirs, strict=True)}

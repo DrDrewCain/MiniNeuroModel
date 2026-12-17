@@ -9,7 +9,7 @@ import torch
 
 from src.world.live_learner import StreamSet, gather, scale_of, stream_set
 from src.world.live_memory import (MemoryConfig, MemoryLearner, cell, create_memory_learner, load_memory_learner, read_loss, replayed, save_memory_learner, starting_states,
-                                   unrolled, watch_until)
+                                   unrolled, update_gate, watch_until)
 from src.world.live_streams import EVENTS, Stream, running_scale
 from tests.unit.test_live_learner import event_streams
 
@@ -231,3 +231,18 @@ def test_a_rebuilt_replay_run_saves_its_current_memory_and_a_half_precision_hist
     assert np.array_equal(np.nan_to_num(whole.fresh, nan=-9.0), np.nan_to_num(resumed.fresh, nan=-9.0))
     for name in whole.params:
         assert torch.equal(whole.params[name], resumed.params[name])
+
+
+def test_the_update_gate_is_the_share_of_new_memory_that_the_cell_takes_in() -> None:
+    found = event_streams([1], 40, 1)
+    learner, _ = labels_run(found, [2], 0, [3e-3], [3e-3], replace(LABELS, frame=found[0].frames.shape[2], memory=16, chrono=32))
+    weights = {**learner.fixed, **learner.params}
+    generator = torch.Generator().manual_seed(1)
+    memory = torch.rand(1, 5, 16, generator=generator, dtype=torch.float64)
+    now = torch.randn(1, 5, found[0].frames.shape[2], generator=generator, dtype=torch.float64)
+    update = update_gate(weights, memory, now)
+    fresh = cell(weights, memory, now)
+    candidate = (fresh - (1 - update) * memory) / update
+    assert float(candidate.abs().max()) <= 1.0 + 1e-9
+    quiet = update_gate(weights, torch.zeros(1, 1, 16, dtype=torch.float64), torch.zeros(1, 1, found[0].frames.shape[2], dtype=torch.float64))
+    assert torch.allclose(quiet[0, 0], torch.sigmoid(weights["memory.0.b"][0, 0, :16]).detach(), atol=1e-12)

@@ -113,6 +113,12 @@ def cell(weights: dict[str, torch.Tensor], memory: torch.Tensor, now: torch.Tens
     return out
 
 
+def update_gate(weights: dict[str, torch.Tensor], memory: torch.Tensor, now: torch.Tensor) -> torch.Tensor:
+    gates = torch.sigmoid(torch.baddbmm(weights["memory.0.b"], torch.cat([now, memory], dim=-1), weights["memory.0.w"]))
+    out: torch.Tensor = gates.chunk(2, dim=-1)[0]
+    return out
+
+
 def unrolled(learner: MemoryLearner, window: torch.Tensor, start: torch.Tensor) -> torch.Tensor:
     weights, memory = weights_of(learner), start
     for k in range(learner.config.unroll):
