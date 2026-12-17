@@ -2,10 +2,9 @@
 
 **Status: plan only, fixed on 2026-12-16 before any run of it.** The only thing measured is the cost of one learning step in Node, on random weights and random numbers. That is plan evidence, like the timing shard in `latent-few-labels.md`. Results will go at the end of this file, with any change after a run listed and its reason given.
 
-**Two amendments, made before this plan was reported, after Track A and the ceilings ran** (see `latent-few-labels.md`):
-- **The latent is 256, not 128.** A PCA of the raw row to 128 columns keeps 0.695 of the facts, under the health mark of 0.719; only 256 passes, at 0.789. A live latent of 128 would start below what it needs.
-  - As a consequence, no trained encoder of this size exists. Warm needs a pretraining run for both objectives, not only for (ii).
-  - The step costs about 40% more; both sizes are timed below.
+**After Track A and the ceilings ran, before this plan was reported** (see `latent-few-labels.md`):
+- **The latent stays at 128.** The ceilings do not argue for a wider one. PCA to 128 columns falls short of the mark (0.695 against 0.719), but the raw anchor frame's 96 numbers pass (0.802); PCA keeps variance, not facts.
+  - **A latent of 256 is the coordinator's option, not part of this plan.** It would cost 391 ms a step instead of 293 ms (context 4, both objectives, batch 32; table below). It would also need two pretraining runs for warm, not one, because no trained encoder of that size exists.
 - **The eye page is weakened by Track A.** MiniMac-13's mean hidden state of the short text lost to the 21 raw facts and to a random map of them, on blocked and progress at both horizons. That page stays a description, not a proposal; see its section.
 
 ## Why this replaces the frozen encoder
@@ -59,15 +58,15 @@ Blocked, close and progress are what the machine itself senses in the next secon
 
 ## The learner
 
-- **Encoder:** c frames of 96 numbers → 256 → 256 → latent 256. The context c is chosen on the tuning streams, from 1 and 4.
-- **Predictor:** the latent and the pace now → 256 → 256 → 256. It is rolled from 1 to 8 s with the pace now, as in the encoder settings.
+- **Encoder:** c frames of 96 numbers → 256 → 256 → latent 128. The context c is chosen on the tuning streams, from 1 and 4.
+- **Predictor:** the latent and the pace now → 256 → 256 → 128. It is rolled from 1 to 8 s with the pace now, as in the encoder settings.
 - **Readout:** latent → 64 → 6 outputs, for blocked, progress and close at 3 and 5 s.
   - The four chances go through a sigmoid. Everything is trained on squared error, which for the chances is the Brier score.
   - The readout reads the latent with its gradient stopped, so the encoder learns only by watching. Otherwise the comparison with the raw readout would set a bigger supervised network against a smaller one.
 - **Scaling.**
   - The cold learner, the raw readout and the untrained encoder use a running mean and spread of what that learner has seen so far.
   - The warm learner keeps the 29-city scaling it was trained with, because its weights assume it.
-- **λ stays 0.5,** and the width stays at 256. The latent is 256, because the ceiling says 128 cannot keep the scene. There is no size search.
+- **λ stays 0.5,** and the sizes stay at width 256 and latent 128, the best for keeping the scene among the frozen settings. There is no size search.
 
 ## Two objectives, side by side
 
@@ -88,8 +87,9 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 
 - **Every readout starts from random weights,** from a seed fixed for each start and shared by every learner. "Warm" means the encoder and predictor only; a readout trained on 29 cities would be a different question.
 - **What warm needs:**
-  - **No trained encoder has a latent of 256.** So warm needs two pretraining runs on the 29 cities, one for each objective, at the context the tuning picks. They run in pieces with the same 4,000-step cap, and are for the coordinator to order.
-  - So `data/latent-01/train-frames.npy` stays until they have run.
+  - **Objective (i):** the encoder trained earlier, if the tuning picks context 1 or 4 at width 256 and latent 128. Both exist, at λ 0.5: `c1-w256-l128-r0.5` and `c4-w256-l128-r0.5`.
+  - **Objective (ii):** no such encoder exists. It needs a pretraining run on the 29 cities, with the decoder, in pieces with the same 4,000-step cap. That run is for the coordinator to order.
+  - So `data/latent-01/train-frames.npy` stays until it has run.
 
 ## Opponents on the same stream, by the same rule
 
@@ -154,7 +154,7 @@ The frozen result suggests that predicting only in the latent lets facts go. On 
 
 - **Learners on each stream:** cold, warm and warm frozen, each on both objectives, is six. The raw and untrained frozen readouts make eight. Constant velocity and the plain rate cost nothing.
 - **Batching.** The 20 starts of a city run as one batched model, with each start keeping its own weights. A test must show that one batched step equals 20 separate steps before anything runs.
-- **Count:** for each of the four cities, 8 learners × 3,600 batched steps; the switched streams the same again; the tuning about 14 runs of 3,600 batched steps; and the two pretraining runs for warm.
+- **Count:** for each of the four cities, 8 learners × 3,600 batched steps; the switched streams the same again; the tuning about 14 runs of 3,600 batched steps; and the pretraining run for warm (ii).
 - **Time.** This is likely two to three hours of the heavy lane, in pieces of four minutes. The first piece measures a batched step, and the plan is resized if the estimate is wrong. The browser engineer's page work keeps first place in the lanes.
 
 ## Cost on the page
@@ -179,9 +179,9 @@ The page needs one learning step a second, in a browser worker. `scripts/live_la
 
 - **SIGReg** adds 279,000 cosines and sines per step at batch 32, for either size.
 - **Speed.** That is about 0.8 to 1.0 billion multiplies a second. An earlier run at 10:23, under less load, reached 1.3 to 1.4.
-- **The planned setting** (latent 256, context 4, latent and sensed, batch 32) takes 391 ms of each second here; batch 16 takes 202 ms. A machine twice as slow fits batch 16.
+- **The planned setting** (latent 128, context 4, latent and sensed, batch 32) takes 293 ms of each second here; batch 16 takes 150 ms. A machine three times slower still fits batch 16.
 - **Memory.**
-  - Weights, with Adam's two moments, for latent 256, context 4 and the decoder: about 535,000 numbers × 3 × 8 bytes, which is 12.8 MB.
+  - Weights, with Adam's two moments, for latent 128, context 4 and the decoder: about 396,000 numbers × 3 × 8 bytes, which is 9.5 MB.
   - An hour of the four machines' frames: 4 × 3,600 × 96 × 8 bytes, which is 11 MB.
 - **WebAssembly.** The kernel, `scripts/minimac_kernel.rs` in the main tree, exports one function, `project`: an 8-bit matrix times a float vector, forward only. Learning needs float matrix products both ways. That would be a new export, so plain JavaScript comes first, as timed.
 - **The JavaScript is not used in the experiment.** It uses the tanh form of GELU, while the trained encoders use the exact form. Before warm weights move to the page, a check on the same moments must show they give the same latents.
