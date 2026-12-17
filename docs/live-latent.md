@@ -1270,7 +1270,7 @@ After these two tries the line is decided.
   - With the count as one scaled number among 97, a step at one value needs large weights, and small live steps reach those slowly.
   - Raw learning with 32 s points the same way. On the 1,528 older moments the recount checked, its saved live forecasts score 0.059, and its final weights score 0.012. Those moments were in its training pool, so part of that gap is fit, not speed.
 
-## The next version: details fixed before its runs (2026-12-17, 05:40)
+## The next version: details fixed before its runs (2026-12-17, 05:33)
 
 The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These details settle what it left open:
 - **Fresh streams.**
@@ -1293,3 +1293,24 @@ The plan is `docs/live-next-plan.md` (ac5c523, accepted unchanged). These detail
   - Before each job, the free disk is checked: under 10 GB, everything stops.
   - My jobs are spaced 90 s apart, with one seed.
 - **Code:** `scripts/live_fresh.py`. The new learner options are tested in `tests/unit/test_live_learner.py`: separate readout rates, latent scaling and tents.
+
+## The next version: the gate fails, so the version stops (2026-12-17)
+
+- **Streams.** 17 of the 22 fresh streams pass the waits rule.
+  - Left out: hong-kong-31 (2 waits) and las-vegas-31 (0).
+  - Dubai, Istanbul and London have no waits at all, so every kept stream is episode 31 of a city seen before.
+  - The read-back streams are san-diego-31 and vancouver-31.
+- **The gate on the 17 fresh streams, minutes 30 to 60:**
+
+  | Learner | Brier |
+  |---|---|
+  | Oracle (1 s plus the count, new readout, rate 3e-4 picked on minutes 1 to 30) | 0.1205 |
+  | Table | 0.0488 |
+  | Plain rate | 0.2201 |
+
+  - Oracle against the table: −0.0717 [−0.0911, −0.0546]. The gate needed −0.01 at worst, so it fails.
+- **Why the tents did not help: they cannot see the step.**
+  - The count is scaled by its running spread over all moments, most of which have no closed crossing.
+  - At second 1,800, counts of 17 and 18 sit at a median of 3.40 and 3.62 spreads, past the last tent at +3. On 9 of 17 streams, 17 is already past it, so 17 and 18 look the same to the tents. On the rest they fall within one tent width of each other.
+  - So this readout cannot make the step at 17 to 18 s on most streams. That was a design error in the plan's "tents on −3 to +3".
+- **As ordered, nothing further runs:** no encoder, no second readout. `data/live-03` holds 158 MB plus the oracle's results.
