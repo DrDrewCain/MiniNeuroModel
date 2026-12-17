@@ -1371,7 +1371,8 @@ async function switchWorld(request){
   $("send").disabled=$("instruction").disabled=true;
   try{
     world.set({base:LW.hash(seed,"weather"),tick:0});
-    if(!await loadSite(request.kind,seed,request.size,request))throw Error("Scene unavailable");
+    const drawn=request.seed==null&&!request.city&&Object.hasOwn(droneModule.regions,request.kind)?await drawnSite(seed,{kind:request.kind,size:request.size}):null;
+    if(!await loadSite(request.kind,drawn?.visit.seed??seed,drawn?.visit.size??request.size,drawn?{...request,layout:drawn.layout}:request))throw Error("Scene unavailable");
     setCam("fleet");
     showView("flight");
     $("notice").hidden=true;
@@ -1976,17 +1977,21 @@ async function initialWorld(){
   }
   return generatedWorld();
 }
+async function drawnSite(seed,asked){
+  const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
+  const layouts=new Map(),keyOf=visit=>visit.kind+" "+visit.size+" "+visit.seed;
+  const layoutOf=visit=>layouts.get(keyOf(visit))??layouts.set(keyOf(visit),droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(visit.kind,visit.seed,visit.size,LW.rng(visit.seed),manifest)))).get(keyOf(visit));
+  const visit=drawVisit(seed,candidate=>hasPickupPoint(layoutOf(candidate)),asked);
+  return {visit,layout:layouts.get(keyOf(visit))};
+}
 async function generatedWorld(){
   const asked={kind:params.get("kind"),size:params.get("size")};
   const kind=!startGround&&droneModule?visitOf(initialSeed,asked).kind:asked.kind??"racking";
   if(!startGround&&droneModule&&Object.hasOwn(droneModule.regions,kind)){
     const size=visitOf(initialSeed,asked).size,fit=["small","medium","large"].includes(size)?size:"small";
     if(params.has("siteSeed"))return loadSite(kind,initialSeed,fit);
-    const manifest=library.manifest??await (await fetch("/models/manifest.json")).json();
-    const layouts=new Map(),keyOf=visit=>visit.kind+" "+visit.size+" "+visit.seed;
-    const layoutOf=visit=>layouts.get(keyOf(visit))??layouts.set(keyOf(visit),droneModule.placeDeliveryPoints(droneModule.placeChargers(droneModule.expedition(visit.kind,visit.seed,visit.size,LW.rng(visit.seed),manifest)))).get(keyOf(visit));
-    const visit=drawVisit(initialSeed,candidate=>hasPickupPoint(layoutOf(candidate)),{kind:asked.kind,size:asked.size===null?null:fit});
-    return loadSite(visit.kind,visit.seed,visit.size,{layout:layouts.get(keyOf(visit))});
+    const {visit,layout}=await drawnSite(initialSeed,{kind:asked.kind,size:asked.size===null?null:fit});
+    return loadSite(visit.kind,visit.seed,visit.size,{layout});
   }
   const cat=await (await fetch("/sites.json")).json();
   const entry=cat.kinds.find(k=>k.kind===kind)??cat.kinds.find(k=>k.kind==="racking");
