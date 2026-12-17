@@ -44,6 +44,8 @@ python -m scripts.world_lab --port <port>
 
 Then open `http://127.0.0.1:<port>/`. The server listens on the loopback address only. Add `--no-live-weather` to stop it asking Open-Meteo at all. The server needs Python 3 and NumPy and does not import PyTorch. The page needs a browser with WebGL.
 
+Add `--thoughts <directory>` to keep MiniMac's decision records in one file per day, `<directory>/YYYY-MM-DD.jsonl`. Without it the server keeps none. `python -m scripts.thought_store <directory>` prints each decision with its outcome and counts open, repeated and unreadable lines.
+
 ### What a fresh clone needs
 
 A fresh clone cannot show the simulator until two things are in place: Three.js and the built 3D models. Without the models the server starts but the page stays at "Preparing flight...".
