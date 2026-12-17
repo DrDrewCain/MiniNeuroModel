@@ -8,6 +8,7 @@ const places=placeIndex(data);
 const largestIn=code=>data.cities.filter(city=>city[2]===code).sort((a,b)=>b[3]-a[3])[0];
 const largestOf=codes=>codes.map(largestIn).sort((a,b)=>b[3]-a[3]);
 const largestNamed=name=>data.cities.filter(city=>city[0]===name).sort((a,b)=>b[3]-a[3])[0];
+const regionCode=(name,cc)=>Object.keys(data.regions).find(code=>data.regions[code]===name&&code.startsWith(cc+"."));
 const labelOf=city=>[city[0],data.regions[city[2]],city[2].split(".")[0]].filter(Boolean).join(", ");
 
 test("a state alone leads to its largest city and the label names both",()=>{
@@ -78,9 +79,9 @@ test("a region name used in two countries goes to the clearly larger city or off
   const [top,second]=largestOf(["PK.04","IN.23"]);
   assert.ok(top[3]>=4*second[3]);
   assert.equal(places("Punjab")?.seed,top[5]);
-  const pair=largestOf(["CM.05","BJ.14"]);
+  const pair=largestOf([regionCode("Red Sea","SD"),regionCode("Red Sea","EG")]);
   assert.ok(pair[0][3]<4*pair[1][3]);
-  const offer=places("Littoral");
+  const offer=places("Red Sea");
   assert.ok(Array.isArray(offer?.choices),JSON.stringify(offer));
   const seeds=offer.choices.map(label=>places(label)?.seed);
   assert.deepEqual(seeds,pair.map(city=>city[5]));
@@ -125,4 +126,34 @@ test("a namesake inside the region of its name keeps priority even when a larger
   const inside=largestIn("BS.25");
   assert.notEqual(inside[0],"Freeport");
   assert.deepEqual(places("Freeport")?.choices,["Freeport, New York, US","Freeport, Freeport, BS","Freeport, Illinois, US"]);
+});
+
+test("with a country behind it a region is compared with its namesakes the same way, within that country",()=>{
+  const portland=largestIn("US.OR");
+  for(const input of ["Oregon, US","Oregon, United States","oregon usa"])assert.equal(places(input)?.seed,portland[5],input+" "+JSON.stringify(places(input)));
+  assert.equal(places("Arizona, US")?.seed,largestIn("US.AZ")[5]);
+  assert.deepEqual(places("Delaware, US")?.choices,[labelOf(largestIn("US.DE")),"Delaware, Ohio, US"]);
+  assert.equal(places("Victoria, Canada")?.label,"Victoria, British Columbia, CA");
+  assert.equal(places("Paris, Texas")?.label,"Paris, Texas, US");
+});
+
+test("ordinary words never switch the world alone, and with a country they lead to the region",()=>{
+  for(const word of ["nord","sud","est","ouest","Sud-Est","Nord-Ouest","Nord-Est","Sud-Ouest","Centre-Nord","Centre-Sud","Centre-Est","Centre-Ouest","unity","maritime","lac","mono","sal","littoral","plateaux"]){
+    assert.equal(places(word),null,word+" "+JSON.stringify(places(word)));
+  }
+  assert.equal(places("bay")?.label,"Bay, Calabarzon, PH");
+  assert.equal(places("delta")?.label,"Delta, British Columbia, CA");
+  for(const [input,name,cc] of [["Maritime, Togo","Maritime","TG"],["Delta, Nigeria","Delta","NG"],["Nord, Haiti","Nord","HT"],["Unity, South Sudan","Unity","SS"]]){
+    assert.equal(places(input)?.seed,largestIn(regionCode(name,cc))[5],input+" "+JSON.stringify(places(input)));
+  }
+});
+
+test("a compass word with district, province, region or governorate resolves only with a country",()=>{
+  for(const name of ["Eastern Province","Northern District","Central Region","North Western Province","Southern Governorate","Western Province"]){
+    assert.equal(places(name),null,name+" "+JSON.stringify(places(name)));
+  }
+  for(const [input,name,cc] of [["Eastern Province, Saudi Arabia","Eastern Province","SA"],["Central Region, Uganda","Central Region","UG"],["Western Province, Sri Lanka","Western Province","LK"]]){
+    assert.equal(places(input)?.seed,largestIn(regionCode(name,cc))[5],input+" "+JSON.stringify(places(input)));
+  }
+  assert.equal(places("South Sulawesi")?.kind,"city");
 });

@@ -6,8 +6,12 @@ const alias=new Map(Object.entries({
   "saint louis":"st louis", kiev:"kyiv", "uk":"united kingdom", usa:"united states"
 }));
 const NAMESAKE=100000;
-const GENERIC=new Set(["north","south","east","west","northern","southern","eastern","western","central","centre","far","upper","lower","middle","plateau","lakes","islands","oriental","northeast","northwest","southeast","southwest"]);
-const generic=name=>name.split(" ").every(word=>GENERIC.has(word));
+const COMPASS=new Set(["north","south","east","west","northern","southern","eastern","western","central","centre","far","upper","lower","middle","northeast","northwest","southeast","southwest","nord","sud","est","ouest"]);
+const ORDINARY=new Set(["plateau","lakes","islands","oriental","unity","maritime","lac","mono","sal","bay","delta","littoral","plateaux"]);
+const ADMIN=new Set(["province","district","region","governorate"]);
+const generic=words=>words.every(word=>COMPASS.has(word)||ORDINARY.has(word));
+const compassAdmin=words=>words.length>1&&ADMIN.has(words.at(-1))&&words.slice(0,-1).every(word=>COMPASS.has(word));
+const alone=name=>generic(name.split(" "))||compassAdmin(name.split(" "));
 const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
 export function placeIndex(data){
   const locations=new Map(),nations=new Map(),regionCodes=new Map(),largest=new Map();
@@ -48,7 +52,7 @@ export function placeIndex(data){
   };
   const isCapital=city=>normalize(data.countries[city[2].split(".")[0]]?.[1]??"")===normalize(city[0]);
   function byRegion(text){
-    const rows=generic(text)?[]:regionRows(text);
+    const rows=alone(text)?[]:regionRows(text);
     if(rows.length)return pick(rows);
     const words=text.split(" ");
     for(let n=words.length-1;n>0;n--){
@@ -57,10 +61,11 @@ export function placeIndex(data){
     }
     return null;
   }
-  function overRegion(text,matches){
+  function overRegion(key,suffix,matches){
     const town=matches[0];
-    if(generic(text)||isCapital(town))return null;
-    const rows=regionRows(text,code=>matches.every(city=>city[2]!==code));
+    if(isCapital(town)||(!suffix&&alone(key)))return null;
+    const within=suffix?inCountry(suffix):()=>true;
+    const rows=regionRows(key,code=>within(code)&&matches.every(city=>city[2]!==code));
     if(!rows.length||rows[0][3]<=town[3])return null;
     if(rows[0][3]>=town[3]*4&&town[3]<NAMESAKE)return pick(rows);
     return {choices:[...new Set([rows[0],...matches].sort((a,b)=>b[3]-a[3]).map(label))].slice(0,5)};
@@ -76,12 +81,12 @@ export function placeIndex(data){
     const country=nations.get(text);
     if(country&&country[1])text=normalize(country[1]);
     const words=text.split(" ");
-    let matches=[];
+    let matches=[],key=text,suffix="";
     for(let n=words.length;n>0;n--){
-      const key=words.slice(0,n).join(" ");
+      key=words.slice(0,n).join(" ");
       const rows=locations.get(alias.get(key)??key);
       if(!rows)continue;
-      const suffix=words.slice(n).join(" ");
+      suffix=words.slice(n).join(" ");
       matches=rows.filter(city=>{
         const [cc,state]=city[2].split(".");
         if(country)return cc===country[0];
@@ -93,7 +98,7 @@ export function placeIndex(data){
       if(matches.length)break;
     }
     if(!matches.length)return country?null:byRegion(text);
-    return (country?null:overRegion(text,matches))??pick(matches,country);
+    return (country?null:overRegion(key,suffix,matches))??pick(matches,country);
   }
   function population(names,latitude){
     const rows=names.map(normalize).flatMap(key=>locations.get(alias.get(key)??key)??[])

@@ -42,3 +42,8 @@ That stream drops any order that no rover or walker can deliver on time, and off
 ## Open express orders
 
 Where a place has a population, as many express orders may be open, waiting or in the air, as the fleet has drones, and no more. Places without one keep the old limit of 3. Before, the limit was 3: the recordings of 2026-12-17 show it held for 90 to 98% of every run while the six drones were busy only 25 to 49% of the time, so it, not the drones, set what was delivered. Drones on a charger still count. A run with this limit is still to be made: Chicago and Tokyo, seeds 2 and 3, 5,000 s, before and after, giving deliveries per hour, late orders per 100, waits over 60 s, share of time busy and lowest charge.
+
+## Known faults in place names
+
+- "Ibaraki" offers "Suginami, Ibaraki, JP" first: GeoNames files Suginami, a ward of Tokyo, under Ibaraki prefecture (JP.14), so it counts as that prefecture's largest city. Mito is.
+- "Canterbury" leads to Christchurch, New Zealand: Canterbury, England has fewer than 100,000 people and Christchurch, the largest city of the Canterbury region, is more than four times larger, so the region wins.
