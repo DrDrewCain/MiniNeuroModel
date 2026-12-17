@@ -18,7 +18,7 @@ import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {{x:number,z:number}} Spot */
 /** @typedef {{from:Spot|null,to:Spot|null,fromName:string|null,toName:string|null,due:number|null}} Placed */
 /** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
-/** @typedef {{answerOf:(job:string,machine:string)=>Answer|null}} MiniMacView */
+/** @typedef {{answerOf:(job:string,machine:string)=>Answer|null,lessonOf:(job:string,machine:string)=>Promise<boolean>|null}} MiniMacView */
 /** @typedef {{add:(record:unknown)=>Promise<unknown>}} Keeping */
 
 export const KEEP_LATEST=200,KEEP_OPEN=400;
@@ -53,6 +53,9 @@ export function placeLabel(place){
 function isDispatchRow(row){
   return typeof row.vehicle==="string"&&Array.isArray(row.bids)&&RULES.some(rule=>rule===row.rule)&&Number.isInteger(row.busy)&&Number.isInteger(row.unseen)&&(row.allowed===null||finite(row.allowed));
 }
+
+/** @type {ReadonlyMap<unknown,UntaughtReason>} */
+const UNTIMED_ENDS=new Map([["cancelled","called off"],["released","given back"],["failed","not delivered"]]);
 
 /** @template K,V @param {Map<K,V>} map @param {number} limit */
 function trim(map,limit){
@@ -97,6 +100,8 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
   const offers=new Map();
   /** @type {Map<string,{entry:Entry,machine:string,stopped:boolean}>} */
   const open=new Map();
+  /** @type {Map<string,{entry:Entry,machine:string}>} */
+  const settling=new Map();
   /** @type {Map<string,Entry>} */
   let entries=new Map();
   const listeners=new Set();
@@ -141,19 +146,47 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
     keepRecord(decision);
     tell();
   }
-  /** @param {unknown} trip */
-  function ended(trip){
-    if(!isRecord(trip)||typeof trip.id!=="string"||!isRecord(trip.job)||typeof trip.job.id!=="string")return;
-    const job=trip.job.id,known=open.get(job);
-    if(!known||known.machine!==trip.id)return;
-    open.delete(job);
-    const answer=minimac()?.answerOf(job,known.machine)??null;
-    const why=untaught(trip,answer,known.stopped),delivered=trip.outcome==="delivered";
-    const seconds=delivered&&finite(trip.seconds)?trip.seconds:null,energy=delivered&&finite(trip.energy)?trip.energy:null;
-    const outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error:why===null?missOf(answer,seconds,energy):null,taught:why===null,why});
+  /** @param {{entry:Entry}} known @param {{seconds:number|null,energy:number|null,error:{seconds:number,energy:number}|null,why:UntaughtReason|null}} end */
+  function close(known,{seconds,energy,error,why}){
+    const outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error,taught:why===null,why});
     known.entry.outcome=outcome;
     keepRecord(outcome);
     tell();
+  }
+  /** @param {unknown} trip */
+  function ended(trip){
+    if(!isRecord(trip)||typeof trip.id!=="string"||!isRecord(trip.job)||typeof trip.job.id!=="string")return;
+    const job=trip.job.id,known=takeOpen(job,trip.id);
+    if(!known)return;
+    const answer=minimac()?.answerOf(job,known.machine)??null;
+    const why=untaught(trip,answer,known.stopped),delivered=trip.outcome==="delivered";
+    const seconds=delivered&&finite(trip.seconds)?trip.seconds:null,energy=delivered&&finite(trip.energy)?trip.energy:null;
+    if(why!==null){close(known,{seconds,energy,error:null,why});return;}
+    const error=missOf(answer,seconds,energy),id=known.entry.decision.id;
+    settling.set(id,known);
+    Promise.resolve().then(()=>minimac()?.lessonOf(job,known.machine)).then(kept=>kept===true,()=>false).then(kept=>{
+      if(settling.get(id)!==known)return;
+      settling.delete(id);
+      close(known,{seconds,energy,error,why:kept?null:"lesson not kept"});
+    });
+  }
+  /** @param {string} job @param {unknown} vehicle */
+  function takeOpen(job,vehicle){
+    const known=open.get(job);
+    if(!known||known.machine!==vehicle)return null;
+    open.delete(job);
+    return known;
+  }
+  /** @param {string} job @param {Record<string,unknown>} event */
+  function arrived(job,event){
+    if(!finite(event.at))return;
+    const known=takeOpen(job,event.vehicle);
+    if(known)close(known,{seconds:Math.max(0,event.at-known.entry.decision.t),energy:finite(event.energy)?event.energy:null,error:null,why:"placed by hand"});
+  }
+  /** @param {string} job @param {Record<string,unknown>} event */
+  function endedWithoutTime(job,event){
+    const why=UNTIMED_ENDS.get(event.type),known=why?takeOpen(job,event.vehicle):null;
+    if(known&&why)close(known,{seconds:null,energy:null,error:null,why});
   }
   return {
     /** @param {string} key @param {Surroundings} surroundings */
@@ -179,6 +212,8 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
         return;
       }
       if(event.type==="assigned"&&typeof event.vehicle==="string"&&finite(event.at))decide(event.id,event.vehicle,event.at);
+      else if(event.type==="arrived")arrived(event.id,event);
+      else endedWithoutTime(event.id,event);
     },
     ended,
     halted(){
@@ -189,16 +224,17 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
       leave();
       leave=fleet.onTrip(trip=>{try{ended(trip);}catch{}});
     },
-    /** @param {string} order @param {string} machine @returns {Answer|null} */
-    answer(order,machine){
-      const known=open.get(order);
-      if(!known||known.machine!==machine)return null;
-      return minimac()?.answerOf(order,machine)??null;
+    /** @param {string} id @returns {Answer|null} */
+    answer(id){
+      const known=Array.from(open.values()).find(item=>item.entry.decision.id===id);
+      return known?minimac()?.answerOf(known.entry.decision.order,known.machine)??null:null;
     },
     /** @param {string} id */
-    waiting:id=>Array.from(open.values()).some(known=>known.entry.decision.id===id),
+    waiting:id=>settling.has(id)||Array.from(open.values()).some(known=>known.entry.decision.id===id),
     /** @param {number} limit @returns {Entry[]} */
     latest:limit=>Array.from(entries.values()).reverse().slice(0,limit),
+    /** @param {string} id @returns {Entry|null} */
+    entry:id=>entries.get(id)??null,
     /** @param {string} order @param {string} machine @returns {Entry|null} */
     find(order,machine){
       const found=Array.from(entries.values()).reverse().find(entry=>entry.decision.order===order&&entry.decision.machine===machine);
