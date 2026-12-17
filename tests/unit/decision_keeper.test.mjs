@@ -471,7 +471,7 @@ const plannerSide=(value)=>({by:"planner",value,planner:value,read:false,share:0
 const kept=(side,minimac)=>({...side,minimac});
 
 test("the outcome keeps which number was stated and whose, also when the trip taught nothing",async()=>{
-  const stated={seconds:minimacSide(52),energy:plannerSide(7.5)};
+  const stated={seconds:minimacSide(52),energy:{...plannerSide(7.5),read:true}};
   for(const changes of [{},{offer:2}]){
     const answers=new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7},stated,minimac:{seconds:52,energy:7.2}}]]);
     const {written,order,dispatch,assign,trip}=world({answers});
@@ -483,14 +483,14 @@ test("the outcome keeps which number was stated and whose, also when the trip ta
   }
 });
 
-test("an order MiniMac never read keeps the plain numbers as its stated number, marked as not read",async()=>{
+test("an order MiniMac never read keeps the plain numbers as its stated number, marked as not read, and nothing as MiniMac's own",async()=>{
   const answers=new Map([["S1 D1",{heard:false,expected:undefined,stated:{seconds:minimacSide(null),energy:plannerSide(7.5)},minimac:{seconds:51,energy:7.2}}]]);
   const {written,order,dispatch,assign,trip}=world({answers});
   order("S1");dispatch("S1","D1");assign("S1","D1");
   trip("S1","D1");
   await settle();
-  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(51,{read:false,share:0}),51));
-  assert.deepEqual(written[1].stated.energy,kept(plannerSide(7.5),7.2));
+  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(51,{read:false,share:0}),null));
+  assert.deepEqual(written[1].stated.energy,kept(plannerSide(7.5),null));
   assert.equal(written[1].why,"not read");
 });
 

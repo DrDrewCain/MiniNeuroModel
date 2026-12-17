@@ -734,8 +734,9 @@ def outcome_now(**changes: object) -> dict[str, object]:
 def test_an_outcome_of_version_2_keeps_the_stated_number_and_version_1_stays_readable() -> None:
     assert thought_problem(outcome_now()) is None
     assert thought_problem(outcome_now(stated=None)) is None
-    unread = side("minimac", value=101, minimac=101, read=False, share=0)
+    unread = side("minimac", value=101, minimac=None, read=False, share=0)
     assert thought_problem(outcome_now(stated={**STATED, "seconds": unread})) is None
+    assert thought_problem(outcome_now(stated={**STATED, "seconds": side("planner", minimac=None)})) is None
     assert thought_problem(outcome_now(stated={**STATED, "energy": {**STATED["energy"], "read": True}})) is None
     assert thought_problem(outcome()) is None
     assert thought_problem(outcome(stated=STATED)) is not None
@@ -756,6 +757,9 @@ REFUSED_STATED = {
     "MiniMac's side stating another number": {**STATED, "seconds": side("minimac", value=97)},
     "MiniMac's own number as text": {**STATED, "energy": side("planner", value=3.5, planner=3.5, minimac="3")},
     "time without energy": {"seconds": STATED["seconds"]},
+    "MiniMac's own number where it had not read the order": {
+        **STATED, "seconds": side("minimac", value=101, minimac=101, read=False, share=0)},
+    "MiniMac's own number beside the planner's, unread": {**STATED, "seconds": side("planner")},
 }
 
 

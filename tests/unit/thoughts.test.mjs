@@ -255,8 +255,9 @@ test("an outcome of version 2 keeps the number that was stated and whose it was,
   assert.deepEqual(kept.stated,statedNow);
   assert.ok(isThought(kept));
   assert.equal(outcomeRecord({id,seconds:96,energy:3.1,error:null,taught:false,why:"not read",stated:null}).stated,null);
-  const unread={...statedNow,seconds:sideOf("minimac",{value:101,minimac:101,read:false,share:0})};
-  assert.ok(isThought({...kept,stated:unread}),"an order MiniMac never read keeps the plain numbers as MiniMac's side");
+  const unread={...statedNow,seconds:sideOf("minimac",{value:101,minimac:null,read:false,share:0})};
+  assert.ok(isThought({...kept,stated:unread}),"an order MiniMac never read keeps the plain numbers as the value of MiniMac's side, and nothing as its own");
+  assert.ok(isThought({...kept,stated:{...statedNow,seconds:sideOf("planner",{read:false,minimac:null})}}));
   assert.ok(isThought({...kept,stated:{...statedNow,energy:{...statedNow.energy,read:true}}}),"the planner's side says whether MiniMac had read the order");
   const old={format:THOUGHT_FORMAT,version:1,type:"outcome",id,seconds:96,energy:3.1,error:{seconds:2,energy:.1},taught:true,why:null};
   assert.ok(isThought(old),"a version 1 outcome stays readable");
@@ -276,5 +277,7 @@ test("an outcome of version 2 keeps the number that was stated and whose it was,
     ["MiniMac's side states MiniMac's number",{...statedNow,seconds:sideOf("minimac",{value:97})}],
     ["MiniMac's own number is a number or nothing",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,minimac:"3"})}],
     ["both time and energy",{seconds:statedNow.seconds}],
+    ["nothing is MiniMac's own where it had not read the order",{...statedNow,seconds:sideOf("minimac",{value:101,minimac:101,read:false,share:0})}],
+    ["nor beside the planner's number",{...statedNow,seconds:sideOf("planner",{read:false})}],
   ])assert.ok(!isThought({...kept,stated:bad}),why);
 });

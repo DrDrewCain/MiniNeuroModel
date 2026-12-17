@@ -147,8 +147,8 @@ function sideProblem(v){
   if(!isOneOf(v.by,DECIDERS))return "by";
   if(!isNumber(v.value)||!isNumber(v.planner))return "value";
   if(v.minimac!==null&&!isNumber(v.minimac))return "minimac";
-  if(v.by==="minimac"&&v.value!==v.minimac)return "minimac";
   if(typeof v.read!=="boolean")return "read";
+  if(v.read?v.by==="minimac"&&v.value!==v.minimac:v.minimac!==null)return "minimac";
   if(!isNumber(v.share)||v.share<0||v.share>1)return "share";
   if(v.by==="planner"&&(v.value!==v.planner||v.share!==0))return "planner";
   if(!v.read&&v.share!==0)return "share";

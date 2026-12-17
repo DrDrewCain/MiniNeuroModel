@@ -194,10 +194,10 @@ def side_problem(value: object) -> str | None:
     own = number(side["minimac"])
     if side["minimac"] is not None and own is None:
         return "minimac"
-    if side["by"] == "minimac" and stated != own:
-        return "minimac"
     if not isinstance(side["read"], bool):
         return "read"
+    if (side["by"] == "minimac" and stated != own) if side["read"] else side["minimac"] is not None:
+        return "minimac"
     if share is None or not 0 <= share <= 1:
         return "share"
     if side["by"] == "planner" and (stated != planner or share != 0):

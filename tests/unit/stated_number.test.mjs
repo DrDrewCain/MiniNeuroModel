@@ -102,10 +102,11 @@ test("what is kept states one number per target, with MiniMac's own beside the p
   const read={seconds:side("minimac",58,{read:true,share:.6}),energy:side("planner",7,{planner:7})};
   assert.deepEqual(keptStated(read,{seconds:57,energy:7.4}),{
     seconds:{by:"minimac",value:58,planner:63,minimac:58,read:true,share:.6,lately},
-    energy:{by:"planner",value:7,planner:7,minimac:7.4,read:false,share:0,lately}
-  });
+    energy:{by:"planner",value:7,planner:7,minimac:null,read:false,share:0,lately}
+  },"MiniMac's own number is kept only where MiniMac had read the order");
+  assert.equal(keptStated({...read,energy:side("planner",7,{planner:7,read:true})},{seconds:57,energy:7.4}).energy.minimac,7.4);
   const unread={seconds:side("minimac",null),energy:side("minimac",null,{planner:7})};
-  assert.deepEqual(keptStated(unread,{seconds:59,energy:6.8}).seconds,{by:"minimac",value:59,planner:63,minimac:59,read:false,share:0,lately});
+  assert.deepEqual(keptStated(unread,{seconds:59,energy:6.8}).seconds,{by:"minimac",value:59,planner:63,minimac:null,read:false,share:0,lately},"the plain numbers stood in, and nothing is kept as MiniMac's own");
   assert.deepEqual(keptStated(unread,null).energy,{by:"planner",value:7,planner:7,minimac:null,read:false,share:0,lately},"with nothing from MiniMac the planner's number was the one stated");
 });
 

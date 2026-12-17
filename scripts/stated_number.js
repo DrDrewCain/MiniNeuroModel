@@ -119,7 +119,8 @@ export function keptStated(stated,minimac){
   /** @param {Target} target @returns {import("./thoughts.js").StatedSide} */
   const kept=target=>{
     const side=settled[target],value=side.value??side.planner;
-    return {by:side.by,value,planner:side.planner,minimac:side.by==="minimac"?value:minimac?minimac[target]:null,read:side.read,share:side.share,lately:side.lately};
+    const own=!side.read?null:side.by==="minimac"?value:minimac?minimac[target]:null;
+    return {by:side.by,value,planner:side.planner,minimac:own,read:side.read,share:side.share,lately:side.lately};
   };
   return {seconds:kept("seconds"),energy:kept("energy")};
 }
