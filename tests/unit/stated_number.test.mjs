@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {keptStated,createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
+import {shownNumber,keptStated,createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
 
 const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
 const sd=xs=>{const m=mean(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
@@ -104,4 +104,18 @@ test("what is kept states one number per target, with MiniMac's own beside the p
   const unread={seconds:side("minimac",null),energy:side("minimac",null,{planner:7})};
   assert.deepEqual(keptStated(unread,{seconds:59,energy:6.8}).seconds,{by:"minimac",value:59,planner:63,minimac:59,read:false,share:0,lately});
   assert.deepEqual(keptStated(unread,null).energy,{by:"planner",value:7,planner:7,minimac:null,read:false,share:0,lately},"with nothing from MiniMac the planner's number was the one stated");
+});
+
+test("one function says which number is stated and whose: under way, once the trip ended, and from the record",()=>{
+  const lately={count:12,minimac:20,planner:24};
+  const side=(by,value,changes={})=>({by,value,planner:63,read:false,share:0,lately,...changes});
+  const stated={seconds:side("minimac",null),energy:side("planner",7,{planner:7})};
+  const minimac={seconds:59,energy:6.8};
+  assert.deepEqual(shownNumber({answer:{stated,minimac}}),{seconds:{...stated.seconds,minimac:59},energy:{...stated.energy,minimac:6.8}},"under way MiniMac's number is not stated before its reading");
+  assert.deepEqual(shownNumber({answer:{stated,minimac},ended:true}),keptStated(stated,minimac));
+  const kept=keptStated(readIn(stated,{seconds:58,energy:7.1},{seconds:.5,energy:.5}),{seconds:58,energy:7.1});
+  assert.deepEqual(shownNumber({answer:{stated,minimac},outcome:{stated:kept}}),kept,"the record wins over what the page still holds");
+  assert.deepEqual(shownNumber({answer:{stated,minimac},outcome:{}}),keptStated(stated,minimac),"an outcome of version 1 falls back to what the page holds");
+  assert.equal(shownNumber({answer:{heard:true,expected:null}}),null);
+  assert.equal(shownNumber({answer:null,outcome:null}),null);
 });

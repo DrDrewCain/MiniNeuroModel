@@ -124,3 +124,17 @@ export function keptStated(stated,minimac){
   };
   return {seconds:kept("seconds"),energy:kept("energy")};
 }
+
+/** @typedef {{by:Whose,value:number|null,planner:number,minimac:number|null,read:boolean,share:number,lately:Lately|null}} ShownSide */
+/** @typedef {{seconds:ShownSide,energy:ShownSide}} Shown */
+
+/** @param {{answer?:{stated?:Stated|null,minimac?:Estimate|null}|null,outcome?:{stated?:import("./thoughts.js").Stated|null}|null,ended?:boolean}} moment @returns {Shown|null} */
+export function shownNumber({answer=null,outcome=null,ended=false}){
+  if(outcome?.stated)return outcome.stated;
+  const stated=answer?.stated,minimac=answer?.minimac??null;
+  if(!stated)return null;
+  if(ended||outcome)return keptStated(stated,minimac);
+  /** @param {Target} target @returns {ShownSide} */
+  const now=target=>({...stated[target],minimac:minimac?minimac[target]:null});
+  return {seconds:now("seconds"),energy:now("energy")};
+}

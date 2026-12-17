@@ -1,0 +1,125 @@
+// @ts-check
+import {duration} from "./observatory.js";
+import {GATE} from "./stated_number.js";
+
+/** @typedef {import("./stated_number.js").Shown} Shown */
+/** @typedef {import("./stated_number.js").ShownSide} ShownSide */
+/** @typedef {import("./stated_number.js").Estimate} Estimate */
+
+/** @param {unknown} value @returns {value is number} */
+const sayable=value=>typeof value==="number"&&Number.isFinite(value)&&value>=0;
+/** @param {number} value */
+const charge=value=>String(Number(value.toFixed(1)))+"%";
+/** @param {ShownSide} side */
+const whose=side=>side.by==="minimac"?"MiniMac":"the route planner";
+/** @param {ShownSide} side */
+const other=side=>side.by==="minimac"?"the route planner":"MiniMac";
+/** @param {string} text */
+const capital=text=>text.charAt(0).toUpperCase()+text.slice(1);
+/** @param {ShownSide} side */
+const pending=side=>side.by==="minimac"&&side.value===null;
+/** @param {ShownSide} side */
+const unread=side=>side.by==="minimac"&&!side.read;
+/** @param {ShownSide} side */
+const compared=side=>side.lately!==null&&side.lately.count>=GATE.least?side.lately:null;
+
+/** @param {Shown} shown @param {number|null} quoted @returns {string|null} */
+function numberSentence(shown,quoted){
+  const time=shown.seconds,energy=shown.energy;
+  if(pending(time))return "MiniMac is reading this order."+(sayable(quoted)?" The route planner quoted "+duration(quoted)+".":"");
+  if(!sayable(time.value))return null;
+  const expects=capital(whose(time))+" expects "+duration(time.value);
+  if(pending(energy)||!sayable(energy.value))return expects+".";
+  if(energy.by===time.by)return expects+" and "+charge(energy.value)+" of its charge.";
+  return expects+". "+capital(whose(energy))+" expects "+charge(energy.value)+" of its charge.";
+}
+
+/** @param {Shown} shown */
+function latelySentence(shown){
+  const time=shown.seconds,lately=compared(time);
+  if(!lately)return "MiniMac is still learning here: "+(time.lately?.count??0)+" of "+GATE.least+" deliveries.";
+  const own=time.by==="minimac"?lately.minimac:lately.planner,theirs=time.by==="minimac"?lately.planner:lately.minimac;
+  const mixed=shown.energy.by!==time.by;
+  return "Lately "+(mixed?whose(time)+" ":"")+duration(own)+" off, "+other(time)+" "+duration(theirs)+".";
+}
+
+/** @param {Shown} shown */
+function chargeSentence(shown){
+  const energy=shown.energy,lately=compared(energy);
+  if(energy.by===shown.seconds.by||!lately)return null;
+  const own=energy.by==="minimac"?lately.minimac:lately.planner,theirs=energy.by==="minimac"?lately.planner:lately.minimac;
+  return "For charge, "+whose(energy)+"'s number: lately "+charge(own)+" off, "+other(energy)+" "+charge(theirs)+".";
+}
+
+/** @param {ShownSide} time */
+function closerSentence(time){
+  const lately=compared(time);
+  return time.by==="planner"&&lately&&lately.minimac<lately.planner?"MiniMac was closer lately, but not by enough to be sure.":null;
+}
+
+/** @param {ShownSide} time @param {Estimate|null} quote */
+function plannerSentence(time,quote){
+  if(!quote||!sayable(quote.seconds)||!Number.isFinite(time.planner))return null;
+  const usual=quote.seconds-time.planner;
+  if(Math.abs(usual)<1)return null;
+  return "The route planner's number is its quote of "+duration(quote.seconds)+(usual>0?" less the "+duration(usual)+" it is usually over.":" plus the "+duration(-usual)+" it is usually under.");
+}
+
+/** @param {number} share */
+function shareText(share){
+  const whole=Math.round(share*100);
+  return whole<1?"less than 1%":whole>99?"more than 99%":whole+"%";
+}
+
+/** @param {Shown} shown */
+function shareSentence(shown){
+  const side=[shown.seconds,shown.energy].find(side=>side.by==="minimac"&&side.read&&Number.isFinite(side.share));
+  return side?"MiniMac's reading of the order makes up "+shareText(side.share)+" of its number; the same facts as plain numbers make up the rest.":null;
+}
+
+/** @param {number} expected @param {number} took */
+function missText(expected,took){
+  const miss=expected-took;
+  if(Math.abs(miss)<1)return "right to the second";
+  return duration(Math.abs(miss))+(miss>0?" more":" less")+" than it took";
+}
+
+/** @param {ShownSide} time @param {number} took */
+function statedMiss(time,took){
+  if(!sayable(time.value))return null;
+  const said=duration(time.value)+", "+missText(time.value,took)+".";
+  return unread(time)?"MiniMac had not read this order. The same facts as plain numbers gave "+said:capital(whose(time))+" had expected "+said;
+}
+
+/** @param {ShownSide} time @param {number} took */
+function otherMiss(time,took){
+  if(time.by==="minimac")return sayable(time.planner)?"The route planner had expected "+duration(time.planner)+", "+missText(time.planner,took)+".":null;
+  if(!time.read)return "MiniMac had not read this order.";
+  return sayable(time.minimac)?"MiniMac had expected "+duration(time.minimac)+", "+missText(time.minimac,took)+".":null;
+}
+
+/** @param {Shown|null} shown @param {number|null} quoted @returns {string[]} */
+export function tripLines(shown,quoted){
+  if(!shown)return sayable(quoted)?["The route planner quoted "+duration(quoted)+"."]:[];
+  const said=numberSentence(shown,quoted);
+  return said?[said,latelySentence(shown)]:[];
+}
+
+/** @param {number} took @param {Shown|null} shown @returns {string|null} */
+export function lastLine(took,shown){
+  if(!sayable(took))return null;
+  const line="Last delivery took "+duration(took);
+  const time=shown?.seconds;
+  if(!time)return line+".";
+  if(unread(time))return line+", before MiniMac had read the order.";
+  return sayable(time.value)?line+", "+whose(time)+" had expected "+duration(time.value)+".":line+".";
+}
+
+/** @param {Shown} shown @param {{quote:Estimate|null,took:number|null}} trip @returns {{lines:string[],other:string|null}} */
+export function sheetLines(shown,{quote,took}){
+  const time=shown.seconds,ended=sayable(took);
+  const first=ended?statedMiss(time,took):numberSentence(shown,quote?.seconds??null);
+  if(!first)return {lines:[],other:null};
+  const lines=[first,latelySentence(shown),chargeSentence(shown),closerSentence(time),plannerSentence(time,quote),shareSentence(shown)];
+  return {lines:lines.filter(line=>line!==null),other:ended?otherMiss(time,took):null};
+}
