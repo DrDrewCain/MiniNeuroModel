@@ -273,6 +273,12 @@ FACT_NAMES = tuple(f"stage_{k}" for k in range(9)) + ("speed", "pace", "crossing
 READBACK_FOLDS = 5
 
 
+def summary_known(values: list[list[float | None]]) -> dict[str, list[float | None]]:
+    columns = [[v for v in column if v is not None] for column in zip(*values, strict=True)]
+    return {"mean": [float(np.mean(c)) if c else None for c in columns], "median": [float(np.median(c)) if c else None for c in columns],
+            "below_zero": [float(np.mean(np.array(c) < 0)) if c else None for c in columns]}
+
+
 def mean_known(values: list[list[float | None]]) -> list[float | None]:
     out: list[float | None] = []
     for column in zip(*values, strict=True):
@@ -291,6 +297,9 @@ def readback_step(cache: Path, out: Path, data_folder: Path) -> dict[str, object
     inputs = {"minimac_short": scaling.apply("minimac_short", train.values["minimac_short"]), "random_short": scaling.apply("random_short", facts)}
     from_training: dict[str, list[list[float | None]]] = {name: [] for name in inputs}
     from_labels: dict[str, list[list[float | None]]] = {name: [] for name in inputs}
+    from_varied: dict[str, list[list[float | None]]] = {name: [] for name in inputs}
+    draws = [np.sort(np.random.default_rng(seed).choice(len(train.rows), size=MAIN_COUNT, replace=False)) for seed in range(20)]
+    small_folds = (np.arange(MAIN_COUNT) * READBACK_FOLDS) // MAIN_COUNT
     for place in HELD:
         city = load_city(cache, out / "moments", place)
         with np.load(out / "minimac" / f"select-{place}.npz") as z:
@@ -301,14 +310,16 @@ def readback_step(cache: Path, out: Path, data_folder: Path) -> dict[str, object
         truth = features.at("raw_short", evaluation)
         for name in inputs:
             from_training[name].append(readback(inputs[name], facts, test[name], truth, folds))
+            from_varied[name].extend(readback(inputs[name][rows], facts[rows], test[name], truth, small_folds) for rows in draws)
             starts = []
             for start in STARTS:
                 labels = selection[f"labels_s{start}"][:MAIN_COUNT]
                 found = inputs_at(features, scaling, (name,), labels)[name]
                 starts.append(readback(found, features.at("raw_short", labels), test[name], truth, machine_folds(city.machines[labels])))
-            from_labels[name].append(mean_known(starts))
+            from_labels[name].extend(starts)
     result: dict[str, object] = {"facts": list(FACT_NAMES), "from_2000_training_rows": {name: mean_known(v) for name, v in from_training.items()},
-                                 "from_300_labels": {name: mean_known(v) for name, v in from_labels.items()}}
+                                 "from_300_labels": {name: summary_known(v) for name, v in from_labels.items()},
+                                 "from_300_varied_training_rows": {name: summary_known(v) for name, v in from_varied.items()}}
     (out / "minimac" / "readback.json").write_text(json.dumps(result, indent=1) + "\n")
     return result
 

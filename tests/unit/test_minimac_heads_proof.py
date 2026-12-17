@@ -243,3 +243,11 @@ def test_reading_the_facts_back_gives_one_for_a_planted_state_and_nothing_for_no
     assert all(r is None or r > 0.99 for r in kept) and sum(r is not None for r in kept) == 21
     lost = readback(planted(facts, rng, False), facts, planted(test, rng, False), test, folds)
     assert all(r is None or r < 0.05 for r in lost)
+
+
+def test_the_read_back_summary_gives_mean_median_and_the_share_below_zero_and_skips_facts_that_do_not_vary() -> None:
+    from scripts.minimac_heads import summary_known
+
+    found = summary_known([[0.5, None], [-1.0, None], [0.9, None]])
+    assert found["mean"][0] == pytest.approx(0.4 / 3) and found["median"][0] == 0.5 and found["below_zero"][0] == pytest.approx(1 / 3)
+    assert found["mean"][1] is None
