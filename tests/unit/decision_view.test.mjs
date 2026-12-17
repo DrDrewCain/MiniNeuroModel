@@ -188,6 +188,8 @@ test("a finished trip that did not teach says what it took, how far off both wer
   assert.deepEqual(lost.result,["The trip ended without a measured time.","MiniMac did not learn from it: it was not delivered."]);
   const unread=decisionView(record,outcomeRecord({id:record.id,seconds:26,energy:.9,error:null,taught:false,why:"not read"}));
   assert.equal(unread.result.at(-1),"MiniMac did not learn from it: it had not read the order.");
+  const broken=decisionView(record,outcomeRecord({id:record.id,seconds:1952,energy:31,error:{seconds:-1717,energy:-20},taught:false,why:"waited for wind or charge"}));
+  assert.equal(broken.result.at(-1),"MiniMac did not learn from it: it waited for the wind or for charge on the way.");
 });
 
 test("text with markup in it is kept as text, character for character",()=>{

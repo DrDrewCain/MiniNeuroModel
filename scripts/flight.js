@@ -2251,7 +2251,10 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     return state.kind==="transit"&&!state.pending&&!state.next?"giveWay":"planner";
   }
   function reportGuest(job,done){
-    if(done)tripEnded({...done,quoted:job.quoted,homeEnergy:homeOf(done.quoted),held:0});
+    if(done)tripEnded({...withGroundWaits(done),quoted:job.quoted,homeEnergy:homeOf(done.quoted),held:0});
+  }
+  function withGroundWaits(done){
+    return Array.isArray(done.legs)?{...done,legs:done.legs.map(leg=>({...leg,waits:{...leg.waits,charging:0,wind:0}}))}:done;
   }
   function homeOf(planned){
     return planned?.legs?planned.energy-planned.legs.reduce((sum,leg)=>sum+leg.energy,0):null;

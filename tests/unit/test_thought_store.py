@@ -170,6 +170,11 @@ def test_an_order_minimac_never_read_is_an_outcome_that_did_not_teach() -> None:
     assert thought_problem(outcome(taught=False, why="not read", error=None)) is None
 
 
+def test_a_trip_that_waited_for_the_wind_or_for_charge_is_an_outcome_that_did_not_teach() -> None:
+    assert thought_problem(outcome(seconds=1952, energy=31, error={"seconds": -1717, "energy": -20}, taught=False,
+                                   why="waited for wind or charge")) is None
+
+
 RAW_REFUSALS = {
     "not JSON": b"{",
     "a list at the top": b"[]",

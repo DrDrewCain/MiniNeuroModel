@@ -87,7 +87,7 @@ test("a drone the wind keeps from an order is kept in the record as ruled out by
   assert.deepEqual(ruled[0].name.split(/, | and /).sort(),["D1","D2","D3","D4","D5","D6"]);
 });
 
-test("the record and the learner say the same about every trip, from the trips themselves: a delivery after Home and one that waited for the wind teach, one across a Stop and one MiniMac never read do not",async()=>{
+test("the record and the learner say the same about every trip, from the trips themselves: a delivery after Home teaches, one across a Stop, one MiniMac never read, one that charged and waited for the wind and one that charged on the way do not",async()=>{
   const model=readingModel(),learner=startLearner({worker:learnerWorker}),clock={ms:0};
   const live=createLiveModel({model,learner,now:()=>clock.ms});
   const camp=campWithRecord({minimac:live}),{fleet,energy,poses,written,rows,trips,weather}=camp;
@@ -121,33 +121,38 @@ test("the record and the learner say the same about every trip, from the trips t
     await run(10);
     assert.equal(fleet.send("resume"),null);
   });
-  await deliver("S4",3,async()=>{
-    const flyingToDrop=()=>{const job=fleet.errands.find(errand=>errand.id==="S4");return Boolean(job?.carrying&&!job.winch&&Math.hypot(...Object.values(fleet.velocities[job.index]))>1);};
+  const chargeOnTheWay=async(id,weatherThere)=>{
+    const flyingToDrop=()=>{const job=fleet.errands.find(errand=>errand.id===id);return Boolean(job?.carrying&&!job.winch&&Math.hypot(...Object.values(fleet.velocities[job.index]))>1);};
     assert.ok(await run(600,flyingToDrop),"the parcel never left the pickup");
-    weather.now=storm;
-    const due=energy.due,i=carrier("S4");
+    weather.now=weatherThere;
+    const due=energy.due,i=carrier(id),charged=rows.filter(row=>row.event==="charged"&&row.drone===i+1).length;
     energy.due=(at,dt,keep)=>{
       const result=due(at,dt,keep);
       if(!result.checked)return result;
       energy.due=due;
       return {...result,leave:[...result.leave,energy.request(i,at[i])]};
     };
-    assert.ok(await run(900,()=>rows.some(row=>row.event==="charged"&&row.drone===i+1)),"the carrier never finished charging in the storm");
+    assert.ok(await run(900,()=>rows.filter(row=>row.event==="charged"&&row.drone===i+1).length>charged),"the carrier of "+id+" never finished charging");
     await run(30);
     weather.now=calm;
-  });
+  };
+  await deliver("S4",3,()=>chargeOnTheWay("S4",storm));
+  await deliver("S5",4,()=>chargeOnTheWay("S5",calm));
   const tripOf=id=>trips.find(trip=>trip.job?.id===id);
   const waited=(id,key)=>tripOf(id).legs.reduce((sum,leg)=>sum+leg.waits[key],0);
   assert.ok(waited("S3","held")>0,"S3 was never held by the Stop");
   assert.ok(waited("S4","wind")>0,"S4 never waited for the wind");
   assert.equal(tripOf("S4").held,0,"the wait for the wind counted as a Stop");
+  assert.ok(waited("S5","charging")>0,"S5 never charged on the way");
+  assert.equal(waited("S5","wind"),0,"S5 waited for the wind in calm air");
   const outcomeOf=id=>written.find(record=>record.type==="outcome"&&record.id===written.find(decision=>decision.type==="decision"&&decision.order===id)?.id);
   const said=learned.map(([id,lessons])=>({order:id,taught:outcomeOf(id)?.taught,why:outcomeOf(id)?.why,learned:lessons}));
   assert.deepEqual(said,[
     {order:"S1",taught:true,why:null,learned:1},
     {order:"S2",taught:false,why:"not read",learned:0},
     {order:"S3",taught:false,why:"fleet stopped",learned:0},
-    {order:"S4",taught:true,why:null,learned:1}]);
+    {order:"S4",taught:false,why:"waited for wind or charge",learned:0},
+    {order:"S5",taught:false,why:"waited for wind or charge",learned:0}]);
   assert.deepEqual([outcomeOf("S1").seconds,outcomeOf("S1").energy],[tripOf("S1").seconds,tripOf("S1").energy]);
 });
 

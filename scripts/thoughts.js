@@ -3,7 +3,7 @@ export const THOUGHT_FORMAT="minimac-thought",THOUGHT_VERSION=1;
 export const ANSWERS=Object.freeze(["expected","no lessons yet","none"]);
 export const DECIDERS=Object.freeze(["minimac","planner"]);
 export const PLANNER_REASONS=Object.freeze(["not earned yet","out of time","model not ready"]);
-export const UNTAUGHT_REASONS=Object.freeze(["not delivered","not the first offer","placed by hand","fleet stopped","not measured","not read"]);
+export const UNTAUGHT_REASONS=Object.freeze(["not delivered","not the first offer","placed by hand","fleet stopped","waited for wind or charge","not measured","not read"]);
 /** @type {readonly Rule[]} */
 export const RULES=Object.freeze(["typed weights","soonest","frugal","ground first","expected frugal"]);
 /** @type {readonly Limit[]} */
@@ -23,7 +23,7 @@ export const LIMITS=Object.freeze({text:2000,label:64,name:80,steps:16,magnitude
 /** @typedef {{vehicle:string,bids:BidRow[],rule:Rule,busy:number,unseen:number,allowed:number|null}} DispatchRow */
 /** @typedef {(option:string)=>{expected:Estimate|null,lately:Lately|null}|undefined} Heard */
 /** @typedef {"not earned yet"|"out of time"|"model not ready"} PlannerReason */
-/** @typedef {"not delivered"|"not the first offer"|"placed by hand"|"fleet stopped"|"not measured"|"not read"} UntaughtReason */
+/** @typedef {"not delivered"|"not the first offer"|"placed by hand"|"fleet stopped"|"waited for wind or charge"|"not measured"|"not read"} UntaughtReason */
 /** @typedef {{model:string,lessons:number,learner:number,physics:number,planner:number,seed:number|null}} Made */
 /** @typedef {{format:string,version:number,type:"decision",id:string,place:string,from:string|null,to:string|null,machine:string,kind:string,order:string,offer:number,t:number,text:string|null,template:number,steps:Step[],choice:string,by:"minimac"|"planner",why:PlannerReason|null,rule:Rule,busy:number,unseen:number,unlisted:number,allowed:number|null,made:Made}} Decision */
 /** @typedef {{format:string,version:number,type:"outcome",id:string,seconds:number|null,energy:number|null,error:Estimate|null,taught:boolean,why:UntaughtReason|null}} Outcome */

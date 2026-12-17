@@ -13,3 +13,20 @@ test("a trip teaches only when it delivered a first offer that was placed automa
   assert.equal(teaches(null),false);
   assert.equal(teaches(undefined),false);
 });
+
+test("a trip that waited for the wind or charged on the way teaches nothing, the waits that belong to a trip still teach, and a leg without its wind or charging seconds teaches nothing",()=>{
+  const still={signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0};
+  const leg=waits=>({distance:1,energy:1,seconds:1,waits});
+  const trip=(...legs)=>({id:"D1",kind:"drone",outcome:"delivered",distance:2,energy:2,seconds:2,held:0,legs,quoted:null,job:{id:"A",kind:"deliver",at:0,due:9,offer:1,placed:"auto"}});
+  assert.equal(teaches(trip(leg(still),leg(still))),true);
+  for(const name of ["signal","giveWay","start","handling","pointTaken","planner"])assert.equal(teaches(trip(leg(still),leg({...still,[name]:40}))),true,name+" 40 s");
+  for(const name of ["wind","charging"]){
+    assert.equal(teaches(trip(leg(still),leg({...still,[name]:1723}))),false,name+" 1723 s");
+    assert.equal(teaches(trip(leg({...still,[name]:1/60}),leg(still))),false,name+" one frame");
+    for(const value of [undefined,null,"0",NaN,-1])assert.equal(teaches(trip(leg(still),leg({...still,[name]:value}))),false,name+" "+String(value));
+    const {[name]:gone,...without}=still;
+    assert.equal(teaches(trip(leg(still),leg(without))),false,"a leg without "+name);
+  }
+  assert.equal(teaches(trip(leg(still),{distance:1,energy:1,seconds:1})),false,"a leg without waits");
+  assert.equal(teaches({...trip(leg(still)),legs:undefined}),false,"a report without legs");
+});

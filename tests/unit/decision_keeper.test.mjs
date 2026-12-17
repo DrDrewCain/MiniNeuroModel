@@ -32,7 +32,7 @@ function world({answers=new Map(),live=true}={}){
     keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
   const assign=(id,vehicle,at=10)=>keeper.booked({type:"assigned",id,vehicle,at});
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto",...more}={})=>{
-    for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,held:0,...more,job:{id:job,offer,placed}});
+    for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,held:0,legs:[],...more,job:{id:job,offer,placed}});
   };
   return {keeper,written,told,order,dispatch,assign,trip};
 }
@@ -142,7 +142,7 @@ test("the record never says taught where the learner's rule does not teach: seco
     trip("S1","D1",{held});
     await settle();
     assert.equal(written[1].why,why,"held "+String(held));
-    assert.equal(written[1].taught,teaches({outcome:"delivered",held,job:{offer:1,placed:"auto"}}),"held "+String(held));
+    assert.equal(written[1].taught,teaches({outcome:"delivered",held,legs:[],job:{offer:1,placed:"auto"}}),"held "+String(held));
   }
 });
 

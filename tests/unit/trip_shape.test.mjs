@@ -73,6 +73,21 @@ test("a delivered trip report from the fleet carries held as a number for a dron
   }
 });
 
+test("an ordinary delivered trip from the fleet teaches, for a drone, a rover and a walker: every leg carries the seconds it waited for the wind and for charge, both 0, and the same report without them or with a second of either teaches nothing",()=>{
+  const reports=fleetReports().map(({trip})=>trip);
+  assert.deepEqual(reports.map(trip=>trip.kind).sort(),["drone","rover","walker"]);
+  for(const trip of reports){
+    assert.equal(teaches(trip),true,trip.kind+" report does not teach");
+    for(const name of ["wind","charging"]){
+      assert.deepEqual(trip.legs.map(leg=>leg.waits[name]),trip.legs.map(()=>0),trip.kind+" legs wait for "+name);
+      const without={...trip,legs:trip.legs.map(({waits:{[name]:gone,...waits},...leg})=>({...leg,waits}))};
+      assert.equal(teaches(without),false,trip.kind+" report without "+name+" teaches");
+      const waited={...trip,legs:trip.legs.map((leg,k)=>k===trip.legs.length-1?{...leg,waits:{...leg.waits,[name]:1}}:leg)};
+      assert.equal(teaches(waited),false,trip.kind+" report that waited 1 s for "+name+" teaches");
+    }
+  }
+});
+
 test("a ground machine's trip report quotes the bid it won, as a drone's does, and keeps its way home in its own field, which a drone's report leaves empty",()=>{
   const reports=fleetReports().sort((a,b)=>(a.trip.kind==="drone")-(b.trip.kind==="drone"));
   assert.deepEqual(reports.map(({trip})=>trip.kind).sort(),["drone","rover","walker"]);

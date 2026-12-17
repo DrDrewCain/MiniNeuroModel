@@ -22,7 +22,7 @@ const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carr
 const PLANNER_WHY=Object.freeze({"not earned yet":"MiniMac has not earned this choice yet.","out of time":"MiniMac ran out of time.","model not ready":"MiniMac was not ready."});
 /** @type {Readonly<Record<UntaughtReason,string>>} */
 const UNTAUGHT=Object.freeze({"not delivered":"it was not delivered","not the first offer":"it was offered to another machine first","placed by hand":"the order was placed by hand",
-  "fleet stopped":"the fleet was stopped","not measured":"it was not measured","not read":"it had not read the order"});
+  "fleet stopped":"the fleet was stopped","waited for wind or charge":"it waited for the wind or for charge on the way","not measured":"it was not measured","not read":"it had not read the order"});
 
 /** @param {number} value @param {number} places */
 const trimmed=(value,places)=>String(Number(value.toFixed(places)));
