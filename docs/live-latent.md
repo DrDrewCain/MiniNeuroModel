@@ -1083,7 +1083,7 @@ After these two tries the line is decided.
 
 **Which forecast carries try 1's mark (fixed 02:45, before scoring).** It is the carried memory's forecast, as in repair (a). The forecast from the memory rebuilt over the last 64 s is reported beside it, for information only. The scorer reads only finished runs: a run without a complete forecast file is not scored.
 
-### Try 2 at full width (fixed 03:10, before these runs; this replaces the width cut above)
+### Try 2 at full width (fixed 03:02, before these runs; this replaces the width cut above)
 
 - **Width:** 256 for the encoder and predictor, and a latent of 128, as in stage one. Context stays at 32 s.
 - **Nothing is saved for resuming.** Each job runs a group of streams from the first second to the last in one process, then keeps only:
@@ -1099,7 +1099,7 @@ After these two tries the line is decided.
 - **Order:** the candidate, then the untrained frozen encoder, then the encoder trained by the labels.
 - **The small version** (width 32, latent 32) is reported beside these, as the small version. It decides nothing.
 
-## Try 1 results: the chrono start does not pass (02:55 to 03:20)
+## Try 1 results: the chrono start does not pass (runs 02:32 to 03:10)
 
 **The marks.** Try 1 had to come within 0.01 of raw learning with 32 s given directly. It does not. It does not beat the plain rate, the numbers alone or its own untrained start either.
 
