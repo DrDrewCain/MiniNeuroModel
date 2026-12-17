@@ -186,7 +186,7 @@ const STYLE = `
 #observatory .obs-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #observatory .obs-calm{margin:4px 0 8px;font-size:13px}
 #observatory .obs-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
-#observatory .obs-all{background:none;border:1px solid var(--edge);color:#c3d5d9;margin:8px 0 14px}
+#observatory .obs-all{background:none;border:1px solid var(--edge);color:#c3d5d9;margin:8px 0 14px;align-self:flex-start;justify-self:start;width:auto}
 #observatory .obs-title{display:flex;align-items:center;gap:9px}
 #observatory .obs-title svg{width:20px;height:20px;fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #observatory .obs-title b{font-size:20px;letter-spacing:-.03em}
