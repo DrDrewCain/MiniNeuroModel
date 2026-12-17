@@ -186,6 +186,7 @@ const STYLE = `
 #observatory .obs-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #observatory .obs-calm{margin:4px 0 8px;font-size:13px}
 #observatory .obs-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
+#observatory .obs-all{background:none;border:1px solid var(--edge);color:#c3d5d9;margin:8px 0 14px}
 #observatory .obs-title{display:flex;align-items:center;gap:9px}
 #observatory .obs-title svg{width:20px;height:20px;fill:none;stroke:var(--accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #observatory .obs-title b{font-size:20px;letter-spacing:-.03em}
@@ -292,12 +293,15 @@ function installStyle() {
   document.head.append(style);
 }
 
-export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null}) {
+export const BOARD_DECISIONS = 3;
+
+export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0, reading = null;
   const views = new Map();
   const header = make("header"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
-  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed"), decided = make("ol", "obs-feed");
+  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
+  const decidedTitle = make("h2", null, "Latest decisions"), decided = make("ol", "obs-feed obs-decided"), all = make("button", "obs-all", "All decisions");
   const record = make("div"), back = make("button", "obs-back", "All machines"), title = make("div", "obs-title"), recordDoing = make("p", "obs-totals");
   const recordHeadline = make("p", "obs-calm"), ordersTitle = make("h2", null, "Its recent orders"), recordOrders = make("ol", "obs-orders");
   const modelTitle = make("h2", null, "Its own model"), model = make("div", "obs-model");
@@ -306,7 +310,9 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   record.hidden = true;
   record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
   const board = make("div", "obs-board"), reader = make("div");
-  board.append(totals, filters, calm, ranks, feedTitle, feed, decided);
+  board.append(totals, decidedTitle, decided, all, filters, calm, ranks, feedTitle, feed);
+  all.type = "button";
+  all.onclick = () => allDecisions?.();
   root.replaceChildren(header, board, record, reader);
   back.onclick = () => { open = null; render(); };
   let opener = null;
@@ -320,10 +326,11 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function readDecision(order, machine) {
     const entry = sheet ? decisions.find(order, machine) : null;
     if (!entry) return;
-    reading = {order, machine, outcome: entry.outcome};
+    const answer = entry.outcome ? null : decisions.answer(order, machine);
+    reading = {order, machine, outcome: entry.outcome, said: JSON.stringify(answer)};
     opener = document.activeElement;
     reader.hidden = false;
-    sheet.show(entry.decision, entry.outcome);
+    sheet.show(entry.decision, entry.outcome, {answer});
     render();
     root.scrollTop = 0;
   }
@@ -331,7 +338,13 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function showReading() {
     const entry = decisions.find(reading.order, reading.machine);
     if (!entry) { reading = null; sheet.hide(); return false; }
-    if (entry.outcome !== reading.outcome) { reading.outcome = entry.outcome; sheet.update(entry.decision, entry.outcome); }
+    const answer = entry.outcome ? null : decisions.answer(reading.order, reading.machine);
+    const said = JSON.stringify(answer);
+    if (entry.outcome !== reading.outcome || said !== reading.said) {
+      reading.outcome = entry.outcome;
+      reading.said = said;
+      sheet.update(entry.decision, entry.outcome, {answer});
+    }
     return true;
   }
   const overflow = () => root.classList.toggle("obs-more", root.scrollHeight - root.scrollTop - root.clientHeight > 6);
@@ -362,13 +375,13 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
       if (ranks.children[k] !== view.li) ranks.insertBefore(view.li, ranks.children[k] ?? null);
     });
     for (const [id, view] of views) if (!seen.has(id)) { view.li.remove(); views.delete(id); }
-    const recent = sheet ? decisionFeed(decisions.latest(6), orders, lineOf) : [];
-    decided.hidden = recent.length === 0;
+    const recent = sheet ? decisionFeed(decisions.latest(BOARD_DECISIONS), orders, lineOf, BOARD_DECISIONS) : [];
+    decidedTitle.hidden = decided.hidden = recent.length === 0;
+    all.hidden = recent.length === 0 || !allDecisions;
     fillOpeners(decided, recent.map(item => ({...item, open: true})), item => readDecision(item.order, item.machine));
     const lines = recent.length ? [] : nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
-    setText(feedTitle, recent.length ? "Latest decisions" : nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
-    feedTitle.hidden = lines.length === 0 && recent.length === 0;
-    feed.hidden = lines.length === 0;
+    setText(feedTitle, nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
+    feedTitle.hidden = feed.hidden = lines.length === 0;
     fillList(feed, lines);
   }
 

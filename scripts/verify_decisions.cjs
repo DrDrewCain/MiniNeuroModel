@@ -7,6 +7,7 @@ const origin = "http://127.0.0.1:" + (process.env.PORT || "7465") + "/";
 const visit = origin + (process.env.QUERY || "?place=Chicago&rate=4");
 const kept = process.env.THOUGHTS || "";
 const shots = process.env.SHOTS || "";
+const UNDER_WAY = /MiniMac (expects .+? did not count\.|has read this order and has no \w+ lessons yet\.)/;
 const deadline = Number(process.env.TRIP_MS || 170000);
 
 async function openPage(context, url, errors) {
@@ -50,7 +51,14 @@ async function verify(browser) {
   await page.click('button[data-view="observatory"]');
   const opener = page.locator("#observatory ol.obs-feed button.obs-open").first();
   await opener.waitFor({timeout: 20000});
-  assert.equal(await page.locator("#observatory .obs-board h2:not([hidden])").last().textContent(), "Latest decisions");
+  const layout = await page.evaluate(() => {
+    const board = document.querySelector("#observatory .obs-board");
+    const title = [...board.querySelectorAll("h2")].find(heading => !heading.hidden) ?? null;
+    const all = board.querySelector(".obs-all"), filter = board.querySelector(".obs-filter"), row = board.querySelector(".obs-row");
+    const follows = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+    return {title: title?.textContent ?? null, all: all && !all.hidden ? all.textContent : null, aboveMachines: follows(title, row), filterWithRanking: follows(all, filter) && follows(filter, row)};
+  });
+  assert.deepEqual(layout, {title: "Latest decisions", all: "All decisions", aboveMachines: true, filterWithRanking: true});
   const line = await opener.innerText();
   assert.match(line, /^[A-Z]+\d+ · .+ · (route planner|MiniMac)/, line);
   await opener.click();
@@ -63,7 +71,13 @@ async function verify(browser) {
   const opened = (await decisions(page)).latest.find(entry => entry.id === id) ?? null;
   assert.ok(opened, "the open sheet shows a decision the page holds: " + id);
   const decided = serverLines(id);
-  await until(async () => (await decisions(page)).latest.find(entry => entry.id === id)?.ended || null, deadline, "the trip of " + id + " to end");
+  let underWay = null;
+  await until(async () => {
+    const said = UNDER_WAY.exec(await sheet.innerText())?.[0] ?? null;
+    const ended = (await decisions(page)).latest.find(entry => entry.id === id)?.ended ?? false;
+    if (said && !ended && !underWay) { underWay = said; await shoot(page, "under-way.png"); }
+    return ended || null;
+  }, deadline, "the trip of " + id + " to end");
   await until(async () => !(await sheet.innerText()).includes("The trip has not ended yet.") || null, 10000, "the outcome on the open sheet");
   const after = await sheet.innerText();
   assert.match(after, /Took .+|The trip ended without a measured time\./);
@@ -90,10 +104,24 @@ async function verify(browser) {
   await page.locator("#observatory .obs-back").click();
   await until(async () => { const now = await decisions(page); return now.written > 10 && now.latest.filter(entry => entry.ended).length >= 3 || null; }, 120000, "more than one piece of decisions, three of them ended");
   await page.waitForTimeout(600);
-  await page.locator("#observatory ol.obs-feed button.obs-open").last().scrollIntoViewIfNeeded();
   await shoot(page, "board.png");
   const board = await page.locator("#observatory ol.obs-feed button.obs-open").allInnerTexts();
+  assert.equal(board.length, 3, "the board shows three decisions: " + board.join(" | "));
+  let expects = null;
+  const going = page.locator("#observatory ol.obs-feed button.obs-open", {hasText: "on the way"}).first();
+  if (await going.count()) {
+    await going.click();
+    await sheet.waitFor({timeout: 5000});
+    expects = await until(async () => /MiniMac expects .+? did not count\./.exec(await sheet.innerText())?.[0] ?? null, 40000, "MiniMac's own number").catch(() => null);
+    if (expects) await shoot(page, "expects.png");
+    await page.keyboard.press("Escape");
+    await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
+  }
+  assert.ok(underWay || expects, "MiniMac's number or its reading shows on a trip under way");
   const written = (await decisions(page)).written;
+  await page.locator("#observatory .obs-all").click();
+  await page.locator("#decisionRecord .dv-record li button").first().waitFor({timeout: 10000});
+  assert.equal(await page.locator("#record").isHidden(), false, "All decisions opens the Flight Record");
   await page.reload();
   await page.waitForFunction(() => window.lab?.decisions?.() != null, null, {timeout: 60000});
   await page.click('button[data-view="record"]');
@@ -124,7 +152,7 @@ async function verify(browser) {
   assert.equal(await page.locator("#record").isHidden(), false, "Escape leaves the decision, not the Flight Record");
   assert.deepEqual(errors, []);
   await context.close();
-  return {id, line, cardId, model, written, missed: state.missed, board, pieces, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
+  return {id, line, underWay, expects, cardId, model, written, missed: state.missed, board, pieces, first: listed[0], reopened: shownIds, serverDecisionLines: decided.length, serverLines: lines.map(r => r.type), result: after.split(/How it went/i)[1]?.split(/Machines compared/i)[0]?.trim()};
 }
 
 (async () => {
