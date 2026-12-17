@@ -1082,3 +1082,19 @@ After these two tries the line is decided.
 - **Expected:** about 0.25 GB for try 1 and 0.23 GB for try 2, against the 0.7 GB left. Nothing is deleted.
 
 **Which forecast carries try 1's mark (fixed 02:45, before scoring).** It is the carried memory's forecast, as in repair (a). The forecast from the memory rebuilt over the last 64 s is reported beside it, for information only. The scorer reads only finished runs: a run without a complete forecast file is not scored.
+
+### Try 2 at full width (fixed 03:10, before these runs; this replaces the width cut above)
+
+- **Width:** 256 for the encoder and predictor, and a latent of 128, as in stage one. Context stays at 32 s.
+- **Nothing is saved for resuming.** Each job runs a group of streams from the first second to the last in one process, then keeps only:
+  - the forecasts, the seeds and the rates;
+  - the hash of the code;
+  - the final weights, without optimiser moments, for the two streams named here for the read-back: vancouver and san-diego. These were picked before the run, as the two with the most waits.
+- **Time decides the rates.**
+  - One stream with four rates ran at about 47 ms per watched second. Each further start added about 1.2 ms, as measured on 5 streams.
+  - With four rates, a job fits under four minutes only with two streams in it. That makes 30 jobs, about 100 minutes of the heavy lane before any waits.
+  - So every learner here runs three rates: 1e-4, 3e-4 and 1e-3. That is 3 streams per job and 7 jobs per learner.
+  - The opponents are taken at the same three rates: raw learning with 32 s given, the numbers alone, and the untrained frozen encoder.
+  - 3e-3 is the one dropped. In step 2 it was never the best rate for raw learning with 32 s or for the numbers alone.
+- **Order:** the candidate, then the untrained frozen encoder, then the encoder trained by the labels.
+- **The small version** (width 32, latent 32) is reported beside these, as the small version. It decides nothing.
