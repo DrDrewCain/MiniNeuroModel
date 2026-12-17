@@ -305,13 +305,15 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const standing=kind?learner.kind(kind):null,own=learner.machine(machine),taught=standing?.taught[MINIMAC_HEAD]??0;
     if(!kind||!standing||!taught)out.push("No "+(kind??"delivery")+" delivery has taught MiniMac yet"+(shown.ready?"":" · its lessons are loading"));
     else{
-      out.push("Taught by "+taught+" "+kind+(taught===1?" delivery":" deliveries")+" · "+(own?.taught[MINIMAC_HEAD]??0)+" of them by "+machine);
+      const mine=own?.taught[MINIMAC_HEAD]??0;
+      const whose=!mine?"none by "+machine+" yet":taught===1?"it was "+machine+"'s own":mine+(mine===1?" was ":" were ")+machine+"'s own";
+      out.push("Learned from "+taught+" "+kind+(taught===1?" delivery":" deliveries")+", shared by all "+kind+"s · "+whose);
       const minimac=standing.errors[MINIMAC_HEAD]?.seconds;
       if(minimac&&minimac.paired&&minimac.mean!==null&&minimac.quote!==null)out.push("Over the last "+minimac.paired+" · MiniMac off by "+said(minimac.mean)+", the route planner by "+said(minimac.quote));
     }
     if(shown.unkept)out.push("Lessons are kept for this visit only · "+shown.unkept);
     if(shown.failed)out.push("Learning stopped · "+shown.failed);
-    if(counts.late)out.push(counts.answered+" of "+counts.offered+" orders answered · "+counts.late+" went out before their pass");
+    if(counts.late)out.push(counts.answered+" of "+counts.offered+" orders answered · "+counts.late+(counts.late===1?" was":" were")+" delivered before MiniMac had read "+(counts.late===1?"it":"them"));
     out.push("The route planner still gives out the orders");
     return out;
   }

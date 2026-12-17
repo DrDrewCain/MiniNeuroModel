@@ -48,7 +48,7 @@ async function verify(browser) {
   assert.equal(restored.place, place);
   assert.ok(restored.lessons >= taught.saved, "the lessons came back after the reload: " + restored.lessons + " of " + taught.saved);
   const after = await card(again, "D1");
-  assert.match(after, /Taught by \d+ drone deliver(y|ies)/);
+  assert.match(after, /Learned from \d+ drone deliver(y|ies), shared by all drones/);
   assert.deepEqual(errors, []);
   await context.close();
   return {place, answered: answered.answered, passMs: Math.round(answered.passMs), saved: taught.saved, restored: restored.lessons};

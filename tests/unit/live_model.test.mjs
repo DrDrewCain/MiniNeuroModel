@@ -86,6 +86,7 @@ test("an order delivered before its pass is done counts as not answered and is n
   await settle();
   assert.equal(model.calls.length,0,"the delivered order still in line is not passed");
   assert.deepEqual([live.summary().answered,live.summary().late],[0,2]);
+  assert.ok(live.lines("D1").includes("0 of 2 orders answered · 2 were delivered before MiniMac had read them"),live.lines("D1").join(" / "));
   assert.equal(learner.state().lessons,0,"MiniMac learned nothing it did not answer");
   assert.equal(learner.kind("drone").taught[RAW_HEAD],2,"the raw head still learns both deliveries");
   assert.equal(learner.kind("drone").errors[MINIMAC_HEAD].seconds.paired,0,"MiniMac is never scored for an order it did not answer in time");
@@ -174,7 +175,7 @@ test("lessons are kept per place and come back after a reload, and a model packa
   await settle();
   assert.equal(again.learner.state().lessons,1);
   assert.equal(again.learner.kind("drone").lessons,1);
-  assert.match(again.live.lines("D1").join("\n"),/Taught by 1 drone delivery · 1 of them by D1/);
+  assert.match(again.live.lines("D1").join("\n"),/Learned from 1 drone delivery, shared by all drones · it was D1's own/);
   const saved=store.values.get("site:camp");
   saved.learner.heads[MINIMAC_HEAD].identity={...HEADS[MINIMAC_HEAD],model:"another package"};
   store.values.set("site:camp",saved);
@@ -197,18 +198,23 @@ test("the card says what MiniMac expected, what the planner quoted and what it t
   assert.equal(live.lines("D1")[0],"This trip · MiniMac has read this order but has no drone lessons yet · the route planner quoted 1 min");
   trip("S1","D1");
   await settle();
-  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s · MiniMac had no drone lessons yet · the route planner quoted 1 min","Taught by 1 drone delivery · 1 of them by D1","The route planner still gives out the orders"]);
+  assert.deepEqual(live.lines("D1"),["Last delivery took 55 s · MiniMac had no drone lessons yet · the route planner quoted 1 min","Learned from 1 drone delivery, shared by all drones · it was D1's own","The route planner still gives out the orders"]);
+  assert.equal(live.lines("D2")[0],"Learned from 1 drone delivery, shared by all drones · none by D2 yet");
   offer("S2","D2",{seconds:70});model.answer();
   await settle();
   assert.equal(live.lines("D2")[0],"This trip · MiniMac expects 55 s · the route planner quoted 1 min 10 s");
   trip("S2","D2",{seconds:50});
   await settle();
-  assert.deepEqual(live.lines("D2"),["Last delivery took 50 s · MiniMac expected 55 s · the route planner quoted 1 min 10 s","Taught by 2 drone deliveries · 1 of them by D2",
+  assert.deepEqual(live.lines("D2"),["Last delivery took 50 s · MiniMac expected 55 s · the route planner quoted 1 min 10 s","Learned from 2 drone deliveries, shared by all drones · 1 was D2's own",
     "Over the last 1 · MiniMac off by 5 s, the route planner by 20 s","The route planner still gives out the orders"]);
   assert.deepEqual(live.lines("R1"),["No rover delivery has taught MiniMac yet","The route planner still gives out the orders"]);
   offer("S3","D1");trip("S3","D1",{seconds:48});
   await settle();
   assert.equal(live.lines("D1")[0],"Last delivery took 48 s · MiniMac did not answer in time · the route planner quoted 1 min");
+  assert.ok(live.lines("D1").includes("Learned from 2 drone deliveries, shared by all drones · 1 was D1's own"),"a delivery MiniMac did not answer in time does not teach it");
+  offer("S4","R1");model.answer();await settle();model.answer();await settle();trip("S4","R1");
+  await settle();
+  assert.ok(live.lines("R1").includes("Learned from 1 rover delivery, shared by all rovers · it was R1's own"),live.lines("R1").join(" / "));
 });
 
 test("a new physics version leaves the old lessons unread, and the card says there are none yet",async()=>{
