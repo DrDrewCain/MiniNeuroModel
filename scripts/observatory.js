@@ -71,7 +71,7 @@ export function ranking(standings, orders, filter = "all") {
 }
 
 export function countNote(ledger) {
-  return ledger?.restarted ? "The count began again because drones now fly at real speeds." : null;
+  return ledger?.restarted ? "The count and MiniMac's lessons began again because drones now fly at real speeds." : null;
 }
 
 export function totalsLine({delivered, failed, visited = 0, open}) {

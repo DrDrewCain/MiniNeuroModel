@@ -197,8 +197,8 @@ test("a cancelled click counts as neither delivered nor failed for any machine o
   assert.deepEqual(vehicleRecord("D2", rows, orders).orders, ["to Millennium Park · cancelled, Replaced by a later click"]);
 });
 
-test("when the ledger started again the Observatory says why in plain words, and says nothing otherwise",()=>{
-  assert.equal(countNote({restarted:true}),"The count began again because drones now fly at real speeds.");
+test("when the ledger started again the Observatory says in plain words that the count and MiniMac's lessons began again, and why, and says nothing otherwise",()=>{
+  assert.equal(countNote({restarted:true}),"The count and MiniMac's lessons began again because drones now fly at real speeds.");
   assert.equal(countNote({restarted:false}),null);
   assert.equal(countNote(null),null);
 });
