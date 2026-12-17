@@ -101,7 +101,7 @@ function statedMiss(time,took){
 /** @param {ShownSide} time @param {number} took */
 function otherMiss(time,took){
   if(time.by==="minimac")return sayable(time.planner)?"The route planner had expected "+duration(time.planner)+", "+missText(time.planner,took)+".":null;
-  if(!time.read)return "MiniMac had not read this order.";
+  if(!time.read)return null;
   return sayable(time.minimac)?"MiniMac had expected "+duration(time.minimac)+", "+missText(time.minimac,took)+".":null;
 }
 

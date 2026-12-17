@@ -83,7 +83,7 @@ test("the sheet after the trip: what the stated number missed by, and the other 
   const planner={...plannerAhead,seconds:side("planner",105,{read:true,lately:lately(31,25)})};
   assert.equal(sheetLines(planner,{quote,took:110}).lines[0],"The route planner had expected 1 min 45 s, 5 s less than it took.");
   assert.equal(sheetLines(planner,{quote,took:110}).other,"MiniMac had expected 1 min 40 s, 10 s less than it took.");
-  assert.equal(sheetLines(plannerAhead,{quote,took:110}).other,"MiniMac had not read this order.");
+  assert.equal(sheetLines(plannerAhead,{quote,took:110}).other,null,"that MiniMac had not read the order is said once, where the sheet says why it did not learn");
   assert.equal(sheetLines({...planner,seconds:side("planner",105,{read:true,minimac:null})},{quote,took:110}).other,null);
   const unread={seconds:side("minimac",100,{read:false,share:0}),energy:charge("minimac",3.1,{read:false,share:0})};
   const said=sheetLines(unread,{quote,took:98});
