@@ -6,7 +6,7 @@ import json
 import shutil
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -19,6 +19,8 @@ from src.world.live_scores import compared, waits_in
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
 from src.world.live_tuning import (CROSSING, FIRST_MOMENT, TUNING_WINDOW, cells_in, count_table, kept_streams, pick_early, plain_cells, scored_of,
                                    stream_groups)
+from scripts.live_events import event_inputs, event_stream, kept_cities, table_forecasts, with_oracle
+from scripts.live_stage_one import TUNING_EPISODE
 from src.world.motion import load_motion
 from src.world.trips import Matrix
 
@@ -133,17 +135,22 @@ def free_bytes(folder: Path) -> int:
 
 
 def run_step(folder: Path, variant: str, group: int, budget: float) -> dict[str, object]:
-    began = time.monotonic()
-    if free_bytes(folder) < FREE_FLOOR:
-        return {"stopped": "less than 10 GB free on the disk", "free": free_bytes(folder)}
     groups = stream_groups([name_of(c, e) for c, e in kept_of(folder)], GROUPS[variant])
     members = [(c, e) for c, e in kept_of(folder) if name_of(c, e) in groups[group]]
     place = folder / "runs" / variant / f"group-{group}-of-{len(groups)}"
+    starts, readout_rates = starts_of(variant, members)
+    readback = json.loads((folder / "kept.json").read_text())["readback"]
+    return job(folder, place, CONFIGS[variant], starts, readout_rates, lambda s: fresh_stream(folder, s.city, s.episode, variant == "oracle"), readback, budget)
+
+
+def job(folder: Path, place: Path, config: Config, starts: list[Start], readout_rates: list[float], stream_of: Callable[[Start], Stream], readback: list[str],
+        budget: float) -> dict[str, object]:
+    began = time.monotonic()
+    if free_bytes(folder) < FREE_FLOOR:
+        return {"stopped": "less than 10 GB free on the disk", "free": free_bytes(folder)}
     if (place / "forecasts.npy").exists():
         return {"name": place.name, "done": True, "skipped": True}
-    starts, readout_rates = starts_of(variant, members)
-    config = CONFIGS[variant]
-    data = stream_set([fresh_stream(folder, s.city, s.episode, variant == "oracle") for s in starts], torch.float32, device_now(), (CROSSING,), FIRST_MOMENT)
+    data = stream_set([stream_of(s) for s in starts], torch.float32, device_now(), (CROSSING,), FIRST_MOMENT)
     partial = place.parent / "partial" / place.name
     if (partial / "state.pt").exists():
         learner = load_learner(partial, data)
@@ -152,7 +159,7 @@ def run_step(folder: Path, variant: str, group: int, budget: float) -> dict[str,
     first = learner.next_second
     watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 15)
     spent = time.monotonic() - began
-    report = {"name": f"{variant}/{place.name}", "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
+    report = {"name": f"{place.parent.name}/{place.name}", "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
               "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1), "starts": len(starts)}
     if learner.next_second < SECONDS:
         if folder_bytes(folder) + state_bytes(learner) > DISK_LIMIT:
@@ -160,7 +167,6 @@ def run_step(folder: Path, variant: str, group: int, budget: float) -> dict[str,
         save_learner(learner, partial)
         return report
     place.mkdir(parents=True, exist_ok=True)
-    readback = json.loads((folder / "kept.json").read_text())["readback"]
     picked = [k for k, s in enumerate(starts) if name_of(s.city, s.episode) in readback]
     if picked:
         torch.save(final_weights(learner, picked), place / "weights.pt")
@@ -170,6 +176,73 @@ def run_step(folder: Path, variant: str, group: int, budget: float) -> dict[str,
     if partial.exists():
         shutil.rmtree(partial)
     return report
+
+
+OLD = Path("data/live-02")
+OLDER = Path("data/live-01")
+DESIGNS = {"thermometer": 32, "tents": 33, "fourier": 32}
+CHOICE_GROUPS = {"oracle": 1, "raw32": 4}
+
+
+def choice_config(learner: str, design: str) -> Config:
+    return Config(kind="raw", context=1 if learner == "oracle" else CONTEXT, frame=97 if learner == "oracle" else 96, measures=(CROSSING,), encoding=design,
+                  units=DESIGNS[design])
+
+
+def choice_step(folder: Path, learner: str, design: str, group: int, budget: float) -> dict[str, object]:
+    kept = kept_cities(OLD)
+    groups = stream_groups(kept, CHOICE_GROUPS[learner])
+    starts = [Start(f"{c}-{TUNING_EPISODE}-r{r:g}", c, TUNING_EPISODE, "", seed_of(c, TUNING_EPISODE), r, 0.0) for r in READOUT_RATES for c in groups[group]]
+    place = folder / "choice" / f"{learner}-{design}" / f"group-{group}-of-{len(groups)}"
+
+    def stream_of(start: Start) -> Stream:
+        stream = event_stream(OLD, OLDER, start.city, CROSSING)
+        return with_oracle(OLD, stream, start.city) if learner == "oracle" else stream
+
+    return job(folder, place, choice_config(learner, design), starts, [s.rate for s in starts], stream_of, [], budget)
+
+
+def grouped_cells(place: Path, groups: int, names: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray],
+                  window: tuple[int, int]) -> dict[tuple[float, float], np.ndarray]:
+    found = [g for g in sorted(place.glob("group-*")) if (g / "forecasts.npy").exists()]
+    if len(found) != groups:
+        return {}
+    setups = [json.loads((g / "setup.json").read_text()) for g in found]
+    forecasts = np.concatenate([np.load(g / "forecasts.npy").astype(np.float64) for g in found])
+    starts = [(Start(**s), r) for setup in setups for s, r in zip(setup["starts"], setup["readout_rates"], strict=True)]
+    return cells_in(forecasts, [(s.city, (s.rate, r)) for s, r in starts], names, truths, scored, window)
+
+
+def old_raw32(names: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], window: tuple[int, int]) -> dict[tuple[float, float], np.ndarray]:
+    found: dict[tuple[float, float], np.ndarray] = {}
+    for run in (f"{CROSSING}-raw-c{CONTEXT}", f"{CROSSING}-raw-c{CONTEXT}-lower"):
+        setup = json.loads((OLD / "runs" / run / "setup.json").read_text())
+        forecasts = np.load(OLD / "runs" / run / "forecasts.npy").astype(np.float64)
+        found.update(cells_in(forecasts, [(s["city"], (s["rate"], s["rate"])) for s in setup["starts"]], names, truths, scored, window))
+    return found
+
+
+def choice_score(folder: Path) -> dict[str, object]:
+    names, truths, scored = event_inputs(OLD, OLDER, CROSSING)
+    table = cells_in(table_forecasts(OLD, Path("data/motion-02"), names, truths, scored), [(n, 0.0) for n in names], names, truths, scored, TUNING_WINDOW)[0.0]
+    out: dict[str, object] = {"streams": names, "table": float(np.mean(table))}
+    for design in DESIGNS:
+        for learner in ("oracle", "raw32"):
+            place = folder / "choice" / f"{learner}-{design}"
+            early = grouped_cells(place, CHOICE_GROUPS[learner], names, truths, scored, SELECTION_WINDOW)
+            late = grouped_cells(place, CHOICE_GROUPS[learner], names, truths, scored, TUNING_WINDOW)
+            if not late:
+                continue
+            key, errors = chosen(early, late)
+            entry: dict[str, object] = {"picked": key, "brier": float(np.mean(errors)), "late_by_key": {str(k): float(np.mean(v)) for k, v in late.items()}}
+            if learner == "oracle":
+                gate = versus(errors, table)
+                entry["gate"] = {**gate, "passes": bool(float(np.mean(table)) - float(np.mean(errors)) >= -GATE)}
+            else:
+                old_key, old_errors = chosen(old_raw32(names, truths, scored, SELECTION_WINDOW), old_raw32(names, truths, scored, TUNING_WINDOW))
+                entry["against_old_readout"] = {**versus(errors, old_errors), "old_picked": old_key, "old_brier": float(np.mean(old_errors))}
+            out[f"{learner}-{design}"] = entry
+    return out
 
 
 def inputs_of(folder: Path) -> tuple[list[str], dict[str, np.ndarray], dict[str, np.ndarray]]:
@@ -236,7 +309,9 @@ def score_step(folder: Path) -> dict[str, object]:
 
 def main() -> None:
     cli = argparse.ArgumentParser(description="The next version on fresh tuning streams: streams, the gate and the learners")
-    cli.add_argument("--step", choices=("streams", "kept", "run", "score"), required=True)
+    cli.add_argument("--step", choices=("streams", "kept", "run", "score", "choice", "choice-score"), required=True)
+    cli.add_argument("--learner", choices=tuple(CHOICE_GROUPS), default="oracle")
+    cli.add_argument("--design", choices=tuple(DESIGNS), default="thermometer")
     cli.add_argument("--variant", choices=tuple(CONFIGS), default="oracle")
     cli.add_argument("--group", type=int, default=0)
     cli.add_argument("--budget", type=float, default=200.0)
@@ -249,6 +324,11 @@ def main() -> None:
         result = kept_step(args.folder)
     elif args.step == "run":
         result = run_step(args.folder, args.variant, args.group, args.budget)
+    elif args.step == "choice":
+        result = choice_step(args.folder, args.learner, args.design, args.group, args.budget)
+    elif args.step == "choice-score":
+        result = choice_score(args.folder)
+        (args.folder / "choice-score.json").write_text(json.dumps(result, indent=1) + "\n")
     else:
         result = score_step(args.folder)
         (args.folder / "score.json").write_text(json.dumps(result, indent=1) + "\n")

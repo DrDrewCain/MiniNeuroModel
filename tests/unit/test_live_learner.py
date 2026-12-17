@@ -9,7 +9,8 @@ import torch
 
 from src.world.jepa import effective_rank
 from src.world.live_learner import (Config, Learner, StreamSet, adam_update, create_learner, decode_loss, final_weights, health_of, latent_scaled, layers, load_learner,
-                                    mlp, note_latents, picks, readout_loss_only, readout_of, save_learner, stream_set, tent_features, watch_until)
+                                    mlp, note_latents, picks, range_features, readout_loss_only, readout_of, readout_range, save_learner, stream_set, tent_features,
+                                    watch_until)
 from src.world.live_streams import EVENTS, Stream, episode_events, episode_stream
 from src.world.motion import MOVING_STAGES
 from tests.unit.test_live_streams import FIELDS, episode
@@ -378,3 +379,62 @@ def test_a_run_with_every_new_option_cut_into_pieces_and_resumed_equals_one_uncu
     assert resumed.latent_seen == whole.latent_seen and torch.equal(resumed.readout_rates, whole.readout_rates)
     for name in whole.params:
         assert torch.equal(whole.params[name], resumed.params[name])
+
+
+@pytest.mark.parametrize("encoding", ["thermometer", "tents", "fourier"])
+def test_range_features_tell_neighbouring_seconds_apart_on_a_range_of_32(encoding: str) -> None:
+    units = 33 if encoding == "tents" else 32
+    u = torch.tensor([[[17 / 32], [18 / 32]]], dtype=torch.float64)
+    found = range_features(u, encoding, units)
+    assert found.shape == (1, 2, units)
+    assert not torch.allclose(found[0, 0], found[0, 1])
+    if encoding == "thermometer":
+        assert int(found[0, 1].sum()) - int(found[0, 0].sum()) == 1 and set(found.flatten().tolist()) <= {0.0, 1.0}
+    if encoding == "tents":
+        assert float(found[0, 0, 17]) == 1.0 and float(found[0, 1, 17]) == 0.0 and float(found[0, 1, 18]) == 1.0
+        assert torch.allclose(found.sum(dim=-1), torch.ones(1, 2, dtype=torch.float64))
+    if encoding == "fourier":
+        k = torch.arange(1, 17, dtype=torch.float64)
+        assert torch.allclose(found[0, 0], torch.cat([torch.sin(torch.pi * k * 17 / 32), torch.cos(torch.pi * k * 17 / 32)]))
+
+
+def test_the_learner_tracks_each_frame_number_s_smallest_and_largest_value_seen_so_far() -> None:
+    found = event_streams([1, 2], 40, 0)
+    config = replace(small("raw", found), context=2, measures=(EVENTS[0],), encoding="tents", units=5)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [3e-3, 3e-3], [0.0, 0.0])
+    watch_until(learner, data, 30, budget=1e9)
+    assert np.allclose(learner.lowest, data.host[:, :30].min(axis=(1, 2))) and np.allclose(learner.highest, data.host[:, :30].max(axis=(1, 2)))
+
+
+def test_with_an_encoding_the_readout_adds_learned_weights_on_each_input_placed_on_its_running_range() -> None:
+    found = event_streams([1, 2], 40, 0)
+    config = replace(small("raw", found), context=2, measures=(EVENTS[0],), encoding="thermometer", units=8)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    learner = create_learner(config, data, [1, 2], [3e-3, 3e-3], [0.0, 0.0])
+    watch_until(learner, data, 30, budget=1e9)
+    features = torch.randn(2, 3, 2 * config.frame, generator=torch.Generator().manual_seed(5), dtype=torch.float64)
+    low, high = readout_range(learner, features)
+    mean = torch.tensor(learner.total / learner.seen)
+    spread = torch.tensor(np.sqrt(np.maximum(learner.squares / learner.seen - (learner.total / learner.seen) ** 2, 0.0)))
+    spread = torch.where(spread > 1e-6, spread, torch.ones_like(spread))
+    assert torch.allclose(low, ((torch.tensor(learner.lowest) - mean) / spread).repeat(1, 2), atol=1e-10)
+    assert torch.allclose(high, ((torch.tensor(learner.highest) - mean) / spread).repeat(1, 2), atol=1e-10)
+    u = ((features - low[:, None, :]) / (high - low).clamp(min=1e-6)[:, None, :]).clamp(0, 1)
+    expected = mlp(layers(learner.params, "readout"), features) + mlp(layers(learner.params, "tents"), range_features(u, "thermometer", 8))
+    assert torch.allclose(readout_of(learner, features), expected, atol=1e-10)
+
+
+def test_a_scaled_latent_run_with_range_tents_cut_and_resumed_equals_one_uncut_run(tmp_path: Path) -> None:
+    found = event_streams([1, 2], 50, 0)
+    config = replace(small("latent", found), context=6, measures=(EVENTS[0],), scale_latent=True, encoding="tents", units=9)
+    data = stream_set(found, torch.float64, torch.device("cpu"), config.measures, 5)
+    whole = create_learner(config, data, [1, 2], [1e-3, 3e-4], [0.5, 0.5], readout_rates=[3e-3, 1e-3])
+    watch_until(whole, data, 45, budget=1e9)
+    part = create_learner(config, data, [1, 2], [1e-3, 3e-4], [0.5, 0.5], readout_rates=[3e-3, 1e-3])
+    watch_until(part, data, 25, budget=1e9)
+    save_learner(part, tmp_path / "piece")
+    resumed = load_learner(tmp_path / "piece", data)
+    watch_until(resumed, data, 45, budget=1e9)
+    assert np.array_equal(np.nan_to_num(whole.forecasts, nan=-9.0), np.nan_to_num(resumed.forecasts, nan=-9.0))
+    assert np.array_equal(whole.latent_lowest, resumed.latent_lowest) and np.array_equal(whole.highest, resumed.highest)

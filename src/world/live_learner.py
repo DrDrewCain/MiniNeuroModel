@@ -43,6 +43,8 @@ class Config:
     decode_now: bool = False
     tents: int = 0
     scale_latent: bool = False
+    encoding: str = ""
+    units: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,10 @@ class Learner:
     latent_total: np.ndarray
     latent_squares: np.ndarray
     latent_seen: int
+    lowest: np.ndarray
+    highest: np.ndarray
+    latent_lowest: np.ndarray
+    latent_highest: np.ndarray
 
 
 def chances_of(measures: tuple[str, ...]) -> list[int]:
@@ -111,8 +117,8 @@ def layer_sizes(config: Config, decoding: bool) -> dict[str, list[int]]:
     inputs = config.context * config.frame
     read = inputs if config.kind == "raw" else config.latent
     sizes = {"readout": [read, config.readout, len(config.measures)]}
-    if config.tents:
-        sizes["tents"] = [read * config.tents, len(config.measures)]
+    if config.tents or config.encoding:
+        sizes["tents"] = [read * (config.tents or config.units), len(config.measures)]
     if config.kind != "raw":
         sizes["encoder"] = [inputs, config.width, config.width, config.latent]
     if config.kind == "latent" and config.watch:
@@ -159,7 +165,9 @@ def create_learner(config: Config, data: StreamSet, seeds: list[int], rates: lis
                    second={k: torch.zeros_like(v) for k, v in learned.items()}, steps={p: np.zeros(starts, dtype=np.int64) for p in PARTS},
                    total=np.zeros((starts, features)), squares=np.zeros((starts, features)), seen=0,
                    forecasts=np.full(data.valid.shape + (len(config.measures),), np.nan, dtype=np.float32), health=[], next_second=0,
-                   latent_total=np.zeros((starts, config.latent)), latent_squares=np.zeros((starts, config.latent)), latent_seen=0)
+                   latent_total=np.zeros((starts, config.latent)), latent_squares=np.zeros((starts, config.latent)), latent_seen=0,
+                   lowest=np.full((starts, features), np.inf), highest=np.full((starts, features), -np.inf),
+                   latent_lowest=np.full((starts, config.latent), np.inf), latent_highest=np.full((starts, config.latent), -np.inf))
 
 
 def adam_update(param: torch.Tensor, grad: torch.Tensor, first: torch.Tensor, second: torch.Tensor, rate: torch.Tensor, steps: np.ndarray,
@@ -274,11 +282,47 @@ def note_latents(learner: Learner, z: torch.Tensor) -> None:
     learner.latent_total += found.sum(axis=1)
     learner.latent_squares += (found ** 2).sum(axis=1)
     learner.latent_seen += found.shape[1]
+    learner.latent_lowest = np.minimum(learner.latent_lowest, found.min(axis=1))
+    learner.latent_highest = np.maximum(learner.latent_highest, found.max(axis=1))
 
 
 def latent_scaled(learner: Learner, z: torch.Tensor) -> torch.Tensor:
     mean, spread = scale_of(learner.latent_total, learner.latent_squares, learner.latent_seen, z.device, z.dtype)
     return (z - mean[:, None, :]) / spread[:, None, :]
+
+
+def range_features(u: torch.Tensor, encoding: str, units: int) -> torch.Tensor:
+    if encoding == "thermometer":
+        thresholds = (torch.arange(1, units + 1, dtype=u.dtype, device=u.device) - 0.5) / units
+        return (u.unsqueeze(-1) > thresholds).to(u.dtype).reshape(u.shape[0], u.shape[1], -1)
+    if encoding == "tents":
+        centres = torch.arange(units, dtype=u.dtype, device=u.device) / (units - 1)
+        return torch.relu(1 - (u.unsqueeze(-1) - centres).abs() * (units - 1)).reshape(u.shape[0], u.shape[1], -1)
+    if encoding == "fourier":
+        angles = torch.pi * u.unsqueeze(-1) * torch.arange(1, units // 2 + 1, dtype=u.dtype, device=u.device)
+        return torch.cat([torch.sin(angles), torch.cos(angles)], dim=-1).reshape(u.shape[0], u.shape[1], -1)
+    raise ValueError(f"no encoding named {encoding}")
+
+
+def readout_range(learner: Learner, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    config = learner.config
+    if config.kind == "raw":
+        mean, spread = scale_of(learner.total, learner.squares, learner.seen, x.device, x.dtype)
+        low = (torch.tensor(learner.lowest, dtype=x.dtype, device=x.device) - mean) / spread
+        high = (torch.tensor(learner.highest, dtype=x.dtype, device=x.device) - mean) / spread
+        return low.repeat(1, config.context), high.repeat(1, config.context)
+    low = torch.tensor(learner.latent_lowest, dtype=x.dtype, device=x.device)
+    high = torch.tensor(learner.latent_highest, dtype=x.dtype, device=x.device)
+    if not config.scale_latent:
+        return low, high
+    mean, spread = scale_of(learner.latent_total, learner.latent_squares, learner.latent_seen, x.device, x.dtype)
+    return (low - mean) / spread, (high - mean) / spread
+
+
+def encoded(learner: Learner, x: torch.Tensor) -> torch.Tensor:
+    low, high = readout_range(learner, x)
+    u = ((x - low[:, None, :]) / (high - low).clamp(min=1e-6)[:, None, :]).clamp(0, 1)
+    return range_features(u, learner.config.encoding, learner.config.units)
 
 
 def readout_of(learner: Learner, features: torch.Tensor) -> torch.Tensor:
@@ -287,6 +331,8 @@ def readout_of(learner: Learner, features: torch.Tensor) -> torch.Tensor:
     out = mlp(layers(learner.params, "readout"), x)
     if config.tents:
         out = out + mlp(layers(learner.params, "tents"), tent_features(x, config.tents))
+    if config.encoding:
+        out = out + mlp(layers(learner.params, "tents"), encoded(learner, x))
     return out
 
 
@@ -370,6 +416,8 @@ def see(learner: Learner, data: StreamSet, second: int) -> None:
     learner.total += now.sum(axis=1)
     learner.squares += (now ** 2).sum(axis=1)
     learner.seen += now.shape[1]
+    learner.lowest = np.minimum(learner.lowest, now.min(axis=1))
+    learner.highest = np.maximum(learner.highest, now.max(axis=1))
 
 
 @torch.no_grad()
@@ -381,7 +429,7 @@ def forecast(learner: Learner, data: StreamSet, second: int) -> None:
     window = data.frames[:, second - context + 1: second + 1].permute(0, 2, 1, 3)
     flat = ((window - mean[:, None, None, :]) / spread[:, None, None, :]).reshape(window.shape[0], window.shape[1], -1)
     features = features_of(learner, flat)
-    if learner.config.scale_latent and learner.config.kind != "raw":
+    if (learner.config.scale_latent or learner.config.encoding) and learner.config.kind != "raw":
         note_latents(learner, features)
     out = readout_of(learner, features)
     centre, scale = progress_now(data, second, out)
@@ -461,7 +509,8 @@ def save_learner(learner: Learner, path: Path) -> None:
              "first": {k: v.cpu() for k, v in learner.first.items()}, "second": {k: v.cpu() for k, v in learner.second.items()},
              "steps": {k: v.tolist() for k, v in learner.steps.items()}, "total": learner.total, "squares": learner.squares, "seen": learner.seen,
              "health": json.dumps(learner.health), "next_second": learner.next_second, "latent_total": learner.latent_total, "latent_squares": learner.latent_squares,
-             "latent_seen": learner.latent_seen}
+             "latent_seen": learner.latent_seen, "lowest": learner.lowest, "highest": learner.highest, "latent_lowest": learner.latent_lowest,
+             "latent_highest": learner.latent_highest}
     torch.save(state, path / "state.tmp")
     np.save(path / "forecasts.tmp.npy", learner.forecasts)
     (path / "forecasts.tmp.npy").replace(path / "forecasts.npy")
@@ -485,4 +534,8 @@ def load_learner(path: Path, data: StreamSet) -> Learner:
                    squares=np.asarray(state["squares"]), seen=int(state["seen"]), forecasts=np.load(path / "forecasts.npy"),
                    health=list(json.loads(state["health"])), next_second=int(state["next_second"]),
                    latent_total=np.asarray(state.get("latent_total", np.zeros((starts, config.latent)))),
-                   latent_squares=np.asarray(state.get("latent_squares", np.zeros((starts, config.latent)))), latent_seen=int(state.get("latent_seen", 0)))
+                   latent_squares=np.asarray(state.get("latent_squares", np.zeros((starts, config.latent)))), latent_seen=int(state.get("latent_seen", 0)),
+                   lowest=np.asarray(state.get("lowest", np.full(np.shape(state["total"]), np.inf))),
+                   highest=np.asarray(state.get("highest", np.full(np.shape(state["total"]), -np.inf))),
+                   latent_lowest=np.asarray(state.get("latent_lowest", np.full((starts, config.latent), np.inf))),
+                   latent_highest=np.asarray(state.get("latent_highest", np.full((starts, config.latent), -np.inf))))
