@@ -1,0 +1,77 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,GATE} from "../../scripts/stated_number.js";
+
+const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
+const sd=xs=>{const m=mean(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
+
+test("the comparison is fixed: at least 10, the last 40, z 1.28, and it closes at zero or less",()=>{
+  assert.deepEqual(GATE,{least:10,window:40,z:1.28});
+  const gate=createGate();
+  for(let n=1;n<=9;n++)gateStep(gate,{seq:n,planner:5,minimac:4});
+  assert.equal(gate.open,false,"nine deliveries are not enough, however clear");
+  gateStep(gate,{seq:10,planner:5,minimac:4});
+  assert.equal(gate.open,true);
+  assert.equal(gate.first,10);
+  gateStep(gate,{seq:11,planner:1,minimac:null});
+  assert.equal(gate.seen,11,"a delivery without MiniMac's number is counted but not compared");
+  assert.equal(gate.rows.length,10);
+  for(let n=12;n<=21;n++)gateStep(gate,{seq:n,planner:4,minimac:5});
+  assert.equal(gate.open,false,"once the mean is zero it closes");
+  assert.equal(gate.first,10,"the first opening is kept");
+});
+
+test("it opens only when the lower bound of the gain is above zero, and stays open while the mean is",()=>{
+  const gains=[3,-2,4,-1,2,3,-3,5,1,-2,2,2];
+  const gate=createGate(),expected=[];
+  let open=false;
+  gains.forEach((d,i)=>{
+    gateStep(gate,{seq:i+1,planner:10,minimac:10-d});
+    const kept=gains.slice(0,i+1).slice(-40),m=mean(kept),lower=kept.length>1?m-1.28*sd(kept)/Math.sqrt(kept.length):-Infinity;
+    open=open?m>0:kept.length>=10&&lower>0;
+    expected.push(open);
+    assert.equal(gate.open,open,"after "+(i+1));
+  });
+  assert.ok(expected.includes(false));
+  const long=createGate();
+  for(let n=1;n<=60;n++)gateStep(long,{seq:n,planner:n<=20?1:10,minimac:n<=20?10:1});
+  assert.equal(long.rows.length,40,"only the last 40 count");
+  assert.equal(long.open,true,"the 20 bad ones at the start have left the window");
+});
+
+test("lately is both errors over the deliveries the comparison used",()=>{
+  const gate=createGate();
+  assert.equal(latelyOf(gate),null);
+  gateStep(gate,{seq:1,planner:30,minimac:20});
+  gateStep(gate,{seq:2,planner:20,minimac:28});
+  gateStep(gate,{seq:3,planner:9,minimac:null});
+  assert.deepEqual(latelyOf(gate),{count:2,minimac:24,planner:25});
+});
+
+test("the joined number weighs MiniMac and the plain numbers by how right each has lately been, and falls back to the plain numbers",()=>{
+  const raw={seconds:100,energy:4},hidden={seconds:80,energy:6};
+  const both=blendOf(raw,hidden,{hidden:{seconds:[10,30],energy:[1]},raw:{seconds:[40],energy:[1]}});
+  const a=1/20,b=1/40;
+  assert.equal(both.estimate.seconds,(a*80+b*100)/(a+b));
+  assert.equal(both.share.seconds,a/(a+b));
+  assert.equal(both.estimate.energy,(1*6+1*4)/2);
+  assert.equal(both.share.energy,.5);
+  const unread=blendOf(raw,null,{hidden:{seconds:[10],energy:[1]},raw:{seconds:[40],energy:[1]}});
+  assert.deepEqual(unread,{estimate:raw,share:{seconds:0,energy:0}});
+  const young=blendOf(raw,hidden,{hidden:{seconds:[],energy:[]},raw:{seconds:[40],energy:[1]}});
+  assert.deepEqual(young,{estimate:raw,share:{seconds:0,energy:0}},"before MiniMac has been scored, the plain numbers alone");
+  assert.equal(blendOf(null,hidden,{hidden:{seconds:[1],energy:[1]},raw:{seconds:[1],energy:[1]}}),null);
+});
+
+test("the planner's number is its quote less its usual miss, and the bare quote before the first",()=>{
+  assert.deepEqual(plannerNumber({seconds:125,energy:4},null),{seconds:125,energy:4});
+  assert.deepEqual(plannerNumber({seconds:125,energy:4},{seconds:40,energy:1,count:2}),{seconds:105,energy:3.5});
+});
+
+test("each side is chosen by its own comparison",()=>{
+  const open=createGate(),closed=createGate();
+  for(let n=1;n<=10;n++){gateStep(open,{seq:n,planner:5,minimac:4});gateStep(closed,{seq:n,planner:4,minimac:5});}
+  assert.equal(sideOf({seconds:open,energy:closed}).seconds,"minimac");
+  assert.equal(sideOf({seconds:open,energy:closed}).energy,"planner");
+  assert.deepEqual(sideOf(null),{seconds:"planner",energy:"planner"});
+});

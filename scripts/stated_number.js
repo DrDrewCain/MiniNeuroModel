@@ -1,0 +1,78 @@
+// @ts-check
+export const GATE=Object.freeze({least:10,window:40,z:1.28});
+export const TARGETS=Object.freeze(/** @type {const} */(["seconds","energy"]));
+
+/** @typedef {{seconds:number,energy:number}} Estimate */
+/** @typedef {"seconds"|"energy"} Target */
+/** @typedef {"minimac"|"planner"} Whose */
+/** @typedef {{seq:number,planner:number,minimac:number}} Compared */
+/** @typedef {{open:boolean,first:number|null,seen:number,rows:Compared[]}} Gate */
+/** @typedef {{seconds:Gate,energy:Gate}} Gates */
+/** @typedef {{seconds:number[],energy:number[]}} Window */
+/** @typedef {{count:number,minimac:number,planner:number}} Lately */
+/** @typedef {{seconds:number,energy:number,count:number}} Usual */
+
+/** @param {number[]} xs */
+export const meanOf=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
+/** @param {number[]} xs */
+const spreadOf=xs=>{const m=meanOf(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
+
+/** @returns {Gate} */
+export const createGate=()=>({open:false,first:null,seen:0,rows:[]});
+/** @returns {Gates} */
+export const createGates=()=>({seconds:createGate(),energy:createGate()});
+
+/** @param {Compared[]} rows @param {boolean} open */
+export function opensWith(rows,open){
+  const gains=rows.map(row=>row.planner-row.minimac),n=gains.length,m=n?meanOf(gains):0;
+  const lower=n>1?m-GATE.z*spreadOf(gains)/Math.sqrt(n):-Infinity;
+  return open?m>0:n>=GATE.least&&lower>0;
+}
+
+/** @param {Gate} gate @param {Compared} compared */
+export function remember(gate,compared){
+  gate.rows.push(compared);
+  if(gate.rows.length>GATE.window)gate.rows.shift();
+}
+
+/** @param {Gate} gate @param {{seq:number,planner:number,minimac:number|null}} delivery */
+export function gateStep(gate,{seq,planner,minimac}){
+  gate.seen++;
+  if(minimac!==null)remember(gate,{seq,planner,minimac});
+  const next=opensWith(gate.rows,gate.open);
+  if(next&&!gate.open&&gate.first===null)gate.first=gate.seen;
+  gate.open=next;
+  return gate;
+}
+
+/** @param {Gate} gate @returns {Lately|null} */
+export function latelyOf(gate){
+  if(!gate.rows.length)return null;
+  return {count:gate.rows.length,minimac:meanOf(gate.rows.map(row=>row.minimac)),planner:meanOf(gate.rows.map(row=>row.planner))};
+}
+
+/** @param {Estimate|null} raw @param {Estimate|null} hidden @param {{hidden:Window,raw:Window}} windows @returns {{estimate:Estimate,share:Estimate}|null} */
+export function blendOf(raw,hidden,windows){
+  if(!raw)return null;
+  if(!hidden)return {estimate:{seconds:raw.seconds,energy:raw.energy},share:{seconds:0,energy:0}};
+  /** @param {Target} target @returns {[number,number]} */
+  const one=target=>{
+    const h=windows.hidden[target],r=windows.raw[target];
+    if(!h.length||!r.length)return [raw[target],0];
+    const a=1/Math.max(meanOf(h),1e-9),b=1/Math.max(meanOf(r),1e-9);
+    return [(a*hidden[target]+b*raw[target])/(a+b),a/(a+b)];
+  };
+  const [seconds,shareSeconds]=one("seconds"),[energy,shareEnergy]=one("energy");
+  return {estimate:{seconds,energy},share:{seconds:shareSeconds,energy:shareEnergy}};
+}
+
+/** @param {Estimate} quote @param {Usual|null|undefined} usual @returns {Estimate} */
+export function plannerNumber(quote,usual){
+  if(!usual?.count)return {seconds:quote.seconds,energy:quote.energy};
+  return {seconds:quote.seconds-usual.seconds/usual.count,energy:quote.energy-usual.energy/usual.count};
+}
+
+/** @param {Gates|null|undefined} gates @returns {{seconds:Whose,energy:Whose}} */
+export function sideOf(gates){
+  return {seconds:gates?.seconds.open?"minimac":"planner",energy:gates?.energy.open?"minimac":"planner"};
+}
