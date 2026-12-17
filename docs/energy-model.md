@@ -341,6 +341,8 @@ Two estimates are also marked as such: the cold battery curve above, and the 21 
 
 **Fleet-wide commands are not checked against the wind.** Sending all drones somewhere, home or back to survey does not consult the rated wind. Deliveries and commands to single drones do.
 
+**The flight planner does not look at the wind.** It plans a carrier's track without the wind, and the rated wind is judged only on the straight leg before a route is given or after charging, so a drone already in the air may fly a leg in wind above its rating, and its trip then teaches like any other. Next, the planner is to check the wind along the track it has planned, at its true heights, take a lower way if there is one, and only otherwise wait for the wind, a wait that then counts as wind.
+
 **The winch gap.**
 - The winch hovers 3.0 s at each stop where a parcel is handled.
 - The expected price counts it. The cautious price and the time quote do not.
