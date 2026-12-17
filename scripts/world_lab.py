@@ -27,6 +27,7 @@ from src.continual.robot_vision import FRAME_BYTES, PIXELS, detect
 from src.continual.robot_world import LAYOUT, Pose, overlaps
 from src.continual.site_drive import route
 from scripts.robot_lab import load_model
+from scripts.thought_store import REQUEST_LIMIT, StoreFull, ThoughtStore, parse_batch
 from scripts.weather_feed import WeatherFeed, city_table, open_meteo, respond
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -485,7 +486,7 @@ def write_report(directory: Path, name: str, data: bytes) -> None:
 class Lab:
     def __init__(self, three: bytes, library: Library, reports: Path = REPORTS, camera: Model | None = None,
                  frames: Path = FRAMES, snapshots: Path | None = None, cities: Path = CITIES,
-                 weather: WeatherFeed | None = None):
+                 weather: WeatherFeed | None = None, thoughts: ThoughtStore | None = None):
         if sha256(three).hexdigest() != THREE_HASH:
             raise ValueError("Expected the local Three.js 0.169.0 module")
         self.three = three
@@ -498,6 +499,7 @@ class Lab:
         self.lock = threading.Lock()
         self.layouts: dict[str, bytes] = {}
         self.weather = weather
+        self.thoughts = thoughts
 
     def register(self, raw: bytes) -> bytes:
         key = sha256(raw).hexdigest()
@@ -673,6 +675,25 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
             else:
                 self.send_error(404)
 
+        def keep_thoughts(self, store: ThoughtStore) -> None:
+            raw = self.sized(REQUEST_LIMIT, JSON)
+            try:
+                records = parse_batch(raw) if raw is not None else None
+            except ValueError:
+                records = None
+            if records is None:
+                self.send_error(400)
+                return
+            try:
+                kept, known = store.append(records)
+            except StoreFull:
+                self.send_error(507)
+                return
+            except OSError:
+                self.send_error(500)
+                return
+            self.send(encode(dict(kept=kept, known=known)), JSON)
+
         def do_POST(self) -> None:
             path = self.path
             if path == "/route":
@@ -725,6 +746,8 @@ def handler(lab: Lab, page: Path = PAGE, engine: Path = ENGINE, checks: Path = C
                 with lab.lock:
                     write_report(lab.reports, path[len("/report/"):], raw)
                 self.send(b"{}", JSON)
+            elif path == "/thoughts" and lab.thoughts is not None:
+                self.keep_thoughts(lab.thoughts)
             elif path == "/snapshot" and lab.snapshots is not None:
                 raw = self.sized(MAX_SNAPSHOT, "image/png")
                 shot = self.headers.get("X-Shot", "")
@@ -751,12 +774,14 @@ def main() -> None:
     parser.add_argument("--three", type=Path, default=THREE)
     parser.add_argument("--snapshots", type=Path, help="Accept PNG snapshots from the page into this directory")
     parser.add_argument("--no-live-weather", action="store_true", help="Never ask Open-Meteo; the page runs seeded weather")
+    parser.add_argument("--thoughts", type=Path, help="Append MiniMac's decisions from the page to daily files here")
     args = parser.parse_args()
     if args.port in RESERVED or not 1024 <= args.port <= 65535:
         parser.error("Choose a free port outside 7448-7452, 7461 and 7462")
     try:
         lab = Lab(args.three.read_bytes(), Library(), camera=load_camera(), snapshots=args.snapshots,
-                  weather=None if args.no_live_weather else WeatherFeed(city_table(CITIES / "index.json"), open_meteo))
+                  weather=None if args.no_live_weather else WeatherFeed(city_table(CITIES / "index.json"), open_meteo),
+                  thoughts=None if args.thoughts is None else ThoughtStore(args.thoughts))
     except (OSError, ValueError) as error:
         parser.error(str(error))
         return

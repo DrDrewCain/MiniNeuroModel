@@ -1,13 +1,20 @@
 import json
 import os
+import socket
+import sys
+import threading
+from collections.abc import Iterator
 from datetime import date
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from scripts import thought_store
+from scripts import thought_store, world_lab
 from scripts.thought_store import (BATCH, RECORD_LIMIT, REQUEST_LIMIT, StoreFull, ThoughtStore, line_of, parse_batch,
                                    read_thoughts, thought_problem)
+from scripts.world_lab import THREE, Lab, Library, handler, serve
 
 VISIT = "0123456789abcdef0123456789abcdef"
 MODEL = "06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357"
@@ -279,3 +286,171 @@ def test_the_reader_joins_by_id_first_wins_and_counts_the_rest(tmp_path: Path) -
 def test_the_reader_of_a_missing_directory_reports_nothing() -> None:
     reading = read_thoughts(Path("/nonexistent/thoughts"))
     assert reading.pairs == [] and reading.counts["decisions"] == 0
+
+
+@pytest.fixture
+def served(tmp_path: Path) -> Iterator[tuple[int, Path]]:
+    folder = tmp_path / "thoughts"
+    lab = Lab(THREE.read_bytes(), Library(tmp_path / "models"), reports=tmp_path / "reports", frames=tmp_path,
+              thoughts=ThoughtStore(folder, today=lambda: TODAY))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(lab))
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port, folder
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def post(port: int, data: bytes, **changes: str | None) -> tuple[int, bytes]:
+    headers: dict[str, str | None] = {"Host": f"127.0.0.1:{port}", "X-MiniMac": "1", "Content-Type": "application/json",
+                                      "Content-Length": str(len(data))}
+    headers.update({key.replace("_", "-"): value for key, value in changes.items()})
+    connection = HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        connection.request("POST", "/thoughts", body=data, headers={k: v for k, v in headers.items() if v is not None})
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def raw_request(port: int, head: bytes) -> int:
+    with socket.create_connection(("127.0.0.1", port), timeout=20) as connection:
+        connection.sendall(head)
+        received = b""
+        while chunk := connection.recv(65536):
+            received += chunk
+    return int(received.split(b" ", 2)[1])
+
+
+def written(folder: Path) -> bytes:
+    path = folder / "2026-12-16.jsonl"
+    return path.read_bytes() if path.exists() else b""
+
+
+def test_the_route_keeps_a_batch_and_answers_how_many_were_new(served: tuple[int, Path]) -> None:
+    port, folder = served
+    assert post(port, body(decision(), outcome())) == (200, b'{"kept":2,"known":0}')
+    assert post(port, body(decision(), outcome())) == (200, b'{"kept":0,"known":2}')
+    assert written(folder) == line_of(decision()) + line_of(outcome())
+
+
+def test_the_route_has_no_way_to_read_the_files_back(served: tuple[int, Path]) -> None:
+    port, _ = served
+    post(port, body(decision()))
+    connection = HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        connection.request("GET", "/thoughts", headers={"Host": f"127.0.0.1:{port}"})
+        assert connection.getresponse().status == 404
+    finally:
+        connection.close()
+
+
+GUARDS: dict[str, dict[str, str | None]] = {
+    "no MiniMac header": {"X_MiniMac": None},
+    "a different MiniMac header": {"X_MiniMac": "2"},
+    "plain text": {"Content_Type": "text/plain"},
+    "JSON with a charset": {"Content_Type": "application/json; charset=utf-8"},
+    "another origin": {"Origin": "http://evil.example"},
+    "another local port": {"Origin": "http://127.0.0.1:1"},
+    "a name for the host": {"Host": "localhost"},
+    "a cross-site fetch": {"Sec_Fetch_Site": "cross-site"},
+    "a same-site fetch": {"Sec_Fetch_Site": "same-site"},
+    "a padded length": {"Content_Length": "0{size}"},
+    "chunked transfer": {"Transfer_Encoding": "chunked"},
+}
+
+
+@pytest.mark.parametrize("name", GUARDS)
+def test_a_request_outside_the_guards_is_refused_and_writes_nothing(served: tuple[int, Path], name: str) -> None:
+    port, folder = served
+    data = body(decision())
+    changes: dict[str, str | None] = {key: None if value is None else value.format(size=len(data))
+                                      for key, value in GUARDS[name].items()}
+    if changes.get("Host") == "localhost":
+        changes["Host"] = f"localhost:{port}"
+    status, _ = post(port, data, **changes)
+    assert status in (400, 403) and written(folder) == b""
+
+
+def test_a_refused_record_refuses_the_whole_request(served: tuple[int, Path]) -> None:
+    port, folder = served
+    assert post(port, body(decision(), decision(order="T2", extra=1)))[0] == 400
+    assert written(folder) == b""
+
+
+def test_the_request_limit_is_exact(served: tuple[int, Path]) -> None:
+    port, folder = served
+    data = body(decision())
+    assert post(port, data + b" " * (REQUEST_LIMIT - len(data)))[0] == 200
+    head = (f"POST /thoughts HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-MiniMac: 1\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {REQUEST_LIMIT + 1}\r\nConnection: close\r\n\r\n").encode()
+    assert raw_request(port, head) == 400
+    assert written(folder) == line_of(decision())
+
+
+def test_a_full_store_answers_507_and_writes_nothing(tmp_path: Path) -> None:
+    folder = tmp_path / "thoughts"
+    lab = Lab(THREE.read_bytes(), Library(tmp_path / "models"), frames=tmp_path,
+              thoughts=ThoughtStore(folder, day_limit=100, today=lambda: TODAY))
+    server = serve(lab, 0)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
+    try:
+        assert post(server.server_port, body(decision()))[0] == 507
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert written(folder) == b""
+
+
+def test_a_failed_write_is_a_server_error_and_never_follows_a_link(served: tuple[int, Path], tmp_path: Path) -> None:
+    port, folder = served
+    target = tmp_path / "elsewhere.txt"
+    target.write_bytes(b"keep\n")
+    (folder / "2026-12-16.jsonl").symlink_to(target)
+    assert post(port, body(decision()))[0] == 500
+    assert target.read_bytes() == b"keep\n"
+
+
+def test_the_route_is_off_without_the_option(tmp_path: Path) -> None:
+    lab = Lab(THREE.read_bytes(), Library(tmp_path / "models"), frames=tmp_path)
+    server = serve(lab, 0)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
+    try:
+        assert post(server.server_port, body(decision()))[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert lab.thoughts is None
+
+
+class Captured:
+    server_port = 0
+
+    def __init__(self, labs: list[Lab], lab: Lab) -> None:
+        labs.append(lab)
+
+    def __enter__(self) -> "Captured":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def serve_forever(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_the_option_names_the_directory_and_the_store_is_off_without_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: bool) -> None:
+    labs: list[Lab] = []
+    monkeypatch.setattr(world_lab, "serve", lambda lab, port: Captured(labs, lab))
+    folder = tmp_path / "kept" / "thoughts"
+    option = ["--thoughts", str(folder)] if given else []
+    monkeypatch.setattr(sys, "argv", ["world_lab", "--port", "7499", "--no-live-weather", *option])
+    world_lab.main()
+    thoughts = labs[0].thoughts
+    assert (thoughts is not None and thoughts.directory == folder and folder.is_dir()) if given else thoughts is None
