@@ -565,3 +565,37 @@ Each at its best rate, paired by stream, 95% intervals. Each difference is oppon
 - **Blocked within 3 s is a question about the present frame.** Its definition is own speed under 0.2 m/s while pace asks to move. A learner reading the 96 numbers directly gets there fastest.
 - **Watching, as set up here,** keeps what is predictable over 8 seconds and drops what the predictor is handed (the pace) or what changes fast (own speed, accelerations, the bodies' velocities).
 - **Even the labels cannot make a latent beat raw** in an hour from nothing. So this question cannot show what a world model is worth.
+
+## Where a latent could know more than this second's 96 numbers
+
+- **A longer past.** The frame says that a crossing is closed, not for how long. The light's timing is hidden (`crossing_change` is never read), but its past shows in the stream.
+  - In episode 3 of six tuning cities there are 2,105 moments with a closed crossing within 30 m. The share that opens within 5 s is 0.42 when it has been closed for under 5 s, 0.11 at 5 to 15 s, and 0.65 at 15 to 30 s.
+  - This is a rough count: "closed so far" restarts whenever the crossing's distance jumps.
+  - The same goes for how long a body ahead has stood still, and for the machine's own recent stops.
+  - For blocked within 3 s the past adds little: context 4 did not help cold in tuning, and raw learning live on one second already beats constant velocity.
+- **The other machines.** One learner serves four machines, but each frame holds only what its own machine senses. What another machine saw further along a shared route is in no frame. A latent could only know it by reading the other machines' frames at the same second.
+- **Places seen before.** The frame has no absolute position (the heading and time are dropped, and the goal and path are relative). So nothing can tie a memory to a place, such as a crossing that blocks often, unless a position or place key is added to the input.
+
+## Proposal
+
+**Change the question openly, with the owner knowing, to one where the past holds part of the answer and this second does not.**
+- **The new question:** whether the crossing ahead opens within 5 s, for moments with a closed crossing within 30 m. It is scored by the Brier score, and blocked within 8 s is the secondary.
+  - Both are known from the stream 5 or 8 s later, and nothing hidden is read.
+- **The order:**
+  1. **On the tuning streams first, a check that the past helps at all.** Raw learning live with context 1, 4 and 32 on the new question. If 32 seconds do not beat one, the question is not fair either, and it stops there.
+  2. **Then the learner, fixed on the tuning streams.**
+     - Its latent is carried from second to second, so that it can hold the past.
+     - It is trained by watching, with the readout's gradient stopped.
+     - Its opponents: raw learning live with the same 32 seconds as numbers (so it cannot know less than the latent), raw learning live with context 4, the plain rate, and the rate given how long the crossing has been closed, as context only.
+     - It earns its place only by beating raw learning live with 32 seconds. That is the fair test: a compressed memory learned live against the same past fed in whole.
+  3. **Then one run on cities never scored in any live run:** Mumbai, Paris, São Paulo and Tokyo, episodes 1 to 20.
+     - They are not tuning cities and not the held four. The 29-city encoder training saw them, which matters only for a warm learner, not for one starting cold.
+- **Disk.**
+  - 80 new stream files take about 0.55 GB (6.8 MB each).
+  - Four learners on 80 starts take about 1.5 GB. Starts with a switch would double the runs.
+  - With 15 GB free, nothing has to go.
+  - If space is needed, the candidates are, for the coordinator to decide:
+    - `data/latent-01/train-frames.npy` (2.3 GB, needed only for warm pretraining, now parked);
+    - the held runs' `state.pt` files (about 1.3 GB; the forecasts are kept);
+    - the tuning and cause runs' `state.pt` files (about 0.5 GB).
+  - Nothing was deleted. My own temporary files are scripts of under 1 MB.
