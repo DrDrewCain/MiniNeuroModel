@@ -7,7 +7,7 @@ const origin = "http://127.0.0.1:" + (process.env.PORT || "7465") + "/";
 const visit = origin + (process.env.QUERY || "?place=Chicago&rate=4");
 const kept = process.env.THOUGHTS || "";
 const shots = process.env.SHOTS || "";
-const UNDER_WAY = /MiniMac (expects .+? did not affect the choice\.|has read this order and has no \w+ lessons yet\.)/;
+const UNDER_WAY = /(MiniMac|The route planner) expects [^\n]+?\.(?=\s|$)|MiniMac (is reading|has not read) this order( yet)?\.[^\n]*/;
 const deadline = Number(process.env.TRIP_MS || 170000);
 
 async function openPage(context, url, errors) {
@@ -96,12 +96,13 @@ async function clickedPlaces(page) {
     const sheet = page.locator("#decisionRecord .dv-sheet:not([hidden])");
     await sheet.waitFor({timeout: 5000});
     const result = (await sheet.locator(".dv-result").innerText()).split("\n");
-    said.push({why: entry.why, line: text, result});
+    said.push({why: entry.why, line: text, title: await sheet.locator("h1").innerText(), result});
     await shoot(page, entry.why === "called off" ? "visit-called-off.png" : "visit.png");
     await page.keyboard.press("Escape");
     await page.locator("#decisionRecord .dv-record").waitFor({timeout: 5000});
   }
-  for (const {why, line, result} of said) {
+  for (const {why, line, title, result} of said) {
+    assert.match(title, /^Why [A-Z]+\d+ was sent there$/);
     if (why === "called off") {
       assert.match(line, / · called off$/);
       assert.equal(result[0], "Called off before it arrived.");
@@ -110,7 +111,7 @@ async function clickedPlaces(page) {
     const took = / · arrived after (.+)$/.exec(line)?.[1];
     assert.ok(took, "the line says when the place was reached: " + line);
     assert.ok(result[0].startsWith("Arrived after " + took.replace(/\u00a0/g, " ") + " "), result[0]);
-    assert.equal(result.at(-1), "MiniMac did not learn from it: the order was placed by hand.");
+    assert.equal(result.at(-1), "MiniMac did not learn from it: the place was chosen by hand.");
   }
   for (const entry of ends) assert.deepEqual(serverLines(entry.id).map(record => record.type), ["decision", "outcome"], "the server keeps the visit's decision and its end");
   await page.keyboard.press("Escape");
@@ -198,12 +199,17 @@ async function verify(browser) {
   const madeBefore = (await decisions(page)).written;
   await until(async () => (await decisions(page)).written > madeBefore || null, 60000, "another decision while one is read");
   await page.waitForTimeout(300);
-  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.heldEscapes = []; document.addEventListener("keydown", event => { if (event.key === "Escape") window.heldEscapes.push(event.repeat); }, {capture: true}); });
+  await page.keyboard.down("Escape");
   await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
   focusBack(await focusOf(page), readId, "after another decision came");
-  await page.keyboard.press("Escape");
+  await page.keyboard.down("Escape");
   await page.locator("#observatory").waitFor({state: "hidden", timeout: 5000});
-  assert.equal(await page.locator("#halt").textContent(), "Stop", "the second Escape closes the Observatory and leaves the fleet flying");
+  await page.keyboard.down("Escape");
+  await page.waitForTimeout(400);
+  await page.keyboard.up("Escape");
+  assert.deepEqual(await page.evaluate(() => window.heldEscapes), [false, true, true], "the held key sends one press and then repeats");
+  assert.equal(await page.locator("#halt").textContent(), "Stop", "a held Escape closes the decision and the Observatory and never stops the fleet");
   await page.click('button[data-view="observatory"]');
   await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
   await until(async () => { const now = await decisions(page); return now.written > 10 && now.latest.filter(entry => entry.ended).length >= 3 || null; }, 120000, "more than one piece of decisions, three of them ended");
@@ -216,12 +222,12 @@ async function verify(browser) {
   if (await going.count()) {
     await going.click();
     await sheet.waitFor({timeout: 5000});
-    expects = await until(async () => /MiniMac expects .+? did not affect the choice\./.exec(await sheet.innerText())?.[0] ?? null, 40000, "MiniMac's own number").catch(() => null);
+    expects = await until(async () => UNDER_WAY.exec(await sheet.innerText())?.[0] ?? null, 40000, "the stated number").catch(() => null);
     if (expects) await shoot(page, "expects.png");
     await page.keyboard.press("Escape");
     await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
   }
-  assert.ok(underWay || expects, "MiniMac's number or its reading shows on a trip under way");
+  assert.ok(underWay || expects, "the stated number and whose it is show on a trip under way");
   const written = (await decisions(page)).written;
   await page.locator("#observatory .obs-all").click();
   await page.locator("#decisionRecord .dv-record li button").first().waitFor({timeout: 10000});
@@ -233,7 +239,7 @@ async function verify(browser) {
   await stored.waitFor({timeout: 20000});
   const listed = await page.locator("#decisionRecord .dv-record li button").allInnerTexts();
   assert.equal(listed.length, 10, "the Flight Record loads its first piece of ten");
-  const mine = page.locator("#decisionRecord .dv-record li button", {hasText: line.split(" · ").slice(0, 2).join(" · ")});
+  const mine = page.locator("#decisionRecord .dv-record li button[data-decision=" + JSON.stringify(id) + "]");
   const older = page.locator("#decisionRecord .dv-older");
   let pieces = 0;
   for (; pieces < 6 && await mine.count() === 0 && await older.isVisible(); pieces++) {
@@ -248,6 +254,7 @@ async function verify(browser) {
   const again = page.locator("#decisionRecord .dv-sheet:not([hidden])");
   await again.waitFor({timeout: 5000});
   const shownIds = await page.locator("#decisionRecord .dv-sheet").getAttribute("data-decision");
+  assert.equal(shownIds, id, "the Flight Record opens the same decision");
   const reread = await again.innerText();
   assert.doesNotMatch(reread, /The trip has not ended yet\./, "the outcome came back with the decision");
   await shoot(page, "record-open.png");

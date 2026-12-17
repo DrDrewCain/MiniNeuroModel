@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize} from "../../scripts/machine_model.js";
+import {modelWanted,offStatus,statusOf,modelCard,createMachines,modelName,modelSize,isRunning} from "../../scripts/machine_model.js";
 import {expedition,airspace,packagesFor,formation,createFleet} from "../../scripts/flight.js";
 import {placeChargers,createEnergy} from "../../scripts/energy.js";
 import {placeDeliveryPoints,createOrderStream} from "../../scripts/delivery.js";
@@ -256,4 +256,9 @@ test("on the page's drone, a real delivery reaches the learner and a released or
   assert.ok(released.every(id=>!taught.some(t=>t.order===id)));
   assert.ok(trips.some(trip=>trip.outcome==="released"),"a released trip was reported and not taught");
   assert.ok(taught.every(t=>t.id===delivered.get(t.order)&&t.vehicle===t.id&&Number.isFinite(t.took)&&Number.isFinite(t.spent)&&Object.keys(t).length===5));
+});
+
+test("the model is running while it loads, is ready or starts again, and not once it has failed or is off",()=>{
+  assert.deepEqual(["loading","ready","restarting","failed"].map(state=>isRunning(statusOf(state))),[true,true,true,false]);
+  assert.equal(isRunning(offStatus("an automated browser")),false);
 });

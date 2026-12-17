@@ -281,7 +281,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
   const chargers=site.chargers??[];
   const bays=baysOf(chargers),spots=spotsOf(space,chargers);
   const stores=chargers.map(charger=>charger.supply==="swap"?Array(CHARGING.swapSets).fill(100):null);
-  const charge=Float64Array.from(levels),used=new Float64Array(count),waiting=new Float64Array(count),swaps=new Uint32Array(count);
+  const charge=Float64Array.from(levels),used=new Float64Array(count),waiting=new Float64Array(count),swaps=new Uint32Array(count),carried=new Float64Array(count);
   const holding=new Map(),wind=createWindField({site,seed:seed??site.seed??site.kind??"site",heightAt:space.height});
   let last=null,since=0,clock=0,air=startingAir;
   const gap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
@@ -289,6 +289,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
   const temperature=()=>air.temperature??CALM.temperature;
   const densityAt=y=>airDensity(temperature(),elevation+Math.max(0,metres(y)));
   const percentOf=joules=>100*joules/(capacity*batteryFactor(temperature()));
+  const loadOf=i=>({payload:carried[i]});
   const docked=(i,pose)=>Boolean(holding.get(i)?.bay)&&gap(pose,holding.get(i).bay)<.02;
   const parked=(i,pose)=>Boolean(holding.get(i)?.spot)&&gap(pose,holding.get(i).spot)<.02;
   function highest(from,to){
@@ -413,7 +414,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
     const {fast,slow,knee}=CHARGING[bay.supply];
     return Math.max(0,Math.min(knee,policy.fullAt)-level)/fast+Math.max(0,policy.fullAt-Math.max(level,knee))/slow;
   }
-  const arriving=(i,pose,bay,way=toCharger)=>charge[i]-way(pose,bay,{payload:0});
+  const arriving=(i,pose,bay,way=toCharger)=>charge[i]-way(pose,bay,loadOf(i));
   function soonestFree(i,pose,usable=()=>true){
     let best=null,soonest=Infinity;
     for(const bay of bays){
@@ -450,7 +451,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
     for(const spot of spots)if(spot.charger===charger&&spot.holder>=0){const turn=first();turn.at+=serviceSeconds(turn.bay,charge[spot.holder]);}
     return first();
   }
-  const queueLeft=(i,pose,spot)=>charge[i]-homeCost(pose,spot,{payload:0})-longestHop(spot.charger,{payload:0});
+  const queueLeft=(i,pose,spot)=>charge[i]-homeCost(pose,spot,loadOf(i))-longestHop(spot.charger,loadOf(i));
   function soonestQueue(i,pose){
     let best=null,soonest=Infinity;
     for(let charger=0;charger<chargers.length;charger++){
@@ -511,6 +512,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
   }
   function step(poses,dt,options={}){
     if(options.air)air=options.air;
+    poses.forEach((_,i)=>{carried[i]=options.payload?.[i]??0;});
     if(!last){last=poses.map(({x,y,z})=>({x,y,z}));return;}
     if(!(dt>0))return;
     clock+=dt;
@@ -541,7 +543,7 @@ export function createEnergy(space,count,{levels=startingLevels(count),air:start
     const leave=[];
     const order=poses.map((_,i)=>i).filter(i=>!holding.has(i)).sort((a,b)=>charge[a]-charge[b]||a-b);
     for(const i of order){
-      const critical=charge[i]<=returnCost(poses[i],{payload:0})+policy.reserve;
+      const critical=charge[i]<=returnCost(poses[i],loadOf(i))+policy.reserve;
       const rotate=!critical&&!keep(i)&&charge[i]<=policy.rotateAt;
       if(!critical&&!rotate)continue;
       const choice=critical?placeFor(i,poses[i]):asBay(rotation(i,poses[i]));

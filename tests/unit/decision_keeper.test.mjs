@@ -19,10 +19,11 @@ const air={windSpeed:4,windToward:[1,0],temperature:12,rain:0};
 const kinds={D1:"drone",D2:"drone",R1:"rover",W1:"walker"};
 const bid=(vehicle,kind,value,changes={})=>({vehicle,kind,value,reason:null,cause:null,seconds:value/2,energy:value/100,wh:value/10,late:false,...changes});
 
-function world({answers=new Map(),live=true,lessons=new Map()}={}){
+function world({answers=new Map(),live=true,lessons=new Map(),replies=null}={}){
   const written=[],told=[];
   const store={add:record=>{written.push(record);return Promise.resolve("added");}};
-  const minimac={answerOf:(job,machine)=>answers.get(job+" "+machine)??null,lessonOf:(job,machine)=>lessons.get(job+" "+machine)??Promise.resolve(true)};
+  const minimac={answerOf:(job,machine)=>answers.get(job+" "+machine)??null,lessonOf:(job,machine)=>lessons.get(job+" "+machine)??Promise.resolve(true),
+    ...(replies?{replyOf:(job,machine)=>replies.get(job+" "+machine)??null}:{})};
   const keeper=createDecisionKeeper({store,visit:VISIT,made,minimac:()=>live?minimac:null});
   keeper.use("chicago:loop",{kindOf:id=>kinds[id]??null,air:()=>air,scale:1});
   keeper.subscribe(()=>told.push(written.length));
@@ -31,7 +32,7 @@ function world({answers=new Map(),live=true,lessons=new Map()}={}){
   const order=(id,{from={name:"Jimmy John's",x:100,z:0},to={name:"Gateway Center IV",x:100,z:200},due=610,kind="deliver",at=10}={})=>
     keeper.booked({type:"order",id,kind,from,to,due,at});
   const dispatch=(id,vehicle,{bids=[bid(vehicle,kinds[vehicle],120),bid("D2","drone",150)],rule="frugal",allowed=600}={})=>
-    keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
+    keeper.dispatched({event:"dispatch",id,vehicle,from:[0,2,0],to:[100,2,0],quote:{pickup:104,drop:212,climb:10,crossings:2},bid:{seconds:60,energy:20,payload:1.5,charge:80,length:300,climb:10},bids,rule,busy:1,unseen:2,allowed});
   const assign=(id,vehicle,at=10)=>keeper.booked({type:"assigned",id,vehicle,at});
   const trip=(job,machine,{outcome="delivered",seconds=55,energy=8,offer=1,placed="auto",...more}={})=>{
     for(const listener of listeners)listener({id:machine,kind:kinds[machine],outcome,seconds,energy,held:0,legs:[{distance:300,energy,seconds,waits:{signal:0,giveWay:0,start:0,handling:0,held:0,pointTaken:0,planner:0,charging:0,wind:0}}],...more,job:{id:job,offer,placed}});
@@ -53,8 +54,8 @@ test("a decision is written once, when the order is given to its machine, with t
   assert.ok(isThought(decision));
   assert.equal(decision.id,thoughtId(VISIT,"S1",1));
   assert.deepEqual([decision.place,decision.from,decision.to,decision.machine,decision.kind,decision.t],["chicago:loop","Jimmy John's","Gateway Center IV","D1","drone",10]);
-  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air,t:10,due:610},1);
-  assert.equal(decision.text,facts.textA);
+  const facts=offerFacts({kind:"drone",from:{x:0,z:0},pickup:{x:100,z:0},drop:{x:100,z:200},kg:1.5,charge:80,air,t:10,due:610,route:{toPickup:104,toDrop:212,climb:10,crossings:2}},1);
+  assert.equal(decision.text,facts.textB);
   assert.equal(decision.template,TEMPLATE_VERSION);
   assert.deepEqual([decision.by,decision.why,decision.rule,decision.busy,decision.unseen,decision.allowed],["planner","not earned yet","frugal",1,2,600]);
   assert.deepEqual(decision.steps.map(step=>[step.option,step.answer]),[["D1","none"],["D2","none"]]);
@@ -108,7 +109,7 @@ test("the outcome says what the trip took, how far off MiniMac was and that it l
   trip("S1","D1");
   await settle();
   assert.equal(written.length,2);
-  assert.deepEqual(written[1],{format:"minimac-thought",version:1,type:"outcome",id:thoughtId(VISIT,"S1",1),seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:true,why:null});
+  assert.deepEqual(written[1],{format:"minimac-thought",version:2,type:"outcome",id:thoughtId(VISIT,"S1",1),seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:true,why:null,stated:null});
   assert.deepEqual(keeper.find("S1","D1")?.outcome,written[1]);
   assert.ok(told.length>=2,"the lists are told about the decision and its outcome");
 });
@@ -338,11 +339,11 @@ test("a clicked place that is reached says the same in the keeper, the line and 
   assign("O1","D2",100);
   keeper.booked({type:"arrived",id:"O1",vehicle:"D2",distance:40,energy:2.5,at:106});
   await settle();
-  assert.deepEqual(written[1],{format:"minimac-thought",version:1,type:"outcome",id:thoughtId(VISIT,"O1",1),seconds:6,energy:2.5,error:null,taught:false,why:"placed by hand"});
+  assert.deepEqual(written[1],{format:"minimac-thought",version:2,type:"outcome",id:thoughtId(VISIT,"O1",1),seconds:6,energy:2.5,error:null,taught:false,why:"placed by hand",stated:null});
   const now=said(keeper,"O1","D2");
   assert.deepEqual([now.waiting,now.line],[false,"arrived after 6\u00a0s"]);
   assert.equal(now.sheet[0],"Arrived after 6 s and 2.5% of its charge.");
-  assert.equal(now.sheet.at(-1),"MiniMac did not learn from it: the order was placed by hand.");
+  assert.equal(now.sheet.at(-1),"MiniMac did not learn from it: the place was chosen by hand.");
   keeper.booked({type:"cancelled",id:"O1",vehicle:"D2",at:107,reason:"Replaced by a later click"});
   await settle();
   assert.equal(written.length,2,"a place reached has ended, a later click does not end it again");
@@ -420,8 +421,8 @@ test("an order left on the way by a change of place says the same in the keeper,
   await settle();
   assert.equal(written.length,1,"nothing is made up for a trip that was not seen to end");
   assert.equal(keeper.waiting(entry.decision.id),false);
-  assert.equal(recordLine(entry,false).split(" · ").at(-1),"no outcome recorded");
-  assert.deepEqual(decisionView(entry.decision,null,{waiting:false}).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
+  assert.equal(recordLine(entry,false).split(" · ").at(-1),"no end recorded so far");
+  assert.deepEqual(decisionView(entry.decision,null,{waiting:false}).result,["No end of the trip has been recorded so far."]);
 });
 
 test("an order delivered after a Stop in between says the same in the keeper, the line and the sheet",async()=>{
@@ -439,4 +440,102 @@ test("an order still on the way says so in the keeper, the line and the sheet",(
   order("S1");dispatch("S1","D1");assign("S1","D1");
   const now=said(keeper,"S1","D1");
   assert.deepEqual([now.why,now.waiting,now.line,now.sheet],[null,true,"on the way",["The trip has not ended yet."]]);
+});
+
+test("a measured trip that taught nothing keeps MiniMac's expectation and its miss beside the reason it did not learn",async()=>{
+  const expected={heard:true,expected:{seconds:50,energy:7}};
+  const answers=new Map([["S1 D1",expected],["S2 D1",expected],["S3 D1",expected],["S4 D1",{heard:false,expected:undefined}]]);
+  const {keeper,written,order,dispatch,assign,trip}=world({answers});
+  for(const job of ["S1","S2","S3","S4"]){order(job);dispatch(job,"D1");assign(job,"D1");}
+  trip("S2","D1",{seconds:72,energy:8,offer:2});
+  trip("S3","D1",{seconds:72,energy:8,placed:"click"});
+  trip("S4","D1",{seconds:72,energy:8,offer:2});
+  keeper.halted();
+  trip("S1","D1",{seconds:72,energy:8});
+  await settle();
+  const miss={seconds:-22,energy:-1};
+  const ends=written.filter(record=>record.type==="outcome");
+  assert.ok(ends.every(isThought));
+  assert.deepEqual(ends.map(end=>[end.id.slice(-4),end.why,end.error]),[["S2#1","not the first offer",miss],["S3#1","placed by hand",miss],["S4#1","not the first offer",null],["S1#1","fleet stopped",miss]]);
+  const reasons={S1:"the fleet was stopped",S2:"it was offered to another machine first",S3:"the order was placed by hand"};
+  for(const [job,reason] of Object.entries(reasons)){
+    assert.deepEqual(said(keeper,job,"D1").sheet,["MiniMac expected 50 s and 7% of its charge. The answer came after D1 was sent, so it did not affect the choice.","Took 1 min 12 s and 8% of its charge.","MiniMac expected 22 s less than it took.",
+      "The route planner quoted 12 s less than it took.","MiniMac did not learn from it: "+reason+"."],job);
+  }
+  assert.equal(said(keeper,"S4","D1").sheet[0],"Took 1 min 12 s and 8% of its charge.","without a number from MiniMac there is no miss to keep");
+});
+
+const lately={count:40,minimac:24,planner:25};
+const minimacSide=(value,changes={})=>({by:"minimac",value,planner:63,read:value!==null,share:value===null?0:.62,lately,...changes});
+const plannerSide=(value)=>({by:"planner",value,planner:value,read:false,share:0,lately:null});
+const kept=(side,minimac)=>({...side,minimac});
+
+test("the outcome keeps which number was stated and whose, also when the trip taught nothing",async()=>{
+  const stated={seconds:minimacSide(52),energy:{...plannerSide(7.5),read:true}};
+  for(const changes of [{},{offer:2}]){
+    const answers=new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7},stated,minimac:{seconds:52,energy:7.2}}]]);
+    const {written,order,dispatch,assign,trip}=world({answers});
+    order("S1");dispatch("S1","D1");assign("S1","D1");
+    trip("S1","D1",changes);
+    await settle();
+    assert.deepEqual(written[1].stated,{seconds:kept(stated.seconds,52),energy:kept(stated.energy,7.2)},"with MiniMac's own number beside the planner's");
+    assert.ok(isThought(written[1]));
+  }
+});
+
+test("an order MiniMac never read keeps the plain numbers as its stated number, marked as not read, and nothing as MiniMac's own",async()=>{
+  const answers=new Map([["S1 D1",{heard:false,expected:undefined,stated:{seconds:minimacSide(null),energy:plannerSide(7.5)},minimac:{seconds:51,energy:7.2}}]]);
+  const {written,order,dispatch,assign,trip}=world({answers});
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  trip("S1","D1");
+  await settle();
+  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(51,{read:false,share:0}),null));
+  assert.deepEqual(written[1].stated.energy,kept(plannerSide(7.5),null));
+  assert.equal(written[1].why,"not read");
+});
+
+test("a trip that teaches nothing waits for the learner's reply when one is on its way, and keeps what the learner said",async()=>{
+  let answer;
+  const reply=new Promise(resolve=>{answer=resolve;});
+  const pending={seconds:minimacSide(null),energy:plannerSide(7.5)};
+  const answers=new Map([["S1 D1",{heard:true,expected:undefined,stated:pending,minimac:{seconds:51,energy:7.2}}]]);
+  const {keeper,written,order,dispatch,assign,trip}=world({answers,replies:new Map([["S1 D1",reply]])});
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  trip("S1","D1",{offer:2});
+  await settle();
+  assert.equal(written.length,1,"no outcome before the reply");
+  assert.equal(keeper.waiting(written[0].id),true);
+  const read={seconds:minimacSide(49),energy:{...plannerSide(7.5),read:true}};
+  answers.set("S1 D1",{heard:true,expected:undefined,stated:read,minimac:{seconds:49,energy:7.1}});
+  answer();
+  await settle();
+  assert.equal(written[1].why,"not the first offer");
+  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(49),49));
+  assert.equal(written[1].stated.energy.read,true);
+  const {written:at,order:o,dispatch:d,assign:a,trip:t}=world({answers,replies:new Map()});
+  o("S1");d("S1","D1");a("S1","D1");
+  t("S1","D1",{offer:2});
+  await settle();
+  assert.equal(at.length,2,"with no reply on its way it closes at once");
+});
+
+test("an outcome the record refuses is counted as refused, never thrown, and the trip is not said to go on",async()=>{
+  const unhandled=[];
+  const listen=reason=>unhandled.push(reason);
+  process.on("unhandledRejection",listen);
+  try{
+    const bad={seconds:minimacSide(52,{share:1.5}),energy:plannerSide(7.5)};
+    for(const changes of [{},{offer:2}]){
+      const answers=new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7},stated:bad,minimac:{seconds:52,energy:7.2}}]]);
+      const {keeper,written,order,dispatch,assign,trip}=world({answers});
+      order("S1");dispatch("S1","D1");assign("S1","D1");
+      assert.doesNotThrow(()=>trip("S1","D1",changes));
+      await settle();await settle();
+      assert.equal(written.length,1);
+      assert.equal(keeper.state().refused,1,JSON.stringify(changes));
+      assert.equal(keeper.waiting(written[0].id),false);
+    }
+    await settle();
+    assert.deepEqual(unhandled,[]);
+  }finally{process.off("unhandledRejection",listen);}
 });

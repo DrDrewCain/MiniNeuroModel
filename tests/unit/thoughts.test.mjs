@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {decisionRecord,outcomeRecord,stepOf,plannedOf,compared,chosenBy,newVisit,thoughtId,isThought,decisionProblem,lineBytes,LIMITS,RULES,RULED_OUT,THOUGHT_FORMAT,THOUGHT_VERSION} from "../../scripts/thoughts.js";
+import {decisionRecord,outcomeRecord,stepOf,plannedOf,compared,chosenBy,newVisit,thoughtId,isThought,decisionProblem,lineBytes,LIMITS,RULES,RULED_OUT,THOUGHT_FORMAT,THOUGHT_VERSION,OUTCOME_VERSION} from "../../scripts/thoughts.js";
 
 const VISIT="0123456789abcdef0123456789abcdef";
 const MODEL="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
@@ -205,8 +205,8 @@ test("cutting the list never changes which machine the rule picks",()=>{
 
 test("an outcome holds the id, what it took, the error and whether it taught",()=>{
   const id=thoughtId(VISIT,"T17",1);
-  const taught=outcomeRecord({id,seconds:139.9,energy:3.31,error:{seconds:1.3,energy:-.06},taught:true,why:null});
-  assert.deepEqual(Object.keys(taught).sort(),["energy","error","format","id","seconds","taught","type","version","why"]);
+  const taught=outcomeRecord({id,seconds:139.9,energy:3.31,error:{seconds:1.3,energy:-.06},taught:true,why:null,stated:null});
+  assert.deepEqual(Object.keys(taught).sort(),["energy","error","format","id","seconds","stated","taught","type","version","why"]);
   assert.equal(taught.type,"outcome");
   assert.ok(isThought(taught));
   assert.equal(outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:false,why:"not read"}).why,"not read");
@@ -242,4 +242,42 @@ test("a newline or control character in a text stays inside one JSON line",()=>{
   const line=JSON.stringify(record);
   assert.ok(!/[\n\r\u0000\u001b]/.test(line));
   assert.equal(JSON.parse(line).text,text);
+});
+
+const sideOf=(by,changes={})=>({by,value:by==="planner"?105:98,planner:105,minimac:98,read:by==="minimac",share:by==="minimac"?.62:0,lately:{count:40,minimac:24,planner:25},...changes});
+const statedNow={seconds:sideOf("minimac"),energy:sideOf("planner",{value:3.5,planner:3.5,minimac:null,lately:null})};
+
+test("an outcome of version 2 keeps the number that was stated and whose it was, and outcomes of version 1 stay readable",()=>{
+  const id=thoughtId(VISIT,"T18",1);
+  const kept=outcomeRecord({id,seconds:96,energy:3.1,error:{seconds:2,energy:.1},taught:true,why:null,stated:statedNow});
+  assert.equal(kept.version,OUTCOME_VERSION);
+  assert.equal(OUTCOME_VERSION,2);
+  assert.deepEqual(kept.stated,statedNow);
+  assert.ok(isThought(kept));
+  assert.equal(outcomeRecord({id,seconds:96,energy:3.1,error:null,taught:false,why:"not read",stated:null}).stated,null);
+  const unread={...statedNow,seconds:sideOf("minimac",{value:101,minimac:null,read:false,share:0})};
+  assert.ok(isThought({...kept,stated:unread}),"an order MiniMac never read keeps the plain numbers as the value of MiniMac's side, and nothing as its own");
+  assert.ok(isThought({...kept,stated:{...statedNow,seconds:sideOf("planner",{read:false,minimac:null})}}));
+  assert.ok(isThought({...kept,stated:{...statedNow,energy:{...statedNow.energy,read:true}}}),"the planner's side says whether MiniMac had read the order");
+  const old={format:THOUGHT_FORMAT,version:1,type:"outcome",id,seconds:96,energy:3.1,error:{seconds:2,energy:.1},taught:true,why:null};
+  assert.ok(isThought(old),"a version 1 outcome stays readable");
+  assert.ok(!isThought({...old,stated:statedNow}),"version 1 has no stated number");
+  const {stated,...without}=kept;
+  assert.ok(stated&&!isThought(without),"version 2 always says, even if only null");
+  for(const [why,bad] of [
+    ["the planner's side is the planner's number",{...statedNow,energy:sideOf("planner",{value:3.4,planner:3.5})}],
+    ["a share is a fraction",{...statedNow,seconds:sideOf("minimac",{share:1.2})}],
+    ["no share without MiniMac's reading",{...statedNow,seconds:sideOf("minimac",{read:false,share:.3})}],
+    ["the planner's side has no share",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,share:.2})}],
+    ["the planner's side has no share once MiniMac has read the order",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,read:true,share:.2})}],
+    ["only MiniMac or the planner",{...statedNow,seconds:sideOf("someone")}],
+    ["lately counts at least one delivery",{...statedNow,seconds:sideOf("minimac",{lately:{count:0,minimac:1,planner:1}})}],
+    ["errors are not negative",{...statedNow,seconds:sideOf("minimac",{lately:{count:3,minimac:-1,planner:1}})}],
+    ["a number is a number",{...statedNow,seconds:sideOf("minimac",{value:null,minimac:null})}],
+    ["MiniMac's side states MiniMac's number",{...statedNow,seconds:sideOf("minimac",{value:97})}],
+    ["MiniMac's own number is a number or nothing",{...statedNow,energy:sideOf("planner",{value:3.5,planner:3.5,minimac:"3"})}],
+    ["both time and energy",{seconds:statedNow.seconds}],
+    ["nothing is MiniMac's own where it had not read the order",{...statedNow,seconds:sideOf("minimac",{value:101,minimac:101,read:false,share:0})}],
+    ["nor beside the planner's number",{...statedNow,seconds:sideOf("planner",{read:false})}],
+  ])assert.ok(!isThought({...kept,stated:bad}),why);
 });

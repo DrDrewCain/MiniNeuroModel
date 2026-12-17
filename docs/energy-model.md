@@ -341,6 +341,8 @@ Two estimates are also marked as such: the cold battery curve above, and the 21 
 
 **Fleet-wide commands are not checked against the wind.** Sending all drones somewhere, home or back to survey does not consult the rated wind. Deliveries and commands to single drones do.
 
+**The flight planner does not look at the wind.** It plans a carrier's track without the wind, and the rated wind is judged only on the straight leg before a route is given or after charging, so a drone already in the air may fly a leg in wind above its rating, and its trip then teaches like any other. Next, the planner is to check the wind along the track it has planned, at its true heights, take a lower way if there is one, and only otherwise wait for the wind, a wait that then counts as wind.
+
 **The winch gap.**
 - The winch hovers 3.0 s at each stop where a parcel is handled.
 - The expected price counts it. The cautious price and the time quote do not.
@@ -350,6 +352,10 @@ Two estimates are also marked as such: the cold battery curve above, and the 21 
 - In the 90-minute Tokyo runs, four jobs used more than the cautious price, at 0.65 to 0.83 of their use. Each had one leg with 63 to 177 s of named waits and a median of 117 s of further slow flight, against 13 s on ordinary trips. They landed with 31 to 84%.
 - No drone in those runs went below 13.0%, and no delivery failed.
 - In the same runs with the summed time quote, no trip used more than the cautious price.
+- A trip whose drone hung still while its way was planned still teaches MiniMac today, wait included, so on a slow machine MiniMac learns longer times. That such trips stop teaching is planned.
+- 0% in the air is rare now, but not gone. In 200 full runs of Chicago and Tokyo on a simulated slow machine, 2 had a drone at 0% in the air, for 37 s and 43 s. On the 106 of those runs also made with the flight code before this release, it was 1 run against 7. The drone flew on at 0%, which no real drone could. The cause is known for one of the two: the fleet's common plan sent it higher than the price of its way counts.
+- A drone whose way to its charger is long to plan gets twice its planning limit at each new search, from the normal 8 million up to 64 million. After that cap it asks again every 60 s with twice the normal limit.
+- A drone with no way to its charger can still end at 0% for good. That was not seen in the runs. A landing for that case is being built.
 
 **The expected price at the camp is 7 to 9% low.** The camp's legs are short. Two suspects are unverified:
 - the vertical time has no ramps for starting and stopping the climb;

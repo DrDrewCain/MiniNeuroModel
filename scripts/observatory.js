@@ -71,7 +71,7 @@ export function ranking(standings, orders, filter = "all") {
 }
 
 export function countNote(ledger) {
-  return ledger?.restarted ? "The count began again because drones now fly at real speeds." : null;
+  return ledger?.restarted ? "The count and MiniMac's lessons began again because drones now fly at real speeds." : null;
 }
 
 export function totalsLine({delivered, failed, visited = 0, open}) {
@@ -296,7 +296,7 @@ function installStyle() {
 
 export const BOARD_DECISIONS = 3;
 
-export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null}) {
+export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null, allDecisions = null, running = () => true}) {
   installStyle();
   let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0, reading = null;
   const views = new Map();
@@ -334,10 +334,10 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function readDecision(id) {
     const entry = sheet ? decisions.entry(id) : null;
     if (!entry) return;
-    const answer = entry.outcome ? null : decisions.answer(id);
-    reading = {id, outcome: entry.outcome, said: JSON.stringify(answer)};
+    const moment = {answer: entry.outcome ? null : decisions.answer(id), running: running()};
+    reading = {id, outcome: entry.outcome, said: JSON.stringify(moment)};
     reader.hidden = false;
-    sheet.show(entry.decision, entry.outcome, {answer});
+    sheet.show(entry.decision, entry.outcome, moment);
     render();
     root.scrollTop = 0;
   }
@@ -345,12 +345,12 @@ export function createObservatory(root, {ledger, follow, models = () => null, de
   function showReading() {
     const entry = decisions.entry(reading.id);
     if (!entry) { reading = null; sheet.hide(); return false; }
-    const answer = entry.outcome ? null : decisions.answer(reading.id);
-    const said = JSON.stringify(answer);
+    const moment = {answer: entry.outcome ? null : decisions.answer(reading.id), running: running()};
+    const said = JSON.stringify(moment);
     if (entry.outcome !== reading.outcome || said !== reading.said) {
       reading.outcome = entry.outcome;
       reading.said = said;
-      sheet.update(entry.decision, entry.outcome, {answer});
+      sheet.update(entry.decision, entry.outcome, moment);
     }
     return true;
   }

@@ -17,6 +17,8 @@ const isName=v=>typeof v==="string"&&v.length>0;
 const isIdentity=v=>isRecord(v)&&Object.values(v).every(value=>typeof value==="string"||typeof value==="number");
 /** @param {unknown} v @returns {v is Record<string,Identity>} */
 const isHeads=v=>isRecord(v)&&Object.values(v).every(isRecord);
+/** @param {unknown} v @returns {v is import("./live_learner.js").Blend} */
+const isBlend=v=>isRecord(v)&&isName(v.hidden)&&isName(v.raw);
 /** @param {unknown} v @returns {v is Estimate} */
 const isEstimate=v=>isRecord(v)&&typeof v.seconds==="number"&&Number.isFinite(v.seconds)&&typeof v.energy==="number"&&Number.isFinite(v.energy);
 /** @param {unknown} v @returns {v is Record<string,ArrayLike<number>>} */
@@ -90,9 +92,9 @@ export function serveLearner({post,store}){
   let stored=new Set();
   /** @type {Map<string,[number,string]>} */
   let storedInputs=new Map();
-  /** @param {string} next @param {Record<string,Identity>} heads @param {Identity} quote */
-  async function use(next,heads,quote){
-    place=next;learner=createLiveLearner({heads,quote});writes=0;unkept=null;stored=new Set();storedInputs=new Map();
+  /** @param {string} next @param {Record<string,Identity>} heads @param {Identity} quote @param {import("./live_learner.js").Blend|null} blend */
+  async function use(next,heads,quote,blend){
+    place=next;learner=createLiveLearner({heads,quote,blend});writes=0;unkept=null;stored=new Set();storedInputs=new Map();
     /** @type {{loaded:string[],refused:string[]}} */
     let restored={loaded:[],refused:Object.keys(heads)};
     try{
@@ -121,23 +123,28 @@ export function serveLearner({post,store}){
   }
   /** @param {Record<string,unknown>} data */
   async function handle(data){
-    if(data.type==="use"&&isName(data.place)&&isHeads(data.heads)&&isIdentity(data.quote))return use(data.place,data.heads,data.quote);
+    if(data.type==="use"&&isName(data.place)&&isHeads(data.heads)&&isIdentity(data.quote))return use(data.place,data.heads,data.quote,isBlend(data.blend)&&Object.hasOwn(data.heads,data.blend.hidden)&&Object.hasOwn(data.heads,data.blend.raw)?data.blend:null);
     if(!learner||data.place!==place)return;
     const job=data.job;
     if(!isName(job))return;
     if(data.type==="offer"&&isName(data.kind)&&isName(data.machine)&&typeof data.t==="number"&&isEstimate(data.quote)&&isInputs(data.inputs)){
-      const expected=learner.offer({job,kind:data.kind,machine:data.machine,t:data.t,quote:data.quote,inputs:data.inputs});
-      if(expected)post({type:"expected",place,job,expected});
+      const expected=learner.offer({job,kind:data.kind,machine:data.machine,t:data.t,quote:data.quote,inputs:data.inputs,reads:data.reads!==false});
+      if(expected)post({type:"expected",place,job,expected,stated:learner.statedOf(job)});
     }
     if(data.type==="hear"&&isName(data.head)&&(data.vector instanceof Float32Array||Array.isArray(data.vector))){
       const estimate=learner.hear(job,data.head,data.vector);
-      post({type:"heard",place,job,head:data.head,estimate});
+      post({type:"heard",place,job,head:data.head,estimate,stated:learner.statedOf(job),joined:learner.joinedOf(job)});
     }
-    if(data.type==="drop")learner.drop(job);
+    if(data.type==="drop"){
+      const stated=learner.statedOf(job),joined=learner.joinedOf(job);
+      learner.drop(job);
+      post({type:"dropped",place,job,stated,joined});
+    }
     if(data.type==="deliver"&&isName(data.kind)&&isName(data.machine)){
+      const stated=learner.statedOf(job),joined=learner.joinedOf(job);
       const scored=learner.deliver(job,{outcome:isEstimate(data.outcome)?data.outcome:{seconds:NaN,energy:NaN},teaches:data.teaches===true});
       if(!scored)return;
-      post({type:"scored",place,job,kind:data.kind,machine:data.machine,error:scored.error,taught:taughtOf(learner),kindStatus:learner.kind(data.kind),machineStatus:learner.machine(data.machine)});
+      post({type:"scored",place,job,kind:data.kind,machine:data.machine,error:scored.error,stated,joined,taught:taughtOf(learner),kindStatus:learner.kind(data.kind),machineStatus:learner.machine(data.machine)});
       await keep(scored.lesson);
     }
   }

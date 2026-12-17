@@ -176,6 +176,6 @@ test("a drone refused for charge by the cautious price is shown by its limit alo
   const decision=decisionRecord({visit:VISIT,order:"P1",offer:1,place:"camp",from:null,to:null,machine:"D2",kind:"drone",t:0,text:null,template:1,
     ...compared(row,()=>undefined),by:"planner",why:"not earned yet",made:made()});
   const view=decisionView(decision,null);
-  const said=[view.title,view.places,view.note,view.who,view.why,view.lately,view.reason,...view.result,view.legend,...[...view.shown,...view.more].map(item=>item.name+" "+item.line),view.moreLabel,view.counts];
+  const said=[view.title,view.places,view.note,view.who,view.why,view.orders,view.reason,...view.result,view.legend,...[...view.shown,...view.more].map(item=>item.name+" "+item.line),view.moreLabel,view.counts];
   assert.deepEqual(said.filter(line=>typeof line==="string"&&/\bD1\b/.test(line)),["D1 has too little charge"]);
 });
