@@ -46,6 +46,7 @@ export async function loadCitySite(request,manifest){
       drawnLandmarks:()=>scenes.get(site.city)?.landmarks??Promise.resolve(0),
       at:(x,z)=>lookupOf(site).at(x,z),streets:options=>streetsOf(site,options),place:(text,near,request)=>lookupOf(site).place(text,near,request),
       hint:near=>hintFor(lookupOf(site).examples(near??{x:site.start[0],z:site.start[1]}))}});
+  site.population=request.population??null;
   return site;
 }
 

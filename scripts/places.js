@@ -79,5 +79,10 @@ export function placeIndex(data){
     if(!matches.length)return country?null:byRegion(text);
     return (country?null:overRegion(text,matches))??pick(matches,country);
   }
-  return resolve;
+  function population(names,latitude){
+    const rows=names.map(normalize).flatMap(key=>locations.get(alias.get(key)??key)??[])
+      .filter(city=>Math.abs(city[4]-latitude)<=3).sort((a,b)=>b[3]-a[3]);
+    return rows.length?rows[0][3]:null;
+  }
+  return Object.assign(resolve,{population});
 }
