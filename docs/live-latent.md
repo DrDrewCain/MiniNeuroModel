@@ -1473,3 +1473,27 @@ The data folders are not in the repository; `data/` is ignored.
 - **Forecasts** are clipped to 0 to 1. Before the first lesson there is no forecast.
 - **Scoring is unchanged:** Brier on minutes 30 to 60, the mean per stream, with 95% intervals over the 19 streams.
 - **Status.** This is a check for the size of the next plan, not a gate.
+
+## The running ridge: results (2026-12-17)
+
+These are the 19 kept streams of `data/live-02`, scored on minutes 30 to 60. The numbers are in `data/live-03/ridge-score.json`, from `scripts/live_ridge.py --step run` and `--step score`.
+
+| Readout | Brier | Against | Difference, 95% interval |
+|---|---|---|---|
+| Running ridge, count by signal | 0.0547 | the table, 0.0435 | −0.0111 [−0.0137, −0.0085] |
+| Running ridge, 32 s given directly | 0.2373 | raw learning live with 32 s, 0.1272 (rate 1e-4, picked on minutes 1 to 30) | −0.1100 [−0.1396, −0.0778] |
+| Plain rate, for reference | 0.2138 | | |
+
+- **On the count, the ridge comes within 0.011 of the table, with no rate to pick.**
+  - It makes the step: counts 17 and 18 cost it 0.0007 against the table.
+  - The rest of its gap lies at counts 1 to 16 (0.0052) and at unsignalised crossings (0.0046), plus 0.0006 from 19 on.
+  - None of its forecasts reaches the clip at 0 or 1.
+  - Its window keeps only the last 300 lessons while the table keeps every moment. The window was not varied, so that is not shown to be the cause of the gap.
+  - For comparison only, since the inputs differ: the network readouts given the count and the 96 numbers scored 0.094 to 0.126 on these streams.
+- **On 32 s given directly, the ridge is worse than the plain rate.**
+  - A third of its scored forecasts (33.2% of 15,895) end at 0 or 1 after clipping: its outputs leave the range of a chance.
+  - Each window has 300 lessons or fewer against 3,072 inputs. Why the outputs leave the range was not measured.
+- **For the size of the next plan.**
+  - The page's ridge, unchanged, reads a coded count almost as well as the hand-made table.
+  - It does not read 3,072 raw numbers through a 300-lesson window.
+  - An encoder's 128 latents lie between these two widths, and this check does not say where the ridge lands on them.
