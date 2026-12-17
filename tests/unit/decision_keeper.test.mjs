@@ -176,6 +176,25 @@ test("a decision waits for its outcome only while its trip can still end on this
   assert.equal(keeper.waiting("an earlier visit:S1#1"),false);
 });
 
+test("a new place starts a new visit, so an order number that comes again there is not taken for one already kept",async()=>{
+  const written=[],ids=new Set();
+  const store={add:record=>{const fresh=!ids.has(record.id);ids.add(record.id);written.push(record);return Promise.resolve(fresh?"added":"duplicate");}};
+  const keeper=createDecisionKeeper({store,visit:VISIT,made,renew:()=>"fedcba9876543210fedcba9876543210"});
+  const around={kindOf:id=>kinds[id]??null,air:()=>air,scale:1};
+  const decide=()=>{
+    keeper.booked({type:"order",id:"S1",kind:"deliver",from:{name:"A",x:100,z:0},to:{name:"B",x:100,z:200},due:610,at:10});
+    keeper.dispatched({event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80},bids:[bid("D1","drone",120)],rule:"frugal",busy:0,unseen:0,allowed:600});
+    keeper.booked({type:"assigned",id:"S1",vehicle:"D1",at:10});
+  };
+  keeper.use("chicago:loop",around);
+  decide();
+  keeper.use("chicago:loop",around);
+  decide();
+  await settle();
+  assert.deepEqual(written.map(record=>record.id),[thoughtId(VISIT,"S1",1),thoughtId("fedcba9876543210fedcba9876543210","S1",1)]);
+  assert.equal(ids.size,2);
+});
+
 test("what made a decision names the model package, the lessons so far and the versions of the learner, the physics and the planner",()=>{
   assert.deepEqual(madeNow(7),{model:manifestHash,lessons:7,learner:LEARNER_VERSION,physics:PHYSICS_VERSION,planner:QUOTE_VERSION,seed:null});
 });

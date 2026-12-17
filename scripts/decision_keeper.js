@@ -81,9 +81,10 @@ function missOf(answer,seconds,energy){
 }
 
 /**
- * @param {{store:Keeping,visit:string,made:()=>Made,minimac?:()=>MiniMacView|null,keep?:number}} options
+ * @param {{store:Keeping,visit:string,made:()=>Made,minimac?:()=>MiniMacView|null,renew?:()=>string,keep?:number}} options
  */
-export function createDecisionKeeper({store,visit,made,minimac=()=>null,keep=KEEP_LATEST}){
+export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,renew=newVisit,keep=KEEP_LATEST}){
+  let visit=first;
   /** @type {string|null} */
   let place=null;
   /** @type {Surroundings} */
@@ -157,6 +158,7 @@ export function createDecisionKeeper({store,visit,made,minimac=()=>null,keep=KEE
   return {
     /** @param {string} key @param {Surroundings} surroundings */
     use(key,surroundings){
+      if(place!==null)visit=renew();
       place=key;around=surroundings;
       orders.clear();dispatches.clear();offers.clear();open.clear();
       entries=new Map();
