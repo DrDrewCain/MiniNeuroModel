@@ -522,3 +522,33 @@ def test_records_built_on_the_page_and_copied_to_the_real_server_read_back_field
     assert reading.counts == {"decisions": 5, "outcomes": 4, "open": 1, "orphans": 0, "repeated": 0,
                               "conflicting": 0, "unreadable": 0}
     assert [p.decision["order"] for p in reading.pairs if p.outcome is None] == ["T4"]
+
+
+CHROME = Path(os.environ.get("MINIMAC_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+BROWSER_CHECK = Path(__file__).with_name("thought_browser.mjs")
+
+
+@pytest.mark.skipif(os.environ.get("MINIMAC_BROWSER") != "1" or not CHROME.exists() or NODE is None,
+                    reason="set MINIMAC_BROWSER=1 with Chrome and node installed")
+def test_the_browser_store_and_copier_keep_and_copy_thoughts(served: tuple[int, Path], tmp_path: Path) -> None:
+    port, folder = served
+    done = subprocess.run([str(NODE), str(BROWSER_CHECK), str(port), str(CHROME), str(tmp_path / "profile")],
+                          capture_output=True, text=True, timeout=120, check=True)
+    seen = json.loads(done.stdout)
+    order = ["dT2", "oT2#1", "dT3", "dT4", "dT5"]
+    for kind in ("idb", "memory"):
+        assert seen[kind]["first"] == ["added", "duplicate", "added", "added", "added", "added"], kind
+        assert seen[kind]["second"] == ["added", "added"], kind
+        assert seen[kind]["pending"] == order, kind
+        state = seen[kind]["state"]
+        assert (state["count"], state["dropped"], state["duplicates"]) == (5, 2, 1), kind
+    assert seen["idb"]["state"]["kept"] == "browser" and seen["memory"]["state"]["kept"] == "browser"
+    assert (seen["reopened"]["count"], seen["reopened"]["dropped"], seen["reopened"]["kept"]) == (5, 2, "browser")
+    assert seen["again"] == "duplicate"
+    assert seen["copier"]["copied"] == 5 and seen["copier"]["stopped"] is None
+    assert seen["left"] == 0 and seen["lastState"]["dropped"] == 2
+    records: list[Record] = seen["records"]
+    assert written(folder) == b"".join(line_of(record) for record in records)
+    reading = read_thoughts(folder)
+    assert [p.decision for p in reading.pairs] == [r for r in records if r["type"] == "decision"]
+    assert reading.counts["open"] == 3 and reading.counts["outcomes"] == 1

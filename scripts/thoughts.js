@@ -280,3 +280,233 @@ export function createCopier({source,origin,fetch=(url,init)=>globalThis.fetch(u
     state:()=>({...state})
   };
 }
+
+export const STORE_CAP=20000,WRITE_BATCH=16;
+export const THOUGHTS_NOT_KEPT="this browser does not let the page keep thoughts, so they are kept for this visit only";
+const ROWS="thoughts",META="meta";
+
+/** @typedef {"added"|"duplicate"} Written */
+/** @typedef {{results:Written[],count:number,dropped:number}} WriteResult */
+/** @typedef {{write:(records:Thought[],cap:number)=>Promise<WriteResult>,pending:(limit:number)=>Promise<Row[]>,confirm:(seq:number)=>Promise<void>,totals:()=>Promise<{count:number,dropped:number}>}} Backend */
+/** @typedef {{kept:"browser"|"visit",unkept:string|null,ready:boolean,count:number,dropped:number,duplicates:number,refused:number}} KeepState */
+
+/** @param {Thought} record */
+const keyOf=record=>record.type+" "+record.id;
+/** @param {unknown} v */
+const countOf=v=>typeof v==="number"&&Number.isInteger(v)&&v>=0?v:0;
+
+/** @returns {Backend} */
+export function memoryBackend(){
+  /** @type {Row[]} */
+  let rows=[];
+  const keys=new Set();
+  let seq=0,mark=0,dropped=0;
+  /** @param {number} cap */
+  function trim(cap){
+    while(rows.length>cap){
+      const id=rows[0].record.id;
+      const leaving=rows.filter(row=>row.record.id===id);
+      for(const row of leaving)keys.delete(keyOf(row.record));
+      rows=rows.filter(row=>row.record.id!==id);
+      dropped+=leaving.length;
+    }
+  }
+  return {
+    async write(records,cap){
+      /** @type {Written[]} */
+      const results=[];
+      for(const record of records){
+        const key=keyOf(record),fresh=!keys.has(key);
+        if(fresh){keys.add(key);rows.push({seq:++seq,record});}
+        results.push(fresh?"added":"duplicate");
+      }
+      trim(cap);
+      return {results,count:rows.length,dropped};
+    },
+    async pending(limit){return rows.filter(row=>row.seq>mark).slice(0,limit);},
+    async confirm(done){mark=Math.max(mark,done);},
+    async totals(){return {count:rows.length,dropped};}
+  };
+}
+
+/**
+ * @template T
+ * @param {()=>Promise<IDBDatabase>} open
+ * @param {IDBTransactionMode} mode
+ * @param {(rows:IDBObjectStore,meta:IDBObjectStore)=>()=>T} act
+ * @returns {Promise<T>}
+ */
+const transact=(open,mode,act)=>open().then(db=>new Promise((resolve,reject)=>{
+  const tx=db.transaction([ROWS,META],mode);
+  const result=act(tx.objectStore(ROWS),tx.objectStore(META));
+  tx.oncomplete=()=>resolve(result());
+  tx.onerror=tx.onabort=()=>reject(tx.error??Error("the browser refused the thought store"));
+}));
+
+/** @param {IDBObjectStore} rows @param {Thought[]} records @returns {Written[]} */
+function addAll(rows,records){
+  /** @type {Written[]} */
+  const results=records.map(()=>"added");
+  records.forEach((record,i)=>{
+    const request=rows.add(record);
+    request.onerror=event=>{
+      if(request.error?.name!=="ConstraintError")return;
+      event.preventDefault();event.stopPropagation();
+      results[i]="duplicate";
+    };
+  });
+  return results;
+}
+
+/** @param {IDBObjectStore} rows @param {number} cap @param {(removed:number,count:number)=>void} done */
+function trimRows(rows,cap,done){
+  let count=0,removed=0;
+  const counted=rows.count();
+  counted.onsuccess=()=>{count=counted.result;next();};
+  function next(){
+    if(count<=cap){done(removed,count);return;}
+    const oldest=rows.openCursor();
+    oldest.onsuccess=()=>{
+      const cursor=oldest.result;
+      if(!cursor){done(removed,count);return;}
+      /** @type {unknown} */
+      const value=cursor.value;
+      const id=isRecord(value)&&typeof value.id==="string"?value.id:null;
+      if(id===null){cursor.delete();count--;removed++;next();return;}
+      const pair=rows.index("id").openCursor(IDBKeyRange.only(id));
+      pair.onsuccess=()=>{
+        const found=pair.result;
+        if(!found){next();return;}
+        found.delete();count--;removed++;found.continue();
+      };
+    };
+  }
+}
+
+/** @param {IDBFactory|undefined} factory @returns {Backend} */
+export function indexedBackend(factory,name="minimac-thoughts"){
+  /** @type {Promise<IDBDatabase>|null} */
+  let opened=null;
+  const open=()=>opened??=new Promise((resolve,reject)=>{
+    if(!factory){reject(Error(THOUGHTS_NOT_KEPT));return;}
+    const request=factory.open(name,1);
+    request.onupgradeneeded=()=>{
+      const db=request.result,rows=db.createObjectStore(ROWS,{autoIncrement:true});
+      rows.createIndex("key",["id","type"],{unique:true});
+      rows.createIndex("id","id");
+      db.createObjectStore(META);
+    };
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error??Error(THOUGHTS_NOT_KEPT));
+  });
+  return {
+    write:(records,cap)=>transact(open,"readwrite",(rows,meta)=>{
+      const results=addAll(rows,records);
+      let dropped=0;
+      const before=meta.get("dropped");
+      before.onsuccess=()=>{dropped=countOf(before.result);};
+      let count=0;
+      trimRows(rows,cap,(removed,left)=>{
+        count=left;
+        if(!removed)return;
+        dropped+=removed;
+        meta.put(dropped,"dropped");
+      });
+      return ()=>({results,count,dropped});
+    }),
+    pending:limit=>transact(open,"readonly",(rows,meta)=>{
+      /** @type {Row[]} */
+      const found=[];
+      const mark=meta.get("copied");
+      mark.onsuccess=()=>{
+        const walk=rows.openCursor(IDBKeyRange.lowerBound(countOf(mark.result),true));
+        walk.onsuccess=()=>{
+          const cursor=walk.result;
+          if(!cursor||found.length>=limit)return;
+          /** @type {unknown} */
+          const value=cursor.value;
+          const seq=cursor.primaryKey;
+          if(typeof seq==="number"&&isThought(value))found.push({seq,record:value});
+          cursor.continue();
+        };
+      };
+      return ()=>found;
+    }),
+    confirm:done=>transact(open,"readwrite",(rows,meta)=>{
+      const mark=meta.get("copied");
+      mark.onsuccess=()=>{meta.put(Math.max(countOf(mark.result),done),"copied");};
+      return ()=>undefined;
+    }),
+    totals:()=>transact(open,"readonly",(rows,meta)=>{
+      let count=0,dropped=0;
+      const counted=rows.count(),before=meta.get("dropped");
+      counted.onsuccess=()=>{count=counted.result;};
+      before.onsuccess=()=>{dropped=countOf(before.result);};
+      return ()=>({count,dropped});
+    })
+  };
+}
+
+/**
+ * @param {{backend:Backend,cap?:number,batch?:number,later?:(run:()=>void,ms:number)=>unknown,onChange?:()=>void}} options
+ */
+export function thoughtStore({backend,cap=STORE_CAP,batch=WRITE_BATCH,later=(run,ms)=>setTimeout(run,ms),onChange=()=>{}}){
+  /** @type {KeepState} */
+  const state={kept:"browser",unkept:null,ready:false,count:0,dropped:0,duplicates:0,refused:0};
+  /** @type {{record:Thought,done:(result:Written|"refused")=>void}[]} */
+  const queue=[];
+  let active=backend,offered=backend,scheduled=false,writing=false;
+  const tell=()=>{try{onChange();}catch{}};
+  /** @param {unknown} error */
+  function fallBack(error){
+    if(active!==backend)return;
+    active=memoryBackend();
+    state.kept="visit";
+    state.unkept=error instanceof Error&&error.message===THOUGHTS_NOT_KEPT?THOUGHTS_NOT_KEPT:THOUGHTS_NOT_KEPT+" ("+(error instanceof Error?error.name:"refused")+")";
+  }
+  const ready=backend.totals().then(totals=>{state.count=totals.count;state.dropped=totals.dropped;},fallBack).then(()=>{state.ready=true;tell();});
+  /** @param {Thought[]} records @returns {Promise<WriteResult|null>} */
+  async function write(records){
+    try{return await active.write(records,cap);}
+    catch(error){fallBack(error);}
+    try{return await active.write(records,cap);}
+    catch{return null;}
+  }
+  async function flush(){
+    scheduled=false;
+    if(writing)return;
+    writing=true;
+    await ready;
+    while(queue.length){
+      const chunk=queue.splice(0,batch);
+      const written=await write(chunk.map(item=>item.record));
+      if(written){state.count=written.count;state.dropped=written.dropped;}
+      chunk.forEach((item,i)=>{
+        const result=written?.results[i]??"refused";
+        if(result==="duplicate")state.duplicates++;
+        item.done(result);
+      });
+      tell();
+    }
+    writing=false;
+  }
+  function schedule(){
+    if(scheduled||writing)return;
+    scheduled=true;
+    later(()=>{void flush();},0);
+  }
+  return {
+    /** @param {unknown} record @returns {Promise<Written|"refused">} */
+    add(record){
+      if(!isThought(record)){state.refused++;tell();return Promise.resolve("refused");}
+      return new Promise(done=>{queue.push({record,done});schedule();});
+    },
+    /** @param {number} limit */
+    pending:limit=>ready.then(()=>{offered=active;return active.pending(limit);}),
+    /** @param {number} seq */
+    confirm:seq=>ready.then(()=>offered===active?active.confirm(seq):undefined),
+    /** @returns {KeepState} */
+    state:()=>({...state}),
+    ready
+  };
+}
