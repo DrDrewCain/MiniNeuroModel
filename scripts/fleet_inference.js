@@ -3,7 +3,8 @@
 /** @typedef {{latents:Float32Array[],outcomes:Float32Array[],routes:number[][][],ms:number}} Prediction */
 /** @typedef {{features:string[],outcomes:string[],latent:number}} WorldShape */
 /** @typedef {{hidden:Float32Array[],tokens:number[],forwardMs:number}} Hidden */
-/** @typedef {{finish:(reply:Hidden|null)=>void,handle:unknown}} Pass */
+/** @typedef {{refused:string}} Refused */
+/** @typedef {{finish:(reply:Hidden|Refused|null)=>void,handle:unknown}} Pass */
 import {statusOf} from "./machine_model.js";
 
 export const PASS_DEADLINE_MS=30000;
@@ -102,8 +103,9 @@ export function startModel({worker=()=>new Worker("/minimac_worker.js",{type:"mo
       pass.finish({hidden:data.hidden,tokens:data.tokens.filter(n=>typeof n==="number"),forwardMs:data.forwardMs});
       return;
     }
+    if(data.refused===true){pass.finish({refused:typeof data.error==="string"?data.error:"the worker refused the texts"});return;}
     pass.finish(null);
-    if(data.refused!==true)restart(typeof data.error==="string"?"a pass failed: "+data.error:"a pass came back empty");
+    restart(typeof data.error==="string"?"a pass failed: "+data.error:"a pass came back empty");
   }
   launch();
   /** @param {number[][]} rows @returns {Promise<Prediction|null>} */
@@ -119,13 +121,13 @@ export function startModel({worker=()=>new Worker("/minimac_worker.js",{type:"mo
       target.postMessage({type:"predict",key,rows});
     });
   }
-  /** @param {string[]} texts @returns {Promise<Hidden|null>} */
+  /** @param {string[]} texts @returns {Promise<Hidden|Refused|null>} */
   function pass(texts){
     const target=service;
     if(!target||status.state!=="ready")return Promise.resolve(null);
     const key=++next;
     return new Promise(resolve=>{
-      /** @param {Hidden|null} reply */
+      /** @param {Hidden|Refused|null} reply */
       const finish=reply=>{const known=passes.get(key);if(!known)return;passes.delete(key);cancel(known.handle);resolve(reply);};
       passes.set(key,{finish,handle:arm(key,finish)});
       target.postMessage({type:"hidden",key,texts});

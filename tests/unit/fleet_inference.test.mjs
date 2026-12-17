@@ -62,7 +62,7 @@ test("a pass that fails or runs past its deadline starts the worker again, a ref
   h.ready(w);
   const refused=h.model.hidden(["x".repeat(300)]);
   w.say({type:"hidden",key:w.sent.at(-1).key,refused:true,error:"give one to 8 texts of 1 to 256 characters"});
-  assert.equal(await refused,null);
+  assert.deepEqual(await refused,{refused:"give one to 8 texts of 1 to 256 characters"});
   assert.equal(h.model.status().state,"ready");
 
   const slow=h.model.hidden(["drone order"]);
