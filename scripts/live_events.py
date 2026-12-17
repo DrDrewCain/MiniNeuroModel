@@ -9,21 +9,18 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from scripts.live_stage_one import TUNING_CITIES, TUNING_EPISODE, TUNING_WINDOW, Start, device_now, read_stream, seed_of
+from scripts.live_stage_one import TUNING_EPISODE, Start, device_now, read_stream, seed_of
 from src.world.live_learner import Config, create_learner, load_learner, save_learner, stream_set, watch_until
 from src.world.live_memory import MemoryConfig, create_memory_learner, load_memory_learner, save_memory_learner
 from src.world.live_memory import watch_until as memory_watch_until
-from src.world.live_scores import best_rate, compared, plain_rate, waits_in, window_errors
-from src.world.live_streams import EVENTS, SECONDS, Stream, episode_events, episode_stream
-from src.world.motion import MOVING_STAGES, load_motion
+from src.world.live_scores import best_rate, compared
+from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
+from src.world.live_tuning import CITIES, FIRST_MOMENT, against, kept_streams, plain_cells, rate_cells, scored_of
+from src.world.motion import load_motion
 
-MORE_CITIES = ("munich", "new-york", "rome", "san-diego", "san-francisco", "san-jose", "seattle", "shanghai", "singapore", "toronto", "vancouver", "washington")
-CITIES = TUNING_CITIES + MORE_CITIES
 LONGEST = 32
-FIRST_MOMENT = LONGEST - 1
 CONTEXTS = (1, 4, 32)
 RATES = (3e-4, 1e-3, 3e-3)
-MIN_WAITS = 10
 DRAWS = 10000
 LOWER_RATE = 1e-4
 GRID = (LOWER_RATE,) + RATES
@@ -37,6 +34,27 @@ def frames_path(folders: list[Path], city: str) -> Path | None:
 
 def events_path(folder: Path, city: str) -> Path:
     return folder / "events" / f"{city}-{TUNING_EPISODE}.npy"
+
+
+def closed_path(folder: Path, city: str) -> Path:
+    return folder / "closed" / f"{city}-{TUNING_EPISODE}.npy"
+
+
+def closed_step(recordings: Path, folder: Path) -> dict[str, object]:
+    (folder / "closed").mkdir(parents=True, exist_ok=True)
+    built = []
+    for city in CITIES:
+        if closed_path(folder, city).exists():
+            continue
+        motion = load_motion([recordings / f"rover-{city}-{TUNING_EPISODE}.json.gz"])
+        np.save(closed_path(folder, city), episode_closed([seq.rows for seq in motion.sequences], motion.fields, SECONDS))
+        built.append(city)
+    return {"built": built}
+
+
+def with_oracle(folder: Path, stream: Stream, city: str) -> Stream:
+    closed = np.load(closed_path(folder, city)).astype(np.float32)
+    return replace(stream, frames=np.concatenate([stream.frames, closed[..., None]], axis=-1))
 
 
 def streams_step(recordings: Path, folder: Path, old: Path, budget: float) -> dict[str, object]:
@@ -79,22 +97,47 @@ def starts_for(rates: tuple[float, ...]) -> list[Start]:
     return [Start(f"{city}-{TUNING_EPISODE}-r{rate:g}", city, TUNING_EPISODE, "", seed_of(city, TUNING_EPISODE), rate, 0.0) for rate in rates for city in CITIES]
 
 
-def run_step(folder: Path, old: Path, event: str, context: int, budget: float, name: str = "", starts: list[Start] | None = None) -> dict[str, object]:
+def run_step(folder: Path, old: Path, event: str, context: int, budget: float, name: str = "", starts: list[Start] | None = None,
+             oracle: bool = False) -> dict[str, object]:
     began = time.monotonic()
     name = name or run_name(event, context)
     place = folder / "runs" / name
     starts = starts or starts_for(RATES)
-    data = stream_set([event_stream(folder, old, s.city, event) for s in starts], torch.float32, device_now(), (event,), FIRST_MOMENT)
+    streams = [event_stream(folder, old, s.city, event) for s in starts]
+    if oracle:
+        streams = [with_oracle(folder, stream, s.city) for stream, s in zip(streams, starts, strict=True)]
+    data = stream_set(streams, torch.float32, device_now(), (event,), FIRST_MOMENT)
     if (place / "state.pt").exists():
         learner = load_learner(place, data)
     else:
-        config = Config(kind="raw", context=context, measures=(event,))
+        config = Config(kind="raw", context=context, frame=data.host.shape[3], measures=(event,))
         learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], [s.decode for s in starts])
         place.mkdir(parents=True, exist_ok=True)
         (place / "setup.json").write_text(json.dumps({"config": asdict(config), "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
     first = learner.next_second
     watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 15)
     save_learner(learner, place)
+    spent = time.monotonic() - began
+    return {"name": name, "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
+            "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
+
+
+def labels_step(folder: Path, old: Path, readout_rate: float, budget: float) -> dict[str, object]:
+    began = time.monotonic()
+    name = f"{EVENTS[1]}-memory-labels-r{readout_rate:g}"
+    place = folder / "runs" / name
+    starts = kept_starts(folder, GRID)
+    config = MemoryConfig(unroll=LONGEST, warmup=LONGEST, watch=False, through=True, measures=(EVENTS[1],))
+    data = stream_set([event_stream(folder, old, s.city, EVENTS[1]) for s in starts], torch.float32, device_now(), (EVENTS[1],), config.unroll + config.warmup - 1)
+    if (place / "state.pt").exists():
+        learner = load_memory_learner(place, data)
+    else:
+        learner = create_memory_learner(config, data, [s.seed for s in starts], [readout_rate] * len(starts), [s.rate for s in starts])
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "setup.json").write_text(json.dumps({"config": asdict(config), "readout_rate": readout_rate, "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
+    first = learner.next_second
+    memory_watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 25)
+    save_memory_learner(learner, place)
     spent = time.monotonic() - began
     return {"name": name, "from": first, "to": learner.next_second, "done": learner.next_second >= SECONDS, "seconds": round(spent, 1),
             "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
@@ -131,22 +174,10 @@ def memory_step(folder: Path, old: Path, variant: str, budget: float) -> dict[st
             "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
 
 
-def run_cells(folder: Path, run: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[float, np.ndarray]:
+def run_cells(folder: Path, run: str, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], forecasts_file: str = "forecasts.npy") -> dict[float, np.ndarray]:
     starts = [Start(**s) for s in json.loads((folder / "runs" / run / "setup.json").read_text())["starts"]]
-    forecasts = np.load(folder / "runs" / run / "forecasts.npy").astype(np.float64)
-    found: dict[float, dict[str, float]] = {}
-    for k, start in enumerate(starts):
-        if start.city in kept:
-            error = window_errors(forecasts[k: k + 1], truths[start.city][None], scored[start.city][None], *TUNING_WINDOW, 0)[0]
-            found.setdefault(start.rate, {})[start.city] = float(error)
-    return {rate: np.array([errors[c] for c in kept]) for rate, errors in found.items()}
-
-
-def against(candidate: dict[float, np.ndarray], opponent: dict[float, np.ndarray]) -> dict[str, object]:
-    keep = np.ones(len(next(iter(candidate.values()))), dtype=bool)
-    mine, theirs = best_rate(candidate, keep), best_rate(opponent, keep)
-    return {"best": interval_of(candidate[mine], opponent[theirs], keep), "rates": [mine, theirs],
-            "matched": {f"{rate:g}": interval_of(candidate[rate], opponent[rate], keep) for rate in GRID if rate in candidate and rate in opponent}}
+    forecasts = np.load(folder / "runs" / run / forecasts_file).astype(np.float64)
+    return rate_cells(forecasts, [(s.city, s.rate) for s in starts], kept, truths, scored)
 
 
 def step_two_report(folder: Path, old: Path) -> dict[str, object]:
@@ -154,53 +185,81 @@ def step_two_report(folder: Path, old: Path) -> dict[str, object]:
     streams = {city: event_stream(folder, old, city, EVENTS[1]) for city in kept}
     truths = {c: s.truths for c, s in streams.items()}
     scored = {c: scored_of(s) for c, s in streams.items()}
-    raw = {context: {**run_cells(folder, run_name(EVENTS[1], context), kept, truths, scored),
-                     **run_cells(folder, f"{run_name(EVENTS[1], context)}-lower", kept, truths, scored)} for context in (1, 32)}
+    raw = raw_grid(folder, kept, truths, scored)
     memory = {v: run_cells(folder, f"{EVENTS[1]}-memory-{v}", kept, truths, scored) for v in VARIANTS}
-    plain = {0.0: np.array([float(window_errors(plain_rate(truths[c][None], scored[c][None]), truths[c][None], scored[c][None], *TUNING_WINDOW, 0)[0])
-                            for c in kept])}
+    plain = plain_cells(kept, truths, scored)
     opponents = {"numbers_alone": raw[1], "untrained_memory": memory["untrained"], "numbers_32s": raw[32], "plain_rate": plain}
     table = {name: {f"{r:g}": float(np.nanmean(v)) for r, v in cells.items()} for name, cells in
              {"candidate": memory["candidate"], "through": memory["through"], **opponents}.items()}
-    return {"streams": kept, "brier": table, "candidate": {o: against(memory["candidate"], cells) for o, cells in opponents.items()},
-            "through": {o: against(memory["through"], cells) for o, cells in opponents.items()},
-            "candidate_vs_through": against(memory["candidate"], memory["through"])}
+    return {"streams": kept, "brier": table, "candidate": {o: against(memory["candidate"], cells, DRAWS, 0) for o, cells in opponents.items()},
+            "through": {o: against(memory["through"], cells, DRAWS, 0) for o, cells in opponents.items()},
+            "candidate_vs_through": against(memory["candidate"], memory["through"], DRAWS, 0)}
 
 
-def scored_of(stream: Stream) -> np.ndarray:
-    out: np.ndarray = stream.valid & (np.arange(len(stream.valid))[:, None] >= FIRST_MOMENT) & np.isin(stream.stage, MOVING_STAGES) & np.isfinite(stream.truths[..., 0])
-    return out
+def raw_grid(folder: Path, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray]) -> dict[int, dict[float, np.ndarray]]:
+    return {context: {**run_cells(folder, run_name(EVENTS[1], context), kept, truths, scored),
+                      **run_cells(folder, f"{run_name(EVENTS[1], context)}-lower", kept, truths, scored)} for context in (1, 32)}
 
 
-def interval_of(candidate: np.ndarray, opponent: np.ndarray, keep: np.ndarray) -> dict[str, object]:
-    return compared(candidate[keep], opponent[keep], ["streams"] * int(keep.sum()), 0.95, DRAWS, 0)
+def event_inputs(folder: Path, old: Path, event: str) -> tuple[list[str], dict[str, np.ndarray], dict[str, np.ndarray]]:
+    streams = {city: event_stream(folder, old, city, event) for city in CITIES}
+    scored = {c: scored_of(s) for c, s in streams.items()}
+    return kept_streams(event, scored), {c: s.truths for c, s in streams.items()}, scored
+
+
+def mean_of(cells: dict[float, np.ndarray]) -> dict[str, float]:
+    return {f"{rate:g}": float(np.nanmean(v)) for rate, v in sorted(cells.items())}
 
 
 def event_report(folder: Path, old: Path, event: str) -> dict[str, object]:
-    streams = [event_stream(folder, old, city, event) for city in CITIES]
-    truths = np.stack([s.truths for s in streams])
-    scored = np.stack([scored_of(s) for s in streams])
-    waits = waits_in(scored, TUNING_WINDOW)
-    keep = waits >= MIN_WAITS if event == "opens_5" else scored[:, TUNING_WINDOW[0]: TUNING_WINDOW[1]].any(axis=(1, 2))
-    cells: dict[int, dict[float, np.ndarray]] = {}
-    for context in CONTEXTS:
-        forecasts = np.load(folder / "runs" / run_name(event, context) / "forecasts.npy").astype(np.float64)
-        cells[context] = {rate: window_errors(forecasts[k * len(CITIES): (k + 1) * len(CITIES)], truths, scored, *TUNING_WINDOW, 0) for k, rate in enumerate(RATES)}
-    plain = window_errors(plain_rate(truths, scored), truths, scored, *TUNING_WINDOW, 0)
-    best = {context: best_rate(cells[context], keep) for context in CONTEXTS}
-    chosen = {context: cells[context][best[context]] for context in CONTEXTS}
-    return {"streams_kept": [c for c, k in zip(CITIES, keep, strict=True) if k], "waits": dict(zip(CITIES, waits.tolist(), strict=True)),
-            "brier": {f"c{context}": {f"{rate:g}": float(np.nanmean(cells[context][rate][keep])) for rate in RATES} for context in CONTEXTS},
-            "plain_rate": float(np.nanmean(plain[keep])), "best_rate": {f"c{c}": best[c] for c in CONTEXTS},
-            "c32_vs_c1": interval_of(chosen[32], chosen[1], keep), "c32_vs_c4": interval_of(chosen[32], chosen[4], keep),
-            "c4_vs_c1": interval_of(chosen[4], chosen[1], keep), "c1_vs_plain": interval_of(chosen[1], plain, keep),
-            "c32_vs_c1_matched": {f"{rate:g}": interval_of(cells[32][rate], cells[1][rate], keep) for rate in RATES},
-            "per_stream_c32_minus_c1": {c: (None if not k else float(chosen[32][i] - chosen[1][i])) for i, (c, k) in enumerate(zip(CITIES, keep, strict=True))}}
+    kept, truths, scored = event_inputs(folder, old, event)
+    cells = {context: run_cells(folder, run_name(event, context), kept, truths, scored) for context in CONTEXTS}
+    plain = plain_cells(kept, truths, scored)
+    return {"streams_kept": kept, "brier": {f"c{c}": mean_of(cells[c]) for c in CONTEXTS}, "plain_rate": float(np.nanmean(plain[0.0])),
+            "c32_vs_c1": against(cells[32], cells[1], DRAWS, 0), "c32_vs_c4": against(cells[32], cells[4], DRAWS, 0),
+            "c4_vs_c1": against(cells[4], cells[1], DRAWS, 0), "c1_vs_plain": against(cells[1], plain, DRAWS, 0)}
+
+
+def labels_pairs(folder: Path, kept: list[str], truths: dict[str, np.ndarray], scored: dict[str, np.ndarray], forecasts_file: str) -> dict[str, np.ndarray]:
+    found = {}
+    for run in sorted((folder / "runs").glob(f"{EVENTS[1]}-memory-labels-r*")):
+        if not (run / forecasts_file).exists():
+            continue
+        readout = float(json.loads((run / "setup.json").read_text())["readout_rate"])
+        for memory_rate, errors in run_cells(folder, run.name, kept, truths, scored, forecasts_file).items():
+            found[f"readout {readout:g}, memory {memory_rate:g}"] = errors
+    return found
+
+
+def best_pair(pairs: dict[str, np.ndarray]) -> str:
+    return min(pairs, key=lambda k: float(np.nanmean(pairs[k])))
+
+
+def checks_report(folder: Path, old: Path) -> dict[str, object]:
+    kept, truths, scored = event_inputs(folder, old, EVENTS[1])
+    raw = raw_grid(folder, kept, truths, scored)
+    oracle = run_cells(folder, f"{run_name(EVENTS[1], 1)}-oracle", kept, truths, scored)
+    plain = plain_cells(kept, truths, scored)
+    out: dict[str, object] = {"streams": kept, "oracle": mean_of(oracle), "numbers_alone": mean_of(raw[1]), "numbers_32s": mean_of(raw[32]),
+                              "plain_rate": float(np.nanmean(plain[0.0])), "oracle_vs_numbers_32s": against(oracle, raw[32], DRAWS, 0),
+                              "oracle_vs_numbers_alone": against(oracle, raw[1], DRAWS, 0)}
+    for file in ("forecasts.npy", "fresh.npy"):
+        pairs = labels_pairs(folder, kept, truths, scored, file)
+        if not pairs:
+            continue
+        chosen = best_pair(pairs)
+        opponent = raw[32][best_rate(raw[32], np.ones(len(kept), dtype=bool))]
+        out[f"labels_{file.split('.')[0]}"] = {"brier": {k: float(np.nanmean(v)) for k, v in pairs.items()}, "best": chosen,
+                                              "vs_numbers_32s": compared(pairs[chosen], opponent, ["streams"] * len(kept), 0.95, DRAWS, 0),
+                                              "vs_numbers_alone": compared(pairs[chosen], raw[1][best_rate(raw[1], np.ones(len(kept), dtype=bool))],
+                                                                           ["streams"] * len(kept), 0.95, DRAWS, 0)}
+    return out
 
 
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
-    cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two"), required=True)
+    cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks"), required=True)
+    cli.add_argument("--readout-rate", type=float, default=3e-4)
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
     cli.add_argument("--old", type=Path, default=Path("data/live-01"))
     cli.add_argument("--recordings", type=Path, default=Path("data/motion-02"))
@@ -219,6 +278,15 @@ def main() -> None:
                           kept_starts(args.folder, (LOWER_RATE,)))
     elif args.step == "memory":
         result = memory_step(args.folder, args.old, args.variant, args.budget)
+    elif args.step == "closed":
+        result = closed_step(args.recordings, args.folder)
+    elif args.step == "oracle":
+        result = run_step(args.folder, args.old, EVENTS[1], 1, args.budget, f"{run_name(EVENTS[1], 1)}-oracle", kept_starts(args.folder, GRID), oracle=True)
+    elif args.step == "labels":
+        result = labels_step(args.folder, args.old, args.readout_rate, args.budget)
+    elif args.step == "score-checks":
+        result = checks_report(args.folder, args.old)
+        (args.folder / "checks.json").write_text(json.dumps(result, indent=1) + "\n")
     elif args.step == "score-two":
         result = step_two_report(args.folder, args.old)
         (args.folder / "step-two.json").write_text(json.dumps(result, indent=1) + "\n")

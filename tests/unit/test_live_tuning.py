@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from src.world.live_streams import Stream
+from src.world.live_tuning import (CITIES, FINAL_CITIES, FIRST_MOMENT, HELD_CITIES, LEFT_OUT, MIN_WAITS, TUNING_WINDOW, against, kept_streams, plain_cells, rate_cells,
+                                   scored_of)
+
+
+def test_the_streams_are_twelve_tuning_and_twelve_more_cities_with_seoul_left_out_and_the_final_and_held_cities_kept_apart() -> None:
+    assert len(CITIES) == 24 and len(set(CITIES)) == 24
+    assert CITIES[:12] == ("amsterdam", "bangkok", "barcelona", "beijing", "berlin", "cairo", "chicago-downtown", "hong-kong", "las-vegas", "los-angeles", "miami",
+                           "moscow")
+    assert set(LEFT_OUT) == {"seoul"} and "seoul" not in CITIES
+    assert not set(CITIES) & set(FINAL_CITIES) and not set(CITIES) & set(HELD_CITIES)
+    assert FINAL_CITIES == ("mumbai", "paris", "sao-paulo", "tokyo") and MIN_WAITS == 10 and TUNING_WINDOW == (1800, 3592) and FIRST_MOMENT == 31
+
+
+def stream_of(truths: np.ndarray, stage: np.ndarray, valid: np.ndarray) -> Stream:
+    seconds, machines = valid.shape
+    return Stream(frames=np.zeros((seconds, machines, 2), dtype=np.float32), truths=truths, baselines=truths, stage=stage, pace=np.zeros((seconds, machines)),
+                  valid=valid)
+
+
+def test_scored_moments_are_valid_moving_asked_moments_from_second_31() -> None:
+    valid = np.ones((40, 2), dtype=bool)
+    valid[35:] = False
+    stage = np.ones((40, 2), dtype=int)
+    stage[33, 0] = 0
+    truths = np.zeros((40, 2, 1))
+    truths[32, 1, 0] = np.nan
+    found = scored_of(stream_of(truths, stage, valid))
+    expected = np.zeros((40, 2), dtype=bool)
+    expected[31:35] = True
+    expected[33, 0] = False
+    expected[32, 1] = False
+    assert np.array_equal(found, expected)
+
+
+def test_kept_streams_need_ten_waits_for_the_crossing_and_any_scored_moment_for_blocked() -> None:
+    scored = {"a": np.zeros((3600, 1), dtype=bool), "b": np.zeros((3600, 1), dtype=bool), "c": np.zeros((3600, 1), dtype=bool)}
+    scored["a"][1800:1840:2] = True
+    scored["b"][1800:1818:2] = True
+    scored["b"][100:200] = True
+    assert kept_streams("opens_5", scored) == ["a"]
+    assert kept_streams("stop_8", scored) == ["a", "b"]
+
+
+def test_rate_cells_take_each_start_s_city_and_rate_and_score_brier_on_scored_moments_in_the_window() -> None:
+    truths = {c: np.zeros((3600, 1, 1)) for c in ("a", "b")}
+    truths["a"][2000, 0, 0] = 1.0
+    scored = {c: np.zeros((3600, 1), dtype=bool) for c in ("a", "b")}
+    scored["a"][[2000, 2001, 100]] = True
+    scored["b"][[3000, 3595]] = True
+    forecasts = np.full((4, 3600, 1, 1), 0.5)
+    forecasts[1, 100] = 9.0
+    forecasts[3, 3000] = 0.1
+    starts = [("a", 1e-3), ("b", 1e-3), ("a", 3e-3), ("b", 3e-3)]
+    cells = rate_cells(forecasts, starts, ["b", "a"], truths, scored)
+    assert set(cells) == {1e-3, 3e-3}
+    assert cells[1e-3].tolist() == pytest.approx([0.25, 0.25])
+    assert cells[3e-3].tolist() == pytest.approx([0.01, 0.25])
+    plain = plain_cells(["a"], truths, scored)
+    assert set(plain) == {0.0} and np.isfinite(plain[0.0]).all()
+
+
+def test_against_compares_each_learner_at_its_best_rate_and_at_every_shared_rate() -> None:
+    rng = np.random.default_rng(1)
+    base = rng.uniform(0.1, 0.3, 10)
+    candidate = {1e-4: base - 0.05, 3e-4: base + 0.10}
+    opponent = {1e-4: base + 0.20, 3e-4: base, 1e-3: base + 0.5}
+    found = against(candidate, opponent, 2000, 0)
+    assert found["rates"] == [1e-4, 3e-4]
+    best = found["best"]
+    matched = found["matched"]
+    assert isinstance(best, dict) and isinstance(matched, dict)
+    assert best["mean"] == pytest.approx(0.05) and best["low"] > 0
+    assert set(matched) == {"0.0001", "0.0003"}
