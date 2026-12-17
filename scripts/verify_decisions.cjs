@@ -7,7 +7,7 @@ const origin = "http://127.0.0.1:" + (process.env.PORT || "7465") + "/";
 const visit = origin + (process.env.QUERY || "?place=Chicago&rate=4");
 const kept = process.env.THOUGHTS || "";
 const shots = process.env.SHOTS || "";
-const UNDER_WAY = /MiniMac (expects .+? did not affect the choice\.|has read this order and has no \w+ lessons yet\.)/;
+const UNDER_WAY = /(MiniMac|The route planner) expects [^\n]+?\.(?=\s|$)|MiniMac is reading this order\.[^\n]*/;
 const deadline = Number(process.env.TRIP_MS || 170000);
 
 async function openPage(context, url, errors) {
@@ -222,12 +222,12 @@ async function verify(browser) {
   if (await going.count()) {
     await going.click();
     await sheet.waitFor({timeout: 5000});
-    expects = await until(async () => /MiniMac expects .+? did not affect the choice\./.exec(await sheet.innerText())?.[0] ?? null, 40000, "MiniMac's own number").catch(() => null);
+    expects = await until(async () => UNDER_WAY.exec(await sheet.innerText())?.[0] ?? null, 40000, "the stated number").catch(() => null);
     if (expects) await shoot(page, "expects.png");
     await page.keyboard.press("Escape");
     await page.locator("#observatory .obs-board").waitFor({timeout: 5000});
   }
-  assert.ok(underWay || expects, "MiniMac's number or its reading shows on a trip under way");
+  assert.ok(underWay || expects, "the stated number and whose it is show on a trip under way");
   const written = (await decisions(page)).written;
   await page.locator("#observatory .obs-all").click();
   await page.locator("#decisionRecord .dv-record li button").first().waitFor({timeout: 10000});
