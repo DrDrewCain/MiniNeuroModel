@@ -120,7 +120,7 @@ export function outcomeProblem(v){
 export function isThought(v){
   if(!isRecord(v))return false;
   const problem=v.type==="decision"?decisionProblem(v):v.type==="outcome"?outcomeProblem(v):"type";
-  return problem===null&&lineBytes(v)<=LIMITS.record;
+  return problem===null;
 }
 
 /** @param {unknown} value */
@@ -159,7 +159,7 @@ export function decisionRecord(offered){
   const {order,offer,place,machine,kind,t,text,template,steps,choice,by,why,quote,made}=offered;
   /** @type {Decision} */
   const record=structuredClone({format:THOUGHT_FORMAT,version:THOUGHT_VERSION,type:"decision",id:thoughtId(offered.visit,order,offer),place,machine,kind,order,offer,t,text,template,steps,choice,by,why,quote,made});
-  const problem=decisionProblem(record)??(lineBytes(record)>LIMITS.record?"size":null);
+  const problem=decisionProblem(record);
   if(problem)throw TypeError("thought: "+problem);
   return frozen(record);
 }

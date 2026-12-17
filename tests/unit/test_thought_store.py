@@ -561,3 +561,28 @@ def test_the_browser_store_and_copier_keep_and_copy_thoughts(served: tuple[int, 
     reading = read_thoughts(folder)
     assert [p.decision for p in reading.pairs] == [r for r in records if r["type"] == "decision"]
     assert reading.counts["open"] == 3 and reading.counts["outcomes"] == 1
+
+
+LARGEST_SCRIPT = """
+const T = await import(process.argv[1]);
+const wide = "\\u4e00".repeat(T.LIMITS.label), number = -1.2345678901234567e-300;
+const lately = {seconds: 999999999999.9999, energy: 999999999999.9999, count: 1e6};
+const steps = Array.from({length: T.LIMITS.steps}, () => ({option: wide, answer: "expected",
+  expected: {seconds: number, energy: number}, lately}));
+const record = T.decisionRecord({visit: "f".repeat(32), order: "O".repeat(64), offer: 999999, place: wide,
+  machine: "M".repeat(64), kind: "K".repeat(64), t: number, text: "\\u{1F600}".repeat(T.LIMITS.text / 2), template: 1e6, steps,
+  choice: wide, by: "planner", why: "model not ready", quote: {seconds: number, energy: number},
+  made: {model: "%s", lessons: 1e9, learner: 1e6, physics: 1e6, planner: 1e6, seed: Number.MAX_SAFE_INTEGER}});
+console.log(JSON.stringify({records: [record, record]}));
+""" % MODEL
+
+
+def test_the_largest_record_the_page_can_build_is_accepted_and_two_fit_one_request() -> None:
+    if NODE is None:
+        raise pytest.skip.Exception("node is not installed")
+    done = subprocess.run([NODE, "--input-type=module", "-e", LARGEST_SCRIPT, THOUGHTS_JS.as_uri()],
+                          capture_output=True, text=True, timeout=60, check=True)
+    raw = done.stdout.strip().encode()
+    record = parse_batch(raw)[0]
+    assert len(line_of(record)) < 0.8 * RECORD_LIMIT
+    assert len(raw) <= REQUEST_LIMIT

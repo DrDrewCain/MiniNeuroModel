@@ -100,8 +100,7 @@ test("an outcome holds the id, what it took, the error and whether it taught",()
 test("the largest decision the checks accept is still well inside the record limit",()=>{
   const wide="一".repeat(LIMITS.label),long="一".repeat(LIMITS.text),number=-1.2345678901234567e-300;
   const lately={seconds:999999999999.9999,energy:999999999999.9999,count:1e6};
-  const steps=Array.from({length:LIMITS.steps},()=>({option:wide,answer:"no lessons yet",expected:null,lately}));
-  steps[0]={option:wide,answer:"expected",expected:{seconds:number,energy:number},lately};
+  const steps=Array.from({length:LIMITS.steps},()=>({option:wide,answer:"expected",expected:{seconds:number,energy:number},lately}));
   const record=decisionRecord(offered({visit:"f".repeat(32),order:"O".repeat(64),offer:999999,place:wide,machine:"M".repeat(64),kind:"K".repeat(64),
     t:number,text:long,template:1e6,steps,choice:wide,quote:{seconds:number,energy:number},made:{...made,lessons:1e9,learner:1e6,physics:1e6,planner:1e6,seed:Number.MAX_SAFE_INTEGER}}));
   assert.ok(lineBytes(record)<LIMITS.record*.8,"largest record is "+lineBytes(record)+" bytes");
