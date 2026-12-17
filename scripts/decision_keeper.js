@@ -7,6 +7,7 @@ import {LEARNER_VERSION} from "./live_learner.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {QUOTE_VERSION} from "./dispatch.js";
 import {teaches,brokenOff} from "./policy.js";
+import {keptStated} from "./stated_number.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
 /** @typedef {import("./thoughts.js").Outcome} Outcome */
@@ -18,7 +19,7 @@ import {teaches,brokenOff} from "./policy.js";
 /** @typedef {import("./live_model.js").Surroundings} Surroundings */
 /** @typedef {{x:number,z:number}} Spot */
 /** @typedef {{from:Spot|null,to:Spot|null,fromName:string|null,toName:string|null,due:number|null}} Placed */
-/** @typedef {{heard:boolean,expected:Estimate|null|undefined}} Answer */
+/** @typedef {{heard:boolean,expected:Estimate|null|undefined,stated?:import("./stated_number.js").Stated|null,minimac?:Estimate|null}} Answer */
 /** @typedef {{answerOf:(job:string,machine:string)=>Answer|null,lessonOf:(job:string,machine:string)=>Promise<boolean>|null}} MiniMacView */
 /** @typedef {{add:(record:unknown)=>Promise<unknown>}} Keeping */
 
@@ -148,9 +149,11 @@ export function createDecisionKeeper({store,visit:first,made,minimac=()=>null,re
     keepRecord(decision);
     tell();
   }
-  /** @param {{entry:Entry}} known @param {{seconds:number|null,energy:number|null,error:{seconds:number,energy:number}|null,why:UntaughtReason|null}} end */
+  /** @param {{entry:Entry,machine:string}} known @param {{seconds:number|null,energy:number|null,error:{seconds:number,energy:number}|null,why:UntaughtReason|null}} end */
   function close(known,{seconds,energy,error,why}){
-    const outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error,taught:why===null,why});
+    const answer=minimac()?.answerOf(known.entry.decision.order,known.machine)??null;
+    const stated=answer?.stated?keptStated(answer.stated,answer.minimac??null):null;
+    const outcome=outcomeRecord({id:known.entry.decision.id,seconds,energy,error,taught:why===null,why,stated});
     known.entry.outcome=outcome;
     keepRecord(outcome);
     tell();

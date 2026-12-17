@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
+import {keptStated,createGate,gateStep,latelyOf,blendOf,plannerNumber,sideOf,statedAt,readIn,settledWith,GATE} from "../../scripts/stated_number.js";
 
 const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
 const sd=xs=>{const m=mean(xs);return Math.sqrt(xs.reduce((a,b)=>a+(b-m)**2,0)/Math.max(1,xs.length-1));};
@@ -91,4 +91,17 @@ test("the stated number: the planner's at once, MiniMac's when its reading lands
   assert.deepEqual(unread.seconds,{...start.seconds,value:101});
   assert.deepEqual(settledWith(start,null).seconds,{...start.seconds,by:"planner",value:105},"without even a plain estimate, the planner's");
   assert.equal(statedAt(null,planner).seconds.by,"planner");
+});
+
+test("what is kept states one number per target, with MiniMac's own beside the planner's, and never two numbers for MiniMac",()=>{
+  const lately={count:12,minimac:20,planner:24};
+  const side=(by,value,changes={})=>({by,value,planner:63,read:false,share:0,lately,...changes});
+  const read={seconds:side("minimac",58,{read:true,share:.6}),energy:side("planner",7,{planner:7})};
+  assert.deepEqual(keptStated(read,{seconds:57,energy:7.4}),{
+    seconds:{by:"minimac",value:58,planner:63,minimac:58,read:true,share:.6,lately},
+    energy:{by:"planner",value:7,planner:7,minimac:7.4,read:false,share:0,lately}
+  });
+  const unread={seconds:side("minimac",null),energy:side("minimac",null,{planner:7})};
+  assert.deepEqual(keptStated(unread,{seconds:59,energy:6.8}).seconds,{by:"minimac",value:59,planner:63,minimac:59,read:false,share:0,lately});
+  assert.deepEqual(keptStated(unread,null).energy,{by:"planner",value:7,planner:7,minimac:null,read:false,share:0,lately},"with nothing from MiniMac the planner's number was the one stated");
 });

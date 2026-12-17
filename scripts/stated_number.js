@@ -111,3 +111,14 @@ export function settledWith(stated,plain){
   };
   return {seconds:one("seconds"),energy:one("energy")};
 }
+
+/** @param {Stated} stated @param {Estimate|null} minimac @returns {import("./thoughts.js").Stated} */
+export function keptStated(stated,minimac){
+  const settled=settledWith(stated,minimac);
+  /** @param {Target} target @returns {import("./thoughts.js").StatedSide} */
+  const kept=target=>{
+    const side=settled[target],value=side.value??side.planner;
+    return {by:side.by,value,planner:side.planner,minimac:side.by==="minimac"?value:minimac?minimac[target]:null,read:side.read,share:side.share,lately:side.lately};
+  };
+  return {seconds:kept("seconds"),energy:kept("energy")};
+}

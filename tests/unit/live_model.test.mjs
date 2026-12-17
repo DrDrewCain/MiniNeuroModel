@@ -126,16 +126,18 @@ test("what MiniMac heard of an order can be asked before and after its trip, whi
   model.state="ready";
   await settle();
   offer("S1","D1");
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,expected:undefined});
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,expected:undefined,stated:null,minimac:null});
   assert.equal(live.answerOf("S1","D2"),null);
   assert.equal(live.answerOf("S9","D1"),null);
   model.answer();
   await settle();
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  const quoted={by:"planner",value:60,planner:60,read:false,share:0,lately:null};
+  const stated={seconds:quoted,energy:{...quoted,value:20,planner:20}};
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null,stated,minimac:null},"with no delivery yet the planner's bare quote is the number");
   trip("S1","D1");
   await settle();
   assert.equal(learner.expected("S1#1"),undefined,"the learner forgets the job at its delivery");
-  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null,stated,minimac:null});
   assert.equal(live.answerOf("S1","D2"),null);
 });
 
@@ -567,4 +569,55 @@ test("a delivery and an offer in one step, in the order the page gets them: the 
   const said=learner.expected("S2#1",RAW_HEAD);
   assert.ok(said&&Math.abs(said.seconds-55)<1e-9,"the lesson that ended in the same step is in the prediction");
   assert.equal(learner.stated("S2#1")?.seconds.value,55,"and in the planner's usual miss");
+});
+
+test("what a trip ends with keeps the number stated at the offer and the plain numbers, and the learner forgets them",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1");
+  await settle();
+  offer("S2","D2");
+  await settle();
+  const stated=learner.stated("S2#1"),minimac=learner.expected("S2#1",JOINED);
+  assert.ok(stated&&minimac);
+  assert.deepEqual(live.answerOf("S2","D2"),{heard:false,expected:undefined,stated,minimac});
+  trip("S2","D2",{seconds:58});
+  await settle();
+  assert.deepEqual(live.answerOf("S2","D2"),{heard:false,expected:undefined,stated,minimac});
+  assert.equal(learner.stated("S2#1"),null,"the learner keeps no number for an order that ended");
+  offer("S3","D1");
+  await settle();
+  assert.ok(learner.stated("S3#1"));
+  live.halted();
+  trip("S3","D1",{outcome:"failed",seconds:null,energy:null});
+  await settle();
+  assert.equal(learner.stated("S3#1"),null,"nor for an order that ended without a lesson");
+  assert.ok(live.answerOf("S3","D1")?.stated);
+});
+
+test("MiniMac's own number follows its reading on either side, so both misses can be told after the trip",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  for(let n=1;n<=3;n++){
+    offer("S"+n,"D1",{seconds:60+n});
+    model.answer(0,n);
+    await settle();
+    trip("S"+n,"D1",{seconds:50+n*3});
+    await settle();
+  }
+  offer("S9","D2",{seconds:70});
+  await settle();
+  const atOffer=learner.expected("S9#1",JOINED);
+  model.answer(0,5);
+  await settle();
+  const atRead=learner.expected("S9#1",JOINED);
+  assert.ok(atOffer&&atRead);
+  assert.notDeepEqual(atRead,atOffer,"the reading moved MiniMac's number");
+  assert.equal(learner.stated("S9#1")?.seconds.by,"planner");
+  assert.deepEqual(live.answerOf("S9","D2")?.minimac,atRead);
 });

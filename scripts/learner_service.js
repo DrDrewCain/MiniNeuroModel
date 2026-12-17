@@ -133,7 +133,7 @@ export function serveLearner({post,store}){
     }
     if(data.type==="hear"&&isName(data.head)&&(data.vector instanceof Float32Array||Array.isArray(data.vector))){
       const estimate=learner.hear(job,data.head,data.vector);
-      post({type:"heard",place,job,head:data.head,estimate,stated:learner.statedOf(job)});
+      post({type:"heard",place,job,head:data.head,estimate,stated:learner.statedOf(job),joined:learner.joinedOf(job)});
     }
     if(data.type==="drop")learner.drop(job);
     if(data.type==="deliver"&&isName(data.kind)&&isName(data.machine)){

@@ -108,7 +108,7 @@ test("the outcome says what the trip took, how far off MiniMac was and that it l
   trip("S1","D1");
   await settle();
   assert.equal(written.length,2);
-  assert.deepEqual(written[1],{format:"minimac-thought",version:1,type:"outcome",id:thoughtId(VISIT,"S1",1),seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:true,why:null});
+  assert.deepEqual(written[1],{format:"minimac-thought",version:2,type:"outcome",id:thoughtId(VISIT,"S1",1),seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:true,why:null,stated:null});
   assert.deepEqual(keeper.find("S1","D1")?.outcome,written[1]);
   assert.ok(told.length>=2,"the lists are told about the decision and its outcome");
 });
@@ -338,7 +338,7 @@ test("a clicked place that is reached says the same in the keeper, the line and 
   assign("O1","D2",100);
   keeper.booked({type:"arrived",id:"O1",vehicle:"D2",distance:40,energy:2.5,at:106});
   await settle();
-  assert.deepEqual(written[1],{format:"minimac-thought",version:1,type:"outcome",id:thoughtId(VISIT,"O1",1),seconds:6,energy:2.5,error:null,taught:false,why:"placed by hand"});
+  assert.deepEqual(written[1],{format:"minimac-thought",version:2,type:"outcome",id:thoughtId(VISIT,"O1",1),seconds:6,energy:2.5,error:null,taught:false,why:"placed by hand",stated:null});
   const now=said(keeper,"O1","D2");
   assert.deepEqual([now.waiting,now.line],[false,"arrived after 6\u00a0s"]);
   assert.equal(now.sheet[0],"Arrived after 6 s and 2.5% of its charge.");
@@ -462,4 +462,33 @@ test("a measured trip that taught nothing keeps MiniMac's expectation and its mi
       "The route planner quoted 12 s less than it took.","MiniMac did not learn from it: "+reason+"."],job);
   }
   assert.equal(said(keeper,"S4","D1").sheet[0],"Took 1 min 12 s and 8% of its charge.","without a number from MiniMac there is no miss to keep");
+});
+
+const lately={count:40,minimac:24,planner:25};
+const minimacSide=(value,changes={})=>({by:"minimac",value,planner:63,read:value!==null,share:value===null?0:.62,lately,...changes});
+const plannerSide=(value)=>({by:"planner",value,planner:value,read:false,share:0,lately:null});
+const kept=(side,minimac)=>({...side,minimac});
+
+test("the outcome keeps which number was stated and whose, also when the trip taught nothing",async()=>{
+  const stated={seconds:minimacSide(52),energy:plannerSide(7.5)};
+  for(const changes of [{},{offer:2}]){
+    const answers=new Map([["S1 D1",{heard:true,expected:{seconds:50,energy:7},stated,minimac:{seconds:52,energy:7.2}}]]);
+    const {written,order,dispatch,assign,trip}=world({answers});
+    order("S1");dispatch("S1","D1");assign("S1","D1");
+    trip("S1","D1",changes);
+    await settle();
+    assert.deepEqual(written[1].stated,{seconds:kept(stated.seconds,52),energy:kept(stated.energy,7.2)},"with MiniMac's own number beside the planner's");
+    assert.ok(isThought(written[1]));
+  }
+});
+
+test("an order MiniMac never read keeps the plain numbers as its stated number, marked as not read",async()=>{
+  const answers=new Map([["S1 D1",{heard:false,expected:undefined,stated:{seconds:minimacSide(null),energy:plannerSide(7.5)},minimac:{seconds:51,energy:7.2}}]]);
+  const {written,order,dispatch,assign,trip}=world({answers});
+  order("S1");dispatch("S1","D1");assign("S1","D1");
+  trip("S1","D1");
+  await settle();
+  assert.deepEqual(written[1].stated.seconds,kept(minimacSide(51,{read:false,share:0}),51));
+  assert.deepEqual(written[1].stated.energy,kept(plannerSide(7.5),7.2));
+  assert.equal(written[1].why,"not read");
 });

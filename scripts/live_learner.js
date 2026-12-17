@@ -542,7 +542,8 @@ export function createLiveLearner({heads,quote,blend=null}){
   const lessonsOf=(head,machine)=>state.get(head)?.machines.get(machine)?.residuals.length??0;
   /** @param {string} job @returns {Stated|null} */
   const statedOf=job=>{const stated=offers.get(job)?.stated;return stated?structuredClone(stated):null;};
-  return {offer,hear,deliver,statedOf,known:()=>[...tallies.keys()],drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,needed,inputsNeeded,lessonsOf,
+  const joinedOf=(/** @type {string} */job)=>{const joined=offers.get(job)?.predictions.get(JOINED);return joined?{...joined}:null;};
+  return {offer,hear,deliver,statedOf,joinedOf,known:()=>[...tallies.keys()],drop:(/** @type {string} */job)=>offers.delete(job),pending:(/** @type {string} */job)=>offers.has(job),status,save,restore,needed,inputsNeeded,lessonsOf,
     memory:(/** @type {string} */head,/** @type {string} */kind)=>state.get(head)?.kinds.get(kind)?.inputs.length??0,
     kind:(/** @type {string} */kind)=>status("kind:"+kind),machine:(/** @type {string} */machine)=>status("machine:"+machine),heads:names};
 }
