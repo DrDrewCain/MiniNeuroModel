@@ -10,7 +10,8 @@ const rule=x=>({seconds:40+.12*x[0]+9*x[1]-.5*x[2],energy:2+.004*x[0]+.8*x[1]});
 const facts=random=>[200+random()*1800,random()*2.5,random()*12];
 const quoteOf=x=>({seconds:rule(x).seconds*1.3+25,energy:rule(x).energy*2.6});
 const identity={physics:2,model:"m1",template:"t1"};
-const learner=(heads={raw:identity,latent:identity})=>createLiveLearner({heads});
+const quoted={physics:2,quote:1};
+const learner=(heads={raw:identity,latent:identity})=>createLiveLearner({heads,quote:quoted});
 const teach=(live,{kind="drone",machine="D1",count,random,from=0,inputs=x=>({raw:x}),outcome=rule,into=[]})=>{
   for(let n=from;n<from+count;n++){
     const x=facts(random);
@@ -140,16 +141,16 @@ test("what it learned stays: a restored learner predicts exactly the same",()=>{
 
 test("lessons of another physics, model package, text template or planner do not load, each for the heads that depend on it",()=>{
   const heads=({physics=2,model="m1",template="t1",planner="p1"}={})=>({"raw A":{physics,template},"hidden A":{physics,model,template},"raw B":{physics,template,planner},"hidden B":{physics,model,template,planner}});
-  const live=createLiveLearner({heads:heads()}),random=seeded(21);
+  const live=createLiveLearner({heads:heads(),quote:quoted}),random=seeded(21);
   teach(live,{count:12,random,inputs:x=>({"raw A":x,"hidden A":[x[0],x[1]],"raw B":[...x,1],"hidden B":[x[1],x[2]]})});
   const saved=JSON.parse(JSON.stringify(live.save()));
-  const load=change=>createLiveLearner({heads:heads(change)}).restore(saved);
+  const load=change=>createLiveLearner({heads:heads(change),quote:quoted}).restore(saved);
   assert.deepEqual(load({}).refused,[]);
   assert.deepEqual(load({physics:3}).loaded,[]);
   assert.deepEqual(load({model:"m2"}).refused,["hidden A","hidden B"]);
   assert.deepEqual(load({template:"t2"}).loaded,[]);
   assert.deepEqual(load({planner:"p2"}).refused,["raw B","hidden B"]);
-  assert.deepEqual(createLiveLearner({heads:heads()}).restore({...saved,version:saved.version+1}).loaded,[]);
+  assert.deepEqual(createLiveLearner({heads:heads(),quote:quoted}).restore({...saved,version:saved.version+1}).loaded,[]);
 });
 
 test("a head takes a vector of any width, fixed by the first one it hears",()=>{
@@ -208,4 +209,40 @@ test("when MiniMac's hidden state comes, the raw head predicts again, so a lesso
   const alone=live.offer({job:"L",kind:"drone",machine:"D1",t:70,quote:quoteOf(y),inputs:{raw:y}}).raw;
   teach(live,{count:1,random,from:80});
   assert.equal(live.deliver("L",{outcome:rule(y),teaches:true}).error.raw.seconds,alone.seconds-rule(y).seconds,"without MiniMac's answer the raw head's offer stands");
+});
+
+test("the quote's usual miss and its errors belong to one physics and one planner's quote: after a change of either they start afresh",()=>{
+  const under=(physics,quote=1)=>createLiveLearner({heads:{raw:{physics,template:"t1"}},quote:{physics,quote}});
+  const live=under(1),random=seeded(37),lessons=[];
+  teach(live,{count:4,random,into:lessons});
+  const saved=structuredClone(live.save());
+  for(const changed of [under(2),under(1,2)]){
+    changed.restore(structuredClone(saved),structuredClone(lessons));
+    const status=changed.status("kind:drone");
+    assert.equal(status.errors.quote.seconds.paired,0,"no quote error of the old versions is counted");
+    assert.ok(status.recent.every(s=>s.error.quote===null&&s.error[USUAL_QUOTE]===null));
+    const x=facts(random);
+    changed.offer({job:"N",kind:"drone",machine:"D1",t:9,quote:quoteOf(x),inputs:{raw:x}});
+    assert.equal(changed.deliver("N",{outcome:rule(x),teaches:true}).error[USUAL_QUOTE],null,"the first delivery under the new versions has no usual miss");
+  }
+  const kept=under(1);
+  kept.restore(structuredClone(saved),structuredClone(lessons));
+  assert.equal(kept.status("kind:drone").errors.quote.seconds.paired,4);
+});
+
+test("what starts afresh after a change stays afresh at the next reload: no old lesson, quote error or usual miss comes back",()=>{
+  const under=physics=>createLiveLearner({heads:{raw:{physics,template:"t1"}},quote:{physics,quote:1}});
+  const old=under(1),random=seeded(41),lessons=[];
+  teach(old,{count:5,random,into:lessons});
+  const first=under(2);
+  first.restore(structuredClone(old.save()),structuredClone(lessons));
+  teach(first,{count:3,random,from:5,into:lessons});
+  const second=under(2);
+  assert.deepEqual(second.restore(structuredClone(first.save()),structuredClone(lessons)).loaded,["raw"]);
+  assert.equal(second.memory("raw","drone"),3);
+  assert.equal(second.lessonsOf("raw","D1"),first.lessonsOf("raw","D1"));
+  assert.equal(second.status("kind:drone").errors.quote.seconds.paired,3);
+  const x=facts(random);
+  for(const one of [first,second])one.offer({job:"N",kind:"drone",machine:"D1",t:20,quote:quoteOf(x),inputs:{raw:x}});
+  assert.deepEqual(second.deliver("N",{outcome:rule(x),teaches:true}).error,first.deliver("N",{outcome:rule(x),teaches:true}).error);
 });

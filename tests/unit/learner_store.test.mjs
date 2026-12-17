@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {serialize} from "node:v8";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {KIND_CAP} from "../../scripts/live_learner.js";
-import {HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {HEADS,QUOTE,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {mapStore} from "./lesson_store.mjs";
 
 function seeded(seed){
@@ -14,7 +14,7 @@ function seeded(seed){
 test("each delivery writes one lesson and the place's counts, never the whole memory, so a write does not grow with the lessons",async()=>{
   const store=mapStore(),random=seeded(5);
   const serve=serveLearner({post:()=>{},store});
-  serve({type:"use",place:"camp",heads:HEADS});
+  serve({type:"use",place:"camp",heads:HEADS,quote:QUOTE});
   for(let n=1;n<=60;n++){
     const job="S"+n+"#1",machine="D"+(1+n%6);
     serve({type:"offer",place:"camp",job,kind:"drone",machine,t:n,quote:{seconds:60,energy:20},inputs:{[RAW_HEAD]:Array.from({length:10},()=>Math.round(random()*1000))}});
@@ -31,7 +31,7 @@ test("a lesson's vector leaves with the kind's cap and the lesson with its machi
   const store=mapStore(),heads={[RAW_HEAD]:{physics:1}};
   const posts=[[],[]];
   const first=serveLearner({post:message=>posts[0].push(message),store});
-  first({type:"use",place:"p",heads});
+  first({type:"use",place:"p",heads,quote:QUOTE});
   const facts=n=>[n%17,(n*7)%11,(n*3)%5];
   for(let n=1;n<=KIND_CAP+20;n++){
     const x=facts(n);
@@ -45,7 +45,7 @@ test("a lesson's vector leaves with the kind's cap and the lesson with its machi
   assert.deepEqual(store.writes.at(-1).change.remove,[10],"lesson 20 stays for D1's own shift, and lesson 10 has just left it");
   assert.ok(store.lessons.has("p\u000020")&&!store.inputs.has("p\u000020\u0000"+RAW_HEAD));
   const second=serveLearner({post:message=>posts[1].push(message),store});
-  await second({type:"use",place:"p",heads});
+  await second({type:"use",place:"p",heads,quote:QUOTE});
   const used=posts[1].find(message=>message.type==="used");
   assert.deepEqual([used.loaded,used.refused,used.taught[RAW_HEAD]],[[RAW_HEAD],[],KIND_CAP+20]);
   for(const serve of [first,second])await serve({type:"offer",place:"p",job:"Q#1",kind:"drone",machine:"D1",t:999,quote:{seconds:50,energy:5},inputs:{[RAW_HEAD]:[4,5,2]}});

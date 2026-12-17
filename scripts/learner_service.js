@@ -13,6 +13,8 @@ import {createLiveLearner} from "./live_learner.js";
 const isRecord=v=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 /** @param {unknown} v @returns {v is string} */
 const isName=v=>typeof v==="string"&&v.length>0;
+/** @param {unknown} v @returns {v is Identity} */
+const isIdentity=v=>isRecord(v)&&Object.values(v).every(value=>typeof value==="string"||typeof value==="number");
 /** @param {unknown} v @returns {v is Record<string,Identity>} */
 const isHeads=v=>isRecord(v)&&Object.values(v).every(isRecord);
 /** @param {unknown} v @returns {v is Estimate} */
@@ -88,9 +90,9 @@ export function serveLearner({post,store}){
   let stored=new Set();
   /** @type {Map<string,[number,string]>} */
   let storedInputs=new Map();
-  /** @param {string} next @param {Record<string,Identity>} heads */
-  async function use(next,heads){
-    place=next;learner=createLiveLearner({heads});writes=0;unkept=null;stored=new Set();storedInputs=new Map();
+  /** @param {string} next @param {Record<string,Identity>} heads @param {Identity} quote */
+  async function use(next,heads,quote){
+    place=next;learner=createLiveLearner({heads,quote});writes=0;unkept=null;stored=new Set();storedInputs=new Map();
     /** @type {{loaded:string[],refused:string[]}} */
     let restored={loaded:[],refused:Object.keys(heads)};
     try{
@@ -119,7 +121,7 @@ export function serveLearner({post,store}){
   }
   /** @param {Record<string,unknown>} data */
   async function handle(data){
-    if(data.type==="use"&&isName(data.place)&&isHeads(data.heads))return use(data.place,data.heads);
+    if(data.type==="use"&&isName(data.place)&&isHeads(data.heads)&&isIdentity(data.quote))return use(data.place,data.heads,data.quote);
     if(!learner||data.place!==place)return;
     const job=data.job;
     if(!isName(job))return;

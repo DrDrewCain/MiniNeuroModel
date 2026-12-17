@@ -266,7 +266,7 @@ test("a browser that will not keep lessons still learns for the visit and says s
 test("a delivery that ends while the learner is still refitting waits its turn: every prediction is made at its offer and scored before its own lesson",async()=>{
   const store=mapStore(),posted=[];
   const serve=serveLearner({post:message=>posted.push(message),store});
-  serve({type:"use",place:"p",heads:{[RAW_HEAD]:{physics:1}}});
+  serve({type:"use",place:"p",heads:{[RAW_HEAD]:{physics:1}},quote:{physics:1,quote:1}});
   const vector=n=>[n,n%7,n%3];
   for(let n=1;n<=4;n++)serve({type:"offer",place:"p",job:"J"+n,kind:"drone",machine:"D1",t:n,quote:{seconds:50,energy:5},inputs:{[RAW_HEAD]:vector(n)}});
   serve({type:"deliver",place:"p",job:"J1",kind:"drone",machine:"D1",outcome:{seconds:40+1,energy:4},teaches:true});

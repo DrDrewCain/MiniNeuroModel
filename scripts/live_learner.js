@@ -228,11 +228,15 @@ function learnShift(shift,residual,seq){
 }
 
 
-/** @param {{heads:Readonly<Record<string,Identity>>}} shape */
-export function createLiveLearner({heads}){
+/** @param {unknown} told @param {Identity} identity @returns {number|null} */
+const keptSince=(told,identity)=>isRecord(told)&&JSON.stringify(told.identity)===JSON.stringify(identity)&&finite(told.since)?told.since:null;
+
+/** @param {{heads:Readonly<Record<string,Identity>>,quote:Identity}} shape */
+export function createLiveLearner({heads,quote}){
   const names=Object.keys(heads);
-  /** @type {Map<string,{width:number|null,kinds:Map<string,Bank>,machines:Map<string,Shift>,taught:Map<string,number>}>} */
-  const state=new Map(names.map(name=>[name,{width:null,kinds:new Map(),machines:new Map(),taught:new Map()}]));
+  /** @type {Map<string,{width:number|null,since:number,kinds:Map<string,Bank>,machines:Map<string,Shift>,taught:Map<string,number>}>} */
+  const state=new Map(names.map(name=>[name,{width:null,since:0,kinds:new Map(),machines:new Map(),taught:new Map()}]));
+  let quoteSince=0;
   /** @type {Map<string,Offer>} */
   const offers=new Map();
   /** @type {Map<string,Tally>} */
@@ -367,8 +371,9 @@ export function createLiveLearner({heads}){
     return {format:LEARNER_FORMAT,version:LEARNER_VERSION,
       heads:Object.fromEntries(names.map(name=>{
         const s=stateOf(name);
-        return [name,{identity:heads[name],width:s.width,taught:Object.fromEntries(s.taught)}];
+        return [name,{identity:heads[name],width:s.width,since:s.since,taught:Object.fromEntries(s.taught)}];
       })),
+      quote:{identity:quote,since:quoteSince},
       tallies:Object.fromEntries([...tallies].map(([key,t])=>[key,{lessons:t.lessons}])),
       usual:Object.fromEntries(usuals)};
   }
@@ -402,19 +407,26 @@ export function createLiveLearner({heads}){
     const refused=[];
     if(!isRecord(saved)||saved.format!==LEARNER_FORMAT||saved.version!==LEARNER_VERSION||!isRecord(saved.heads)||!isRecord(saved.tallies)||!Array.isArray(lessons)||!lessons.every(isLesson))return {loaded,refused:[...names]};
     const ordered=[...lessons].sort((a,b)=>a.seq-b.seq);
+    const next=ordered.reduce((top,lesson)=>Math.max(top,lesson.seq),lastSeq)+1;
     for(const name of names){
+      const s=stateOf(name);
+      s.since=next;
       const dumped=saved.heads[name];
       if(!isRecord(dumped)||JSON.stringify(dumped.identity)!==JSON.stringify(heads[name])){refused.push(name);continue;}
-      const width=dumped.width,taught=dumped.taught;
-      if(!(width===null||finite(width))||!isRecord(taught)||!ordered.every(lesson=>{const x=lesson.heads[name]?.x;return !x||x.length===width;})){refused.push(name);continue;}
-      const s=stateOf(name);
+      const width=dumped.width,taught=dumped.taught,since=finite(dumped.since)?dumped.since:0;
+      if(!(width===null||finite(width))||!isRecord(taught)||!ordered.every(lesson=>{const x=lesson.heads[name]?.x;return lesson.seq<since||!x||x.length===width;})){refused.push(name);continue;}
+      s.since=since;
       s.width=width;
       s.taught=new Map(Object.entries(taught).filter(/** @returns {entry is [string,number]} */entry=>finite(entry[1])));
       loaded.push(name);
     }
+    const quoteKept=keptSince(saved.quote,quote);
+    quoteSince=quoteKept??next;
     for(const lesson of ordered){
-      for(const name of loaded){const part=lesson.heads[name];if(part)replayHead(name,lesson,part);}
-      const scored={t:lesson.scored.t,error:Object.fromEntries(Object.entries(lesson.scored.error).map(([source,e])=>[source,refused.includes(source)?null:e]))};
+      for(const name of loaded){const part=lesson.heads[name];if(part&&lesson.seq>=stateOf(name).since)replayHead(name,lesson,part);}
+      /** @param {string} source */
+      const stale=source=>source==="quote"||source===USUAL_QUOTE?lesson.seq<quoteSince:state.has(source)&&lesson.seq<stateOf(source).since;
+      const scored={t:lesson.scored.t,error:Object.fromEntries(Object.entries(lesson.scored.error).map(([source,e])=>[source,stale(source)?null:e]))};
       keep("kind:"+lesson.kind,scored,lesson.seq);
       keep("machine:"+lesson.machine,scored,lesson.seq);
       lastSeq=Math.max(lastSeq,lesson.seq);
@@ -425,7 +437,7 @@ export function createLiveLearner({heads}){
       tally.lessons=t.lessons;
       tallies.set(key,tally);
     }
-    if(isRecord(saved.usual))for(const [kind,usual] of Object.entries(saved.usual))if(isUsual(usual))usuals.set(kind,{seconds:usual.seconds,energy:usual.energy,count:usual.count});
+    if(quoteKept!==null&&isRecord(saved.usual))for(const [kind,usual] of Object.entries(saved.usual))if(isUsual(usual))usuals.set(kind,{seconds:usual.seconds,energy:usual.energy,count:usual.count});
     for(const name of loaded)for(const bank of stateOf(name).kinds.values())refit(bank);
     return {loaded,refused};
   }

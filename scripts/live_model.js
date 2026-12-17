@@ -5,6 +5,7 @@ import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {teaches} from "./policy.js";
 import {duration} from "./observatory.js";
 import {USUAL_QUOTE} from "./live_learner.js";
+import {QUOTE_VERSION} from "./dispatch.js";
 /** @typedef {import("./live_learner.js").Estimate} Estimate */
 /** @typedef {import("./fleet_inference.js").Hidden} Hidden */
 /** @typedef {import("./live_learner.js").Scored} Scored */
@@ -23,6 +24,7 @@ export const HEADS=Object.freeze({
   [MINIMAC_HEAD]:Object.freeze({physics:PHYSICS_VERSION,model:manifestHash,template:TEMPLATE_VERSION}),
   [RAW_HEAD]:Object.freeze({physics:PHYSICS_VERSION,template:TEMPLATE_VERSION})
 });
+export const QUOTE=Object.freeze({physics:PHYSICS_VERSION,quote:QUOTE_VERSION});
 export const LINE_LIMIT=24,OPEN_LIMIT=400;
 
 /** @param {unknown} v @returns {v is Record<string,unknown>} */
@@ -103,7 +105,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
         made.terminate();service=null;state.restarts++;state.ready=false;
         if(state.restarts>3){state.failed="the learner stopped";tell();return;}
         launch();
-        if(state.place)send({type:"use",place:state.place,heads:HEADS});
+        if(state.place)send({type:"use",place:state.place,heads:HEADS,quote:QUOTE});
         tell();
       };
     }catch{state.failed="this browser cannot start the learner";}
@@ -111,7 +113,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   launch();
   return {
     /** @param {string} place */
-    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();live.clear();send({type:"use",place,heads:HEADS});tell();},
+    use(place){state.place=place;state.ready=false;kinds=new Map();machines=new Map();expected.clear();live.clear();send({type:"use",place,heads:HEADS,quote:QUOTE});tell();},
     /** @param {{job:string,kind:string,machine:string,t:number,quote:Estimate,inputs:Record<string,number[]>}} offered */
     offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
