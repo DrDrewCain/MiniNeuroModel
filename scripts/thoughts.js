@@ -68,10 +68,10 @@ function madeProblem(v){
   return null;
 }
 
-/** @param {unknown} id @param {unknown} order @param {unknown} offer */
-function idMatches(id,order,offer){
+/** @param {unknown} id @returns {[string,string]|null} */
+function idParts(id){
   const found=typeof id==="string"?ID.exec(id):null;
-  return found!==null&&(order===undefined||(found[2]===order&&found[3]===String(offer)));
+  return found?[found[2],found[3]]:null;
 }
 
 /** @param {Record<string,unknown>} v @param {string} type */
@@ -84,7 +84,8 @@ export function decisionProblem(v){
   if(head)return head;
   if(!isName(v.order))return "order";
   if(!isWhole(v.offer,1,999999))return "offer";
-  if(!idMatches(v.id,v.order,v.offer))return "id";
+  const parts=idParts(v.id);
+  if(!parts||parts[0]!==v.order||parts[1]!==String(v.offer))return "id";
   if(!isText(v.place,LIMITS.label))return "place";
   if(!isName(v.machine))return "machine";
   if(!isName(v.kind))return "kind";
@@ -107,7 +108,7 @@ export function outcomeProblem(v){
   if(!hasKeys(v,OUTCOME_KEYS))return "keys";
   const head=headProblem(v,"outcome");
   if(head)return head;
-  if(!idMatches(v.id,undefined,undefined))return "id";
+  if(!idParts(v.id))return "id";
   if(v.seconds!==null&&!isNumber(v.seconds))return "seconds";
   if(v.energy!==null&&!isNumber(v.energy))return "energy";
   if(v.error!==null&&(!isEstimate(v.error)||v.seconds===null||v.energy===null))return "error";
