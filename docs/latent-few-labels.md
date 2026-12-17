@@ -1,6 +1,6 @@
 # Latent inputs when labels are few
 
-**Status: done. The encoder settings ran, and none is healthy. Track A ran: MiniMac-13's hidden state loses to the raw facts and to a random map of them. Track B's ceilings ran. The second round for a frozen encoder is dropped, because the encoder now learns live, planned in `live-latent.md`.** Results are in the last two sections. See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
+**Status: done. The encoder settings ran, and none is healthy. Track A ran: MiniMac-13's hidden state loses to the raw facts and to a random map of them. Track B's ceilings ran. The second round for a frozen encoder is dropped, because the encoder now learns live, planned in `live-latent.md`.** Results are in the last two sections. Everything above "Result of the encoder settings" was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
 ## The question
 
@@ -259,6 +259,11 @@ Written after the encoder runs, and independent of their result:
   - **Scaling, changed before any head was fitted.** MiniMac's states are scaled with their 2,000 training-city rows, as written. The raw inputs, and the random map's outputs, are scaled with 50,000 training-city rows instead. 2,000 rows could leave a rare one-hot column with a tiny spread, and so with huge values in a new city, which would handicap MiniMac's opponent. The smallest spreads found with 50,000 rows: short facts 0.23, long facts 0.018, full raw row 0.0063.
   - **The full raw row** is the four frames and the pace now, repeated eight times: 392 numbers, the same row as the health checks. It is not R1's row, whose last eight columns held the paces actually taken in the next 8 s.
 - **Two corrections to the plan's own text:** the length of a setting was one heavy piece, not two; and the check loss was the whole loss, not the prediction loss alone.
+- **Added after Track A ran, none of it changing a fixed result:**
+  - the no-skill lines for the main table: the plain rate of each start's labels for blocked, and the plain mean for progress;
+  - MiniMac against the random map on the delivery stream;
+  - a head on the three goal numbers alone, to test why the full raw row wins on deliveries;
+  - in the ceilings, prediction against copying, because the raw prediction losses of encoders with different spreads cannot be compared.
 
 ## Result of the encoder settings (2026-12-16)
 
@@ -413,12 +418,15 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 - **The difference** (raw minus MiniMac, so a positive value is a MiniMac win) is −0.041 Brier, 95% interval [−0.055, −0.030]. **MiniMac is worse.**
 - **Pooled Brier at 300 labels:**
 
-| Input | Brier |
-|---|---|
-| MiniMac short | 0.092 |
-| Raw, the same 21 facts | 0.051 |
-| Random map of those facts | 0.054 |
-| Full raw row | 0.067 |
+| Input | Brier, blocked at 3 s | Error, progress at 3 s |
+|---|---|---|
+| No skill: each start's rate of blocked in its 300 labels, or its mean progress | 0.115 | 1.63 m |
+| MiniMac short | 0.092 | 1.07 m |
+| Raw, the same 21 facts | 0.051 | 0.66 m |
+| Random map of those facts | 0.054 | 0.79 m |
+| Full raw row | 0.067 | 0.87 m |
+
+MiniMac's state does carry something: it beats no skill by 0.023 Brier. The raw facts beat no skill by 0.064.
 
 - **Not worse on the six: failed.** It is worse at 95% on four:
 
@@ -441,7 +449,9 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 | Raw short | 12 to 13 |
 | Full raw row | 176 to 213 |
 
-- **Verdict:** MiniMac-13's hidden state of the short text does not earn its place as an input for few labels in a new city. It holds less of what blocked and progress need than the 21 numbers its text was written from.
+- **Verdict:** MiniMac-13's hidden state of the short text does not earn its place as an input for few labels in a new city.
+  - **What the test showed:** a ridge head with up to 300 labels reads less about blocked and progress from the mean state than from the 21 numbers the text was written from, or from a random map of them.
+  - **What it did not show:** that the state lacks the information. A larger head, more labels or another pooling might read more.
 
 **Secondary, where a win needs 99.4% and "worse" means the whole 95% interval is on the worse side.**
 - **MiniMac short against raw short, at every other count:** worse on blocked at 3 s at 20, 50 and 100 labels (−0.025, −0.026, −0.029), and worse on blocked and progress at both horizons at each count.
@@ -472,11 +482,13 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 - **MiniMac short against raw short:** ahead by 2.9 s at D = 5, [−0.3, 6.3], which is not a win. It wins at D = 10, 20 and 50: 5.6 s [2.0, 10.2], 8.4 s [4.0, 13.6] and 12.2 s [7.0, 19.0].
 - **But the random map wins by as much** at every D: 6.2, 7.8, 10.1 and 12.9 s. Added after the run, not fixed before it: MiniMac against the map is −3.3, −2.2, −1.7 and −0.7 s, each interval across zero. By the rule fixed for the main cell, MiniMac's delivery win means only that more features help.
 - **Raw short against the plain mean:** wins at every D, by 32 to 39 s.
-- **The full raw row against the plain mean:** wins at every D, by 143 to 157 s. The full row is 111 to 118 s better than the short facts, because the short text carries no distance to the goal; the full row and the long text do. The delivery stream was fixed on the short text, so the long text was not tried on it.
+- **The full raw row against the plain mean:** wins at every D, by 143 to 157 s. The full row is 111 to 118 s better than the short facts.
+  - **Why, checked after the run:** the short text carries no distance to the goal; the full row and the long text do. A head on the three goal numbers alone (ahead, side and left) errs by 24.3 s at D = 50. That is 1.8 s better than the full row, [0.7, 2.9] at 99.4%, and 119 s better than the short facts.
+  - The delivery stream was fixed on the short text, so the long text was not tried on it.
 - **Mexico City at D = 50:** 16 starts, because starts 17 to 20 reach fewer than 50 deliveries, as said before the run.
 
 **What this leaves.**
-- MiniMac-13 reads the moment's text, but its mean hidden state keeps less of the moment than the numbers the text was written from, and less than a random map of those numbers.
+- MiniMac-13 reads the moment's text, but a head with few labels gets less from its mean hidden state than from the numbers the text was written from, and less than from a random map of those numbers.
 - Reading the whole frame helps, but it does not close the gap at 300 labels.
 - Nothing here supports feeding MiniMac's hidden state to a head in place of the numbers. The eye page in `live-latent.md` starts from that state, so this result counts against building it as planned. It remains possible that the page's last-token state, or a predictor trained on the state, behaves differently; nothing here measured either.
 
@@ -491,8 +503,9 @@ These are on the same held-back rows and the same probe as the encoder settings.
 | PCA of the raw row | 256 | 0.789 | 215 |
 | Raw anchor frame alone | 96 | 0.802 | 6.7 (unscaled) |
 
-- **A latent of 64 or 128 cannot pass the mark,** even as the best linear summary of the raw row. Only 256 passes. The trained encoders of width 128 reached 0.49 to 0.58, well under the 0.695 that PCA keeps in the same width.
-- **The anchor frame alone keeps as much as the whole raw row.** The facts one second ahead are mostly the facts now.
+- **PCA of 64 or 128 columns does not pass the mark; 256 does.** This is not a ceiling on width. PCA keeps the directions of most variance, which are not the directions of the facts.
+- **The anchor frame alone, 96 numbers, keeps as much as the whole raw row,** and passes. The facts one second ahead are mostly the facts now. So a latent of 96 or 128 is wide enough in principle.
+- **So the trained encoders' 0.49 to 0.58 is not explained by width.** They lose what a plain copy of the anchor frame keeps.
 
 **The prediction loss on its own,** for context 1, width 256, latent 128 and λ 0.5, at the saved weights, on 4,096 held-back rows:
 - **As fixed:** trained 0.442, untrained 0.037.
@@ -506,4 +519,3 @@ These are on the same held-back rows and the same probe as the encoder settings.
 - **Reading the coordinator's hypothesis,** "the part that predicts throws the facts away":
   - The trained predictor removes only 30% of what copying gets wrong. 42% of the latent's variance is left unpredicted, with only the pace now to go on.
   - This fits the hypothesis, but it does not prove it.
-  - The ceiling is the firmer finding: the width chosen was too small to keep the scene, even for PCA.
