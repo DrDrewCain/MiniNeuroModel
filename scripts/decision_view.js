@@ -1,7 +1,7 @@
 // @ts-check
 import {duration,placeName} from "./observatory.js";
 import {championsOf,chosenBy} from "./thoughts.js";
-import {bidWeights} from "./dispatch.js";
+import {bidWeights,QUOTE_VERSION} from "./dispatch.js";
 import {shownNumber} from "./stated_number.js";
 import {sheetLines} from "./number_words.js";
 
@@ -60,7 +60,12 @@ const isVisit=decision=>decision.rule==="soonest"||decision.rule==="typed weight
 const reached=decision=>isVisit(decision)?"arrived":"was delivered";
 /** @param {readonly string[]} names */
 const listed=names=>names.length<2?names.join(""):names.slice(0,-1).join(", ")+" and "+names[names.length-1];
-const weights=()=>"the planner's fixed weights for "+listed(["time",...Object.keys(bidWeights)]);
+const PLANNER_ONE_WEIGHTS=Object.freeze(["time","energy","climb","load","wind"]);
+/** @param {Decision} decision */
+function weights(decision){
+  const names=decision.made.planner===QUOTE_VERSION?["time",...Object.keys(bidWeights)]:decision.made.planner===1?PLANNER_ONE_WEIGHTS:null;
+  return "the planner's fixed weights"+(names?" for "+listed(names):"");
+}
 
 /** @param {number} a @param {number} b @param {number} places @returns {[string,string]} */
 function twoFigures(a,b,places){
@@ -97,14 +102,14 @@ function onlyOne(winner,decision,scope){
 /** @param {number} a @param {number} b */
 const almostEqual=(a,b)=>Math.abs(a-b)<=.02*Math.max(Math.abs(a),Math.abs(b));
 
-/** @param {Step} winner @param {readonly Step[]} pool @returns {Said|null} */
-function byWeights(winner,pool){
+/** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @returns {Said|null} */
+function byWeights(winner,pool,decision){
   const rival=lowest(pool.filter(step=>step!==winner),step=>step.score);
   if(!rival||winner.score===null||rival.score===null)return null;
   const [mine,theirs]=twoFigures(winner.score,rival.score,0);
-  if(winner.score===rival.score)return {text:winner.option+" and "+rival.option+" were equal under "+weights()+", at "+mine+"; the planner keeps the one it priced first, "+winner.option,rival:rival.option};
-  if(almostEqual(winner.score,rival.score))return {text:winner.option+" and "+rival.option+" were almost equal. "+capital(weights())+" put "+winner.option+" first, "+mine+" against "+theirs,rival:rival.option};
-  return {text:capital(weights())+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
+  if(winner.score===rival.score)return {text:winner.option+" and "+rival.option+" were equal under "+weights(decision)+", at "+mine+"; the planner keeps the one it priced first, "+winner.option,rival:rival.option};
+  if(almostEqual(winner.score,rival.score))return {text:winner.option+" and "+rival.option+" were almost equal. "+capital(weights(decision))+" put "+winner.option+" first, "+mine+" against "+theirs,rival:rival.option};
+  return {text:capital(weights(decision))+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
 }
 
 /** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @param {string} scope @returns {Said|null} */
@@ -156,7 +161,7 @@ function frugal(winner,decision,scope){
   const steps=decision.steps,priced=steps.filter(step=>step.ruled===null);
   if(priced.length===1)return onlyOne(winner,decision,scope);
   const champions=championsOf(steps);
-  if(champions.length===1)return byWeights(winner,priced);
+  if(champions.length===1)return byWeights(winner,priced,decision);
   const crowded=champions.some(champion=>priced.filter(step=>step.kind===champion.kind).length>1);
   const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded,decision.unseen>0,scope);
   if(!across)return null;
@@ -166,7 +171,7 @@ function frugal(winner,decision,scope){
 /** @param {Decision} decision @param {Step} winner @param {string} scope @returns {Said|null} */
 function sentenceFor(decision,winner,scope){
   const priced=decision.steps.filter(step=>step.ruled===null);
-  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision,scope):byWeights(winner,priced);
+  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision,scope):byWeights(winner,priced,decision);
   if(decision.rule==="soonest")return soonest(winner,priced,decision,scope);
   const said=frugal(winner,decision,scope);
   if(decision.rule==="frugal"||!said)return said;

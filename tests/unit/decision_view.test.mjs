@@ -5,11 +5,11 @@ import {gunzipSync} from "node:zlib";
 import {reasonFor,decisionView,decisionLine,recordLine,earlierId,UNEXPLAINED,READ_NOTE,READ_NOTE_B} from "../../scripts/decision_view.js";
 import {duration} from "../../scripts/observatory.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
-import {chooseVehicle,bidRow,bidWeights} from "../../scripts/dispatch.js";
+import {chooseVehicle,bidRow,bidWeights,QUOTE_VERSION} from "../../scripts/dispatch.js";
 
 const VISIT="0123456789abcdef0123456789abcdef";
 const MODEL="06ca99e4da0c4bda9308257d19ddfb2f299240a8f3373df3948575e06e5f5357";
-const made={model:MODEL,lessons:3,learner:1,physics:1,planner:1,seed:null};
+const made={model:MODEL,lessons:3,learner:1,physics:1,planner:QUOTE_VERSION,seed:null};
 const TEXT="drone order: pickup 512 m, drop 1200 m, 2.5 kg, charge 87%, wind 4 m/s, head -2, across 3, 12 C, rain 0, due 600 s";
 const BANNED=/head|pass|ridge/i;
 
@@ -79,6 +79,18 @@ test("the weights the sentence names are the planner's own, time and then every 
   }finally{
     delete bidWeights.climb;
   }
+});
+
+test("a record names the weights of the planner that made it: planner 1 weighed climb too, an unknown planner gets no list",()=>{
+  const close=fromRows([row("D4","drone",57),row("D3","drone",57.2)],{vehicle:"D4"});
+  const by=planner=>reasonFor({...close,made:{...close.made,planner}})?.sentence;
+  assert.equal(by(QUOTE_VERSION),"D4 and D3 were almost equal. The planner's fixed weights for time, energy, load and wind put D4 first, 57 against 57.2.");
+  assert.equal(by(1),"D4 and D3 were almost equal. The planner's fixed weights for time, energy, climb, load and wind put D4 first, 57 against 57.2.");
+  assert.equal(by(QUOTE_VERSION+1),"D4 and D3 were almost equal. The planner's fixed weights put D4 first, 57 against 57.2.");
+  const apart=fromRows([row("R2","rover",1025.045),row("R1","rover",1494.1)]);
+  assert.equal(reasonFor({...apart,made:{...apart.made,planner:1}})?.sentence,"The planner's fixed weights for time, energy, climb, load and wind put R2 first, 1025 against 1494 for R1.");
+  const tie=fromRows([row("D1","drone",40),row("D2","drone",40)],{vehicle:"D1"});
+  assert.match(reasonFor({...tie,made:{...tie.made,planner:0}})?.sentence??"",/^D1 and D2 were equal under the planner's fixed weights, at 40;/);
 });
 
 test("the planner's fixed weights are said in plain words, and two close scores are called almost equal",()=>{
