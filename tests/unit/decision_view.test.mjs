@@ -236,7 +236,7 @@ test("the Flight Record's line also says how the trip ended, or that no outcome 
   assert.deepEqual(decisionView(record,null).result,["The trip has not ended yet."]);
   assert.deepEqual(decisionView(record,null,false).result,["The end of the trip was not recorded: the page was closed or the place changed first."]);
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:123,energy:4,error:null,taught:false,why:"not read"})}),
-    "D2 · Jimmy John's to Gateway Center IV · route planner · took 2 min 3 s");
+    "D2 · Jimmy John's to Gateway Center IV · route planner · took 2\u00a0min\u00a03\u00a0s");
   assert.equal(recordLine({decision:record,outcome:outcomeRecord({id:record.id,seconds:null,energy:null,error:null,taught:false,why:"not delivered"})}),
     "D2 · Jimmy John's to Gateway Center IV · route planner · not delivered");
 });

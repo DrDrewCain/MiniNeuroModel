@@ -90,6 +90,7 @@ async function verify(browser) {
   await page.locator("#observatory .obs-back").click();
   await until(async () => { const now = await decisions(page); return now.written > 10 && now.latest.filter(entry => entry.ended).length >= 3 || null; }, 120000, "more than one piece of decisions, three of them ended");
   await page.waitForTimeout(600);
+  await page.locator("#observatory ol.obs-feed button.obs-open").last().scrollIntoViewIfNeeded();
   await shoot(page, "board.png");
   const board = await page.locator("#observatory ol.obs-feed button.obs-open").allInnerTexts();
   const written = (await decisions(page)).written;

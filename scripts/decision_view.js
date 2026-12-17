@@ -261,7 +261,7 @@ export function decisionLine(decision){
 
 /** @param {{decision:Decision,outcome:Outcome|null}} entry @param {boolean} [waiting] */
 export function recordLine({decision,outcome},waiting=true){
-  const ended=!outcome?(waiting?"no outcome yet":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
+  const ended=!outcome?(waiting?"no outcome yet":"no outcome recorded"):outcome.seconds!==null?"took "+duration(outcome.seconds).replace(/ /g,"\u00a0"):outcome.why==="not delivered"?"not delivered":"ended without a measured time";
   return decisionLine(decision)+" · "+ended;
 }
 

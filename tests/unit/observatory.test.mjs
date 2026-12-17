@@ -124,8 +124,8 @@ test("the latest decisions are one list whose lines also say where each order st
   const lineOf = decision => decision.machine + " · line for " + decision.order;
   const entries = [entry("S5", "D3"), entry("S4", "R1"), entry("S3", "D1"), entry("O2", "D2"), entry("S1", "D9"), entry("S0", "D1"), entry("S6", "D2")];
   assert.deepEqual(decisionFeed(entries, orders, lineOf).map(item => item.text), [
-    "D3 · line for S5 · 1 min 12 s", "R1 · line for S4 · on the way", "D1 · line for S3 · failed", "D2 · line for O2 · reached in 40 s", "D9 · line for S1", "D1 · line for S0"]);
-  assert.deepEqual(decisionFeed(entries, orders, lineOf, 1), [{order: "S5", machine: "D3", text: "D3 · line for S5 · 1 min 12 s"}]);
+    "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s", "R1 · line for S4 · on the way", "D1 · line for S3 · failed", "D2 · line for O2 · reached in 40\u00a0s", "D9 · line for S1", "D1 · line for S0"]);
+  assert.deepEqual(decisionFeed(entries, orders, lineOf, 1), [{order: "S5", machine: "D3", text: "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s"}]);
 });
 
 test("a vehicle's record names the order behind each of its lines, so a line can open its decision", () => {

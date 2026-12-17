@@ -92,9 +92,11 @@ function underway(order, label) {
   return label(order.vehicle) + (order.from ? " collecting from " + placeName(order.from) : " heading to " + placeName(order.to));
 }
 
+const together = text => text.replace(/ /g, "\u00a0");
+
 function standsAt(order) {
-  if (order.status === "delivered") return duration(order.seconds);
-  if (order.status === "arrived") return "reached in " + duration(order.seconds);
+  if (order.status === "delivered") return together(duration(order.seconds));
+  if (order.status === "arrived") return "reached in " + together(duration(order.seconds));
   if (order.status === "failed") return "failed";
   if (order.status === "cancelled") return "cancelled";
   return ACTIVE.has(order.status) ? "on the way" : null;
