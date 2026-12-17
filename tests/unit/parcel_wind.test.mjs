@@ -149,6 +149,13 @@ for(const [name,price,outcome] of [["within reach of a charged battery but not o
   });
 }
 
+test("a carrier waiting for the wind, asked to go home, says it waits for the wind with the parcel aboard and flies it there once the wind eases, not when it will set it down",()=>{
+  const run=carrierRun(),{i}=chargedInStorm(run);
+  const said=run.fleet.send("D"+(i+1)+" home")??"";
+  assert.match(said,new RegExp("^D"+(i+1)+" is carrying the food bag to .+, and waits for the wind with it aboard: it flies it there once the wind eases\\. Nothing was changed; ask again after the drop\\.$"),said);
+  assert.equal(run.errand()?.carrying,true,"the carrier lost its parcel");
+});
+
 test("while a carrier waits for the wind on a bay, the drones queued for its charger still get to charge, and no drone's charge falls while it waits",()=>{
   const air={now:{temperature:-2,windSpeed:3,windGust:4.5,windToward:[.6,.8]}};
   const site=camp(),space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));

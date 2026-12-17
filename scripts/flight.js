@@ -2387,7 +2387,9 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     return route?Math.max(1,Math.round(winching+route.seconds+winch)):null;
   }
   function carryingWords(i){
-    const job=errands.get(i),left=dropSeconds(i,job);
+    const job=errands.get(i);
+    if(windbound.has(i))return "D"+(i+1)+" is carrying the "+job.parcel.label+" to "+job.to.name+", and waits for the wind with it aboard: it flies it there once the wind eases.";
+    const left=dropSeconds(i,job);
     return "D"+(i+1)+" is carrying the "+job.parcel.label+" to "+job.to.name+" and will set it down first"+(left===null?"":", in about "+left+" s")+".";
   }
   function stillCarrying(i,after){
@@ -2465,8 +2467,8 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     const point=i=>next.action==="home"?homes[i]:next.action==="stop"?here(i):next.to;
     const label=next.action==="home"?"Home":next.action==="stop"?"Holding":next.label;
     const kind=next.action==="home"?"home":next.action==="stop"?"hold":"typed";
-    const paths=drones.map(i=>flownPath(space,poses[i],point(i)));
-    const refused=drones.map((i,k)=>refusal(i,paths[k],label)).find(Boolean);
+    const paths=drones.map(i=>kind==="hold"?[point(i)]:flownPath(space,poses[i],point(i)));
+    const refused=kind==="hold"?null:drones.map((i,k)=>refusal(i,paths[k],label)).find(Boolean);
     if(refused)return refused;
     drones.forEach((i,k)=>sendOne(i,point(i),label,kind,paths[k]));
     return null;

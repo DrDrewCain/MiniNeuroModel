@@ -48,3 +48,10 @@ test("a drone sent somewhere in wind above its rating gives the energy's reason,
   assert.match(said,/^D2 cannot make it to .+, too windy: /);
   assert.doesNotMatch(said,/%/);
 });
+
+test("a drone told to hold where it is is never refused, also in wind above its rating",()=>{
+  const {fleet,rows}=stormyCamp();
+  assert.equal(fleet.send("D5 hold"),null);
+  assert.ok(rows.some(row=>row.event==="command"&&row.command==="D5 to Holding"),"no command row says D5 holds");
+  assert.ok(fleet.errands.some(errand=>errand.index===4&&errand.kind==="hold"),"D5 has no errand to hold");
+});
