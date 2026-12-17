@@ -137,10 +137,22 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
 /** @param {number} seconds */
 const said=seconds=>duration(seconds);
 
+/** @param {Record<string,unknown>} row @param {Booked} order @param {number} t @param {Surroundings} around */
+export function offerFor(row,order,t,around){
+  const machine=row.vehicle,bid=row.bid,from=row.from;
+  if(typeof machine!=="string"||!isRecord(bid)||!Array.isArray(from)||!finite(from[0])||!finite(from[2]))return null;
+  if(!finite(bid.seconds)||!finite(bid.energy)||!finite(bid.payload)||!finite(bid.charge))return null;
+  const kind=around.kindOf(machine);
+  if(!kind)return null;
+  const facts=offerFacts({kind,from:{x:from[0],z:from[2]},pickup:order.from,drop:order.to,kg:bid.payload,charge:bid.charge,air:around.air(),t,due:order.due},around.scale);
+  return {machine,kind,facts,quote:{seconds:bid.seconds,energy:bid.energy}};
+}
+
 /**
- * @param {{model:ModelClient,learner:LearnerClient,now?:()=>number,lineLimit?:number,onChange?:()=>void}} options
+ * @param {{model:ModelClient,learner:LearnerClient,now?:()=>number,lineLimit?:number,rate?:number,onChange?:()=>void}} options
  */
-export function createLiveModel({model,learner,now=()=>performance.now(),lineLimit=LINE_LIMIT,onChange=()=>{}}){
+export function createLiveModel({model,learner,now=()=>performance.now(),lineLimit=LINE_LIMIT,rate=1,onChange=()=>{}}){
+  let speed=rate>0?rate:1;
   /** @type {string|null} */
   let place=null;
   /** @type {Surroundings} */
@@ -167,6 +179,9 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   const last=new Map();
   /** @type {Map<string,string>} */
   const kinds=new Map();
+  const heard=new Set();
+  /** @type {Map<string,{machine:string,heard:boolean,expected:Estimate|null|undefined}>} */
+  const finished=new Map();
   const tell=()=>{try{onChange();}catch{}};
   /** @template K,V @param {Map<K,V>} map @param {number} limit */
   const trim=(map,limit)=>{while(map.size>limit){const first=map.keys().next();if(first.done)break;map.delete(first.value);}};
@@ -176,7 +191,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     counts.leftOut+=line.length;
     line=[];
     if(passing)passing.late=true;
-    orders.clear();dispatches.clear();open.clear();offers.clear();current.clear();last.clear();
+    orders.clear();dispatches.clear();open.clear();offers.clear();current.clear();last.clear();heard.clear();finished.clear();
     place=key;around=surroundings;
     learner.use(key);
     tell();
@@ -205,6 +220,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const before=open.get(job);
     if(!before)return;
     open.delete(job);
+    heard.delete(before.key);
     learner.drop(before.key);
     if(current.get(before.machine)===job)current.delete(before.machine);
     const kept=line.filter(item=>item.key!==before.key);
@@ -219,13 +235,10 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   }
   /** @param {string} job @param {Record<string,unknown>} row @param {Booked} order @param {number} t */
   function offered(job,row,order,t){
-    const machine=row.vehicle,bid=row.bid,from=row.from;
-    if(typeof machine!=="string"||!isRecord(bid)||!Array.isArray(from)||!finite(from[0])||!finite(from[2]))return;
-    if(!finite(bid.seconds)||!finite(bid.energy)||!finite(bid.payload)||!finite(bid.charge))return;
-    const kind=around.kindOf(machine);
-    if(!kind||place===null)return;
-    const facts=offerFacts({kind,from:{x:from[0],z:from[2]},pickup:order.from,drop:order.to,kg:bid.payload,charge:bid.charge,air:around.air(),t,due:order.due},around.scale);
-    const quote={seconds:bid.seconds,energy:bid.energy};
+    const here=place;
+    const made=here===null?null:offerFor(row,order,t,around);
+    if(!made||here===null)return;
+    const {machine,kind,facts,quote}=made;
     withdraw(job);
     const number=(offers.get(job)??0)+1,key=job+"#"+number;
     offers.delete(job);offers.set(job,number);
@@ -235,7 +248,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     opened(job,{key,machine,kind,quote,stopped:false});
     current.set(machine,job);
     learner.offer({job:key,kind,machine,t,quote,inputs:{[RAW_HEAD]:facts.a}});
-    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds,place});
+    line.push({job,key,machine,kind,text:facts.textA,at:now(),ends:now()+1000*quote.seconds/speed,place:here});
     if(line.length>lineLimit){line.shift();counts.leftOut++;}
     pump();
     tell();
@@ -266,7 +279,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
       else if(run.late||!still)counts.late++;
       else{
         const vector=reply.hidden[0];
-        if(vector){counts.answered++;passMs=now()-began;lastAnswered={job:item.job,machine:item.machine};learner.hear(item.key,vector);}
+        if(vector){counts.answered++;passMs=now()-began;lastAnswered={job:item.job,machine:item.machine};heard.add(item.key);learner.hear(item.key,vector);}
         else counts.refused++;
       }
       tell();
@@ -284,11 +297,28 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     if(waiting>=0){line.splice(waiting,1);counts.late++;}
     if(passing?.item.key===known.key)passing.late=true;
     const seconds=report.seconds,energy=report.energy;
+    finished.set(job,{machine:known.machine,heard:heard.has(known.key),expected:learner.expected(known.key)});
+    trim(finished,OPEN_LIMIT);
+    heard.delete(known.key);
     if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected:learner.expected(known.key)});
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
     if(lesson)learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true});
     else learner.drop(known.key);
     tell();
+  }
+  /** @param {string} job @param {string} machine @returns {{heard:boolean,expected:Estimate|null|undefined}|null} */
+  function answerOf(job,machine){
+    const known=open.get(job);
+    if(known)return known.machine===machine?{heard:heard.has(known.key),expected:learner.expected(known.key)}:null;
+    const done=finished.get(job);
+    return done&&done.machine===machine?{heard:done.heard,expected:done.expected}:null;
+  }
+  /** @param {number} next */
+  function setRate(next){
+    if(!(next>0)||next===speed)return;
+    const t=now();
+    for(const item of line)item.ends=t+(item.ends-t)*speed/next;
+    speed=next;
   }
   function halted(){
     for(const known of open.values())known.stopped=true;
@@ -337,5 +367,5 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     return {place,...counts,waiting:line.length,passing:passing!==null,passMs,lastAnswered,lessons:shown.lessons,saved:shown.saved,ready:shown.ready,unkept:shown.unkept,failed:shown.failed};
   }
-  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary};
+  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,setRate};
 }

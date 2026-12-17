@@ -46,6 +46,8 @@ python -m scripts.world_lab --port <port>
 
 Then open `http://127.0.0.1:<port>/`. The server listens on the loopback address only. Add `--no-live-weather` to stop it asking Open-Meteo at all. The server needs Python 3 and NumPy and does not import PyTorch. The page needs a browser with WebGL.
 
+Add `--thoughts <directory>` to keep MiniMac's decision records in one file per day, `<directory>/YYYY-MM-DD.jsonl`. Without it the server keeps none. `python -m scripts.thought_store <directory>` prints each decision with its outcome and counts open, repeated and unreadable lines.
+
 ### What a fresh clone needs
 
 A fresh clone cannot show the simulator until two things are in place: Three.js and the built 3D models. Without the models the server starts but the page stays at "Preparing flight...".
@@ -394,6 +396,8 @@ python -m pytest
 ```
 
 The page with the model, in Chrome with Playwright and the MiniMac-13 web package, against a running simulator: `PORT=<port> node scripts/verify_minimac.cjs` opens the page as a visitor does, waits for a pass on a real order and a lesson from a real delivery, opens the page again and checks that the lessons came back.
+
+The decisions, the same way, against a simulator started with `--thoughts <directory>`: `PORT=<port> THOUGHTS=<directory> node scripts/verify_decisions.cjs` opens Chicago at four times speed, opens the latest decision in the Observatory, waits for its trip to end and its outcome to appear, checks that the server's file holds the decision and the outcome, reloads, and opens the same decision from the Flight Record. `SHOTS=<directory>` keeps a screenshot of each step.
 
 The Python tests need PyTorch and pytest, and some read the built models. `requirements-dev.txt` lists the test and tooling packages.
 

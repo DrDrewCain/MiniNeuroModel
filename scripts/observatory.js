@@ -96,6 +96,24 @@ function underway(order, label) {
   return label(order.vehicle) + (order.from ? " collecting from " + placeName(order.from) : " heading to " + placeName(order.to));
 }
 
+const together = text => text.replace(/ /g, "\u00a0");
+
+function standsAt(order) {
+  if (order.status === "delivered") return together(duration(order.seconds));
+  if (order.status === "arrived") return "reached in " + together(duration(order.seconds));
+  if (order.status === "failed") return "failed";
+  if (order.status === "cancelled") return "cancelled";
+  return ACTIVE.has(order.status) ? "on the way" : null;
+}
+
+export function decisionFeed(entries, orders, lineOf, limit = 6) {
+  const byId = new Map(orders.map(o => [o.id, o]));
+  return entries.slice(0, limit).map(({decision}) => {
+    const now = byId.get(decision.order), state = now && now.vehicle === decision.machine ? standsAt(now) : null;
+    return {order: decision.order, machine: decision.machine, text: lineOf(decision) + (state ? " · " + state : "")};
+  });
+}
+
 export function onTheWay(orders, standings, limit = 5) {
   const label = labeller(standings);
   return orders.filter(o => o.status === "waiting" || ACTIVE.has(o.status)).slice(0, limit).map(o => underway(o, label));
@@ -130,10 +148,12 @@ export function modelSummary(row) {
 export function vehicleRecord(id, standings, orders, limit = 8) {
   const row = standings.find(r => r.id === id);
   if (!row) return null;
+  const mine = orders.filter(o => o.vehicle === id).slice(0, limit);
   return {
     id, kind: row.kind, label: vehicleLabel(id, row.kind), doing: doing(row, orders),
     headline: row.delivered ? row.delivered + " delivered · " + duration(row.medianSeconds) + " median" : "No deliveries yet",
-    orders: orders.filter(o => o.vehicle === id).slice(0, limit).map(o => route(o) + " · " + outcome(o)),
+    orders: mine.map(o => route(o) + " · " + outcome(o)),
+    orderIds: mine.map(o => o.id),
     model: modelSummary(row)
   };
 }
@@ -165,6 +185,9 @@ const STYLE = `
 #observatory .obs-first .obs-count{color:var(--accent);font-size:30px}
 #observatory h2{font-size:12px;font-weight:600;color:var(--quiet);margin:18px 0 6px;letter-spacing:0}
 #observatory .obs-feed li,#observatory .obs-orders li{font-size:12px;line-height:1.45;padding:6px 0;border-top:1px solid #ffffff10}
+#observatory .obs-open{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:0;margin:0;color:inherit;font:inherit;line-height:inherit;cursor:pointer}
+#observatory .obs-open:hover{color:var(--accent);background:none}
+#observatory .obs-open:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #observatory .obs-calm{margin:4px 0 8px;font-size:13px}
 #observatory .obs-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
 #observatory .obs-title{display:flex;align-items:center;gap:9px}
@@ -244,6 +267,20 @@ function filterBar(onChoose) {
   return bar;
 }
 
+function fillOpeners(list, items, onOpen) {
+  while (list.children.length > items.length) list.lastElementChild.remove();
+  items.forEach((item, k) => {
+    const li = list.children[k] ?? list.appendChild(make("li"));
+    const key = (item.open ? "1" : "0") + item.text;
+    if (li.dataset.key !== key) {
+      li.dataset.key = key;
+      li.replaceChildren(item.open ? make("button", "obs-open", item.text) : document.createTextNode(item.text));
+    }
+    const button = li.firstElementChild;
+    if (button) button.onclick = () => onOpen(item);
+  });
+}
+
 function fillList(list, lines) {
   while (list.children.length > lines.length) list.lastElementChild.remove();
   lines.forEach((line, k) => {
@@ -259,12 +296,12 @@ function installStyle() {
   document.head.append(style);
 }
 
-export function createObservatory(root, {ledger, follow, models = () => null}) {
+export function createObservatory(root, {ledger, follow, models = () => null, decisions = null, decisionSheet = null, lineOf = null}) {
   installStyle();
-  let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0;
+  let source = ledger, current = null, unsubscribe = null, filter = "all", open = null, pending = 0, watch = 0, reading = null;
   const views = new Map();
   const header = make("header"), restart = make("p", "obs-totals"), totals = make("p", "obs-totals"), calm = make("p", "obs-calm"), ranks = make("ol", "obs-ranks");
-  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed");
+  const feedTitle = make("h2", null, "Latest deliveries"), feed = make("ol", "obs-feed"), decided = make("ol", "obs-feed");
   const record = make("div"), back = make("button", "obs-back", "All machines"), title = make("div", "obs-title"), recordDoing = make("p", "obs-totals");
   const recordHeadline = make("p", "obs-calm"), ordersTitle = make("h2", null, "Its recent orders"), recordOrders = make("ol", "obs-orders");
   const modelTitle = make("h2", null, "Its own model"), model = make("div", "obs-model");
@@ -272,10 +309,35 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
   header.append(make("h1", null, "Observatory"));
   record.hidden = true;
   record.append(back, title, recordDoing, recordHeadline, ordersTitle, recordOrders, modelTitle, model);
-  const board = make("div", "obs-board");
-  board.append(restart, totals, filters, calm, ranks, feedTitle, feed);
-  root.replaceChildren(header, board, record);
+  const board = make("div", "obs-board"), reader = make("div");
+  board.append(restart, totals, filters, calm, ranks, feedTitle, feed, decided);
+  root.replaceChildren(header, board, record, reader);
   back.onclick = () => { open = null; render(); };
+  let opener = null;
+  const sheet = decisions && decisionSheet && lineOf ? decisionSheet(reader, () => {
+    sheet?.hide(); reading = null; render();
+    if (opener?.isConnected) opener.focus({preventScroll: true});
+    opener = null;
+  }) : null;
+  decisions?.subscribe(() => schedule());
+
+  function readDecision(order, machine) {
+    const entry = sheet ? decisions.find(order, machine) : null;
+    if (!entry) return;
+    reading = {order, machine, outcome: entry.outcome};
+    opener = document.activeElement;
+    reader.hidden = false;
+    sheet.show(entry.decision, entry.outcome);
+    render();
+    root.scrollTop = 0;
+  }
+
+  function showReading() {
+    const entry = decisions.find(reading.order, reading.machine);
+    if (!entry) { reading = null; sheet.hide(); return false; }
+    if (entry.outcome !== reading.outcome) { reading.outcome = entry.outcome; sheet.update(entry.decision, entry.outcome); }
+    return true;
+  }
   const overflow = () => root.classList.toggle("obs-more", root.scrollHeight - root.scrollTop - root.clientHeight > 6);
   root.addEventListener("scroll", overflow, {passive: true});
 
@@ -306,9 +368,13 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
       if (ranks.children[k] !== view.li) ranks.insertBefore(view.li, ranks.children[k] ?? null);
     });
     for (const [id, view] of views) if (!seen.has(id)) { view.li.remove(); views.delete(id); }
-    const lines = nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
-    setText(feedTitle, nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
-    feedTitle.hidden = feed.hidden = lines.length === 0;
+    const recent = sheet ? decisionFeed(decisions.latest(6), orders, lineOf) : [];
+    decided.hidden = recent.length === 0;
+    fillOpeners(decided, recent.map(item => ({...item, open: true})), item => readDecision(item.order, item.machine));
+    const lines = recent.length ? [] : nothing ? onTheWay(orders, standings) : deliveryFeed(orders, standings);
+    setText(feedTitle, recent.length ? "Latest decisions" : nothing ? "On the way" : sums.visited && !sums.delivered ? "Latest arrivals" : "Latest deliveries");
+    feedTitle.hidden = lines.length === 0 && recent.length === 0;
+    feed.hidden = lines.length === 0;
     fillList(feed, lines);
   }
 
@@ -319,7 +385,8 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
     setText(recordDoing, found.doing);
     setText(recordHeadline, found.headline);
     ordersTitle.hidden = recordOrders.hidden = found.orders.length === 0;
-    fillList(recordOrders, found.orders);
+    fillOpeners(recordOrders, found.orders.map((text, k) => ({text, order: found.orderIds[k], machine: open, open: Boolean(sheet && decisions.find(found.orderIds[k], open))})),
+      item => readDecision(item.order, item.machine));
     model.replaceChildren(make("div", null, found.model.state), ...found.model.lines.map(line => make("div", null, line)));
     return true;
   }
@@ -331,10 +398,12 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
     const standings = data ? data.standings() : [];
     const orders = data ? data.orders(40) : [];
     const sums = data ? data.totals() : {delivered: 0, failed: 0, open: 0, byKind: {}};
-    const inRecord = open != null && showRecord(standings, orders);
+    const inSheet = reading != null && showReading();
+    const inRecord = !inSheet && open != null && showRecord(standings, orders);
+    reader.hidden = !inSheet;
     record.hidden = !inRecord;
-    board.hidden = inRecord;
-    if (!inRecord) showBoard(standings, orders, sums);
+    board.hidden = inRecord || inSheet;
+    if (!inRecord && !inSheet) showBoard(standings, orders, sums);
     overflow();
   }
 
@@ -349,6 +418,8 @@ export function createObservatory(root, {ledger, follow, models = () => null}) {
     current = next;
     unsubscribe = current ? current.subscribe(schedule) : null;
     open = null;
+    reading = null;
+    sheet?.hide();
     schedule();
   }
 

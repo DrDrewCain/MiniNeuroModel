@@ -578,7 +578,7 @@ test("a parcel handed on while its winch is down at the pickup is collected only
 const pageText=readFileSync(new URL("../../scripts/world_lab.html",import.meta.url),"utf8");
 function pageReads(){
   const read=pattern=>pageText.match(pattern)?.[1]??null;
-  return {button:read(/put\("halt",drone\?\.(\w+)\?/),press:read(/\$\("halt"\)\.onclick = \(\) => \{\s*if\(drone\?\.(\w+)\)/),halted:read(/if\(drone\?\.(\w+)\)live\?\.halted\(\)/)};
+  return {button:read(/put\("halt",drone\?\.(\w+)\?/),press:read(/\$\("halt"\)\.onclick = \(\) => \{\s*if\(drone\?\.(\w+)\)/),halted:read(/if\(drone\?\.(\w+)\)\{live\?\.halted\(\);decisions\.keeper\.halted\(\);\}/)};
 }
 
 function homeWithCarrierOut(){
@@ -603,9 +603,10 @@ test("after Home, while carriers deliver, the page's button reads Stop, and pres
   assert.deepEqual(hold.problems,[],"pressing the button after Home");
 });
 
-test("a delivery placed after Home teaches: the learner's page marks no open order stopped while drones deliver after Home",()=>{
+test("a delivery placed after Home teaches: the page marks no open order stopped, for the learner or for the decision record, while drones deliver after Home",()=>{
   const reads=pageReads();
-  assert.ok(reads.halted,"the page no longer tells the learner about a Stop");
+  assert.ok(reads.halted,"the page no longer tells the learner and the decision record about a Stop in one statement");
+  assert.equal(reads.halted,reads.press,"the page tells the learner and the record about a Stop on drone."+reads.halted+", but its button resumes on drone."+reads.press);
   const page=homeWithCarrierOut(),{drone}=page,homeAt=page.books.length,markedStopped=new Set();
   const placedAfterHome=()=>new Set(page.books.slice(homeAt).filter(book=>book.type==="order").map(book=>book.id));
   const taughtAfterHome=()=>page.taught.some(id=>placedAfterHome().has(id)&&!markedStopped.has(id));

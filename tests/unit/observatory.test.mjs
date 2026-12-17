@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {duration, placeName, vehicleLabel, filtersFor, ranking, totalsLine, deliveryFeed, onTheWay, vehicleRecord, modelSummary, countNote} from "../../scripts/observatory.js";
+import {duration, placeName, vehicleLabel, filtersFor, ranking, totalsLine, deliveryFeed, decisionFeed, onTheWay, vehicleRecord, modelSummary, countNote} from "../../scripts/observatory.js";
 import {createLedger} from "../../scripts/ledger.js";
 
 const place = (name, x = 0, z = 0) => ({name, x, z});
@@ -115,6 +115,22 @@ test("places reached on a visit read plainly in the feed and the totals without 
   assert.equal(totalsLine({delivered: 0, failed: 1, visited: 4, open: 0, byKind: {}}), "0 delivered · 4 places reached · 0 on the way · 1 failed");
   const record = vehicleRecord("D3", standings, orders);
   assert.ok(record.orders.some(line => /333 South Wabash Avenue · reached in 45 s/.test(line)), record.orders.join(" | "));
+});
+
+test("the latest decisions are one list whose lines also say where each order stands, so no delivery is listed twice", () => {
+  const orders = [order(5, "D3", "delivered", {id: "S5", seconds: 72}), order(4, "R1", "carrying", {id: "S4"}), order(3, "D1", "failed", {id: "S3", reason: "Low charge"}),
+    order(2, "D2", "arrived", {id: "O2", seconds: 40}), order(1, "D1", "assigned", {id: "S1"})];
+  const entry = (id, machine) => ({decision: {order: id, machine}, outcome: null});
+  const lineOf = decision => decision.machine + " · line for " + decision.order;
+  const entries = [entry("S5", "D3"), entry("S4", "R1"), entry("S3", "D1"), entry("O2", "D2"), entry("S1", "D9"), entry("S0", "D1"), entry("S6", "D2")];
+  assert.deepEqual(decisionFeed(entries, orders, lineOf).map(item => item.text), [
+    "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s", "R1 · line for S4 · on the way", "D1 · line for S3 · failed", "D2 · line for O2 · reached in 40\u00a0s", "D9 · line for S1", "D1 · line for S0"]);
+  assert.deepEqual(decisionFeed(entries, orders, lineOf, 1), [{order: "S5", machine: "D3", text: "D3 · line for S5 · 1\u00a0min\u00a012\u00a0s"}]);
+});
+
+test("a vehicle's record names the order behind each of its lines, so a line can open its decision", () => {
+  const orders = [order(3, "D1", "carrying"), order(2, "D2", "delivered", {seconds: 30}), order(1, "D1", "delivered", {seconds: 72})];
+  assert.deepEqual(vehicleRecord("D1", standings, orders).orderIds, [3, 1]);
 });
 
 test("with nothing delivered the orders on their way are listed instead", () => {
