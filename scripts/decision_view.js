@@ -336,7 +336,7 @@ export function decisionView(decision,outcome,{waiting=true,answer=null,earlier=
     places:placesOf(decision),
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
-    why:decision.why?running?PLANNER_WHY[decision.why]:NOT_RUNNING:null,
+    why:decision.why?running||outcome?PLANNER_WHY[decision.why]:NOT_RUNNING:null,
     orders:decision.by==="planner"&&!isVisit(decision)?"The route planner still gives out the orders.":null,
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,

@@ -509,3 +509,12 @@ test("a trip that ended unread says once that MiniMac had not read it, running o
   for(const running of [true,false])
     assert.deepEqual(decisionView(record,ended,{running}).result.filter(line=>/MiniMac/.test(line)),["MiniMac did not learn from it: it had not read the order."]);
 });
+
+test("a trip that has ended keeps the reason the planner chose, whatever the model's state now",()=>{
+  const {record}=decided([machine("D1","drone")],deliver);
+  const ended=outcomeRecord({id:record.id,seconds:26,energy:.9,error:{seconds:1,energy:0},taught:true,why:null});
+  const view=decisionView(record,ended,{running:false});
+  assert.equal(view.why,"MiniMac has not earned this choice yet.");
+  assert.equal(view.result.at(-1),"MiniMac learned from this trip.");
+  assert.equal(decisionView(record,null,{running:false}).why,"MiniMac is not running.");
+});
