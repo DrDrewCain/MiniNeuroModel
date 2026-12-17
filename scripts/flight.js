@@ -1553,14 +1553,13 @@ export const asideFlyable=(space,energy,i,from,target,payload)=>spot=>{
   return Boolean(onwards)&&energy.margin(i,from,[spot,...onwards],{payload})>=0;
 };
 
-export const NOBODY_LEAVES="No drone can leave this group without coming too close to another";
 export const PLANNING_LIMIT="its way could not be found within the planning limit";
 
-function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},flying=[],asideFirst=[]){
+export function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable,limit},flying=[],asideFirst=[]){
   const poses=restingAt(prefix,frames),atRest=poses.map(()=>({x:0,y:0,z:0})),tally={spent:0};
   const tracks=poses.map((p,i)=>flying[i]??stillTrack(p)),aims=poses.map((p,i)=>flying[i]?targets[i]:p);
   const moved=new Set([...poses.keys()].filter(i=>flying[i])),aside=new Set(),reasons=new Map();
-  const left=()=>SETTLE_EFFORT.all-tally.spent;
+  const left=()=>limit.all-tally.spent;
   const waiting=()=>turn.filter(i=>!moved.has(i)&&!keeps(poses[i],targets[i]));
   const planFor=(goals,after)=>routeNow(space,poses,aims.map((aim,k)=>goals.get(k)??aim),atRest,tracks.map((track,k)=>goals.has(k)?null:track),after);
   function* send(goals,cap){
@@ -1580,7 +1579,7 @@ function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},fl
     return group.some(i=>group.some(k=>k!==i&&distance(poses[i],poses[k])<separation.across));
   }
   function* together(){
-    const {plan,reason}=yield* withinEffort(synchronising(space,poses,targets),Math.min(SETTLE_EFFORT.each,left()),tally);
+    const {plan,reason}=yield* withinEffort(synchronising(space,poses,targets),Math.min(limit.each,left()),tally);
     if(!plan){for(const i of waiting())reasons.set(i,reason);return;}
     const late=frameAt(elapsed());
     poses.forEach((_,i)=>{tracks[i]=heldFor(plan.tracks[i],late);aims[i]=targets[i];moved.add(i);});
@@ -1590,7 +1589,7 @@ function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},fl
     for(const i of round){
       for(const spot of asideSpots(space,poses,i,flyable(i,poses[i],targets[i]))){
         if(left()<=0)return false;
-        if(yield* send(new Map([[i,spot]]),SETTLE_EFFORT.each)){aside.add(i);return true;}
+        if(yield* send(new Map([[i,spot]]),limit.each)){aside.add(i);return true;}
       }
     }
     return false;
@@ -1598,12 +1597,11 @@ function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},fl
   for(const i of turn.filter(k=>asideFirst.includes(k)))yield* stepAside([i]);
   if(!moved.size&&stacked(waiting()))yield* together();
   for(let round=waiting();round.length&&left()>0;round=waiting()){
-    for(const i of round)yield* send(new Map([[i,targets[i]]]),SETTLE_EFFORT.each);
+    for(const i of round)yield* send(new Map([[i,targets[i]]]),limit.each);
     if(waiting().length===round.length&&!(yield* stepAside(round)))break;
   }
   const rest=waiting();
   if(rest.length&&left()>0)yield* send(new Map(rest.map(i=>[i,targets[i]])),Infinity);
-  if(!moved.size)throw Error(NOBODY_LEAVES);
   return {waiting:waiting(),aside:[...aside],reasons:new Map(waiting().map(i=>[i,reasons.get(i)??PLANNING_LIMIT]))};
 }
 
@@ -1732,7 +1730,7 @@ function flightPhase({tracks},index){
   return phase;
 }
 
-export function createFleet(space,poses,record,report,{energy=null,ledger=null,air=()=>null,sliceMs=sliceTime,timer=now}={}){
+export function createFleet(space,poses,record,report,{energy=null,ledger=null,air=()=>null,sliceMs=sliceTime,timer=now,settleEffort=()=>SETTLE_EFFORT}={}){
   const count=poses.length;
   const pins=new Map(),errands=new Map(),asked=new Map(),dropped=[];
   let orders=0,clock=0,heard=null;
@@ -1872,7 +1870,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     state.clock-=index*flightStep;
     const prefix=current.map(track=>track.data.subarray(0,stride)),flying=current.map((track,i)=>resting.includes(i)?null:track);
     const elapsed=()=>frameAt(state.clock)*flightStep;
-    state.pending={steps:oneAtATime(space,prefix,0,state.points,turnOrder(),{elapsed,going,flyable},flying,resting.filter(i=>!steppedAside.has(i))),window:0,prefix:current,label:null,announce:false,settling:true,moving:true};
+    state.pending={steps:oneAtATime(space,prefix,0,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort()},flying,resting.filter(i=>!steppedAside.has(i))),window:0,prefix:current,label:null,announce:false,settling:true,moving:true};
   }
   function inMetres(length){
     return thousandths(length/perMetre);
@@ -1892,7 +1890,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
     state.plan={tracks,end:frames,adaptation:null};
     state.next=null;
     const elapsed=()=>Math.max(0,frameAt(state.clock)-frames)*flightStep;
-    state.pending={steps:oneAtATime(space,prefix,frames,state.points,turnOrder(),{elapsed,going,flyable}),window:frames,prefix:tracks,label,announce,settling:true,moving:false};
+    state.pending={steps:oneAtATime(space,prefix,frames,state.points,turnOrder(),{elapsed,going,flyable,limit:settleEffort()}),window:frames,prefix:tracks,label,announce,settling:true,moving:false};
   }
   function flyable(i,from,target){
     return asideFlyable(space,energy,i,from,target,carrying(i)?.payload??0);
@@ -2101,7 +2099,7 @@ export function createFleet(space,poses,record,report,{energy=null,ledger=null,a
       const index=frameAt(state.clock);
       state.plan.tracks.forEach((track,i)=>place(i,track,index));
       if(clock>=state.again&&!state.pending){state.again=Infinity;regroup();return;}
-      if(index<state.plan.end||state.pending)return;
+      if(index<state.plan.end||state.pending||state.again<Infinity)return;
       const {points,purpose,held}=state;
       if(held){state=held;if(held.resumeAsked)resume();else if(poses.some((_,i)=>excused(i)&&pinOpen(i)))retask();return;}
       watch();

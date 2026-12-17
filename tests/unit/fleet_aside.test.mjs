@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {expedition,airspace,packagesFor,asideSpots,asideFlyable,flownPath} from "../../scripts/flight.js";
+import {expedition,airspace,packagesFor,asideSpots,asideFlyable,flownPath,oneAtATime,SETTLE_EFFORT} from "../../scripts/flight.js";
 import {placeChargers,createEnergy,CALM} from "../../scripts/energy.js";
 import {placeDeliveryPoints} from "../../scripts/delivery.js";
 import * as LW from "../../scripts/living_world.js";
+import {chicago,bayAt439,bayAt1942} from "./rest_groups.mjs";
 
 const manifest=JSON.parse(readFileSync(new URL("../../assets/models/manifest.json",import.meta.url)));
 const full=[100,100,100,100,100];
@@ -67,3 +68,21 @@ test("a drone with another drone above it never steps up into it, and every way 
   const across=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
   assert.deepEqual(spots.filter(spot=>spot.y>below.y||across(spot,above)<=across(below,above)),[]);
 });
+
+function settleScene(site,scene){
+  const space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
+  const prefix=scene.map(({at:[x,y,z]})=>Float64Array.of(x,y,z,0,0,0,0)),targets=scene.map(({to:[x,y,z]})=>({x,y,z}));
+  const first=i=>2*Number(Boolean(scene[i].carrying))+Number(Boolean(scene[i].busy));
+  const turn=scene.map((_,i)=>i).sort((i,j)=>first(j)-first(i)||i-j);
+  const steps=oneAtATime(space,prefix,0,targets,turn,{elapsed:()=>0,going:()=>{},flyable:()=>()=>true,limit:SETTLE_EFFORT});
+  let result=steps.next();
+  while(!result.done)result=steps.next();
+  return result.value;
+}
+
+for(const [name,scene,carrier,leaving] of [["439 s",bayAt439,3,4],["1942 s",bayAt1942,2,1]]){
+  test("at a Chicago seed 3 charger at "+name+", where D"+(carrier+1)+" brings its parcel down to the bay D"+(leaving+1)+" is leaving, nobody stands: a step aside or the last search of the two together lets both go",()=>{
+    const {waiting,reasons}=settleScene(chicago(3),scene);
+    assert.deepEqual(waiting.map(i=>"D"+(i+1)+": "+reasons.get(i)),[]);
+  });
+}
