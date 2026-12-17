@@ -44,7 +44,7 @@ export const unplannedGroup=[
   {at:[-126.17,29.29,139.66],to:[-201.42,161.13]}
 ];
 
-export function flyGroup(group,{lookCost=2}={}){
+export function flyGroup(group,{lookCost=2,between=()=>{}}={}){
   const site=tokyo(2),perMetre=site.city.scale;
   const space=airspace(site,packagesFor(site,LW.rng(LW.hash(site.seed,"parcels"))));
   const poses=group.map(({at:[x,y,z]})=>({x,y,z,yaw:0})),rows=[];
@@ -59,6 +59,7 @@ export function flyGroup(group,{lookCost=2}={}){
   const busy=i=>fleet.errands.some(errand=>errand.index===i&&!errand.arrived);
   for(let n=0;n<600*60&&sent.some(busy);n++){
     fleet.tick(frame);
+    between(space,n);
     poses.forEach((p,i)=>{
       const metres=Math.hypot(p.x-last[i].x,p.y-last[i].y,p.z-last[i].z)/perMetre,still=metres<0.05*frame;
       standing[i]=busy(i)&&still?standing[i]+frame:0;

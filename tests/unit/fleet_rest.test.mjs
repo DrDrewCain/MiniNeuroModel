@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {trappedGroup,columnGroup,unplannedGroup,flyGroup} from "./rest_groups.mjs";
 import {droneLimits} from "../../scripts/drone_limits.js";
+import {flownPath} from "../../scripts/flight.js";
 
 test("the group Tokyo seed 2 left standing at 3846 s, all sent off in one tick with one sent to the place another still holds, has every sent drone moving within 60 s and arriving",()=>{
   const {sent,longest,unfinished}=flyGroup(trappedGroup);
@@ -40,4 +41,12 @@ for(const [name,group] of [["trapped group at 3846 s",trappedGroup],["column at 
 
 test("with planning ten times slower, so that drones are held longer for the time planning took, no two drones in the Tokyo seed 2 trapped group at 3846 s ever come inside the separation",()=>{
   assert.deepEqual(flyGroup(trappedGroup,{lookCost:20}).tooNear,[]);
+});
+
+test("the Tokyo seed 2 trapped group, with other planning run between the fleet's ticks while it settles, settles exactly as without it: the settle's limit counts only its own search",()=>{
+  const across=[{x:-188.9,y:2.8,z:-179.6},{x:-19.6,y:10.3,z:112.3}];
+  const planningElsewhere=(space,n)=>{if(n<300)for(let k=0;k<10;k++)flownPath(space,...across);};
+  const plain=flyGroup(trappedGroup),busy=flyGroup(trappedGroup,{between:planningElsewhere});
+  assert.deepEqual(busy.rows,plain.rows);
+  assert.deepEqual(busy.setOff,plain.setOff);
 });

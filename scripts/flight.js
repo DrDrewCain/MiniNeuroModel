@@ -1512,13 +1512,14 @@ function* fromRest(space,prefix,frames,targets){
   catch{return spliced(yield* synchronising(space,poses,targets),prefix,frames);}
 }
 
-function* withinEffort(steps,limit){
-  const from=effort.units;
+function* withinEffort(steps,limit,tally){
+  const from=tally.spent;
   try{
     for(;;){
-      const {value,done}=steps.next();
+      const before=effort.units,{value,done}=steps.next();
+      tally.spent+=effort.units-before;
       if(done)return {plan:value};
-      if(effort.units-from>=limit){steps.return();return {reason:PLANNING_LIMIT};}
+      if(tally.spent-from>=limit){steps.return();return {reason:PLANNING_LIMIT};}
       yield;
     }
   }catch(error){return {reason:error.message};}
@@ -1556,16 +1557,16 @@ export const NOBODY_LEAVES="No drone can leave this group without coming too clo
 export const PLANNING_LIMIT="its way could not be found within the planning limit";
 
 function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},flying=[],asideFirst=[]){
-  const poses=restingAt(prefix,frames),atRest=poses.map(()=>({x:0,y:0,z:0})),from=effort.units;
+  const poses=restingAt(prefix,frames),atRest=poses.map(()=>({x:0,y:0,z:0})),tally={spent:0};
   const tracks=poses.map((p,i)=>flying[i]??stillTrack(p)),aims=poses.map((p,i)=>flying[i]?targets[i]:p);
   const moved=new Set([...poses.keys()].filter(i=>flying[i])),aside=new Set(),reasons=new Map();
-  const left=()=>SETTLE_EFFORT.all-(effort.units-from);
+  const left=()=>SETTLE_EFFORT.all-tally.spent;
   const waiting=()=>turn.filter(i=>!moved.has(i)&&!keeps(poses[i],targets[i]));
   const planFor=(goals,after)=>routeNow(space,poses,aims.map((aim,k)=>goals.get(k)??aim),atRest,tracks.map((track,k)=>goals.has(k)?null:track),after);
   function* send(goals,cap){
     for(;;){
       const began=elapsed();
-      const {plan,reason}=yield* withinEffort(planFor(goals,began),Math.min(cap,left()));
+      const {plan,reason}=yield* withinEffort(planFor(goals,began),Math.min(cap,left()),tally);
       if(!plan){for(const i of goals.keys())reasons.set(i,reason);return false;}
       const group=[...goals.keys()],late=frameAt(elapsed())-frameAt(began),leaving=group.map(i=>heldFor(plan.tracks[i],late));
       const others=tracks.filter((_,k)=>!goals.has(k));
@@ -1579,7 +1580,7 @@ function* oneAtATime(space,prefix,frames,targets,turn,{elapsed,going,flyable},fl
     return group.some(i=>group.some(k=>k!==i&&distance(poses[i],poses[k])<separation.across));
   }
   function* together(){
-    const {plan,reason}=yield* withinEffort(synchronising(space,poses,targets),Math.min(SETTLE_EFFORT.each,left()));
+    const {plan,reason}=yield* withinEffort(synchronising(space,poses,targets),Math.min(SETTLE_EFFORT.each,left()),tally);
     if(!plan){for(const i of waiting())reasons.set(i,reason);return;}
     const late=frameAt(elapsed());
     poses.forEach((_,i)=>{tracks[i]=heldFor(plan.tracks[i],late);aims[i]=targets[i];moved.add(i);});
