@@ -61,3 +61,5 @@ None of these has been recorded before. They are recorded with the collection's 
 - A second readout was then chosen under fixed terms on `data/live-02`, from three named designs, and none passed the same gate.
 - So the twin, the 32 s window, the numbers alone and the candidate were not run.
 - Details are in `docs/live-latent.md`, in the sections dated 2026-12-17.
+
+**Reopened on 2026-12-17.** The gate of the next version tested the readout's optimiser, and it could stop the candidate, so the encoder was never measured in that version. Such a gate stays as a reported check, but it no longer keeps the candidate and its twin from running. The results and stop notes here stay as they were, as history; nothing old is scored again into a pass.
