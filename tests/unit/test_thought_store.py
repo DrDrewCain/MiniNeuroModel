@@ -1,6 +1,8 @@
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -12,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from scripts import thought_store, world_lab
-from scripts.thought_store import (BATCH, RECORD_LIMIT, REQUEST_LIMIT, StoreFull, ThoughtStore, line_of, parse_batch,
-                                   read_thoughts, thought_problem)
+from scripts.thought_store import (BATCH, RECORD_LIMIT, REQUEST_LIMIT, Record, StoreFull, ThoughtStore, line_of,
+                                   parse_batch, read_thoughts, thought_problem)
 from scripts.world_lab import THREE, Lab, Library, handler, serve
 
 VISIT = "0123456789abcdef0123456789abcdef"
@@ -454,3 +456,69 @@ def test_the_option_names_the_directory_and_the_store_is_off_without_it(
     world_lab.main()
     thoughts = labs[0].thoughts
     assert (thoughts is not None and thoughts.directory == folder and folder.is_dir()) if given else thoughts is None
+
+
+NODE = shutil.which("node")
+THOUGHTS_JS = Path(__file__).resolve().parents[2] / "scripts" / "thoughts.js"
+COPY_SCRIPT = """
+const {createCopier,decisionRecord,outcomeRecord,stepOf,newVisit,thoughtId} = await import(process.argv[2]);
+const port = process.argv[1], visit = newVisit(), model = "%s";
+const made = {model, lessons: 41, learner: 1, physics: 1, planner: 1, seed: 7};
+const decide = (order, offer, changes) => decisionRecord({visit, order, offer, place: "chicago", machine: "D3", kind: "drone",
+  t: 812.25, text: "drone order: pickup 512 m, drop 1200 m", template: 1, steps: [stepOf("D3", null)], choice: "D3",
+  by: "planner", why: "not earned yet", quote: {seconds: 150.5, energy: 3.9}, made, ...changes});
+const end = (order, offer, changes) => outcomeRecord({id: thoughtId(visit, order, offer), seconds: 139.9, energy: 3.31,
+  error: null, taught: true, why: null, ...changes});
+const records = [
+  decide("T1", 1, {steps: [stepOf("D3", {seconds: 141.23456789012345, energy: 0.1 + 0.2}, {seconds: 18.4, energy: 0.41, count: 40})]}),
+  decide("T2", 1, {machine: "R1", kind: "rover", choice: "R1", steps: [stepOf("R1", null)]}),
+  end("T1", 1, {error: {seconds: 1.3333333333333333, energy: -0.06}}),
+  decide("T3", 1, {steps: [stepOf("D3", undefined)], why: "model not ready", place: "S\\u00e3o Paulo \\u{1F681}",
+    text: "line one\\nline two\\r\\u2028\\u0085\\u0000\\u001b \\u00e9 \\u4e00 \\u{1F600}"}),
+  end("T2", 1, {seconds: 300, energy: 9.5, taught: false, why: "fleet stopped"}),
+  decide("T4", 1, {by: "minimac", why: null, steps: [stepOf("D1", {seconds: 90, energy: 2}), stepOf("D2", null), stepOf("D3", undefined)]}),
+  end("T3", 1, {seconds: null, energy: null, taught: false, why: "not delivered"}),
+  decide("T5", 2, {}),
+  end("T5", 2, {taught: false, why: "not the first offer"}),
+];
+const rows = records.map((record, i) => ({seq: i + 1, record}));
+let mark = 0, calls = 0;
+const source = {pending: async limit => rows.filter(row => row.seq > mark).slice(0, limit),
+  confirm: async seq => { mark = Math.max(mark, seq); }};
+const lost = async (url, init) => {
+  const response = await fetch(url, init);
+  calls++;
+  if (calls === 1) throw new Error("the answer got lost");
+  return response;
+};
+const copier = createCopier({source, origin: "http://127.0.0.1:" + port, fetch: lost, later: (run) => setTimeout(run, 1)});
+copier.nudge();
+const began = Date.now();
+while (mark < rows.length && !copier.state().stopped && Date.now() - began < 20000) await new Promise(r => setTimeout(r, 5));
+console.log(JSON.stringify({records, state: copier.state(), calls}));
+""" % MODEL
+
+
+def test_records_built_on_the_page_and_copied_to_the_real_server_read_back_field_by_field(
+        served: tuple[int, Path]) -> None:
+    if NODE is None:
+        raise pytest.skip.Exception("node is not installed")
+    port, folder = served
+    done = subprocess.run([NODE, "--input-type=module", "-e", COPY_SCRIPT, str(port), THOUGHTS_JS.as_uri()],
+                          capture_output=True, text=True, timeout=60, check=True)
+    sent = json.loads(done.stdout)
+    records: list[Record] = sent["records"]
+    assert sent["state"]["copied"] == len(records) and sent["state"]["stopped"] is None and sent["calls"] == 2
+    assert written(folder) == b"".join(line_of(record) for record in records)
+    reading = read_thoughts(folder)
+    by_id = {str(pair.decision["id"]): pair for pair in reading.pairs}
+    for record in records:
+        pair = by_id[str(record["id"])]
+        kept = pair.decision if record["type"] == "decision" else pair.outcome
+        assert kept is not None, record["id"]
+        assert kept.keys() == record.keys()
+        for key, value in record.items():
+            assert kept[key] == value and type(kept[key]) is type(value), (record["id"], key, kept[key], value)
+    assert reading.counts == {"decisions": 5, "outcomes": 4, "open": 1, "orphans": 0, "repeated": 0,
+                              "conflicting": 0, "unreadable": 0}
+    assert [p.decision["order"] for p in reading.pairs if p.outcome is None] == ["T4"]

@@ -172,3 +172,111 @@ export function outcomeRecord({id,seconds,energy,error,taught,why}){
   if(problem)throw TypeError("thought: "+problem);
   return frozen(record);
 }
+
+export const COPY_STOPPED=Object.freeze({
+  off:"this page is not served by the local simulator, so nothing is copied",
+  notKept:"the simulator's server does not keep thoughts",
+  full:"the copy stopped: the server's store is full",
+  refused:"the copy stopped: the server refuses this page's records"
+});
+export const COPY_PAUSE=Object.freeze({first:2000,most:300000,timeout:15000});
+const LOCAL_ORIGIN=/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/;
+const ENVELOPE=JSON.stringify({records:[]}).length;
+
+/** @typedef {{seq:number,record:Thought}} Row */
+/** @typedef {{pending:(limit:number)=>Promise<Row[]>,confirm:(seq:number)=>Promise<void>}} Source */
+/** @typedef {(url:string,init:RequestInit)=>Promise<{status:number}>} Fetcher */
+/** @typedef {"more"|"idle"|"wait"|"stop"} Next */
+/** @typedef {{copied:number,refused:number,failures:number,waiting:number|null,busy:boolean,stopped:string|null}} CopyState */
+
+/** @param {Row[]} rows */
+function packed(rows){
+  const encoder=new TextEncoder();
+  /** @type {Row[]} */
+  const batch=[];
+  let size=ENVELOPE;
+  for(const row of rows){
+    const bytes=encoder.encode(JSON.stringify(row.record)).length+(batch.length?1:0);
+    if(batch.length&&size+bytes>LIMITS.request)break;
+    batch.push(row);
+    size+=bytes;
+  }
+  return batch;
+}
+
+/**
+ * @param {{source:Source,origin:string,fetch?:Fetcher,later?:(run:()=>void,ms:number)=>unknown,signal?:(ms:number)=>AbortSignal,onChange?:()=>void}} options
+ */
+export function createCopier({source,origin,fetch=(url,init)=>globalThis.fetch(url,init),later=(run,ms)=>setTimeout(run,ms),signal=ms=>AbortSignal.timeout(ms),onChange=()=>{}}){
+  /** @type {CopyState} */
+  const state={copied:0,refused:0,failures:0,waiting:null,busy:false,stopped:LOCAL_ORIGIN.test(origin)?null:COPY_STOPPED.off};
+  const target=origin+"/thoughts";
+  let timer=false,dirty=false,singles=0,singlesKept=0,singlesTried=0;
+  const tell=()=>{try{onChange();}catch{}};
+  /** @param {number} ms */
+  function schedule(ms){
+    if(timer||state.stopped)return;
+    timer=true;state.waiting=ms;
+    later(()=>{timer=false;state.waiting=null;void loop();},ms);
+  }
+  /** @param {Row[]} batch @returns {Promise<number>} */
+  async function send(batch){
+    try{
+      const response=await fetch(target,{method:"POST",headers:{"Content-Type":"application/json","X-MiniMac":"1"},body:JSON.stringify({records:batch.map(row=>row.record)}),
+        mode:"same-origin",credentials:"same-origin",cache:"no-store",redirect:"error",signal:signal(COPY_PAUSE.timeout)});
+      return response.status;
+    }catch{return 0;}
+  }
+  /** @param {string} reason @returns {Next} */
+  const stop=reason=>{state.stopped=reason;return "stop";};
+  /** @param {Row} row @returns {Promise<Next>} */
+  async function refuse(row){
+    await source.confirm(row.seq);
+    state.refused++;singles--;singlesTried++;
+    if(singles===0&&singlesTried>1&&singlesKept===0)return stop(COPY_STOPPED.refused);
+    return "more";
+  }
+  /** @param {Row[]} batch @param {number} status @returns {Promise<Next|null>} */
+  async function settled(batch,status){
+    if(status===200){
+      await source.confirm(batch[batch.length-1].seq);
+      state.copied+=batch.length;
+      if(singles>0){singles--;singlesTried++;singlesKept++;}
+      return null;
+    }
+    if(status===404)return stop(COPY_STOPPED.notKept);
+    if(status===507)return stop(COPY_STOPPED.full);
+    if(status===400&&batch.length>1){singles=batch.length;singlesKept=0;singlesTried=0;return "more";}
+    if(status===400)return refuse(batch[0]);
+    return "wait";
+  }
+  /** @returns {Promise<Next>} */
+  async function step(){
+    const rows=await source.pending(LIMITS.batch);
+    const batch=singles>0?rows.slice(0,1):packed(rows);
+    if(!batch.length)return "idle";
+    const next=await settled(batch,await send(batch));
+    if(next)return next;
+    return batch.length<rows.length||rows.length===LIMITS.batch?"more":"idle";
+  }
+  async function loop(){
+    if(state.busy||state.stopped)return;
+    state.busy=true;dirty=false;tell();
+    /** @type {Next} */
+    let next="wait";
+    try{next=await step();}catch{next="wait";}
+    state.busy=false;
+    state.failures=next==="wait"?state.failures+1:0;
+    if(next==="more"||(next==="idle"&&dirty))schedule(0);
+    if(next==="wait")schedule(Math.min(COPY_PAUSE.most,COPY_PAUSE.first*2**(state.failures-1)));
+    tell();
+  }
+  return {
+    nudge(){
+      if(state.busy){dirty=true;return;}
+      schedule(0);
+    },
+    /** @returns {CopyState} */
+    state:()=>({...state})
+  };
+}
