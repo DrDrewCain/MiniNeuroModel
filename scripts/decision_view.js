@@ -1,5 +1,5 @@
 // @ts-check
-import {duration} from "./observatory.js";
+import {duration,placeName} from "./observatory.js";
 import {championsOf,chosenBy} from "./thoughts.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
@@ -8,32 +8,34 @@ import {championsOf,chosenBy} from "./thoughts.js";
 /** @typedef {import("./thoughts.js").Limit} Limit */
 /** @typedef {import("./thoughts.js").PlannerReason} PlannerReason */
 /** @typedef {import("./thoughts.js").UntaughtReason} UntaughtReason */
-/** @typedef {{name:string,chosen:boolean,status:string,lines:string[]}} MachineView */
-/** @typedef {{title:string,note:string|null,who:string,why:string|null,machines:MachineView[],counts:string|null,reason:string,explained:boolean,read:string|null,readNote:string|null,result:string[]}} DecisionView */
+/** @typedef {{name:string,chosen:boolean,ruled:boolean,line:string,count:number}} MachineRow */
+/** @typedef {{title:string,places:string,note:string|null,who:string,why:string|null,lately:string|null,reason:string,explained:boolean,result:string[],legend:string,shown:MachineRow[],more:MachineRow[],moreLabel:string|null,counts:string|null,read:string|null,readNote:string}} DecisionView */
 
 export const UNEXPLAINED="The record does not explain this choice.";
-/** @type {Readonly<Record<Limit,string>>} */
-const LIMIT_WORDS=Object.freeze({payload:"cannot carry the weight",parcel:"does not carry this parcel",route:"has no way there",charge:"too little charge",wind:"too windy"});
+export const READ_NOTE="Exactly as MiniMac reads it. Head and across are the two parts of the wind.";
+const WEIGHTS="the planner's fixed weights for time, energy, climb, load and wind";
+const UNBEATEN="; no other free machine was near enough to beat it";
+/** @type {Readonly<Record<Limit,readonly [string,string]>>} */
+const LIMIT_WORDS=Object.freeze({payload:["cannot carry the weight","cannot carry the weight"],parcel:["does not carry this parcel","do not carry this parcel"],
+  route:["has no way there","have no way there"],charge:["has too little charge","have too little charge"],wind:["is held back by the wind","are held back by the wind"]});
 /** @type {Readonly<Record<PlannerReason,string>>} */
 const PLANNER_WHY=Object.freeze({"not earned yet":"MiniMac has not earned this choice yet.","out of time":"MiniMac ran out of time.","model not ready":"MiniMac was not ready."});
 /** @type {Readonly<Record<UntaughtReason,string>>} */
 const UNTAUGHT=Object.freeze({"not delivered":"it was not delivered","not the first offer":"it was offered to another machine first","placed by hand":"the order was placed by hand",
   "fleet stopped":"the fleet was stopped","not measured":"it was not measured","not read":"it had not read the order"});
-/** @type {Readonly<Record<string,readonly [string,string]>>} */
-const KIND_WORDS=Object.freeze({drone:["drone","drones"],rover:["rover","rovers"],walker:["walking courier","walking couriers"],android:["android","androids"]});
 
 /** @param {number} value @param {number} places */
 const trimmed=(value,places)=>String(Number(value.toFixed(places)));
 /** @param {number} value */
 const percent=value=>trimmed(value,1)+"%";
 /** @param {number} value */
-const wattHours=value=>trimmed(value,Math.abs(value)>=10?0:1)+" Wh";
-/** @param {string} kind @param {boolean} [many] */
-const kindWord=(kind,many=false)=>(KIND_WORDS[kind]??[kind,kind+"s"])[many?1:0];
+const wattHours=value=>trimmed(value,Math.abs(value)>=10?0:1)+"\u00a0Wh";
 /** @param {string} text */
 const capital=text=>text.charAt(0).toUpperCase()+text.slice(1);
 /** @param {Step} step */
 const secondsOf=step=>step.quote?step.quote.seconds:null;
+/** @param {readonly string[]} names */
+const listed=names=>names.length<2?names.join(""):names.slice(0,-1).join(", ")+" and "+names[names.length-1];
 
 /** @param {number} a @param {number} b @param {number} places @returns {[string,string]} */
 function twoFigures(a,b,places){
@@ -52,35 +54,39 @@ function lowest(steps,measure){
   return best;
 }
 
-const UNBEATEN="; no other free machine was near enough to beat it";
+/** @typedef {{text:string,rival:string|null}} Said */
 
-/** @param {Step} winner @param {Decision} decision */
+/** @param {Step} winner @param {Decision} decision @returns {Said} */
 function onlyOne(winner,decision){
-  if(decision.unseen&&winner.score!==null)return winner.option+" has the lowest planner score, "+trimmed(winner.score,1)+UNBEATEN;
-  return winner.option+" was the only machine that could take it"+(decision.steps.length>1?", the others were ruled out":"");
+  if(decision.unseen&&winner.score!==null)return {text:"No other free machine was near enough to beat "+winner.option+" under the planner's fixed weights",rival:null};
+  return {text:winner.option+" was the only machine that could take it"+(decision.steps.length>1?", the others were ruled out":""),rival:null};
 }
 
-/** @param {Step} winner @param {readonly Step[]} pool @param {string} where */
-function byWeights(winner,pool,where){
+/** @param {number} a @param {number} b */
+const almostEqual=(a,b)=>Math.abs(a-b)<=.02*Math.max(Math.abs(a),Math.abs(b));
+
+/** @param {Step} winner @param {readonly Step[]} pool @returns {Said|null} */
+function byWeights(winner,pool){
   const rival=lowest(pool.filter(step=>step!==winner),step=>step.score);
   if(!rival||winner.score===null||rival.score===null)return null;
   const [mine,theirs]=twoFigures(winner.score,rival.score,0);
-  if(winner.score===rival.score)return winner.option+" and "+rival.option+" tie on the planner's score of "+mine+where+"; the planner keeps the one it priced first, "+winner.option;
-  return winner.option+" has the lowest planner score"+where+", "+mine+" against "+theirs+" for "+rival.option+"; the score adds time, energy, climb, load and wind with fixed weights";
+  if(winner.score===rival.score)return {text:winner.option+" and "+rival.option+" were equal under "+WEIGHTS+", at "+mine+"; the planner keeps the one it priced first, "+winner.option,rival:rival.option};
+  if(almostEqual(winner.score,rival.score))return {text:winner.option+" and "+rival.option+" were almost equal. "+capital(WEIGHTS)+" put "+winner.option+" first, "+mine+" against "+theirs,rival:rival.option};
+  return {text:capital(WEIGHTS)+" put "+winner.option+" first, "+mine+" against "+theirs+" for "+rival.option,rival:rival.option};
 }
 
-/** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision */
+/** @param {Step} winner @param {readonly Step[]} pool @param {Decision} decision @returns {Said|null} */
 function soonest(winner,pool,decision){
   const rival=lowest(pool.filter(step=>step!==winner),secondsOf);
   const mine=secondsOf(winner);
   if(mine===null)return null;
-  if(!rival&&decision.unseen)return winner.option+" could get there soonest, in "+duration(mine)+UNBEATEN;
-  if(!rival)return winner.option+" was the only machine that could go";
+  if(!rival&&decision.unseen)return {text:winner.option+" could get there soonest, in "+duration(mine)+UNBEATEN,rival:null};
+  if(!rival)return {text:winner.option+" was the only machine that could go",rival:null};
   const theirs=secondsOf(rival);
   if(theirs===null)return null;
-  if(mine===theirs)return winner.option+" and "+rival.option+" would both take "+duration(mine)+"; the planner keeps the one it asked first, "+winner.option;
+  if(mine===theirs)return {text:winner.option+" and "+rival.option+" would both take "+duration(mine)+"; the planner keeps the one it asked first, "+winner.option,rival:rival.option};
   const slower=duration(mine)===duration(theirs)?"a moment longer":duration(theirs);
-  return winner.option+" could get there soonest, in "+duration(mine)+"; "+rival.option+" would take "+slower;
+  return {text:winner.option+" could get there soonest, in "+duration(mine)+"; "+rival.option+" would take "+slower,rival:rival.option};
 }
 
 /** @param {Step} step @param {number|null} allowed */
@@ -89,91 +95,98 @@ function lateBy(step,allowed){
   return seconds===null||allowed===null?null:duration(seconds-allowed);
 }
 
-/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded */
+/** @param {Step} winner @param {readonly Step[]} rivals @param {number|null} allowed @param {boolean} crowded @returns {Said|null} */
 function acrossKinds(winner,rivals,allowed,crowded){
   if(winner.late){
     const rival=lowest(rivals,secondsOf),mine=secondsOf(winner),theirs=rival?secondsOf(rival):null;
     if(!rival||mine===null||theirs===null)return null;
-    return (crowded?"none of them":"none of the machines compared")+" could be on time, so the planner took the soonest: "+winner.option+" in "+duration(mine)+", "+rival.option+" in "+duration(theirs);
+    return {text:(crowded?"none of them":"none of the machines compared")+" could be on time, so the planner took the soonest: "+winner.option+" in "+duration(mine)+", "+rival.option+" in "+duration(theirs),rival:rival.option};
   }
   const onTime=rivals.filter(step=>step.late===false);
   if(!onTime.length){
     const rival=lowest(rivals,secondsOf);
     if(!rival)return null;
     const late=lateBy(rival,allowed);
-    return winner.option+" is the only one"+(crowded?" of them":"")+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late");
+    return {text:winner.option+" is the only one"+(crowded?" of them":"")+" that can be on time, and "+rival.option+" would be "+(late?late+" late":"late"),rival:rival.option};
   }
   const rival=lowest(onTime,step=>step.wh);
   if(!rival||winner.wh===null||rival.wh===null)return null;
-  if(winner.wh===rival.wh)return winner.option+" and "+rival.option+" could both be on time and need the same energy, "+wattHours(winner.wh)+"; the planner keeps the one it found first, "+winner.option;
-  return winner.option+" and "+rival.option+" could both be on time, and "+winner.option+" needs less energy: "+wattHours(winner.wh)+" against "+wattHours(rival.wh);
+  if(winner.wh===rival.wh)return {text:winner.option+" and "+rival.option+" could both be on time and need the same energy, "+wattHours(winner.wh)+"; the planner keeps the one it found first, "+winner.option,rival:rival.option};
+  return {text:winner.option+" and "+rival.option+" could both be on time, and "+winner.option+" needs less energy: "+wattHours(winner.wh)+" against "+wattHours(rival.wh),rival:rival.option};
 }
 
-/** @param {Step} winner @param {Decision} decision */
+/** @param {Step} winner @param {Decision} decision @returns {Said|null} */
 function frugal(winner,decision){
-  const steps=decision.steps,allowed=decision.allowed,priced=steps.filter(step=>step.ruled===null);
+  const steps=decision.steps,priced=steps.filter(step=>step.ruled===null);
   if(priced.length===1)return onlyOne(winner,decision);
   const champions=championsOf(steps);
-  if(champions.length===1)return byWeights(winner,priced," among the "+kindWord(winner.kind,true));
+  if(champions.length===1)return byWeights(winner,priced);
   const crowded=champions.some(champion=>priced.filter(step=>step.kind===champion.kind).length>1);
-  const across=acrossKinds(winner,champions.filter(step=>step!==winner),allowed,crowded);
+  const across=acrossKinds(winner,champions.filter(step=>step!==winner),decision.allowed,crowded);
   if(!across)return null;
-  return capital((crowded?"each kind put forward the machine with its lowest planner score; ":"")+across);
+  return {text:(crowded?"Each kind put forward its best under the planner's fixed weights. ":"")+capital(across.text),rival:across.rival};
 }
 
-/** @param {Decision} decision @param {Step} winner @returns {string|null} */
+/** @param {Decision} decision @param {Step} winner @returns {Said|null} */
 function sentenceFor(decision,winner){
-  const steps=decision.steps,priced=steps.filter(step=>step.ruled===null);
-  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision):byWeights(winner,priced,"");
+  const priced=decision.steps.filter(step=>step.ruled===null);
+  if(decision.rule==="typed weights")return priced.length===1?onlyOne(winner,decision):byWeights(winner,priced);
   if(decision.rule==="soonest")return soonest(winner,priced,decision);
   const said=frugal(winner,decision);
   if(decision.rule==="frugal"||!said)return said;
-  return "Standard orders go to a ground machine that can be on time, so no drone was asked; "+said;
+  return {text:"Standard orders go to a ground machine that can be on time, so no drone was asked. "+capital(said.text),rival:said.rival};
 }
 
-/** @param {Decision} decision @returns {{machine:string,sentence:string}|null} */
+/** @param {Decision} decision @returns {{machine:string,sentence:string,rival:string|null}|null} */
 export function reasonFor(decision){
   const winner=chosenBy(decision.rule,decision.steps);
   if(!winner||winner.option!==decision.choice)return null;
-  const sentence=sentenceFor(decision,winner);
-  return sentence?{machine:winner.option,sentence:sentence+"."}:null;
+  const said=sentenceFor(decision,winner);
+  return said?{machine:winner.option,sentence:said.text+".",rival:said.rival}:null;
+}
+
+/** @param {Step} step @param {(estimate:{seconds:number,energy:number})=>string} figure @param {string} planned */
+function besideMiniMac(step,figure,planned){
+  if(step.answer==="expected"&&step.expected)return planned+" ("+figure(step.expected)+")";
+  return planned;
 }
 
 /** @param {Step} step @param {Decision} decision */
-function timing(step,decision){
-  const parts=[],seconds=secondsOf(step);
-  if(seconds!==null&&decision.allowed!==null&&step.late!==null)parts.push(step.late?"late by "+duration(seconds-decision.allowed):duration(decision.allowed-seconds)+" to spare");
-  if(step.score!==null)parts.push("score "+trimmed(step.score,1));
-  return parts.length?capital(parts.join(" · ")):null;
+function figuresOf(step,decision){
+  if(!step.quote)return "";
+  const parts=[besideMiniMac(step,estimate=>duration(estimate.seconds),duration(step.quote.seconds)),besideMiniMac(step,estimate=>percent(estimate.energy),percent(step.quote.energy))];
+  if(step.answer==="no lessons yet")parts[0]+=" (no lessons yet)";
+  if(decision.allowed!==null&&step.late!==null)parts.push(step.late?"late by "+duration(step.quote.seconds-decision.allowed):"on time");
+  return parts.join(" · ");
 }
 
-/** @param {Step} step @param {Decision} decision @param {boolean} chosen */
-function minimacLines(step,decision,chosen){
-  const lines=[];
-  if(step.answer==="expected"&&step.expected)lines.push("MiniMac expected "+duration(step.expected.seconds)+" · "+percent(step.expected.energy)+" of its charge");
-  if(step.answer==="no lessons yet")lines.push("MiniMac read it but has no "+kindWord(step.kind)+" lessons yet");
-  if(step.answer==="none"&&chosen&&decision.text!==null)lines.push("MiniMac had not answered when it was sent");
-  if(step.lately)lines.push("MiniMac has been off by "+duration(step.lately.seconds)+" and "+percent(step.lately.energy)+" of charge over its last "+step.lately.count);
-  return lines;
+/** @param {Step} step @param {Decision} decision @returns {MachineRow} */
+const pricedRow=(step,decision)=>({name:step.option,chosen:step.option===decision.choice,ruled:false,line:figuresOf(step,decision),count:1});
+
+/** @param {readonly Step[]} steps @returns {MachineRow[]} */
+function ruledRows(steps){
+  /** @type {Map<Limit,string[]>} */
+  const groups=new Map();
+  for(const step of steps)if(step.ruled)groups.set(step.ruled,[...(groups.get(step.ruled)??[]),step.option]);
+  return Array.from(groups,([limit,names])=>({name:listed(names),chosen:false,ruled:true,line:LIMIT_WORDS[limit][names.length>1?1:0],count:names.length}));
 }
 
-/** @param {Step} step @param {Decision} decision @returns {MachineView} */
-function machineView(step,decision){
-  const chosen=step.option===decision.choice,lines=[];
-  if(step.quote)lines.push("Route planner: "+duration(step.quote.seconds)+" · "+percent(step.quote.energy)+" of its charge"+(step.wh!==null?" · "+wattHours(step.wh):""));
-  const when=step.ruled===null?timing(step,decision):null;
-  if(when)lines.push(when);
-  lines.push(...minimacLines(step,decision,chosen));
-  return {name:step.option,chosen,status:chosen?"sent":step.ruled?"ruled out: "+LIMIT_WORDS[step.ruled]:"",lines};
+/** @param {Decision} decision @param {string|null} rival */
+function machineRows(decision,rival){
+  /** @param {Step} step */
+  const rank=step=>(decision.rule==="soonest"?secondsOf(step):step.score)??Infinity;
+  const chosen=decision.steps.filter(step=>step.option===decision.choice);
+  const others=decision.steps.filter(step=>step.option!==decision.choice&&step.ruled===null).sort((a,b)=>rank(a)-rank(b));
+  const rivals=[...others.filter(step=>step.option===rival),...others.filter(step=>step.option!==rival)];
+  const shown=[...chosen,...rivals.slice(0,2)].map(step=>pricedRow(step,decision));
+  const more=[...rivals.slice(2).sort((a,b)=>rank(a)-rank(b)).map(step=>pricedRow(step,decision)),...ruledRows(decision.steps)];
+  return {shown,more};
 }
 
 /** @param {Decision} decision */
-function ordered(decision){
-  /** @param {Step} step */
-  const rank=step=>(decision.rule==="soonest"?secondsOf(step):step.score)??Infinity;
-  const others=decision.steps.filter(step=>step.option!==decision.choice);
-  const priced=others.filter(step=>step.ruled===null).sort((a,b)=>rank(a)-rank(b));
-  return [...decision.steps.filter(step=>step.option===decision.choice),...priced,...others.filter(step=>step.ruled!==null)];
+function legendOf(decision){
+  const minimac=decision.steps.some(step=>step.answer==="expected");
+  return "Route planner's time · charge"+(decision.allowed!==null?" · on time or late":"")+(minimac?"; MiniMac's in brackets":"");
 }
 
 /** @param {Decision} decision */
@@ -183,6 +196,17 @@ function countsLine(decision){
   if(decision.unseen)parts.push(decision.unseen+" not asked, too far away to win");
   if(decision.unlisted)parts.push(decision.unlisted+" more compared but not listed");
   return parts.length?"Also: "+parts.join(" · "):null;
+}
+
+/** @param {Decision} decision */
+function latelyLine(decision){
+  const lately=decision.steps.find(step=>step.option===decision.choice)?.lately;
+  return lately?"MiniMac has been off by "+duration(lately.seconds)+" and "+percent(lately.energy)+" of charge over its last "+lately.count+".":null;
+}
+
+/** @param {{from:string|null,to:string|null}} decision */
+export function placesOf(decision){
+  return (decision.from!==null?placeName({name:decision.from})+" to ":"to ")+placeName({name:decision.to});
 }
 
 /** @param {number} difference @param {string} who @param {string} verb */
@@ -208,45 +232,61 @@ function resultLines(decision,outcome){
 /** @param {Decision} decision @param {Outcome|null} outcome @returns {DecisionView} */
 export function decisionView(decision,outcome){
   const reason=reasonFor(decision);
+  const {shown,more}=machineRows(decision,reason?.rival??null);
+  const hidden=more.reduce((sum,row)=>sum+row.count,0);
   return {
-    title:"Why "+decision.machine+" took order "+decision.order,
+    title:"Why "+decision.machine+" took this order",
+    places:placesOf(decision),
     note:decision.offer>1?"This was offer "+decision.offer+" of the order.":null,
     who:decision.by==="minimac"?"Chosen by MiniMac":"Chosen by the route planner",
     why:decision.why?PLANNER_WHY[decision.why]:null,
-    machines:ordered(decision).map(step=>machineView(step,decision)),
-    counts:countsLine(decision),
+    lately:latelyLine(decision),
     reason:reason?reason.sentence:UNEXPLAINED,
     explained:reason!==null,
+    result:resultLines(decision,outcome),
+    legend:legendOf(decision),
+    shown,
+    more,
+    moreLabel:hidden?hidden+" more":null,
+    counts:countsLine(decision),
     read:decision.text,
-    readNote:decision.text===null?"MiniMac read nothing for this order.":null,
-    result:resultLines(decision,outcome)
+    readNote:decision.text===null?"MiniMac read nothing for this order.":READ_NOTE
   };
+}
+
+/** @param {Decision} decision */
+export function decisionLine(decision){
+  return decision.machine+" · "+placesOf(decision)+" · "+(decision.by==="minimac"?"MiniMac":"route planner");
 }
 
 const STYLE=`
 .dv-sheet{max-width:100%;font-size:12px;line-height:1.45}
-.dv-sheet[hidden]{display:none}
-.dv-sheet .dv-back{background:none;border:1px solid var(--edge);color:#c3d5d9;margin-bottom:12px}
-.dv-sheet .dv-back:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.dv-sheet h1{font-size:17px;font-weight:600;letter-spacing:-.02em;margin:0 0 4px}
+.dv-sheet[hidden],.dv-sheet [hidden]{display:none}
+.dv-sheet button{background:none;border:1px solid var(--edge);color:#c3d5d9;border-radius:7px;padding:6px 9px;font:inherit}
+.dv-sheet button:hover{background:#ffffff0d}
+.dv-sheet button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dv-sheet .dv-back{margin-bottom:12px}
+.dv-sheet h1{font-size:17px;font-weight:600;letter-spacing:-.02em;margin:0}
 .dv-sheet h2{font-size:12px;font-weight:600;color:var(--quiet);margin:16px 0 6px;letter-spacing:0}
 .dv-sheet p{margin:0}
 .dv-sheet .dv-quiet{color:var(--quiet)}
-.dv-sheet .dv-who{font-size:13px;margin-top:6px}
-.dv-sheet ol{list-style:none;margin:0;padding:0}
-.dv-sheet .dv-machine{padding:7px 0;border-top:1px solid #ffffff10}
-.dv-sheet .dv-machine div+div{color:var(--quiet)}
-.dv-sheet .dv-name{display:flex;align-items:baseline;gap:8px}
-.dv-sheet .dv-name b{font-size:13px;letter-spacing:-.01em}
-.dv-sheet .dv-name span{color:var(--quiet)}
-.dv-sheet .dv-chosen{border:1px solid #99ffe536;background:#8ff4d512;border-radius:10px;padding:7px 9px;margin-bottom:4px}
-.dv-sheet .dv-chosen .dv-name span{color:var(--accent)}
-.dv-sheet .dv-counts{color:var(--quiet);margin-top:6px}
+.dv-sheet .dv-small{color:var(--quiet);font-size:11px}
+.dv-sheet .dv-who{font-size:13px;margin-top:10px}
 .dv-sheet .dv-reason{font-size:13px}
 .dv-sheet .dv-unexplained{color:var(--quiet);font-style:italic}
+.dv-sheet ol{list-style:none;margin:0;padding:0}
+.dv-sheet .dv-result li{padding:2px 0}
+.dv-sheet .dv-row{display:flex;align-items:baseline;gap:8px;padding:5px 0;border-top:1px solid #ffffff10}
+.dv-sheet .dv-row b{font-size:12.5px;letter-spacing:-.01em;white-space:nowrap}
+.dv-sheet .dv-row span{color:var(--quiet)}
+.dv-sheet .dv-row .dv-sent{color:var(--accent)}
+.dv-sheet .dv-row.dv-chosen{border:1px solid #99ffe536;background:#8ff4d512;border-radius:9px;padding:5px 8px}
+.dv-sheet .dv-row.dv-ruled b{font-weight:500;color:#c3d5d9}
+.dv-sheet .dv-toggle{margin-top:6px}
+.dv-sheet .dv-counts{color:var(--quiet);margin-top:6px}
 .dv-sheet .dv-read{white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;border:1px solid var(--edge);border-radius:10px;padding:8px 10px}
 .dv-sheet .dv-read.dv-none{font-family:inherit;font-size:12px;color:var(--quiet);border:0;padding:0}
-.dv-sheet .dv-result li{padding:3px 0}`;
+.dv-sheet .dv-read+.dv-small{margin-top:5px}`;
 
 /** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string|null} className @param {string|null} [text] @returns {HTMLElementTagNameMap[K]} */
 function make(tag,className,text=null){
@@ -263,27 +303,43 @@ function installStyle(){
   document.head.append(style);
 }
 
-/** @param {MachineView} machine */
-function machineItem(machine){
-  const item=make("li","dv-machine"+(machine.chosen?" dv-chosen":"")),name=make("div","dv-name");
-  name.append(make("b",null,machine.name));
-  if(machine.status)name.append(make("span",null,machine.status));
-  item.append(name,...machine.lines.map(line=>make("div",null,line)));
+/** @param {MachineRow} row */
+function rowItem(row){
+  const item=make("li","dv-row"+(row.chosen?" dv-chosen":"")+(row.ruled?" dv-ruled":""));
+  item.append(make("b",null,row.name));
+  if(row.chosen)item.append(make("span","dv-sent","sent"));
+  if(row.line)item.append(make("span",null,row.line));
   return item;
+}
+
+/** @param {HTMLElement} node @param {string|null} text */
+function fill(node,text){
+  node.textContent=text??"";
+  node.hidden=text===null;
 }
 
 /** @param {HTMLElement} root @param {{back:()=>void}} options */
 export function createDecisionSheet(root,{back}){
   installStyle();
-  const sheet=make("section","dv-sheet"),button=make("button","dv-back","Back"),title=make("h1",null),note=make("p","dv-quiet");
-  const who=make("p","dv-who"),why=make("p","dv-quiet"),machines=make("ol","dv-machines"),counts=make("p","dv-counts");
-  const reason=make("p","dv-reason"),read=make("p","dv-read"),result=make("ol","dv-result");
-  button.type="button";
+  const sheet=make("section","dv-sheet"),button=make("button","dv-back","Back"),title=make("h1",null),places=make("p","dv-quiet"),note=make("p","dv-quiet");
+  const who=make("p","dv-who"),why=make("p","dv-quiet"),lately=make("p","dv-quiet"),reason=make("p","dv-reason"),result=make("ol","dv-result");
+  const legend=make("p","dv-small"),shown=make("ol","dv-machines"),more=make("ol","dv-machines"),counts=make("p","dv-counts"),toggle=make("button","dv-toggle");
+  const read=make("p","dv-read"),readNote=make("p","dv-small");
+  let label="",open=false;
+  button.type=toggle.type="button";
   button.onclick=()=>back();
+  const reveal=()=>{
+    more.hidden=!open||!label;
+    counts.hidden=counts.textContent===""||(Boolean(label)&&!open);
+    toggle.hidden=!label;
+    toggle.textContent=open?"Fewer":label;
+    toggle.setAttribute("aria-expanded",String(open));
+  };
+  toggle.onclick=()=>{open=!open;reveal();};
   sheet.setAttribute("aria-label","Why this decision was made");
   sheet.hidden=true;
-  sheet.append(button,title,note,who,why,make("h2",null,"Machines compared"),machines,counts,make("h2",null,"What settled it"),reason,
-    make("h2",null,"Order text given to MiniMac"),read,make("h2",null,"How it went"),result);
+  sheet.append(button,title,places,note,who,why,lately,make("h2",null,"What settled it"),reason,make("h2",null,"How it went"),result,
+    make("h2",null,"Machines compared"),legend,shown,more,counts,toggle,make("h2",null,"Order text"),read,readNote);
   sheet.addEventListener("keydown",event=>{
     if(event.key!=="Escape")return;
     event.preventDefault();
@@ -296,19 +352,24 @@ export function createDecisionSheet(root,{back}){
     show(decision,outcome){
       const view=decisionView(decision,outcome);
       title.textContent=view.title;
-      note.textContent=view.note??"";
-      note.hidden=view.note===null;
+      places.textContent=view.places;
+      fill(note,view.note);
       who.textContent=view.who;
-      why.textContent=view.why??"";
-      why.hidden=view.why===null;
-      machines.replaceChildren(...view.machines.map(machineItem));
-      counts.textContent=view.counts??"";
-      counts.hidden=view.counts===null;
+      fill(why,view.why);
+      fill(lately,view.lately);
       reason.textContent=view.reason;
       reason.classList.toggle("dv-unexplained",!view.explained);
-      read.textContent=view.read??view.readNote??"";
-      read.classList.toggle("dv-none",view.read===null);
       result.replaceChildren(...view.result.map(line=>make("li",null,line)));
+      legend.textContent=view.legend;
+      shown.replaceChildren(...view.shown.map(rowItem));
+      more.replaceChildren(...view.more.map(rowItem));
+      counts.textContent=view.counts??"";
+      label=view.moreLabel??"";
+      open=false;
+      reveal();
+      read.textContent=view.read??view.readNote;
+      read.classList.toggle("dv-none",view.read===null);
+      fill(readNote,view.read===null?null:view.readNote);
       sheet.hidden=false;
       button.focus({preventScroll:true});
     },

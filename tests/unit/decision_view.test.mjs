@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {gunzipSync} from "node:zlib";
-import {reasonFor,decisionView,UNEXPLAINED} from "../../scripts/decision_view.js";
+import {reasonFor,decisionView,decisionLine,UNEXPLAINED} from "../../scripts/decision_view.js";
 import {decisionRecord,outcomeRecord,compared,stepOf,thoughtId} from "../../scripts/thoughts.js";
 import {chooseVehicle,bidRow} from "../../scripts/dispatch.js";
 
@@ -19,19 +19,29 @@ function machine(id,kind,{x=0,z=0,speed=5,payload=20,cost=1,charge=90,busy=false
     assign:()=>({recalled:false})};
 }
 
-function decided(vehicles,order,{heard=()=>undefined,text=TEXT,rule=null,n=1}={}){
+function decided(vehicles,order,{heard=()=>undefined,text=TEXT,rule=null,n=1,from="Jimmy John's",to="Gateway Center IV"}={}){
   const pick=chooseVehicle(vehicles,order);
   assert.ok(pick.vehicle,"nobody was chosen");
   const row={vehicle:pick.vehicle.id,bids:pick.bids.map(bidRow),rule:rule??pick.rule,busy:pick.busy,unseen:pick.unseen,
     allowed:Number.isFinite(order.due)?Math.round((order.due-order.at)*1000)/1000:null};
   const parts=compared(row,heard);
-  const record=decisionRecord({visit:VISIT,order:"T"+n,offer:1,place:"camp",machine:pick.vehicle.id,kind:pick.vehicle.kind,t:100,
+  const record=decisionRecord({visit:VISIT,order:"T"+n,offer:1,place:"camp",from,to,machine:pick.vehicle.id,kind:pick.vehicle.kind,t:100,
     text,template:1,...parts,by:"planner",why:"not earned yet",made});
   return {pick,record};
 }
 
+const row=(vehicle,kind,value,changes={})=>({vehicle,kind,value,reason:null,cause:null,seconds:value/2,energy:value/100,wh:value/10,late:false,...changes});
+const unable=(vehicle,kind,cause)=>({vehicle,kind,value:null,reason:vehicle+" cannot",cause,seconds:null,energy:null,wh:null,late:null});
+
+function fromRows(bids,{vehicle=bids[0].vehicle,rule="frugal",allowed=600,busy=0,unseen=0}={}){
+  const parts=compared({vehicle,bids,rule,busy,unseen,allowed},()=>undefined);
+  return decisionRecord({visit:VISIT,order:"S1",offer:1,place:"chicago",from:"Jimmy John's",to:"Gateway Center IV",machine:vehicle,kind:bids.find(bid=>bid.vehicle===vehicle).kind,t:100,
+    text:TEXT,template:1,...parts,by:"planner",why:"not earned yet",made});
+}
+
 const deliver={id:"Q",kind:"deliver",to:{x:40,y:1,z:0},payload:1,at:0,due:60};
-const shown=view=>[view.title,view.who,view.why??"",...view.machines.flatMap(item=>[item.name,item.status,...item.lines]),view.counts??"",view.reason,view.readNote??"",...view.result].join("\n");
+const rows=view=>[...view.shown,...view.more];
+const shown=view=>[view.title,view.places,view.note??"",view.who,view.why??"",view.lately??"",view.reason,...view.result,view.legend,...rows(view).flatMap(item=>[item.name,item.line]),view.moreLabel??"",view.counts??""].join("\n");
 
 test("a tie on the planner's score goes to the machine it priced first, and the sentence says it was a tie",()=>{
   const {pick,record}=decided([machine("D1","drone"),machine("D2","drone")],deliver);
@@ -39,8 +49,7 @@ test("a tie on the planner's score goes to the machine it priced first, and the 
   assert.equal(record.steps[0].score,record.steps[1].score);
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"D1");
-  assert.match(reason.sentence,/tie/);
-  assert.match(reason.sentence,/D2/);
+  assert.match(reason.sentence,/^D1 and D2 were equal under the planner's fixed weights for time, energy, climb, load and wind, at [0-9.]+; the planner keeps the one it priced first, D1\.$/);
 });
 
 test("when nobody can be on time the planner takes the soonest and the sentence says nobody could be on time",()=>{
@@ -57,7 +66,15 @@ test("of two machines on time the one needing fewer watt-hours wins, and the sen
   assert.equal(pick.vehicle.id,"R1");
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"R1");
-  assert.equal(reason.sentence,"Each kind put forward the machine with its lowest planner score; R1 and D2 could both be on time, and R1 needs less energy: 2 Wh against 4.8 Wh.");
+  assert.equal(reason.sentence,"Each kind put forward its best under the planner's fixed weights. R1 and D2 could both be on time, and R1 needs less energy: 2\u00a0Wh against 4.8\u00a0Wh.");
+});
+
+test("the planner's fixed weights are said in plain words, and two close scores are called almost equal",()=>{
+  const close=fromRows([row("D4","drone",57),row("D3","drone",57.2),row("D1","drone",57.6)]);
+  assert.equal(reasonFor(close)?.sentence,"D4 and D3 were almost equal. The planner's fixed weights for time, energy, climb, load and wind put D4 first, 57 against 57.2.");
+  const apart=fromRows([row("R2","rover",1025.045),row("R1","rover",1494.1)]);
+  assert.equal(reasonFor(apart)?.sentence,"The planner's fixed weights for time, energy, climb, load and wind put R2 first, 1025 against 1494 for R1.");
+  for(const record of [close,apart])assert.ok(!/score/.test(shown(decisionView(record,null))),shown(decisionView(record,null)));
 });
 
 test("a single machine is the only one that could take it",()=>{
@@ -74,7 +91,30 @@ test("when every rival is ruled out the sentence says so and each rival is liste
   assert.equal(reason?.machine,"D1");
   assert.match(reason.sentence,/the others were ruled out/);
   const view=decisionView(record,null);
-  assert.deepEqual(view.machines.map(item=>[item.name,item.status]),[["D1","sent"],["D2","ruled out: cannot carry the weight"],["R1","ruled out: too little charge"]]);
+  assert.deepEqual(view.shown.map(item=>[item.name,item.chosen]),[["D1",true]]);
+  assert.deepEqual(view.more.map(item=>[item.name,item.line,item.ruled]),[["D2","cannot carry the weight",true],["R1","has too little charge",true]]);
+  assert.equal(view.moreLabel,"2 more");
+});
+
+test("machines ruled out for the same reason share one line",()=>{
+  const record=fromRows([row("D1","drone",90),unable("W1","walker","parcel"),unable("R1","rover","parcel"),unable("W2","walker","route"),unable("R2","rover","parcel"),unable("R3","rover","parcel")]);
+  const view=decisionView(record,null);
+  assert.deepEqual(rows(view).filter(item=>item.ruled).map(item=>item.name+" "+item.line),["W1, R1, R2 and R3 do not carry this parcel","W2 has no way there"]);
+  assert.equal(view.moreLabel,"5 more");
+});
+
+test("the chosen machine, the rival the reason names and the nearest other are shown, and the rest wait behind a button",()=>{
+  const drones=[row("D2","drone",55.1,{seconds:32,energy:14.4,wh:98}),...["D6","D1","D3","D5","D4"].map((id,k)=>row(id,"drone",55.2+k*.3,{seconds:33,energy:14.5,wh:98}))];
+  const rovers=[row("R3","rover",931,{seconds:898,energy:22,wh:33,late:true}),row("R1","rover",1022.9,{seconds:986,energy:24.6,wh:37,late:true}),row("R2","rover",1187.8,{seconds:1145,energy:28.7,wh:43,late:true})];
+  const record=fromRows([...drones,...rovers,unable("W1","walker","parcel"),unable("W2","walker","parcel")],{allowed:112});
+  const reason=reasonFor(record);
+  assert.equal(reason?.sentence,"Each kind put forward its best under the planner's fixed weights. D2 is the only one of them that can be on time, and R3 would be 13 min 6 s late.");
+  const view=decisionView(record,null);
+  assert.deepEqual(view.shown.map(item=>item.name),["D2","R3","D6"]);
+  assert.deepEqual(view.shown.map(item=>item.line),["32 s · 14.4% · on time","14 min 58 s · 22% · late by 13 min 6 s","33 s · 14.5% · on time"]);
+  assert.equal(view.moreLabel,"8 more");
+  assert.equal(view.more.at(-1).name+" "+view.more.at(-1).line,"W1 and W2 do not carry this parcel");
+  assert.equal(view.legend,"Route planner's time · charge · on time or late");
 });
 
 test("a click goes to the machine that gets there soonest and has no due time to meet",()=>{
@@ -86,36 +126,41 @@ test("a click goes to the machine that gets there soonest and has no due time to
   assert.equal(pick.vehicle.id,"D1");
   assert.equal(reason?.machine,"D1");
   assert.equal(reason.sentence,"D1 could get there soonest, in 8 s; D2 would take 10 s.");
+  assert.equal(decisionView(record,null).legend,"Route planner's time · charge");
   const alone=decided([machine("D1","drone",{speed:3}),machine("D2","drone",{x:10,speed:9})],order,{text:null,n:2}).record;
   assert.equal(alone.unseen,1);
   assert.equal(reasonFor(alone)?.sentence,"D2 could get there soonest, in 3 s; no other free machine was near enough to beat it.");
   const view=decisionView(record,null);
   assert.equal(view.read,null);
   assert.equal(view.readNote,"MiniMac read nothing for this order.");
-  assert.ok(!/to spare|late/.test(shown(view)));
+  assert.ok(!/to spare|late|on time/.test(rows(view).map(item=>item.line).join("\n")),shown(view));
+  assert.equal(decided([machine("D1","drone")],order,{text:null,from:null,to:"Millennium Park",n:3}).record.to,"Millennium Park");
+  assert.equal(decisionView(decided([machine("D1","drone")],order,{text:null,from:null,to:"Millennium Park",n:3}).record,null).places,"to Millennium Park");
 });
 
 test("a standard order kept for ground machines says no drone was asked",()=>{
   const {record}=decided([machine("R1","rover",{speed:2}),machine("W1","walker",{speed:1})],{...deliver,due:100},{rule:"ground first"});
   const reason=reasonFor(record);
   assert.equal(reason?.machine,"R1");
-  assert.match(reason.sentence,/^Standard orders go to a ground machine that can be on time, so no drone was asked/);
+  assert.match(reason.sentence,/^Standard orders go to a ground machine that can be on time, so no drone was asked\. [A-Z]/);
 });
 
 test("an open trip says it has not ended, and the chosen machine comes first with the planner's quote and what MiniMac expected",()=>{
   const heard=option=>option==="R1"?{expected:{seconds:31,energy:.7},lately:{seconds:4.2,energy:.1,count:12}}:undefined;
   const {record}=decided([machine("D1","drone",{speed:8,cost:3}),machine("R1","rover",{speed:2})],{...deliver,due:60},{heard});
   const view=decisionView(record,null);
+  assert.equal(view.title,"Why R1 took this order");
+  assert.equal(view.places,"Jimmy John's to Gateway Center IV");
   assert.deepEqual(view.result,["The trip has not ended yet."]);
-  assert.equal(view.machines[0].name,"R1");
-  assert.equal(view.machines[0].status,"sent");
-  assert.ok(view.machines[0].lines.some(line=>line.startsWith("Route planner: 20 s")),view.machines[0].lines.join(" | "));
-  assert.ok(view.machines[0].lines.includes("MiniMac expected 31 s · 0.7% of its charge"),view.machines[0].lines.join(" | "));
-  assert.ok(view.machines[0].lines.includes("MiniMac has been off by 4 s and 0.1% of charge over its last 12"),view.machines[0].lines.join(" | "));
-  assert.ok(!view.machines[1].lines.some(line=>line.startsWith("MiniMac")),"MiniMac did not read D1");
+  assert.deepEqual(view.shown.map(item=>[item.name,item.chosen,item.line]),[["R1",true,"20 s (31 s) · 0.8% (0.7%) · on time"],["D1",false,"15 s · 2.4% · on time"]]);
+  assert.equal(view.legend,"Route planner's time · charge · on time or late; MiniMac's in brackets");
+  assert.equal(view.lately,"MiniMac has been off by 4 s and 0.1% of charge over its last 12.");
   assert.equal(view.who,"Chosen by the route planner");
   assert.equal(view.why,"MiniMac has not earned this choice yet.");
   assert.equal(view.read,TEXT);
+  assert.equal(view.readNote,"Exactly as MiniMac reads it. Head and across are the two parts of the wind.");
+  assert.equal(view.moreLabel,null);
+  assert.ok(!/answered|Route planner:/.test(shown(view)),shown(view));
   assert.ok(!BANNED.test(shown(view)),shown(view));
 });
 
@@ -152,7 +197,7 @@ test("nothing is made up when a number is missing: no sentence without the watt-
   assert.equal(view.reason,UNEXPLAINED);
   assert.equal(view.explained,false);
   const text=shown(view);
-  for(const bad of [/null/,/NaN/,/undefined/,/Infinity/,/ Wh/,/% of its charge\./,/—/])assert.ok(!bad.test(text),bad+" in:\n"+text);
+  for(const bad of [/null/,/NaN/,/undefined/,/Infinity/,/[0-9]\s?Wh/,/% of its charge\./,/—/,/ \(\)/])assert.ok(!bad.test(text),bad+" in:\n"+text);
   assert.ok(view.result.includes("Took 30 s."),view.result.join(" | "));
 });
 
@@ -163,10 +208,30 @@ test("a choice the named rule does not give is not explained",()=>{
     steps:record.steps.map(step=>stepOf(step,undefined)),choice:other,by:"planner",why:"out of time",rule:record.rule,busy:0,unseen:0,unlisted:0,allowed:60,made});
   assert.equal(reasonFor(wrong),null);
   assert.equal(decisionView(wrong,null).reason,"The record does not explain this choice.");
+  assert.equal(decisionView(wrong,null).title,"Why "+other+" took this order");
   const minimac=decisionRecord({visit:VISIT,order:"T7",offer:1,place:"camp",machine:record.machine,kind:record.kind,t:100,text:TEXT,template:1,
     steps:record.steps,choice:record.choice,by:"minimac",why:null,rule:"expected frugal",busy:0,unseen:0,unlisted:0,allowed:60,made});
   assert.equal(reasonFor(minimac),null);
   assert.equal(decisionView(minimac,null).who,"Chosen by MiniMac");
+});
+
+test("watt-hours never break away from their number",()=>{
+  const {record}=decided([machine("D1","drone",{speed:8,cost:3}),machine("D2","drone",{speed:6}),machine("R1","rover",{speed:2})],{...deliver,due:60});
+  const sentence=reasonFor(record)?.sentence??"";
+  assert.match(sentence,/[0-9]\u00a0Wh/);
+  assert.ok(!/[0-9] Wh/.test(sentence),sentence);
+});
+
+test("one line names the machine, the places and who chose, for the lists that open a decision",()=>{
+  const {record}=decided([machine("D2","drone")],deliver);
+  assert.equal(decisionLine(record),"D2 · Jimmy John's to Gateway Center IV · route planner");
+  const click=decided([machine("D1","drone")],{id:"O1",kind:"click",to:{x:40,y:1,z:0},at:0},{text:null,from:null,to:"Millennium Park"}).record;
+  assert.equal(decisionLine(click),"D1 · to Millennium Park · route planner");
+});
+
+test("a decision with no place names says so plainly instead of inventing one",()=>{
+  const {record}=decided([machine("D1","drone")],deliver,{from:null,to:null});
+  assert.equal(decisionView(record,null).places,"to an unnamed spot");
 });
 
 test("busy machines, machines never asked and machines left off the list are counted in plain words",()=>{
