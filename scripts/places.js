@@ -5,6 +5,7 @@ const alias=new Map(Object.entries({
   "chicago loop":"chicago","downtown chicago":"chicago",nyc:"new york city", "new york":"new york city", "la":"los angeles", "sf":"san francisco",
   "saint louis":"st louis", kiev:"kyiv", "uk":"united kingdom", usa:"united states"
 }));
+const NAMESAKE=100000;
 const industrial=/^(factory|workshop|warehouse|office|offices|yard|storage|depot|city|suburb|village|town|desert|forest|spider|beach|canyon|valley|river|camp|lake synevyr|ukraine)$/;
 export function placeIndex(data){
   const locations=new Map(),nations=new Map(),regionCodes=new Map(),largest=new Map();
@@ -37,9 +38,16 @@ export function placeIndex(data){
     if(!country&&!clear(rows)&&choices.length>1)return {choices:choices.slice(0,5)};
     return placeOf(rows[0],country);
   }
+  const regionRows=text=>(regionCodes.get(text)??[]).map(code=>largest.get(code)).filter(Boolean).sort((a,b)=>b[3]-a[3]);
   function byRegion(text){
-    const rows=(regionCodes.get(text)??[]).map(code=>largest.get(code)).filter(Boolean).sort((a,b)=>b[3]-a[3]);
+    const rows=regionRows(text);
     return rows.length?pick(rows):null;
+  }
+  function overRegion(text,matches){
+    const rows=regionRows(text);
+    if(!rows.length||rows[0][3]<matches[0][3]*4)return null;
+    if(matches[0][3]<NAMESAKE)return pick(rows);
+    return {choices:[...new Set([rows[0],...matches].map(label))].slice(0,5)};
   }
   function resolve(raw){
     let text=normalize(raw);
@@ -69,7 +77,7 @@ export function placeIndex(data){
       if(matches.length)break;
     }
     if(!matches.length)return country?null:byRegion(text);
-    return pick(matches,country);
+    return (country?null:overRegion(text,matches))??pick(matches,country);
   }
   return resolve;
 }

@@ -7,6 +7,8 @@ const data=JSON.parse(readFileSync(new URL("../../assets/places.json",import.met
 const places=placeIndex(data);
 const largestIn=code=>data.cities.filter(city=>city[2]===code).sort((a,b)=>b[3]-a[3])[0];
 const largestOf=codes=>codes.map(largestIn).sort((a,b)=>b[3]-a[3]);
+const largestNamed=name=>data.cities.filter(city=>city[0]===name).sort((a,b)=>b[3]-a[3])[0];
+const labelOf=city=>[city[0],data.regions[city[2]],city[2].split(".")[0]].filter(Boolean).join(", ");
 
 test("a state alone leads to its largest city and the label names both",()=>{
   const sioux=largestIn("US.SD");
@@ -25,20 +27,50 @@ test("regions of other countries lead to their largest city",()=>{
   for(const [input,code] of [["California","US.CA"],["England","GB.ENG"],["Bavaria","DE.02"]]){
     const city=largestIn(code),place=places(input);
     assert.equal(place?.seed,city[5],input);
-    assert.equal(place.label,[city[0],data.regions[code],code.split(".")[0]].join(", "),input);
+    assert.equal(place.label,labelOf(city),input);
   }
 });
 
-test("a city that shares its name with a region keeps priority",()=>{
+test("New York stays the city",()=>{
   assert.equal(places("New York").label,"New York City, New York, US");
-  assert.equal(places("Washington").label,"Washington, District of Columbia, US");
-  assert.notEqual(places("Washington").seed,largestIn("US.WA")[5]);
 });
 
-test("a country that shares its name with a region still leads to its capital",()=>{
+test("Washington stays the city because the state's largest city is not four times as big",()=>{
+  assert.ok(largestIn("US.WA")[3]<4*largestNamed("Washington")[3]);
+  assert.equal(places("Washington").label,"Washington, District of Columbia, US");
+});
+
+test("Georgia stays the country and leads to its capital",()=>{
   assert.equal(places("Georgia").label,"Tbilisi, Georgia");
   assert.equal(places("Georgia").profile.country,"GE");
+});
+
+test("Mexico stays the country and leads to its capital",()=>{
   assert.equal(places("Mexico").label,"Mexico City, Mexico");
+});
+
+test("a state named like a town under 100,000 people leads to the state's largest city",()=>{
+  for(const [input,code] of [["Arizona","US.AZ"],["Colorado","US.CO"],["Oregon","US.OR"]]){
+    const state=largestIn(code),town=largestNamed(input);
+    assert.ok(town[3]<100000&&state[3]>=4*town[3],input);
+    const place=places(input);
+    assert.equal(place?.seed,state[5],input);
+    assert.equal(place.label,labelOf(state),input);
+  }
+});
+
+test("a region named like a city of 100,000 people or more offers both",()=>{
+  for(const [input,code,namesake] of [["Victoria","AU.07","Victoria"],["St. Petersburg","RU.66","St. Petersburg"],["Ontario","CA.08","Ontario"]]){
+    const region=largestIn(code),city=largestNamed(namesake);
+    assert.ok(city[3]>=100000&&region[3]>=4*city[3],input);
+    const offer=places(input);
+    assert.ok(Array.isArray(offer?.choices),input+" "+JSON.stringify(offer));
+    assert.ok(offer.choices.includes(labelOf(region)),input+" "+offer.choices);
+    assert.ok(offer.choices.includes(labelOf(city)),input+" "+offer.choices);
+    for(const option of offer.choices)assert.equal(places(option)?.kind,"city",option);
+    assert.equal(places(labelOf(region)).seed,region[5],input);
+    assert.equal(places(labelOf(city)).seed,city[5],input);
+  }
 });
 
 test("a region name used in two countries goes to the clearly larger city or offers both",()=>{
