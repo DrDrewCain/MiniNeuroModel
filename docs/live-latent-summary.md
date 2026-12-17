@@ -1,0 +1,38 @@
+# What the live latent line learned (2026-12-17)
+
+**The question.** A machine watches its own stream, one row of 96 numbers a second. Can it learn, by watching, a memory of the past that predicts whether the crossing ahead opens within 5 s? And can that memory match a plain learner that is simply given the last 32 seconds?
+
+**The answer, on the 12 tuning cities (19 streams with at least 10 waits): no.** None of the learned memories or encoders comes close to the learner given 32 s directly. That learner stays the working answer.
+
+| Learner (each at its best rate) | Brier, minutes 30 to 60 | Against 32 s given [95% interval] |
+|---|---|---|
+| Raw learning, 32 s given directly | **0.127** | |
+| Raw learning, now plus the seconds-closed count (oracle) | 0.126 | +0.001 [−0.018, +0.021] |
+| Encoder of 32 s trained by the labels (beside only) | 0.149 | −0.021 [−0.029, −0.013] |
+| Encoder of 32 s, untrained and frozen | 0.187 | |
+| Memory trained by the labels, own rate, rebuilt replay | 0.197 | −0.070 [−0.092, −0.047] |
+| JEPA encoder of 32 s, width 256 (try 2) | 0.201 | −0.073 [−0.096, −0.049] |
+| The same memory, started to remember 2 to 32 s (try 1) | 0.209 | −0.081 [−0.101, −0.059] |
+| Watching memory, one shared rate | 0.216 | −0.089 |
+| The numbers alone (1 s) | 0.216 | |
+| The plain rate | 0.214 | |
+
+**What was learned.**
+- **The past matters through one number: how long the crossing has been closed.**
+  - Given that count beside the present numbers, a learner is level with one given all 32 s. The opening falls in a 15 to 22 s phase of the cycle.
+  - The label comes from the simulator's ground truth and agrees with the hidden timer on all 14,728 moments checked.
+  - Here 32 s beats 1 s by +0.10 [+0.08, +0.13], on 18 of 19 streams.
+  - For "blocked within 8 s" the past did not help, so that event was dropped.
+- **Recurrent memories did not learn the count.**
+  - The first cell kept only half of itself per second, so it forgot within seconds. The same cell left untrained was therefore no real opponent.
+  - Started to remember on scales of 2 to 32 s, the cell keeps 0.8 to 0.9 per second. Even so, the count does not read back from it.
+  - One hour of a stream, a few hundred waits, does not teach a memory to count from the labels.
+- **Watching aimed the encoder away from the crossing.**
+  - Predicting future latents, with SIGReg, left the encoder worse for this event than the same encoder untrained: −0.014 [−0.025, −0.000].
+  - The crossing's count is a small part of what there is to predict.
+- **The encoder's bottleneck costs part of the count.** Even trained straight on the labels, it ends 0.02 behind a readout of the same 32 s window.
+- **For the next attempt.**
+  - On this machine each watched second costs mostly fixed overhead: 47 ms, plus about 1.2 ms per extra start.
+  - Disk goes on saved optimiser state, not on results. A full-width learner keeps only forecasts, seeds, rates, the code hash and two streams' final weights, about 25 MB.
+
+**What stays.** The page keeps raw learning with 32 s given directly. The four final cities (Mumbai, Paris, São Paulo and Tokyo) are unspent. Details are in `docs/live-latent.md`; the numbers are in `data/live-02/` (`step-one.json`, `step-two.json`, `checks.json`, `tries.json`, `readback.json`, `latent-readback.json`).

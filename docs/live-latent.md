@@ -1196,7 +1196,7 @@ After these two tries the line is decided.
 
 **Disk.**
 - `data/live-02` is 2,852 MB by `du` (MiB), under 3 GB in the units used throughout.
-- A full-width learner keeps 13 to 30 MB. Its temporary state was deleted once its forecasts were written.
+- A full-width learner keeps 24 to 28 MB. Its temporary state was deleted once its forecasts were written.
 - Nothing older was deleted.
 
 **Verdict: neither try passes.** As ordered, no further variants. The one-page summary is in `docs/live-latent-summary.md`. Raw learning with 32 s given directly stays the working answer.
