@@ -24,21 +24,21 @@ test("the model starts only when the page asks for it, never under automation or
   for(const query of ["model=off","model=off&place=Chicago","model=off&model=on"])assert.deepEqual(modelWanted(address(query),false),{on:false,reason:"turned off in the address"},query);
 });
 
-test("a machine's card names the model, says whether it is loaded, how many experts are in memory and how much was read, that it is not yet trained here and that the route planner decides",()=>{
+test("a machine's card names the model, says whether it is loaded, how many experts are in memory and how much was read, and that the route planner decides",()=>{
   const status=statusOf("loading");
   const machines=createMachines(()=>status);
   const drone=machines.of("D1"),rover=machines.of("R1");
   assert.equal(machines.of("D1"),drone);
-  assert.deepEqual(drone.status(),{state:modelName+" · "+modelSize,lines:["Loading · 0 MB read","Not yet trained on this world","The route planner decides its orders"]});
+  assert.deepEqual(drone.status(),{state:modelName+" · "+modelSize,lines:["Loading · 0 MB read","The route planner decides its orders"]});
   Object.assign(status,{bytes:18_400_000});
   assert.equal(drone.status().lines[0],"Loading · 18 MB read");
   Object.assign(status,{state:"ready",bytes:37_300_000,readyMs:5200,experts:0,expertTotal:101});
   assert.equal(drone.status().lines[0],"Ready · 0 of 101 experts · 37 MB read");
   Object.assign(status,{bytes:1_013_600_000,experts:101});
-  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready · 101 of 101 experts · 1,014 MB read","Not yet trained on this world","The route planner decides its orders"]});
+  assert.deepEqual(drone.status(),{state:"MiniMac-13 · 1.01B MoE",lines:["Ready · 101 of 101 experts · 1,014 MB read","The route planner decides its orders"]});
   assert.deepEqual(rover.status(),drone.status());
-  assert.deepEqual(modelCard({...statusOf("failed","MiniMac-13 shard mismatch layer-3.bin"),bytes:4096}).lines[0],"Could not load · MiniMac-13 shard mismatch layer-3.bin");
-  assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","Not yet trained on this world","The route planner decides its orders"]);
+  assert.deepEqual(modelCard({...statusOf("failed","MiniMac-13 shard mismatch layer-3.bin"),bytes:4096}).lines[0],"Could not load · the file layer-3.bin does not match the package's list of files · the simulator goes on without it");
+  assert.deepEqual(modelCard(offStatus("automated browser")).lines,["Off on this page · automated browser","The route planner decides its orders"]);
   for(const card of [drone.status(),modelCard({...status,experts:40,bytes:424_000_000}),modelCard(offStatus("check run")),modelCard(status,{took:41.5,quoted:38})]){
     const numbers=card.lines.join(" ").match(/\d[\d,.]*/g)??[];
     const measured=line=>[...line.matchAll(/(\d[\d,]*) MB read|(\d+) of (\d+) experts|Last delivery (\d+) s · the route planner quoted (\d+) s/g)].flatMap(m=>m.slice(1).filter(Boolean));
@@ -52,7 +52,7 @@ test("the Observatory's own-model block shows the machine's card for a drone and
   for(const [id,kind] of [["D2","drone"],["R1","rover"]]){
     const found=vehicleRecord(id,[standing(id,kind)],[]);
     assert.equal(found.model.state,"MiniMac-13 · 1.01B MoE");
-    assert.deepEqual(found.model.lines,["Off on this page · turned off in the address","Not yet trained on this world","The route planner decides its orders"]);
+    assert.deepEqual(found.model.lines,["Off on this page · turned off in the address","The route planner decides its orders"]);
   }
 });
 
@@ -114,7 +114,7 @@ test("the page's model client reports megabytes read, experts in memory and the 
   assert.equal(model.status().readyMs,5200);
   worker.say({type:"error",message:"MiniMac-13 shard mismatch expert-4-2.bin",bytes:47_000_000,experts:1,expertTotal:101});
   assert.equal(model.status().state,"failed");
-  assert.equal(modelCard(model.status()).lines[0],"Could not load · MiniMac-13 shard mismatch expert-4-2.bin");
+  assert.equal(modelCard(model.status()).lines[0],"Could not load · the file expert-4-2.bin does not match the package's list of files · the simulator goes on without it");
   assert.ok(worker.terminated);
 
   const refused=fakeWorker(),broken=startModel({worker:()=>refused,clock:()=>now});
@@ -122,13 +122,14 @@ test("the page's model client reports megabytes read, experts in memory and the 
   refused.say({type:"error",message:"no room in memory for 1,013 MB of weights",bytes:4096,experts:0,expertTotal:101});
   refused.say({type:"ready",bytes:9});
   assert.deepEqual(broken.status(),{...statusOf("failed","no room in memory for 1,013 MB of weights"),bytes:4096,expertTotal:101});
-  assert.equal(modelCard(broken.status()).lines[0],"Could not load · no room in memory for 1,013 MB of weights");
+  assert.equal(modelCard(broken.status()).lines[0],"Could not load · no room in memory for 1,013 MB of weights · the simulator goes on without it");
   assert.ok(refused.terminated);
 
-  const crashed=fakeWorker(),stopped=startModel({worker:()=>crashed});
+  const crashed=fakeWorker(),stopped=startModel({worker:()=>crashed,timer:()=>0});
   crashed.onerror();
-  assert.equal(stopped.status().state,"failed");
+  assert.equal(stopped.status().state,"restarting");
   assert.equal(stopped.status().reason,"the model worker stopped");
+  assert.equal(modelCard(stopped.status()).lines[0],"Starting again now · the model worker stopped");
 
   const none=startModel({worker:()=>{throw Error("no workers");}});
   assert.deepEqual(none.status(),statusOf("failed","this browser cannot start the model worker"));
@@ -160,14 +161,14 @@ test("a machine learns only from a delivered trip report whose job was its first
 test("the card compares the last measured delivery with the route planner's quote, and skips a trip that has no quote",()=>{
   const machines=createMachines(()=>offStatus("test"));
   const lines=()=>machines.of("R1").status().lines;
-  assert.equal(lines().length,3);
+  assert.equal(lines().length,2);
   machines.report(tripReport("delivered",jobOf(null,null)));
-  assert.equal(lines()[3],"Last delivery 42 s · the route planner quoted 38 s");
+  assert.equal(lines()[2],"Last delivery 42 s · the route planner quoted 38 s");
   machines.report(tripReport("delivered",jobOf(null,null),{seconds:60,quoted:null}));
   machines.report(tripReport("delivered",jobOf(null,null),{seconds:61,quoted:{seconds:"soon"}}));
   machines.report(tripReport("failed",jobOf(null,null),{seconds:90}));
-  assert.equal(lines()[3],"Last delivery 42 s · the route planner quoted 38 s");
-  assert.equal(machines.of("D1").status().lines.length,3);
+  assert.equal(lines()[2],"Last delivery 42 s · the route planner quoted 38 s");
+  assert.equal(machines.of("D1").status().lines.length,2);
 });
 
 test("predictions are asked of the worker only once a trained world package is loaded, and a late or failed answer comes back as nothing",async()=>{
@@ -201,7 +202,7 @@ test("predictions are asked of the worker only once a trained world package is l
   assert.equal(await client.predict([[3]]),null,"at most two requests wait at once");
   trained.onerror();
   assert.deepEqual([await a,await b],[null,null]);
-  assert.equal(client.status().state,"failed");
+  assert.equal(client.status().state,"restarting");
 });
 
 test("following a new world's fleet forgets the last world's trips and stops hearing its old fleet",()=>{
@@ -210,10 +211,10 @@ test("following a new world's fleet forgets the last world's trips and stops hea
   const machines=createMachines(()=>offStatus("test"),{learner:(id,trip)=>{taught.push(trip.order);return true;}});
   machines.follow(fleetOf("old"));
   listeners.get("old")(tripReport("delivered",jobOf(1,"auto")));
-  assert.equal(machines.of("R1").status().lines.length,4);
+  assert.equal(machines.of("R1").status().lines.length,3);
   machines.follow(fleetOf("new"));
   assert.equal(listeners.has("old"),false,"the old fleet's listener is removed");
-  assert.equal(machines.of("R1").status().lines.length,3,"the new world starts with no last delivery");
+  assert.equal(machines.of("R1").status().lines.length,2,"the new world starts with no last delivery");
   listeners.get("new")(tripReport("delivered",{...jobOf(1,"auto"),id:"O8"}));
   assert.deepEqual(taught,["O7","O8"]);
 });
