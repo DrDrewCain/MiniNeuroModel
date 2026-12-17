@@ -858,3 +858,70 @@ Its best rate is 3e-4.
   - **The open state is one number of 96, at five horizons.** Its squared error is small beside the rest, so watching may spend the memory on other numbers.
   - **The replay starts from stored states** that older weights made.
 - **The marks are the coordinator's.** On this first look, the candidate does not beat 32 seconds given directly, nor the untrained memory at its best rate.
+
+## After the first look: two checks, then the repair (fixed 2026-12-17, 01:45, before these runs)
+
+The coordinator ruled that the step 2 table decides nothing. At the chosen rate, three of its learners had learned nothing. No marks come from it.
+
+### The marks for the final run, fixed now
+
+- **The final run:** Mumbai, Paris, São Paulo and Tokyo, used once, by a candidate that has passed both marks on the tuning streams.
+- **"It learned by watching":** better than the plain rate, the numbers alone, and the same memory untrained, each with the 95% interval above zero.
+- **"It is worth using":** also not worse than raw learning with 32 s given directly by more than 0.01, with its interval.
+  - If raw learning with 32 s wins, the page uses it and the report says so.
+
+### Check 1: an oracle memory
+
+- **Purpose:** to tell a broken readout from a broken memory.
+- **The test input.** The readout gets this second's 96 numbers plus one more: the seconds the crossing ahead has been seen closed.
+  - It counts consecutive seconds up to and including now, while the same crossing (its distance never rising by more than 2 m) has been seen closed. It is capped at 32, and is 0 when no closed crossing is seen.
+  - It is counted from the recorded stream, and it is a test instrument only. It never goes into a learner.
+- **The rest is unchanged:** the same raw readout (one hidden layer of 64), the same rates (1e-4, 3e-4, 1e-3, 3e-3), the same 19 streams, moments and scoring.
+- **Reading:**
+  - near 0.13: the readout is fine and the memory is at fault;
+  - near 0.216: no memory can pass in this set-up, and the readout and its rates are repaired first.
+
+### Check 2: is the untrained memory alive?
+
+- **On the step 2 untrained runs:**
+  - how much the state changes from second to second;
+  - how long it remembers;
+  - at what scale it reaches the readout beside the 96 numbers.
+- **How long it remembers.** A ridge fit from the memory, fitted on minutes 30 to 45 and tested on 45 to 60, stream by stream, reads back:
+  - the seconds closed so far;
+  - the 96 numbers of 5, 10 and 20 s ago.
+- **The baselines.** Each read-back is shown beside the same fit from this second's numbers alone, and from both. The past numbers are slow, so only the memory's gain over this second counts.
+- **The scale:** the size of the readout's first-layer input from the 96 numbers and from the memory, on the asked moments.
+- **If the memory is dead or tiny,** this document will say that step 2's comparison with an untrained memory was empty.
+- **The equality was not exact at every rate.** The untrained memory against the numbers alone was:
+
+  | Rate | Untrained memory | Numbers alone |
+  |---|---|---|
+  | 1e-4 | 0.2158 | 0.2159 |
+  | 3e-4 | 0.2400 | 0.2385 |
+  | 1e-3 | 0.2796 | 0.2791 |
+  | 3e-3 | 0.2969 | 0.3028 |
+
+  The check runs regardless.
+
+### Repair (a), only if check 1 says the readout is fine
+
+- **A memory trained by the labels.**
+  - It has no predictor. The readout's gradient goes into the memory.
+  - The memory has its own rate, separate from the readout's.
+- **Rates:**
+  - readout: the two best rates of check 1;
+  - memory: 1e-4, 3e-4, 1e-3 and 3e-3.
+  - That gives eight pairs on each of the 19 streams.
+- **Replay from recomputed states, not stored ones.**
+  - Each batch moment's memory is rebuilt from zero 64 s back, with the current weights. The gradient runs through the last 32 s.
+  - So this learner's first moment is second 63, not 31. The scored moments, minutes 30 to 60, are the same.
+- **Forecasts:**
+  - the candidate's forecast reads the carried memory;
+  - a second forecast from the memory rebuilt the same way is recorded and reported beside it.
+- **Its mark here:** come near raw learning with 32 s given directly (0.127 to 0.134). It is reported as the gap at best rates, with its interval.
+
+### Then, not in this report: watching alone
+
+- **The candidate** predicts future latents with SIGReg, the JEPA form that the owner approved.
+- **Beside it,** as a named comparison, the run that predicts the raw numbers.
