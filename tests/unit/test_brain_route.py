@@ -150,10 +150,17 @@ def test_only_the_model_worker_may_compile_webassembly(package: Package) -> None
         assert headers["content-security-policy"] == worker.replace(" 'wasm-unsafe-eval'", ""), path
 
 
-def test_the_page_names_no_tab_icon_and_the_server_has_no_route_for_one(package: Package) -> None:
+def test_the_page_draws_its_own_tab_icon_and_the_policy_lets_in_only_inline_images(package: Package) -> None:
     port, _, _ = package
     assert fetch(port, "/fleet.svg")[0] == 404
-    assert 'rel="icon"' not in (Path(__file__).resolve().parents[2] / "scripts" / "world_lab.html").read_text()
+    page = (Path(__file__).resolve().parents[2] / "scripts" / "world_lab.html").read_text()
+    head = page[:page.index("</head>")]
+    assert head.count('rel="icon"') == 1
+    assert '<link rel="icon" href="data:image/svg+xml,' in head
+    icon = head[head.index('rel="icon"'):].split(">", 1)[0]
+    assert "http" not in icon.replace("http://www.w3.org/2000/svg", "")
+    policy = fetch(port, "/")[1]["content-security-policy"]
+    assert "; img-src data:;" in policy and "img-src data: " not in policy
 
 
 def test_a_manifest_nested_too_deeply_leaves_the_table_empty_instead_of_stopping_start_up(tmp_path: Path) -> None:

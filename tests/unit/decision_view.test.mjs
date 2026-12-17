@@ -205,6 +205,8 @@ test("a finished trip that did not teach says what it took, how far off both wer
   assert.equal(unread.result.at(-1),"MiniMac did not learn from it: it had not read the order.");
   const broken=decisionView(record,outcomeRecord({id:record.id,seconds:1952,energy:31,error:{seconds:-1717,energy:-20},taught:false,why:"waited for wind or charge"}));
   assert.equal(broken.result.at(-1),"MiniMac did not learn from it: it waited for the wind or for charge on the way.");
+  const planned=decisionView(record,outcomeRecord({id:record.id,seconds:240,energy:9,error:{seconds:-30,energy:-1},taught:false,why:"waited for the planner"}));
+  assert.equal(planned.result.at(-1),"MiniMac did not learn from it: it waited while its way was planned.");
 });
 
 test("MiniMac's own number shows on a trip under way once its answer is in, and says that it did not affect the choice",()=>{

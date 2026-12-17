@@ -211,6 +211,7 @@ test("an outcome holds the id, what it took, the error and whether it taught",()
   assert.ok(isThought(taught));
   assert.equal(outcomeRecord({id,seconds:139.9,energy:3.31,error:null,taught:false,why:"not read"}).why,"not read");
   assert.equal(outcomeRecord({id,seconds:1952,energy:31,error:{seconds:-1717,energy:-20},taught:false,why:"waited for wind or charge"}).why,"waited for wind or charge");
+  assert.equal(outcomeRecord({id,seconds:240,energy:9,error:{seconds:-30,energy:-1},taught:false,why:"waited for the planner"}).why,"waited for the planner");
   assert.equal(outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"called off"}).why,"called off");
   assert.equal(outcomeRecord({id,seconds:null,energy:null,error:null,taught:false,why:"given back"}).why,"given back");
   assert.equal(outcomeRecord({id,seconds:55,energy:8,error:{seconds:-5,energy:-1},taught:false,why:"lesson not kept"}).why,"lesson not kept");

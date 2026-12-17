@@ -6,7 +6,7 @@ import {manifestHash} from "./minimac_web.js";
 import {LEARNER_VERSION} from "./live_learner.js";
 import {VERSION as PHYSICS_VERSION} from "./ledger.js";
 import {QUOTE_VERSION} from "./dispatch.js";
-import {teaches,brokenOff} from "./policy.js";
+import {teaches,brokenOff,waitedForPlanner} from "./policy.js";
 import {keptStated} from "./stated_number.js";
 
 /** @typedef {import("./thoughts.js").Decision} Decision */
@@ -76,6 +76,7 @@ function untaught(trip,answer,stopped){
   if(job.placed!=="auto")return "placed by hand";
   if(stopped||finite(trip.held)&&trip.held>0)return "fleet stopped";
   if(brokenOff(trip))return "waited for wind or charge";
+  if(waitedForPlanner(trip))return "waited for the planner";
   if(!teaches(trip)||!finite(trip.seconds)||!finite(trip.energy))return "not measured";
   return answer?.heard?null:"not read";
 }

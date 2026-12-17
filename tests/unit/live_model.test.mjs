@@ -263,7 +263,7 @@ test("the card states one number and whose it is, then how far MiniMac is from b
   offer("S1","D1");
   assert.equal(live.lines("D1")[0],"The route planner quoted 1 min.","before the learner has answered, only the quote is known");
   await settle();
-  assert.deepEqual(live.lines("D1").slice(0,2),["The route planner expects 1 min and 20% of its charge.","MiniMac is still learning here: 0 of 10 deliveries."]);
+  assert.deepEqual(live.lines("D1").slice(0,2),["The route planner expects 1 min and 20% of its charge.","MiniMac is still learning here: 0 of 10 deliveries compared."]);
   model.state="ready";live.pump();model.answer();
   await settle();
   trip("S1","D1");

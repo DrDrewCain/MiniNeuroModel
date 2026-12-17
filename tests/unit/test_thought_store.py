@@ -176,6 +176,11 @@ def test_a_trip_that_waited_for_the_wind_or_for_charge_is_an_outcome_that_did_no
                                    why="waited for wind or charge")) is None
 
 
+def test_a_trip_that_waited_while_its_way_was_planned_is_an_outcome_that_did_not_teach() -> None:
+    assert thought_problem(outcome(seconds=240, energy=9, error={"seconds": -30, "energy": -1}, taught=False,
+                                   why="waited for the planner")) is None
+
+
 @pytest.mark.parametrize("why", ["called off", "given back"])
 def test_a_visit_called_off_or_an_order_given_back_is_an_outcome_without_a_time(why: str) -> None:
     assert thought_problem(outcome(seconds=None, energy=None, taught=False, why=why, error=None)) is None
