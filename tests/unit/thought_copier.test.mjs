@@ -114,14 +114,41 @@ test("a refused batch is sent again one record at a time, the bad record is coun
   assert.equal(source.mark(),5);
 });
 
-test("when every record of a batch is refused the copy stops rather than refusing them all",async()=>{
+test("three records refused in a row stop the copy rather than refusing them all",async()=>{
   const source=memorySource(Array.from({length:40},(_,n)=>decision(n+1)));
   const net=server(()=>400),time=clock(),copy=copier(source,net,time);
   copy.nudge();
   await time.drain();
-  assert.equal(net.calls.length,33);
+  assert.deepEqual(net.calls.map(c=>c.records.length),[32,1,1,1]);
   assert.equal(copy.state().stopped,COPY_STOPPED.refused);
-  assert.equal(copy.state().refused,32);
+  assert.equal(copy.state().refused,3);
+  assert.equal(source.mark(),3);
+});
+
+test("records refused one at a time as they arrive also stop the copy after three",async()=>{
+  const source=memorySource([]);
+  const net=server(()=>400),time=clock(),copy=copier(source,net,time);
+  for(let n=1;n<=5;n++){
+    source.rows.push({seq:n,record:decision(n)});
+    copy.nudge();
+    await time.drain();
+  }
+  assert.equal(net.calls.length,3);
+  assert.equal(copy.state().refused,3);
+  assert.equal(copy.state().stopped,COPY_STOPPED.refused);
+});
+
+test("a refused record between accepted ones is skipped and the copy goes on",async()=>{
+  const source=memorySource([]);
+  const net=server(records=>records[0].order==="T2"||records[0].order==="T4"?400:200),time=clock(),copy=copier(source,net,time);
+  for(let n=1;n<=6;n++){
+    source.rows.push({seq:n,record:decision(n)});
+    copy.nudge();
+    await time.drain();
+  }
+  assert.deepEqual(net.kept.map(r=>r.order),["T1","T3","T5","T6"]);
+  assert.equal(copy.state().refused,2);
+  assert.equal(copy.state().stopped,null);
 });
 
 for(const origin of ["https://127.0.0.1:7464","http://localhost:7464","http://evil.example","null","","http://127.0.0.1:7464/x","http://127.0.0.1.evil.example:80","http://127.0.0.1"])

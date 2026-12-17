@@ -181,6 +181,7 @@ export const COPY_STOPPED=Object.freeze({
   refused:"the copy stopped: the server refuses this page's records"
 });
 export const COPY_PAUSE=Object.freeze({first:2000,most:300000,timeout:15000});
+export const REFUSED_IN_A_ROW=3;
 const LOCAL_ORIGIN=/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/;
 const ENVELOPE=JSON.stringify({records:[]}).length;
 
@@ -212,7 +213,7 @@ export function createCopier({source,origin,fetch=(url,init)=>globalThis.fetch(u
   /** @type {CopyState} */
   const state={copied:0,refused:0,failures:0,waiting:null,busy:false,stopped:LOCAL_ORIGIN.test(origin)?null:COPY_STOPPED.off};
   const target=origin+"/thoughts";
-  let timer=false,dirty=false,singles=0,singlesKept=0,singlesTried=0;
+  let timer=false,dirty=false,singles=0,refusedRun=0;
   const tell=()=>{try{onChange();}catch{}};
   /** @param {number} ms */
   function schedule(ms){
@@ -233,21 +234,20 @@ export function createCopier({source,origin,fetch=(url,init)=>globalThis.fetch(u
   /** @param {Row} row @returns {Promise<Next>} */
   async function refuse(row){
     await source.confirm(row.seq);
-    state.refused++;singles--;singlesTried++;
-    if(singles===0&&singlesTried>1&&singlesKept===0)return stop(COPY_STOPPED.refused);
-    return "more";
+    state.refused++;refusedRun++;singles=Math.max(0,singles-1);
+    return refusedRun>=REFUSED_IN_A_ROW?stop(COPY_STOPPED.refused):"more";
   }
   /** @param {Row[]} batch @param {number} status @returns {Promise<Next|null>} */
   async function settled(batch,status){
     if(status===200){
       await source.confirm(batch[batch.length-1].seq);
       state.copied+=batch.length;
-      if(singles>0){singles--;singlesTried++;singlesKept++;}
+      refusedRun=0;singles=Math.max(0,singles-1);
       return null;
     }
     if(status===404)return stop(COPY_STOPPED.notKept);
     if(status===507)return stop(COPY_STOPPED.full);
-    if(status===400&&batch.length>1){singles=batch.length;singlesKept=0;singlesTried=0;return "more";}
+    if(status===400&&batch.length>1){singles=batch.length;return "more";}
     if(status===400)return refuse(batch[0]);
     return "wait";
   }
