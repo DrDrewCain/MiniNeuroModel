@@ -1,6 +1,6 @@
 # Latent inputs when labels are few
 
-**Status: the encoder settings have run, and none is healthy. Two tracks follow, fixed on 2026-12-16 before either runs: A, MiniMac's hidden state; then B, the small encoder's ceilings only. The second round for a frozen encoder is dropped: the encoder now learns live, planned in `live-latent.md`.** See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
+**Status: done. The encoder settings ran, and none is healthy. Track A ran: MiniMac-13's hidden state loses to the raw facts and to a random map of them. Track B's ceilings ran. The second round for a frozen encoder is dropped, because the encoder now learns live, planned in `live-latent.md`.** Results are in the last two sections. See the last three sections. Everything above that section was fixed before the first run. Any change made after a run is listed under "Changes after a run", with the reason.
 
 ## The question
 
@@ -456,7 +456,7 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
   - level at 50, 100 and 300 on blocked at 3 s, and worse at 300 on blocked at 5 s and on progress.
 - **The long text against the short text,** both MiniMac, on the long text's evaluation rows:
   - at 20 labels, a win with nothing worse: +0.022 [0.011, 0.036];
-  - at 50, 100 and 300 the long text is ahead (+0.008, +0.012, +0.020) but not at 99.4%.
+  - at 50, 100 and 300 the long text is ahead (+0.008, +0.012, +0.020) but not at 99.4%. It is worse on close at 3 s at 100 labels and on close at 5 s at 300.
   - The whole frame is better read than the eleven facts, but it is still not as good as the frame's numbers.
 - **The full raw row against the short facts:** the full row is worse on blocked at 3 s at every count (−0.014 at 20, −0.017 at 300). This is the same pattern as R1: with few labels, the 392 numbers cost more than they give.
 
@@ -479,3 +479,31 @@ Then the prediction loss on its own for the best setting (context 1, width 256, 
 - MiniMac-13 reads the moment's text, but its mean hidden state keeps less of the moment than the numbers the text was written from, and less than a random map of those numbers.
 - Reading the whole frame helps, but it does not close the gap at 300 labels.
 - Nothing here supports feeding MiniMac's hidden state to a head in place of the numbers. The eye page in `live-latent.md` starts from that state, so this result counts against building it as planned. It remains possible that the page's last-token state, or a predictor trained on the state, behaves differently; nothing here measured either.
+
+## Track B: the ceilings (2026-12-16)
+
+These are on the same held-back rows and the same probe as the encoder settings. Raw present is 0.799, and the health mark is 0.719.
+
+| Input | Columns | Present | Effective rank |
+|---|---|---|---|
+| PCA of the raw row | 64 | 0.675 | 60 |
+| PCA of the raw row | 128 | 0.695 | 115 |
+| PCA of the raw row | 256 | 0.789 | 215 |
+| Raw anchor frame alone | 96 | 0.802 | 6.7 (unscaled) |
+
+- **A latent of 64 or 128 cannot pass the mark,** even as the best linear summary of the raw row. Only 256 passes. The trained encoders of width 128 reached 0.49 to 0.58, well under the 0.695 that PCA keeps in the same width.
+- **The anchor frame alone keeps as much as the whole raw row.** The facts one second ahead are mostly the facts now.
+
+**The prediction loss on its own,** for context 1, width 256, latent 128 and λ 0.5, at the saved weights, on 4,096 held-back rows:
+- **As fixed:** trained 0.442, untrained 0.037.
+- **Added after the run,** because the raw numbers cannot be compared: the untrained encoder's latents have a variance of 0.004, and the trained one's 1.05.
+
+| Encoder | Prediction against copying the latent now | Prediction error as a share of the latent's variance |
+|---|---|---|
+| Trained | 0.70 | 0.42 |
+| Untrained | 9.9 (the predictor is far worse than copying) | 9.7 |
+
+- **Reading the coordinator's hypothesis,** "the part that predicts throws the facts away":
+  - The trained predictor removes only 30% of what copying gets wrong. 42% of the latent's variance is left unpredicted, with only the pace now to go on.
+  - This fits the hypothesis, but it does not prove it.
+  - The ceiling is the firmer finding: the width chosen was too small to keep the scene, even for PCA.
