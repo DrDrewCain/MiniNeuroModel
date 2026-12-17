@@ -25,7 +25,7 @@ export const HEADS=Object.freeze({
   [RAW_HEAD]:Object.freeze({physics:PHYSICS_VERSION,template:TEMPLATE_VERSION})
 });
 export const QUOTE=Object.freeze({physics:PHYSICS_VERSION,quote:QUOTE_VERSION});
-export const LINE_LIMIT=24,OPEN_LIMIT=400;
+export const LINE_LIMIT=24,OPEN_LIMIT=400,LESSON_WAIT_MS=10000;
 
 /** @param {unknown} v @returns {v is Record<string,unknown>} */
 const isRecord=v=>typeof v==="object"&&v!==null&&!Array.isArray(v);
@@ -50,8 +50,11 @@ export function fairComparison(recent){
 /** @param {unknown} taught */
 const taughtBy=taught=>isRecord(taught)&&finite(taught[MINIMAC_HEAD])?taught[MINIMAC_HEAD]:0;
 
-/** @param {{worker?:()=>Worker,onChange?:()=>void}} [options] */
-export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"module"}),onChange=()=>{}}={}){
+/** @param {()=>void} fn @param {number} ms */
+const afterDelay=(fn,ms)=>{const timer=setTimeout(fn,ms);return ()=>clearTimeout(timer);};
+
+/** @param {{worker?:()=>Worker,onChange?:()=>void,wait?:(fn:()=>void,ms:number)=>()=>void}} [options] */
+export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"module"}),onChange=()=>{},wait=afterDelay}={}){
   const state={place:/** @type {string|null} */(null),ready:false,lessons:0,saved:0,unkept:/** @type {string|null} */(null),failed:/** @type {string|null} */(null),restarts:0};
   /** @type {Map<string,Standing>} */
   let kinds=new Map();
@@ -60,9 +63,34 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   /** @type {Map<string,Map<string,Estimate|null>>} */
   const expected=new Map();
   const live=new Set();
+  /** @type {Map<string,{place:string|null,settle:(kept:boolean)=>void}>} */
+  const lessons=new Map();
+  /** @type {string|null} */
+  let saving=null;
   /** @type {Worker|null} */
   let service=null;
   const tell=()=>{try{onChange();}catch{}};
+  /** @param {string|null} job @param {boolean} kept */
+  function settle(job,kept){
+    const lesson=job===null?undefined:lessons.get(job);
+    if(job===null||!lesson)return;
+    lessons.delete(job);
+    if(saving===job)saving=null;
+    lesson.settle(kept);
+  }
+  const loseAll=()=>{for(const job of [...lessons.keys()])settle(job,false);};
+  /** @param {Record<string,unknown>} data */
+  function confirm(data){
+    const job=data.type==="scored"&&typeof data.job==="string"?data.job:saving;
+    const lesson=job===null?undefined:lessons.get(job);
+    if(job===null||!lesson||lesson.place!==data.place)return;
+    if(data.type==="saved")settle(job,true);
+    if(data.type==="unkept")settle(job,false);
+    if(data.type!=="scored")return;
+    const learned=taughtBy(data.taught)>state.lessons,unkept=data.place===state.place&&state.unkept!==null;
+    if(learned&&!unkept)saving=job;
+    else settle(job,false);
+  }
   /** @param {Record<string,unknown>} message */
   const send=message=>{service?.postMessage(message);};
   /** @param {Record<string,unknown>} entries @param {Map<string,Standing>} into */
@@ -76,7 +104,8 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
   }
   /** @param {Record<string,unknown>} data */
   function heard(data){
-    if(data.type==="failed"){state.failed=typeof data.reason==="string"?data.reason:"the learner failed";tell();return;}
+    if(data.type==="failed"){state.failed=typeof data.reason==="string"?data.reason:"the learner failed";loseAll();tell();return;}
+    confirm(data);
     if(data.place!==state.place)return;
     if(data.type==="used"){
       state.ready=true;state.lessons=taughtBy(data.taught);state.saved=state.lessons;state.unkept=typeof data.unkept==="string"?data.unkept:null;
@@ -102,7 +131,7 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
       made.onmessage=({data})=>{if(service===made&&isRecord(data))heard(data);};
       made.onerror=()=>{
         if(service!==made)return;
-        made.terminate();service=null;state.restarts++;state.ready=false;
+        made.terminate();service=null;state.restarts++;state.ready=false;live.clear();loseAll();
         if(state.restarts>3){state.failed="the learner stopped";tell();return;}
         launch();
         if(state.place)send({type:"use",place:state.place,heads:HEADS,quote:QUOTE});
@@ -118,8 +147,19 @@ export function startLearner({worker=()=>new Worker("/learner_worker.js",{type:"
     offer(offered){live.add(offered.job);send({type:"offer",place:state.place,...offered});},
     /** @param {string} job @param {Float32Array} vector */
     hear(job,vector){send({type:"hear",place:state.place,job,head:MINIMAC_HEAD,vector});},
-    /** @param {string} job @param {{kind:string,machine:string,outcome:Estimate,teaches:boolean}} done */
-    deliver(job,done){expected.delete(job);live.delete(job);send({type:"deliver",place:state.place,job,...done});},
+    /** @param {string} job @param {{kind:string,machine:string,outcome:Estimate,teaches:boolean}} done @returns {Promise<boolean>} */
+    deliver(job,done){
+      const offered=live.has(job);
+      expected.delete(job);live.delete(job);
+      if(!service||!done.teaches||!offered){send({type:"deliver",place:state.place,job,...done});return Promise.resolve(false);}
+      /** @type {Promise<boolean>} */
+      const kept=new Promise(resolve=>{
+        const stop=wait(()=>settle(job,false),LESSON_WAIT_MS);
+        lessons.set(job,{place:state.place,settle:value=>{stop();resolve(value);}});
+      });
+      send({type:"deliver",place:state.place,job,...done});
+      return kept;
+    },
     /** @param {string} job */
     drop(job){expected.delete(job);live.delete(job);send({type:"drop",place:state.place,job});},
     /** @param {string} job @param {string} [head] */
@@ -180,7 +220,7 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
   /** @type {Map<string,string>} */
   const kinds=new Map();
   const heard=new Set();
-  /** @type {Map<string,{machine:string,heard:boolean,expected:Estimate|null|undefined}>} */
+  /** @type {Map<string,{machine:string,heard:boolean,expected:Estimate|null|undefined,kept:Promise<boolean>}>} */
   const finished=new Map();
   const tell=()=>{try{onChange();}catch{}};
   /** @template K,V @param {Map<K,V>} map @param {number} limit */
@@ -296,15 +336,20 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const waiting=line.findIndex(item=>item.key===known.key);
     if(waiting>=0){line.splice(waiting,1);counts.late++;}
     if(passing?.item.key===known.key)passing.late=true;
-    const seconds=report.seconds,energy=report.energy;
-    finished.set(job,{machine:known.machine,heard:heard.has(known.key),expected:learner.expected(known.key)});
-    trim(finished,OPEN_LIMIT);
+    const seconds=report.seconds,energy=report.energy,expected=learner.expected(known.key),wasHeard=heard.has(known.key);
     heard.delete(known.key);
-    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected:learner.expected(known.key)});
+    if(report.outcome==="delivered"&&finite(seconds))last.set(known.machine,{took:seconds,quoted:known.quote.seconds,expected});
     const lesson=teaches(report)&&!known.stopped&&finite(seconds)&&finite(energy);
-    if(lesson)learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true});
-    else learner.drop(known.key);
+    const kept=lesson?learner.deliver(known.key,{kind:known.kind,machine:known.machine,outcome:{seconds,energy},teaches:true}):Promise.resolve(false);
+    if(!lesson)learner.drop(known.key);
+    finished.set(job,{machine:known.machine,heard:wasHeard,expected,kept});
+    trim(finished,OPEN_LIMIT);
     tell();
+  }
+  /** @param {string} job @param {string} machine @returns {Promise<boolean>|null} */
+  function lessonOf(job,machine){
+    const done=finished.get(job);
+    return done&&done.machine===machine?done.kept:null;
   }
   /** @param {string} job @param {string} machine @returns {{heard:boolean,expected:Estimate|null|undefined}|null} */
   function answerOf(job,machine){
@@ -367,5 +412,5 @@ export function createLiveModel({model,learner,now=()=>performance.now(),lineLim
     const shown=learner.state();
     return {place,...counts,waiting:line.length,passing:passing!==null,passMs,lastAnswered,lessons:shown.lessons,saved:shown.saved,ready:shown.ready,unkept:shown.unkept,failed:shown.failed};
   }
-  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,setRate};
+  return {use,booked,dispatched,delivered,halted,follow,pump,lines,summary,answerOf,lessonOf,setRate};
 }
