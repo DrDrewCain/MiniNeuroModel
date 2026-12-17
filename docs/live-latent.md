@@ -759,3 +759,36 @@ Mean Brier in minutes 30 to 60.
 - **Every context did best at the lowest rate on the grid,** in both events. So the grid's lower edge may be cutting the results short.
   - For step 2 the grid gains 1e-4 below it, for every learner: 1e-4, 3e-4, 1e-3 and 3e-3.
   - The raw opponents with 1 s and 32 s get the extra rate too, so they are chosen on the same grid.
+
+## Step 2: a carried memory beside this second's numbers (fixed 2026-12-17, 00:50, before the runs)
+
+On the crossing event only, on its 19 streams. The rates are 1e-4, 3e-4, 1e-3 and 3e-3 for every learner.
+
+### The memory
+
+- **The cell.** A gated recurrent cell (GRU form) with a memory of 64 numbers.
+  - Each second it reads that second's 96 numbers, the pace among them like any other number, and its own memory from the second before.
+  - It starts at zero at second 0 and is carried through the whole hour, one memory per machine.
+- **The readout** reads this second's 96 numbers directly, plus the memory, through one hidden layer of 64.
+- **Watching.**
+  - A predictor reads the same 96 numbers and memory, and predicts the 96 numbers 1, 2, 3, 5 and 8 seconds ahead (squared error).
+  - The memory learns only from that, from nothing, and the readout's gradient is stopped at the memory.
+  - **This departs from the JEPA form used so far.** The target is the raw numbers to come, not a latent, so it needs no SIGReg and cannot collapse.
+    - Predicting a latent lost the pace and speed in the cause checks.
+    - Here the predictor is handed this second's numbers, so the memory only pays where the past says more than the present.
+- **Training through time.**
+  - A batch moment at second t is replayed from the memory stored at t − 32, through 32 seconds with the current weights. That is 32 seconds of backpropagation through time, the same past that the raw opponent sees.
+  - One rate is shared by the cell, the predictor and the readout. The pool and timing rule are unchanged.
+  - **Caveat:** the readout trains on a memory replayed from a stored state that older weights made. It forecasts from the carried state.
+
+### Opponents and comparisons
+
+- **The opponents:**
+  - the numbers alone (raw with 1 s, from step 1);
+  - the numbers with the same memory untrained (fixed at its starting weights);
+  - the numbers with 32 seconds given directly (raw with 32 s, from step 1);
+  - the plain rate.
+- **Beside it, not as the candidate:** the same learner with the readout's gradient let into the memory.
+- **Reported:** the candidate minus each opponent on the 19 streams, at each one's best rate and at matched rates, as a 95% bootstrap over streams.
+  - The numbers alone is worse than the plain rate, so beating it says little. The opponents that tell are 32 s given directly and the untrained memory.
+- **If 1e-4 is again best for every learner,** I report that the grid's edge still binds. I do not move the grid again before the coordinator fixes the marks.
