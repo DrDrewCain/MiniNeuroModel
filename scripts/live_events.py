@@ -15,7 +15,7 @@ from src.world.live_memory import MemoryConfig, create_memory_learner, load_memo
 from src.world.live_memory import watch_until as memory_watch_until
 from src.world.live_scores import best_rate, compared
 from src.world.live_streams import EVENTS, SECONDS, Stream, episode_closed, episode_events, episode_stream
-from src.world.live_tuning import CITIES, FIRST_MOMENT, against, kept_streams, plain_cells, rate_cells, scored_of
+from src.world.live_tuning import CITIES, FIRST_MOMENT, TUNING_WINDOW, against, kept_streams, plain_cells, rate_cells, scored_of
 from src.world.motion import load_motion
 
 LONGEST = 32
@@ -99,10 +99,26 @@ def starts_for(rates: tuple[float, ...]) -> list[Start]:
 
 def run_step(folder: Path, old: Path, event: str, context: int, budget: float, name: str = "", starts: list[Start] | None = None,
              oracle: bool = False) -> dict[str, object]:
+    chosen = starts or starts_for(RATES)
+    config = Config(kind="raw", context=context, frame=97 if oracle else 96, measures=(event,))
+    return learner_run(folder, old, name or run_name(event, context), chosen, config, [s.decode for s in chosen], budget, oracle)
+
+
+JEPA_WIDTH = 32
+JEPA_VARIANTS = {"candidate": ("latent", True, False, 0.5), "frozen": ("frozen", True, False, 0.0), "labels": ("latent", False, True, 0.0)}
+
+
+def jepa_step(folder: Path, old: Path, variant: str, budget: float) -> dict[str, object]:
+    kind, watch, through, decode = JEPA_VARIANTS[variant]
+    config = Config(kind=kind, context=LONGEST, width=JEPA_WIDTH, latent=JEPA_WIDTH, watch=watch, through=through, measures=(EVENTS[1],), decode_now=decode > 0)
+    starts = kept_starts(folder, GRID)
+    return learner_run(folder, old, f"{EVENTS[1]}-jepa-{variant}", starts, config, [decode] * len(starts), budget)
+
+
+def learner_run(folder: Path, old: Path, name: str, starts: list[Start], config: Config, decodes: list[float], budget: float, oracle: bool = False) -> dict[str, object]:
     began = time.monotonic()
-    name = name or run_name(event, context)
+    event = config.measures[0]
     place = folder / "runs" / name
-    starts = starts or starts_for(RATES)
     streams = [event_stream(folder, old, s.city, event) for s in starts]
     if oracle:
         streams = [with_oracle(folder, stream, s.city) for stream, s in zip(streams, starts, strict=True)]
@@ -110,10 +126,9 @@ def run_step(folder: Path, old: Path, event: str, context: int, budget: float, n
     if (place / "state.pt").exists():
         learner = load_learner(place, data)
     else:
-        config = Config(kind="raw", context=context, frame=data.host.shape[3], measures=(event,))
-        learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], [s.decode for s in starts])
+        learner = create_learner(config, data, [s.seed for s in starts], [s.rate for s in starts], decodes)
         place.mkdir(parents=True, exist_ok=True)
-        (place / "setup.json").write_text(json.dumps({"config": asdict(config), "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
+        (place / "setup.json").write_text(json.dumps({"config": asdict(config), "decodes": decodes, "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
     first = learner.next_second
     watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 15)
     save_learner(learner, place)
@@ -122,19 +137,32 @@ def run_step(folder: Path, old: Path, event: str, context: int, budget: float, n
             "per_step_ms": round(1000 * spent / max(learner.next_second - first, 1), 1)}
 
 
-def labels_step(folder: Path, old: Path, readout_rate: float, budget: float) -> dict[str, object]:
-    began = time.monotonic()
-    name = f"{EVENTS[1]}-memory-labels-r{readout_rate:g}"
-    place = folder / "runs" / name
+def labels_step(folder: Path, old: Path, readout_rate: float, budget: float, chrono: bool = False) -> dict[str, object]:
     starts = kept_starts(folder, GRID)
-    config = MemoryConfig(unroll=LONGEST, warmup=LONGEST, watch=False, through=True, measures=(EVENTS[1],))
+    config = MemoryConfig(unroll=LONGEST, warmup=LONGEST, watch=False, through=True, measures=(EVENTS[1],), chrono=LONGEST if chrono else 0,
+                          history_from=TUNING_WINDOW[0] if chrono else 0)
+    name = f"{EVENTS[1]}-memory-{'chrono' if chrono else 'labels'}-r{readout_rate:g}"
+    return memory_run(folder, old, name, config, starts, [readout_rate] * len(starts), [s.rate for s in starts], {"readout_rate": readout_rate}, budget)
+
+
+def chrono_untrained_step(folder: Path, old: Path, budget: float) -> dict[str, object]:
+    starts = kept_starts(folder, GRID)
+    config = MemoryConfig(unroll=LONGEST, warmup=LONGEST, watch=False, through=False, measures=(EVENTS[1],), chrono=LONGEST, history_from=TUNING_WINDOW[0])
+    rates = [s.rate for s in starts]
+    return memory_run(folder, old, f"{EVENTS[1]}-memory-chrono-untrained", config, starts, rates, rates, {}, budget)
+
+
+def memory_run(folder: Path, old: Path, name: str, config: MemoryConfig, starts: list[Start], rates: list[float], memory_rates: list[float],
+               extra: dict[str, float], budget: float) -> dict[str, object]:
+    began = time.monotonic()
+    place = folder / "runs" / name
     data = stream_set([event_stream(folder, old, s.city, EVENTS[1]) for s in starts], torch.float32, device_now(), (EVENTS[1],), config.unroll + config.warmup - 1)
     if (place / "state.pt").exists():
         learner = load_memory_learner(place, data)
     else:
-        learner = create_memory_learner(config, data, [s.seed for s in starts], [readout_rate] * len(starts), [s.rate for s in starts])
+        learner = create_memory_learner(config, data, [s.seed for s in starts], rates, memory_rates)
         place.mkdir(parents=True, exist_ok=True)
-        (place / "setup.json").write_text(json.dumps({"config": asdict(config), "readout_rate": readout_rate, "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
+        (place / "setup.json").write_text(json.dumps({"config": asdict(config), **extra, "starts": [asdict(s) for s in starts]}, indent=1) + "\n")
     first = learner.next_second
     memory_watch_until(learner, data, SECONDS, budget - (time.monotonic() - began) - 25)
     save_memory_learner(learner, place)
@@ -258,7 +286,9 @@ def checks_report(folder: Path, old: Path) -> dict[str, object]:
 
 def main() -> None:
     cli = argparse.ArgumentParser(description="Step 1: does a longer past help raw learning live on two events")
-    cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks"), required=True)
+    cli.add_argument("--step", choices=("streams", "run", "score", "lower", "memory", "score-two", "closed", "oracle", "labels", "score-checks", "chrono",
+                                        "chrono-untrained", "jepa"), required=True)
+    cli.add_argument("--jepa", choices=tuple(JEPA_VARIANTS), default="candidate")
     cli.add_argument("--readout-rate", type=float, default=3e-4)
     cli.add_argument("--folder", type=Path, default=Path("data/live-02"))
     cli.add_argument("--old", type=Path, default=Path("data/live-01"))
@@ -284,6 +314,12 @@ def main() -> None:
         result = run_step(args.folder, args.old, EVENTS[1], 1, args.budget, f"{run_name(EVENTS[1], 1)}-oracle", kept_starts(args.folder, GRID), oracle=True)
     elif args.step == "labels":
         result = labels_step(args.folder, args.old, args.readout_rate, args.budget)
+    elif args.step == "chrono":
+        result = labels_step(args.folder, args.old, args.readout_rate, args.budget, chrono=True)
+    elif args.step == "chrono-untrained":
+        result = chrono_untrained_step(args.folder, args.old, args.budget)
+    elif args.step == "jepa":
+        result = jepa_step(args.folder, args.old, args.jepa, args.budget)
     elif args.step == "score-checks":
         result = checks_report(args.folder, args.old)
         (args.folder / "checks.json").write_text(json.dumps(result, indent=1) + "\n")
