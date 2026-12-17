@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {serialize} from "node:v8";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {KIND_CAP} from "../../scripts/live_learner.js";
-import {HEADS,QUOTE,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {HEADS,QUOTE,BLEND,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {mapStore} from "./lesson_store.mjs";
 
 function seeded(seed){
@@ -53,4 +53,27 @@ test("a lesson's vector leaves with the kind's cap and the lesson with its machi
   assert.ok(a);
   assert.deepEqual(b,a,"the reloaded learner says exactly what the first one says");
   assert.deepEqual(used.kinds.drone,posts[0].findLast(message=>message.type==="scored").kindStatus);
+});
+
+test("the comparison and the joined number survive a reload, past the kind's cap, and say the same afterwards",async()=>{
+  const store=mapStore(),random=seeded(9),posts=[[],[]];
+  const first=serveLearner({post:message=>posts[0].push(message),store});
+  first({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  const offer=(serve,n,x)=>serve({type:"offer",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),t:n,quote:{seconds:1.3*(40+x[0]/10)+20,energy:5},inputs:{[RAW_HEAD]:x}});
+  const hear=(serve,n,x)=>serve({type:"hear",place:"camp",job:"S"+n+"#1",head:MINIMAC_HEAD,vector:Float32Array.from({length:16},(_,i)=>x[i%x.length]/(i+1))});
+  for(let n=1;n<=KIND_CAP+30;n++){
+    const x=Array.from({length:14},()=>Math.round(random()*1000));
+    offer(first,n,x);hear(first,n,x);
+    await first({type:"deliver",place:"camp",job:"S"+n+"#1",kind:"drone",machine:"D"+(1+n%3),outcome:{seconds:40+x[0]/10+random()*4,energy:5+random()},teaches:true});
+  }
+  const before=posts[0].findLast(message=>message.type==="scored").kindStatus.gates;
+  assert.equal(before.seconds.open,true);
+  const second=serveLearner({post:message=>posts[1].push(message),store});
+  await second({type:"use",place:"camp",heads:HEADS,quote:QUOTE,blend:BLEND});
+  assert.deepEqual(posts[1].find(message=>message.type==="used").kinds.drone.gates,before);
+  const x=Array.from({length:14},()=>Math.round(random()*1000));
+  for(const serve of [first,second]){offer(serve,999,x);await hear(serve,999,x);}
+  const [a,b]=posts.map(list=>list.findLast(message=>message.type==="heard").stated);
+  assert.equal(a.seconds.by,"minimac");
+  assert.deepEqual(b,a,"the reloaded learner states exactly the same number, from the same side");
 });

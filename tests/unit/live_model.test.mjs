@@ -553,3 +553,18 @@ test("the plain numbers of set B go to the learner, with the joined number and t
   const sent=[...store.writes].length;
   assert.ok(sent>=1);
 });
+
+test("a delivery and an offer in one step, in the order the page gets them: the offer is predicted with that delivery learned",async()=>{
+  const {learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  model.answer();
+  await settle();
+  trip("S1","D1",{seconds:55});
+  offer("S2","D2");
+  await settle();
+  const said=learner.expected("S2#1",RAW_HEAD);
+  assert.ok(said&&Math.abs(said.seconds-55)<1e-9,"the lesson that ended in the same step is in the prediction");
+  assert.equal(learner.stated("S2#1")?.seconds.value,55,"and in the planner's usual miss");
+});
