@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createLiveModel,startLearner,fairComparison,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
+import {createLiveModel,startLearner,fairComparison,offerFor,HEADS,MINIMAC_HEAD,RAW_HEAD} from "../../scripts/live_model.js";
 import {USUAL_QUOTE} from "../../scripts/live_learner.js";
 import {serveLearner} from "../../scripts/learner_service.js";
 import {offerFacts} from "../../scripts/offer_facts.js";
@@ -27,9 +27,9 @@ function fakeModel(){
 }
 
 let clock=0;
-function world({model=fakeModel(),store=mapStore(),lineLimit}={}){
-  const learner=startLearner({worker:()=>learnerWorker(store)});
-  const live=createLiveModel({model,learner,now:()=>clock,...(lineLimit?{lineLimit}:{})});
+function world({model=fakeModel(),store=mapStore(),lineLimit,rate,worker=learnerWorker,wait}={}){
+  const learner=startLearner({worker:()=>worker(store),...(wait?{wait}:{})});
+  const live=createLiveModel({model,learner,now:()=>clock,...(lineLimit?{lineLimit}:{}),...(rate?{rate}:{})});
   const listeners=new Set();
   const fleet={onTrip:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);}};
   const kinds={D1:"drone",D2:"drone",R1:"rover"};
@@ -72,6 +72,69 @@ test("every order a machine gets goes to one pass on the facts it had at the off
   const second=learner.expected("S2#1");
   assert.ok(second&&Math.abs(second.seconds-55)<1e-6,"after one lesson the head says that lesson");
   assert.equal(live.summary().answered,2);
+});
+
+const firstRead=model=>/pickup (\d+) m/.exec(model.calls[0]?.texts[0]??"")?.[1];
+
+test("a trip's end is counted on one clock, so at four times the speed MiniMac does not pick an order whose trip is already over",async()=>{
+  for(const [rate,picked] of [[1,"100"],[4,"300"]]){
+    clock=0;
+    const {live,model,offer}=world({rate});
+    await settle();
+    offer("S1","D1",{seconds:400,pickup:{x:300,z:0}});
+    offer("S2","D2",{seconds:60,pickup:{x:100,z:0}});
+    clock=20000;
+    model.state="ready";live.pump();
+    assert.equal(firstRead(model),picked,"at rate "+rate);
+  }
+});
+
+test("a waiting order follows a change of speed during the visit",async()=>{
+  for(const [from,to,picked] of [[1,4,"300"],[4,1,"100"],[1,1,"100"]]){
+    clock=0;
+    const {live,model,offer}=world({rate:from});
+    await settle();
+    offer("S1","D1",{seconds:400,pickup:{x:300,z:0}});
+    offer("S2","D2",{seconds:60,pickup:{x:100,z:0}});
+    clock=4000;
+    live.setRate(to);
+    clock=20000;
+    model.state="ready";live.pump();
+    assert.equal(firstRead(model),picked,"from rate "+from+" to "+to);
+  }
+});
+
+test("the facts of an offer come from one function, so the record and the pass read the same text",async()=>{
+  const {live,model,offer}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  const row={event:"dispatch",id:"S1",vehicle:"D1",from:[0,2,0],bid:{seconds:60,energy:20,payload:1.5,charge:80}};
+  const around={kindOf:id=>id==="D1"?"drone":null,air:()=>({windSpeed:4,windToward:[1,0],temperature:12,rain:0}),scale:1};
+  const made=offerFor(row,{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around);
+  assert.equal(made?.facts.textA,model.calls[0].texts[0]);
+  assert.deepEqual([made?.machine,made?.kind,made?.quote],["D1","drone",{seconds:60,energy:20}]);
+  assert.equal(offerFor({...row,bid:{seconds:60}},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
+  assert.equal(offerFor({...row,vehicle:"X9"},{from:{x:100,z:0},to:{x:100,z:200},due:610},10,around),null);
+  assert.ok(live.summary().waiting>=0);
+});
+
+test("what MiniMac heard of an order can be asked before and after its trip, whichever listener runs first",async()=>{
+  const {live,learner,model,offer,trip}=world();
+  model.state="ready";
+  await settle();
+  offer("S1","D1");
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:false,expected:undefined});
+  assert.equal(live.answerOf("S1","D2"),null);
+  assert.equal(live.answerOf("S9","D1"),null);
+  model.answer();
+  await settle();
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  trip("S1","D1");
+  await settle();
+  assert.equal(learner.expected("S1#1"),undefined,"the learner forgets the job at its delivery");
+  assert.deepEqual(live.answerOf("S1","D1"),{heard:true,expected:null});
+  assert.equal(live.answerOf("S1","D2"),null);
 });
 
 test("an order delivered before its pass is done counts as not answered and is never filled in afterwards",async()=>{
@@ -339,4 +402,74 @@ test("the card gives the quote with its usual miss beside the bare quote, and na
   const raw=/^The same facts as plain numbers: off by (\d+) s$/.exec(lines[at+1]);
   assert.ok(raw,"the raw head, closer here, is named: "+lines.join(" / "));
   assert.ok(Number(raw[1])<minimac);
+});
+
+const deadWorker=()=>{const worker={onmessage:null,onerror:null,terminate(){},postMessage(){}};setImmediate(()=>worker.onerror?.());return worker;};
+const deafWorker=store=>{const worker=learnerWorker(store),post=worker.postMessage;worker.postMessage=message=>{if(message.type!=="deliver")post(message);};return worker;};
+
+async function lessonAfter(options,{fill=1,made=world(options)}={}){
+  await settle();
+  made.model.state="ready";
+  made.offer("S1","D1");
+  made.live.pump();
+  made.model.answer(0,fill);
+  await settle();
+  made.trip("S1","D1");
+  const kept=await made.live.lessonOf("S1","D1");
+  return {kept,lessons:made.learner.state().lessons,made};
+}
+
+test("MiniMac's lesson from a trip counts only when the learner confirms that it kept it",async()=>{
+  const plain=await lessonAfter({});
+  assert.deepEqual([plain.kept,plain.lessons],[true,1]);
+  const dead=await lessonAfter({worker:deadWorker});
+  assert.deepEqual([dead.kept,dead.lessons],[false,0],"a learner whose worker does not start keeps nothing");
+  const broken=await lessonAfter({},{fill:Number.NaN});
+  assert.deepEqual([broken.kept,broken.lessons],[false,0],"numbers that are not finite teach MiniMac nothing");
+  let expire=()=>{};
+  const deaf=world({worker:deafWorker,wait:fn=>{expire=fn;return ()=>{};}});
+  await settle();
+  deaf.model.state="ready";deaf.offer("S1","D1");deaf.live.pump();deaf.model.answer();await settle();
+  deaf.trip("S1","D1");
+  const pending=deaf.live.lessonOf("S1","D1");
+  expire();
+  assert.equal(await pending,false,"without a confirmation within the limit the lesson was not kept");
+  assert.equal(deaf.live.lessonOf("S1","D2"),null);
+});
+
+test("a worker that stops before the trip ends loses the order it was offered, and that is said at once",async()=>{
+  const workers=[];
+  const made=world({worker:store=>{const worker=learnerWorker(store);workers.push(worker);return worker;},wait:()=>()=>{}});
+  await settle();
+  made.model.state="ready";made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  workers[0].onerror();
+  await settle();
+  made.trip("S1","D1");
+  assert.equal(await made.live.lessonOf("S1","D1"),false);
+});
+
+test("a worker that stops after the trip ended takes the lesson with it, and the next one counts again",async()=>{
+  const workers=[];
+  const made=world({worker:store=>{const worker=learnerWorker(store);workers.push(worker);return worker;}});
+  await settle();
+  made.model.state="ready";made.offer("S1","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S1","D1");
+  const pending=made.live.lessonOf("S1","D1");
+  workers[0].onerror();
+  assert.equal(await pending,false);
+  await settle();
+  made.offer("S2","D1");made.live.pump();made.model.answer();await settle();
+  made.trip("S2","D1");
+  assert.equal(await made.live.lessonOf("S2","D1"),true);
+});
+
+test("with two tabs on one place only the tab whose lessons are saved says MiniMac learned",async()=>{
+  const store=mapStore();
+  const tabs=[world({store}),world({store})];
+  await settle();
+  const first=await lessonAfter({},{made:tabs[0]});
+  const second=await lessonAfter({},{made:tabs[1]});
+  assert.equal(first.kept,true);
+  assert.equal(second.kept,false);
+  assert.match(second.made.learner.state().unkept??"",/another tab/);
 });
